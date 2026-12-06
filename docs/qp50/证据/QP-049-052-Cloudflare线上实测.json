@@ -1,0 +1,317 @@
+{
+  "verified_at_utc": "2026-12-06T05:15:31.395Z",
+  "live_url": "https://quantpilot-web.871238480.workers.dev",
+  "worker_id": "quantpilot-web",
+  "worker_etag": "6ded5a37588dce21e8bfde5cbe423c35d7ab3daefcd03fcf7f2b66603daf05db",
+  "modified_on": "2026-12-06T05:14:57.440187Z",
+  "pages": {
+    "/": {
+      "status": 200,
+      "elapsed_ms": 1093,
+      "under_5s": true,
+      "bytes": 88067,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    },
+    "/screener": {
+      "status": 200,
+      "elapsed_ms": 703,
+      "under_5s": true,
+      "bytes": 91722,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    },
+    "/trend": {
+      "status": 200,
+      "elapsed_ms": 620,
+      "under_5s": true,
+      "bytes": 81795,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    },
+    "/predictions": {
+      "status": 200,
+      "elapsed_ms": 542,
+      "under_5s": true,
+      "bytes": 50308,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    },
+    "/strategy": {
+      "status": 200,
+      "elapsed_ms": 511,
+      "under_5s": true,
+      "bytes": 51836,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    },
+    "/signals": {
+      "status": 200,
+      "elapsed_ms": 577,
+      "under_5s": true,
+      "bytes": 63495,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    },
+    "/trading": {
+      "status": 200,
+      "elapsed_ms": 545,
+      "under_5s": true,
+      "bytes": 44323,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    },
+    "/settings": {
+      "status": 200,
+      "elapsed_ms": 669,
+      "under_5s": true,
+      "bytes": 72418,
+      "runtime_header": "cloudflare-workers-edge",
+      "x_frame": "DENY",
+      "privacy_leaks": []
+    }
+  },
+  "api_snapshots": {
+    "/api/qp/workbench/pulse": {
+      "status": 200,
+      "elapsed_ms": 373,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。",
+      "app_version": null,
+      "privacy_leaks": []
+    },
+    "/api/qp/workbench/bootstrap": {
+      "status": 200,
+      "elapsed_ms": 353,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。",
+      "app_version": null,
+      "privacy_leaks": []
+    },
+    "/api/qp/market/overview": {
+      "status": 200,
+      "elapsed_ms": 313,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。",
+      "app_version": null,
+      "privacy_leaks": []
+    },
+    "/api/qp/market/sectors?market=us": {
+      "status": 200,
+      "elapsed_ms": 876,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。",
+      "app_version": null,
+      "privacy_leaks": [],
+      "sector_count": 8,
+      "leader_symbols": [
+        "XLK",
+        "XLC",
+        "XLI",
+        "XLV",
+        "XLF",
+        "XLE",
+        "XLB",
+        "XLY"
+      ],
+      "basis": "US SPDR Sector ETFs (等权重矩阵，无虚构市值面积)"
+    },
+    "/api/qp/market/sectors?market=hk": {
+      "status": 200,
+      "elapsed_ms": 340,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。",
+      "app_version": null,
+      "privacy_leaks": [],
+      "sector_count": 9,
+      "leader_symbols": [
+        "3033.HK",
+        "2828.HK",
+        "2800.HK",
+        "3110.HK",
+        "3067.HK",
+        "2801.HK",
+        "3191.HK",
+        "2820.HK",
+        "3173.HK"
+      ],
+      "basis": "港股行业/主题 ETF 代表标的 (HKD 等权重，缺失不估算)"
+    },
+    "/api/qp/market/sectors?market=cn": {
+      "status": 200,
+      "elapsed_ms": 206,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。",
+      "app_version": null,
+      "privacy_leaks": [],
+      "sector_count": 9,
+      "leader_symbols": [
+        "512480.SH",
+        "512800.SH",
+        "512000.SH",
+        "512010.SH",
+        "159928.SZ",
+        "515030.SH",
+        "512660.SH",
+        "515880.SH",
+        "515220.SH"
+      ],
+      "basis": "A 股行业 ETF 代表标的 (CNY 等权重，缺失不估算)"
+    },
+    "/api/qp/market/sectors?market=crypto": {
+      "status": 200,
+      "elapsed_ms": 192,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。",
+      "app_version": null,
+      "privacy_leaks": [],
+      "sector_count": 9,
+      "leader_symbols": [
+        "BTC-USDT",
+        "ETH-USDT",
+        "SOL-USDT",
+        "BNB-USDT",
+        "XRP-USDT",
+        "LINK-USDT",
+        "AVAX-USDT",
+        "UNI-USDT",
+        "DOGE-USDT"
+      ],
+      "basis": "加密现货赛道代表交易对 (USDT 等权重，缺失不估算)"
+    },
+    "/api/qp/settings/health": {
+      "status": 200,
+      "elapsed_ms": 169,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地量化引擎当前未连接，云端展示公开脱敏离线快照（只读）。",
+      "app_version": "4.6.0",
+      "privacy_leaks": []
+    },
+    "/api/qp/settings/reachability": {
+      "status": 200,
+      "elapsed_ms": 190,
+      "under_5s": true,
+      "edge_fallback": "edge-static-snapshot",
+      "data_stale_header": "true",
+      "quality_status": "STALE",
+      "offline_snapshot": true,
+      "stale_notice_zh": "本地量化引擎当前未连接，云端展示公开脱敏离线快照（只读）。",
+      "app_version": "4.6.0",
+      "privacy_leaks": []
+    }
+  },
+  "api_offline_unavailable": {
+    "/api/qp/market/quote/NVDA": {
+      "status": 503,
+      "elapsed_ms": 168,
+      "under_5s": true,
+      "code": "LOCAL_ENGINE_OFFLINE",
+      "message": "本地量化引擎当前未连接，且该接口无可用公开离线快照。",
+      "edge_fallback": "unavailable"
+    }
+  },
+  "api_auth_boundaries": {
+    "GET /api/qp/trading/accounts": {
+      "status": 401,
+      "elapsed_ms": 187,
+      "code": "AUTH_REQUIRED"
+    },
+    "POST /api/qp/trading/orders/intent": {
+      "status": 401,
+      "elapsed_ms": 172,
+      "code": "AUTH_REQUIRED"
+    },
+    "GET /api/qp/workbench/watchlist/groups": {
+      "status": 401,
+      "elapsed_ms": 168,
+      "code": "AUTH_REQUIRED"
+    },
+    "POST /api/qp/workbench/watchlist/import": {
+      "status": 401,
+      "elapsed_ms": 170,
+      "code": "AUTH_REQUIRED"
+    }
+  },
+  "playwright_live_checks": {
+    "home": {
+      "route": "/",
+      "elapsed_ms": 4162,
+      "title": "QuantPilot AI · 跨市场可追溯投研与量化策略验证工作台",
+      "h1": "我的投资工作台",
+      "text_len": 1983,
+      "overflow_x": false,
+      "privacy_leaks": [],
+      "screenshot": "docs/qp50/证据/screenshots/cf-live-home.png"
+    },
+    "screener": {
+      "route": "/screener",
+      "elapsed_ms": 3293,
+      "title": "选股雷达 · 跨市场多因子与主题池扫描 · QuantPilot AI",
+      "h1": "选股雷达",
+      "text_len": 1596,
+      "overflow_x": false,
+      "privacy_leaks": [],
+      "screenshot": "docs/qp50/证据/screenshots/cf-live-screener.png"
+    }
+  },
+  "summary": {
+    "all_8_pages_200_under_5s": true,
+    "all_9_snapshot_endpoints_200_stale_under_5s": true,
+    "four_market_sector_disjoint": true,
+    "offline_uncached_503_under_5s": true,
+    "unauthorized_successes": 0,
+    "auth_boundary_401_pass": true,
+    "playwright_page_errors": [],
+    "playwright_live_render_pass": true,
+    "overall_pass": true
+  },
+  "four_market_sector_disjoint": {
+    "disjoint": true,
+    "overlaps": [],
+    "counts": {
+      "us": 8,
+      "hk": 9,
+      "cn": 9,
+      "crypto": 9
+    }
+  }
+}

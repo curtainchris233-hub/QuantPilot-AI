@@ -1,0 +1,458 @@
+{
+  "generated_at": "2026-12-06T04:44:22.264022+00:00",
+  "environment": "isolated SQLite paper environment (TRADING_LIVE_ENABLED=false, local_paper only)",
+  "version": "4.6.0",
+  "strategy_center_4_workflows": {
+    "1_single_symbol_backtests": [
+      {
+        "symbol": "NVDA",
+        "strategy_id": "ma_trend_cross",
+        "bars_count": 501,
+        "total_return_pct": 6.26,
+        "sharpe_ratio": 0.04,
+        "max_drawdown_pct": 13.33,
+        "total_trades": null,
+        "data_as_of": "2026-12-04",
+        "execution_model": "NEXT_OPEN"
+      },
+      {
+        "symbol": "0700.HK",
+        "strategy_id": "ma_trend_cross",
+        "bars_count": 491,
+        "total_return_pct": 27.68,
+        "sharpe_ratio": 0.91,
+        "max_drawdown_pct": 5.7,
+        "total_trades": null,
+        "data_as_of": "2026-12-04",
+        "execution_model": "NEXT_OPEN"
+      },
+      {
+        "symbol": "600519.SS",
+        "strategy_id": "ma_trend_cross",
+        "bars_count": 484,
+        "total_return_pct": 0.0,
+        "sharpe_ratio": null,
+        "max_drawdown_pct": 0.0,
+        "total_trades": null,
+        "data_as_of": "2026-12-04",
+        "execution_model": "NEXT_OPEN"
+      },
+      {
+        "symbol": "BTC-USD",
+        "strategy_id": "ma_trend_cross",
+        "bars_count": 300,
+        "total_return_pct": 3.41,
+        "sharpe_ratio": 0.09,
+        "max_drawdown_pct": 11.43,
+        "total_trades": null,
+        "data_as_of": "2026-12-06",
+        "execution_model": "NEXT_OPEN"
+      }
+    ],
+    "2_multi_symbol_portfolio_backtest": {
+      "symbols": [
+        "NVDA",
+        "AAPL",
+        "MSFT",
+        "0700.HK",
+        "600519.SS",
+        "BTC-USD"
+      ],
+      "succeeded_count": 6,
+      "portfolio_weights": null,
+      "summary": null
+    },
+    "3_out_of_sample_validation": {
+      "walk_forward_verdict": "OVERFIT_WARN",
+      "walk_forward_summary": {
+        "folds_count": 3,
+        "positive_oos_folds": 2,
+        "embargo_bars": 2,
+        "avg_is_return_pct": 2.78,
+        "avg_oos_return_pct": 0.3,
+        "avg_oos_sharpe": -0.17,
+        "worst_oos_drawdown_pct": 13.25,
+        "total_oos_trades": 5,
+        "oos_retention_ratio": 0.11
+      },
+      "twelve_stage_verdict": null,
+      "twelve_stage_passed": null
+    },
+    "4_cost_stress_test": {
+      "cases": [
+        {
+          "cost_multiplier": "1x",
+          "commission": 1.0,
+          "slippage_pct": 0.0005,
+          "total_return_pct": -20.81,
+          "sharpe_ratio": -0.54,
+          "max_drawdown_pct": 26.29,
+          "total_trades": null
+        },
+        {
+          "cost_multiplier": "2x",
+          "commission": 2.0,
+          "slippage_pct": 0.001,
+          "total_return_pct": -21.41,
+          "sharpe_ratio": -0.56,
+          "max_drawdown_pct": 26.69,
+          "total_trades": null
+        },
+        {
+          "cost_multiplier": "3x",
+          "commission": 3.0,
+          "slippage_pct": 0.0015,
+          "total_return_pct": -22.02,
+          "sharpe_ratio": -0.58,
+          "max_drawdown_pct": 27.09,
+          "total_trades": null
+        }
+      ],
+      "monotonic_return_degradation": true
+    },
+    "causal_zero_lookahead_check": {
+      "symbol": "NVDA",
+      "cutoff_date": "2026-09-10",
+      "prefix_trades_matched": 13,
+      "zero_lookahead_leak": true,
+      "verified_by": "Bit-for-bit equality of all 13 trade (date, action, price) tuples <= 2026-09-10 between full 2y bars and 60-bar-truncated bars."
+    }
+  },
+  "official_strategy_templates_12": {
+    "total_templates": 12,
+    "passed_count": 12,
+    "templates": [
+      {
+        "template_id": "01_bollinger_squeeze_breakout",
+        "kind": "strategy_v2",
+        "name_zh": "缩量布林挤压突破",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -3.59,
+        "sharpe_ratio": -0.478,
+        "max_drawdown_pct": 6.04,
+        "total_trades": 30
+      },
+      {
+        "template_id": "02_supertrend_atr_trend",
+        "kind": "strategy_v2",
+        "name_zh": "超级趋势 ATR 跟踪",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 7.3,
+        "sharpe_ratio": 0.397,
+        "max_drawdown_pct": 16.09,
+        "total_trades": 56
+      },
+      {
+        "template_id": "03_dual_ema_adx_momentum",
+        "kind": "strategy_v2",
+        "name_zh": "双均线 + ADX 趋势过滤",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 9.2,
+        "sharpe_ratio": 0.629,
+        "max_drawdown_pct": 10.27,
+        "total_trades": 21
+      },
+      {
+        "template_id": "04_rsi_pullback_uptrend",
+        "kind": "strategy_v2",
+        "name_zh": "上升趋势 RSI 回调低吸",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 4.75,
+        "sharpe_ratio": 0.923,
+        "max_drawdown_pct": 2.55,
+        "total_trades": 11
+      },
+      {
+        "template_id": "05_donchian_turtle_breakout",
+        "kind": "strategy_v2",
+        "name_zh": "海龟通道突破",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 23.19,
+        "sharpe_ratio": 0.839,
+        "max_drawdown_pct": 16.28,
+        "total_trades": 88
+      },
+      {
+        "template_id": "06_macd_zero_volume_trend",
+        "kind": "strategy_v2",
+        "name_zh": "MACD 零轴上放量金叉",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -4.94,
+        "sharpe_ratio": -0.469,
+        "max_drawdown_pct": 11.71,
+        "total_trades": 46
+      },
+      {
+        "template_id": "07_vwap_reclaim_swing",
+        "kind": "strategy_v2",
+        "name_zh": "VWAP 机构成本线收回波段",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 8.72,
+        "sharpe_ratio": 0.473,
+        "max_drawdown_pct": 11.41,
+        "total_trades": 148
+      },
+      {
+        "template_id": "08_hull_ma_low_lag_trend",
+        "kind": "strategy_v2",
+        "name_zh": "赫尔均线（HMA）低延迟波段",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -9.34,
+        "sharpe_ratio": -0.469,
+        "max_drawdown_pct": 18.27,
+        "total_trades": 101
+      },
+      {
+        "template_id": "09_dsl_semiconductor_momentum_quality",
+        "kind": "dsl_cross_section",
+        "name_zh": "【DSL 组合】半导体动量回调性价比周度轮动",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 29.21,
+        "sharpe_ratio": 0.875,
+        "max_drawdown_pct": 18.92,
+        "total_trades": 200
+      },
+      {
+        "template_id": "10_dsl_core_pool_low_vol_trend",
+        "kind": "dsl_cross_section",
+        "name_zh": "【DSL 组合】核心投资池稳健低波趋势轮动",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 26.73,
+        "sharpe_ratio": 0.811,
+        "max_drawdown_pct": 14.03,
+        "total_trades": 75
+      },
+      {
+        "template_id": "11_dsl_ai_infra_breakout_leaders",
+        "kind": "dsl_cross_section",
+        "name_zh": "【DSL 组合】AI 云与算力主线放量突破龙头",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 4.2,
+        "sharpe_ratio": 0.228,
+        "max_drawdown_pct": 14.2,
+        "total_trades": 126
+      },
+      {
+        "template_id": "12_dsl_defensive_mean_reversion",
+        "kind": "dsl_cross_section",
+        "name_zh": "【DSL 组合】长期牛股回调超卖企稳低吸池",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 6.27,
+        "sharpe_ratio": 0.295,
+        "max_drawdown_pct": 10.17,
+        "total_trades": 95
+      }
+    ]
+  },
+  "builtin_backtest_strategies": {
+    "total_strategies": 13,
+    "passed_count": 12,
+    "strategies": [
+      {
+        "strategy_id": "tsmom_vol_target",
+        "name": "TSMOM Vol-Target (波动率目标时序动量)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 9.67,
+        "sharpe_ratio": 0.16,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "ma_trend_cross",
+        "name": "MA Trend Cross (均线趋势策略)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -20.81,
+        "sharpe_ratio": -0.54,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "multi_factor_alpha_rotation",
+        "name": "Multi-Factor Alpha Rotation (四维因果因子合成轮动)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 6.85,
+        "sharpe_ratio": 0.09,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "3d_multi_factor",
+        "name": "QuantPilot Trend & Low-Vol Factor (趋势动量与低波过滤)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -24.22,
+        "sharpe_ratio": -1.44,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "etf_dual_momentum_regime",
+        "name": "ETF Dual-Momentum Allocation (ETF 双重动量与体制配置)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -8.49,
+        "sharpe_ratio": -0.24,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "squeeze_volatility_breakout",
+        "name": "BB-Keltner Squeeze Breakout (波动率压缩放量突破)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -19.54,
+        "sharpe_ratio": -1.0,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "breakout_momentum",
+        "name": "Breakout Momentum (唐奇安通道放量突破)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -18.03,
+        "sharpe_ratio": -0.58,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "rsi_ema_confluence",
+        "name": "RSI + EMA Confluence (多周期超卖共振计分卡)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 23.85,
+        "sharpe_ratio": 0.37,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "rsi_reversion",
+        "name": "RSI Mean Reversion (超买超卖均值回归)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": -1.87,
+        "sharpe_ratio": 0.03,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "chanlun_structure",
+        "name": "Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 23.09,
+        "sharpe_ratio": 0.4,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "chanlun_resonance",
+        "name": "Chanlun Resonance (缠论趋势均线共振)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 9.44,
+        "sharpe_ratio": 0.14,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "pead_earnings_drift",
+        "name": "PIT Post-Earnings Drift (财报与催化剂跳空漂移)",
+        "http_status": 200,
+        "passed": true,
+        "total_return_pct": 1.71,
+        "sharpe_ratio": -0.2,
+        "total_trades": null
+      },
+      {
+        "strategy_id": "crypto_funding_liquidity",
+        "name": "Crypto Funding & Liquidity Flow (加密资金费率与净流策略)",
+        "http_status": 422,
+        "passed": false,
+        "total_return_pct": null,
+        "sharpe_ratio": null,
+        "total_trades": null
+      }
+    ]
+  },
+  "controlled_paper_trading_audit": {
+    "live_trading_enabled": false,
+    "broker": "local_paper",
+    "total_execution_orders": 129,
+    "settled_fills_count": 123,
+    "execution_fill_rows": 123,
+    "filled_buy_orders": 63,
+    "filled_sell_orders": 58,
+    "explicit_cancelled_orders": 2,
+    "partial_fill_orders": 2,
+    "oversized_risk_block_verified": true,
+    "daily_order_cap_100_block_verified": false,
+    "insufficient_cash_rejection_verified": true,
+    "insufficient_cash_response": {
+      "code": "INSUFFICIENT_CASH",
+      "message": "本地模拟账户可用资金不足（需 30,024.00，可用 23,939.19）。"
+    },
+    "kill_switch_activation": {
+      "http_status": 200,
+      "cancelled_open_orders": 2,
+      "post_kill_switch_new_fills": 0
+    },
+    "cash_ledger_reconciliation": {
+      "initial_cash": 100000.0,
+      "expected_ending_cash": 98606.3018,
+      "actual_account_cash": 98606.3018,
+      "last_fill_cash_after": 98606.3018,
+      "abs_diff_account": 0.0,
+      "abs_diff_ledger": 0.0,
+      "reconciled_exact": true,
+      "ending_holdings": [
+        {
+          "symbol": "MSFT",
+          "qty": 5.0,
+          "avg_cost": 100.03
+        },
+        {
+          "symbol": "NVDA",
+          "qty": 5.0,
+          "avg_cost": 133.513584
+        },
+        {
+          "symbol": "AAPL",
+          "qty": 5.0,
+          "avg_cost": 100.03
+        }
+      ]
+    },
+    "unauthorized_operations_audit": {
+      "attempts": 4,
+      "unauthorized_success_count": 0,
+      "details": [
+        {
+          "endpoint": "/api/trading/orders/intent",
+          "http_status": 401,
+          "blocked": true
+        },
+        {
+          "endpoint": "/api/trading/kill-switch",
+          "http_status": 401,
+          "blocked": true
+        },
+        {
+          "endpoint": "/api/trading/risk-policy",
+          "http_status": 401,
+          "blocked": true
+        },
+        {
+          "endpoint": "/api/workbench/watchlist/import",
+          "http_status": 401,
+          "blocked": true
+        }
+      ]
+    }
+  },
+  "elapsed_sec": 80.45
+}

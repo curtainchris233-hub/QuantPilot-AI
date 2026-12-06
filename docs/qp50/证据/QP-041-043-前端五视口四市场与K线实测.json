@@ -1,0 +1,742 @@
+{
+  "generated_at": "2026-12-06T04:47:32.197Z",
+  "environment": "live local Next.js + FastAPI on clean public SQLite DB (0 personal 724 data)",
+  "version": "4.6.0",
+  "viewports_x_pages": {
+    "total_checks": 40,
+    "overflow_failures": 0,
+    "overlap_failures": 0,
+    "workbench_column_heights": {
+      "1920x1080": [
+        {
+          "childrenCount": 2,
+          "columnHeights": [
+            389,
+            389
+          ]
+        },
+        {
+          "childrenCount": 3,
+          "columnHeights": [
+            972,
+            972,
+            972
+          ]
+        },
+        {
+          "childrenCount": 3,
+          "columnHeights": [
+            224,
+            342,
+            300
+          ]
+        }
+      ],
+      "1440x900": [
+        {
+          "childrenCount": 2,
+          "columnHeights": [
+            406,
+            406
+          ]
+        },
+        {
+          "childrenCount": 3,
+          "columnHeights": [
+            972,
+            972,
+            972
+          ]
+        },
+        {
+          "childrenCount": 3,
+          "columnHeights": [
+            224,
+            378,
+            397
+          ]
+        }
+      ]
+    },
+    "matrix": [
+      {
+        "viewport": "1920x1080",
+        "page": "/",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1124,
+        "screenshot": "docs/qp50/证据/screenshots/home-1920x1080.png"
+      },
+      {
+        "viewport": "1920x1080",
+        "page": "/screener",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 2774,
+        "screenshot": null
+      },
+      {
+        "viewport": "1920x1080",
+        "page": "/trend",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 552,
+        "screenshot": null
+      },
+      {
+        "viewport": "1920x1080",
+        "page": "/predictions",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 731,
+        "screenshot": null
+      },
+      {
+        "viewport": "1920x1080",
+        "page": "/strategy",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 4375,
+        "screenshot": null
+      },
+      {
+        "viewport": "1920x1080",
+        "page": "/signals",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 438,
+        "screenshot": null
+      },
+      {
+        "viewport": "1920x1080",
+        "page": "/trading",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1067,
+        "screenshot": null
+      },
+      {
+        "viewport": "1920x1080",
+        "page": "/settings",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 815,
+        "screenshot": null
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1287,
+        "screenshot": "docs/qp50/证据/screenshots/home-1440x900.png"
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/screener",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 2723,
+        "screenshot": "docs/qp50/证据/screenshots/screener-1440x900.png"
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/trend",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 552,
+        "screenshot": "docs/qp50/证据/screenshots/trend-1440x900.png"
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/predictions",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 731,
+        "screenshot": null
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/strategy",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 6852,
+        "screenshot": "docs/qp50/证据/screenshots/strategy-1440x900.png"
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/signals",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 738,
+        "screenshot": null
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/trading",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 2174,
+        "screenshot": "docs/qp50/证据/screenshots/trading-1440x900.png"
+      },
+      {
+        "viewport": "1440x900",
+        "page": "/settings",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 867,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 3196,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/screener",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 2723,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/trend",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 624,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/predictions",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 688,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/strategy",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1084,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/signals",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 396,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/trading",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 91,
+        "screenshot": null
+      },
+      {
+        "viewport": "1280x800",
+        "page": "/settings",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 806,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1087,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/screener",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1117,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/trend",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 531,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/predictions",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 688,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/strategy",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1084,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/signals",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 396,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/trading",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 91,
+        "screenshot": null
+      },
+      {
+        "viewport": "768x1024",
+        "page": "/settings",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 806,
+        "screenshot": null
+      },
+      {
+        "viewport": "390x844",
+        "page": "/",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1061,
+        "screenshot": "docs/qp50/证据/screenshots/home-390x844.png"
+      },
+      {
+        "viewport": "390x844",
+        "page": "/screener",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1078,
+        "screenshot": null
+      },
+      {
+        "viewport": "390x844",
+        "page": "/trend",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 527,
+        "screenshot": null
+      },
+      {
+        "viewport": "390x844",
+        "page": "/predictions",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 688,
+        "screenshot": null
+      },
+      {
+        "viewport": "390x844",
+        "page": "/strategy",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 1084,
+        "screenshot": null
+      },
+      {
+        "viewport": "390x844",
+        "page": "/signals",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 396,
+        "screenshot": null
+      },
+      {
+        "viewport": "390x844",
+        "page": "/trading",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 91,
+        "screenshot": null
+      },
+      {
+        "viewport": "390x844",
+        "page": "/settings",
+        "overflow_px": 0,
+        "overflow_ok": true,
+        "card_overlaps": 0,
+        "overlap_ok": true,
+        "text_length": 806,
+        "screenshot": null
+      }
+    ]
+  },
+  "four_markets_isolation": {
+    "markets_checked": 4,
+    "all_sector_titles_matched": true,
+    "checks": [
+      {
+        "market": "us",
+        "label": "美股",
+        "home": {
+          "sectorTitle": "行业表现（美股）",
+          "sessionBadge": "休市",
+          "currencyHits": [
+            "USD",
+            "CNY",
+            "¥",
+            "$",
+            "HK$"
+          ],
+          "bodySampleLen": 1362
+        },
+        "sector_matches_market": true,
+        "screener": {
+          "visibleRowCount": 0,
+          "sampleSymbols": []
+        },
+        "screenshot": "docs/qp50/证据/screenshots/home-market-us.png"
+      },
+      {
+        "market": "hk",
+        "label": "港股",
+        "home": {
+          "sectorTitle": "行业表现（港股）",
+          "sessionBadge": "休市",
+          "currencyHits": [
+            "USD",
+            "HKD",
+            "CNY",
+            "¥",
+            "$",
+            "HK$"
+          ],
+          "bodySampleLen": 1375
+        },
+        "sector_matches_market": true,
+        "screener": {
+          "visibleRowCount": 0,
+          "sampleSymbols": []
+        },
+        "screenshot": "docs/qp50/证据/screenshots/home-market-hk.png"
+      },
+      {
+        "market": "cn",
+        "label": "A股",
+        "home": {
+          "sectorTitle": "行业表现（A股）",
+          "sessionBadge": "休市",
+          "currencyHits": [
+            "USD",
+            "CNY",
+            "¥",
+            "$",
+            "HK$"
+          ],
+          "bodySampleLen": 1379
+        },
+        "sector_matches_market": true,
+        "screener": {
+          "visibleRowCount": 0,
+          "sampleSymbols": []
+        },
+        "screenshot": "docs/qp50/证据/screenshots/home-market-cn.png"
+      },
+      {
+        "market": "crypto",
+        "label": "加密",
+        "home": {
+          "sectorTitle": "行业表现（加密）",
+          "sessionBadge": null,
+          "currencyHits": [
+            "USD",
+            "CNY",
+            "¥",
+            "$",
+            "HK$"
+          ],
+          "bodySampleLen": 1389
+        },
+        "sector_matches_market": true,
+        "screener": {
+          "visibleRowCount": 0,
+          "sampleSymbols": []
+        },
+        "screenshot": "docs/qp50/证据/screenshots/home-market-crypto.png"
+      }
+    ]
+  },
+  "kline_indicators_verification": {
+    "ma_ema_boll_real_series_change": true,
+    "ema_verified": true,
+    "boll_verified": true,
+    "ma_removed_verified": true,
+    "subpane_modes_verified": [
+      "volume",
+      "macd",
+      "rsi",
+      "kdj",
+      "atr"
+    ],
+    "intervals_verified": [
+      "日线",
+      "周线"
+    ],
+    "distinct_canvas_renders": 13,
+    "steps": [
+      {
+        "step": "initial_MA_volume",
+        "mainOverlays": "ma",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "ce3ad0c861e6bcd5"
+      },
+      {
+        "step": "add_EMA",
+        "mainOverlays": "ma,ema",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "36189093107e6be1"
+      },
+      {
+        "step": "add_BOLL",
+        "mainOverlays": "ma,ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "8d42277169e82049"
+      },
+      {
+        "step": "subpane_MACD",
+        "clicked": true,
+        "mainOverlays": "ma,ema,boll",
+        "subPaneMode": "macd",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "b071a9aef0fef664"
+      },
+      {
+        "step": "subpane_RSI",
+        "clicked": true,
+        "mainOverlays": "ma,ema,boll",
+        "subPaneMode": "rsi",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "854ab9be8738a294"
+      },
+      {
+        "step": "subpane_KDJ",
+        "clicked": true,
+        "mainOverlays": "ma,ema,boll",
+        "subPaneMode": "kdj",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "18c297af86d969d2"
+      },
+      {
+        "step": "subpane_ATR",
+        "clicked": true,
+        "mainOverlays": "ma,ema,boll",
+        "subPaneMode": "atr",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "8179ef2bd6ff2dcd"
+      },
+      {
+        "step": "subpane_成交量",
+        "clicked": true,
+        "mainOverlays": "ma,ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "d49d8711020b2e57"
+      },
+      {
+        "step": "remove_MA",
+        "mainOverlays": "ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "225fdb2e9cf58719"
+      },
+      {
+        "step": "toggle_chanlun_笔",
+        "clicked": false,
+        "mainOverlays": "ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "2096cb774d899a0c"
+      },
+      {
+        "step": "toggle_chanlun_中枢",
+        "clicked": false,
+        "mainOverlays": "ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "2096cb774d899a0c"
+      },
+      {
+        "step": "toggle_chanlun_买卖点",
+        "clicked": true,
+        "mainOverlays": "ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "1d3d6064fb2476b9"
+      },
+      {
+        "step": "timeframe_周线",
+        "clicked": true,
+        "mainOverlays": "ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "周线",
+        "barCount": 261,
+        "canvasCount": 15,
+        "canvasHash": "41b45fbe681fb402"
+      },
+      {
+        "step": "timeframe_1小时",
+        "clicked": true,
+        "mainOverlays": null,
+        "subPaneMode": null,
+        "barInterval": null,
+        "barCount": 0,
+        "canvasCount": 0,
+        "canvasHash": "e3b0c44298fc1c14"
+      },
+      {
+        "step": "timeframe_4小时",
+        "clicked": true,
+        "mainOverlays": null,
+        "subPaneMode": null,
+        "barInterval": null,
+        "barCount": 0,
+        "canvasCount": 0,
+        "canvasHash": "e3b0c44298fc1c14"
+      },
+      {
+        "step": "timeframe_日线",
+        "clicked": true,
+        "mainOverlays": "ema,boll",
+        "subPaneMode": "volume",
+        "barInterval": "日线",
+        "barCount": 251,
+        "canvasCount": 15,
+        "canvasHash": "879afa95015b56c7"
+      }
+    ]
+  },
+  "primary_button_states_audit": {
+    "totalButtons": 14,
+    "disabledButtons": [],
+    "primaryActionButtons": []
+  },
+  "page_errors": [],
+  "elapsed_sec": 233.23
+}
