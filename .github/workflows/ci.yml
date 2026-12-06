@@ -10,6 +10,10 @@ on:
         description: "生成供审核的 Linux 截图候选文件（仅在有批准理由时勾选，不发布）"
         type: boolean
         default: false
+      publish_legacy_cloud:
+        description: "显式发布到原有 Vercel 项目（本地运行和代码检查不需要）"
+        type: boolean
+        default: false
 
 jobs:
   security-scan:
@@ -140,13 +144,14 @@ jobs:
           retention-days: 7
 
   deploy:
-    name: Deploy production to Vercel
+    name: Optional Vercel Production Publish
     needs: [security-scan, backend, frontend]
     if: >-
       github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines != true))
+      github.event_name == 'workflow_dispatch' &&
+      inputs.publish_legacy_cloud == true &&
+      inputs.update_visual_baselines != true
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:

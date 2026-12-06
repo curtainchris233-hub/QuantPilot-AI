@@ -1,6 +1,11 @@
 import logging
 from apscheduler.schedulers.background import BackgroundScheduler
-from config import settings
+from config import (
+    get_effective_runtime_mode,
+    is_local_research_scheduler_enabled,
+    settings,
+    validate_local_research_scheduler,
+)
 from data_gateway.gateway import gateway
 
 logger = logging.getLogger(__name__)
@@ -118,7 +123,7 @@ def shadow_autopilot_job():
         logger.warning(f"Error in shadow autopilot job: {e}")
 
 
-def universe_scan_job(*, now=None):
+def universe_scan_job(*, now=None, slot_minutes: int | None = None):
     """Run one durable full-watchlist scan per scheduled slot.
 
     The stable slot key makes a scheduler retry idempotent while still allowing
@@ -132,7 +137,12 @@ def universe_scan_job(*, now=None):
         started_at = started_at.replace(tzinfo=timezone.utc)
     else:
         started_at = started_at.astimezone(timezone.utc)
-    slot_key = f"universe-scan:{started_at.strftime('%Y%m%dT%H')}"
+    if slot_minutes is None:
+        slot_key = f"universe-scan:{started_at.strftime('%Y%m%dT%H')}"
+    else:
+        slot_seconds = slot_minutes * 60
+        slot = int(started_at.timestamp()) // slot_seconds * slot_seconds
+        slot_key = f"local-universe-scan:{slot_minutes}:{slot}"
     try:
         from worker import run_universe_scan
 
@@ -168,6 +178,16 @@ def universe_scan_job(*, now=None):
 
 
 def start_scheduler():
+    if get_effective_runtime_mode() == "local_research":
+        if not is_local_research_scheduler_enabled() or scheduler.running:
+            return
+        from data_gateway.local_schedule import register_local_research_jobs
+
+        validate_local_research_scheduler()
+        register_local_research_jobs(scheduler, universe_scan_job)
+        scheduler.start()
+        logger.info("Local research scheduler started with on-device reports and alerts.")
+        return
     if not scheduler.running:
         scheduler.add_job(
             sync_market_data_job,

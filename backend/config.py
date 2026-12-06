@@ -121,6 +121,7 @@ class Settings(BaseSettings):
 
     # Scheduler & BFF Service Auth (disable in-process scheduler when running standalone worker)
     ENABLE_SCHEDULER: bool = True
+    LOCAL_RESEARCH_SCHEDULER_ENABLED: bool = False
     INTERNAL_SERVICE_SECRET: str = ""
     UNIVERSE_SCAN_ENABLED: bool = True
     UNIVERSE_SCAN_INTERVAL_MINUTES: int = 240
@@ -501,6 +502,34 @@ def is_scheduler_enabled(cfg: Optional[Settings] = None) -> bool:
     return bool(getattr(s, "ENABLE_SCHEDULER", True))
 
 
+def is_local_research_scheduler_enabled(cfg: Optional[Settings] = None) -> bool:
+    return get_effective_runtime_mode(cfg) == "local_research" and bool(
+        (cfg or settings).LOCAL_RESEARCH_SCHEDULER_ENABLED
+    )
+
+
+def validate_local_research_scheduler(cfg: Optional[Settings] = None) -> None:
+    if not is_local_research_scheduler_enabled(cfg):
+        return
+
+    from sqlalchemy.engine import make_url
+
+    current = cfg or settings
+    if current.HOST not in {"127.0.0.1", "localhost"}:
+        raise RuntimeError("The local research scheduler requires a loopback host.")
+    if resolve_user_data_dir(cfg) is None:
+        raise RuntimeError("The local research scheduler requires QUANTPILOT_USER_DATA_DIR.")
+    url = make_url(current.DATABASE_URL)
+    if (
+        url.get_backend_name() != "sqlite"
+        or not url.database
+        or url.database.startswith("file:")
+        or not Path(url.database).is_absolute()
+        or url.query.get("mode") == "memory"
+    ):
+        raise RuntimeError("The local research scheduler requires a persistent SQLite file.")
+
+
 def resolve_user_data_dir(cfg: Optional[Settings] = None) -> Optional[Path]:
     """Resolve optional OS user-data directory from QUANTPILOT_USER_DATA_DIR or QP_DATA_DIR."""
     if cfg is not None:
@@ -618,6 +647,6 @@ def configure_local_file_logging(cfg: Optional[Settings] = None) -> Optional[Pat
     return log_file
 
 
-settings = Settings()
+settings = Settings(_env_file=None) if os.getenv("QP_IGNORE_REPO_DOTENV") == "1" else Settings()
 if settings.DATABASE_URL.startswith("sqlite") and not settings.QUANTPILOT_USER_DATA_DIR.strip():
     os.makedirs(BASE_DIR / "data", exist_ok=True)

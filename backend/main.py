@@ -8,7 +8,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from config import (
     configure_local_file_logging,
     get_effective_runtime_mode,
+    is_local_research_scheduler_enabled,
     is_scheduler_enabled,
+    validate_local_research_scheduler,
     settings,
 )
 import database
@@ -56,6 +58,7 @@ logger = logging.getLogger("QuantPilot")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup:
+    validate_local_research_scheduler()
     configure_local_file_logging()
     logger.info(
         f"Starting {settings.APP_NAME} v{settings.APP_VERSION} (runtime_mode={get_effective_runtime_mode()})..."
@@ -72,7 +75,9 @@ async def lifespan(app: FastAPI):
             )
     except Exception as e:
         logger.warning(f"Default shadow fleet bootstrap skipped: {e}")
-    if is_scheduler_enabled():
+    if is_local_research_scheduler_enabled():
+        start_scheduler()
+    elif is_scheduler_enabled():
         try:
             start_scheduler()
         except Exception as e:

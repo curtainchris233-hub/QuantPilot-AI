@@ -1,17 +1,11 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
-echo "=========================================================="
-echo "   Starting QuantPilot AI v3.5 (Dual Mode Development)    "
-echo "=========================================================="
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+python="$repo_root/backend/.venv/bin/python"
+if [[ ! -x "$python" ]]; then
+    printf '请先按 README 安装后端依赖：缺少 backend/.venv/bin/python。\n' >&2
+    exit 1
+fi
 
-echo "[1/2] Starting FastAPI Backend on http://127.0.0.1:8000..."
-(cd backend && python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload) &
-BACKEND_PID=$!
-
-echo "[2/2] Starting Next.js Frontend on http://localhost:3000..."
-(cd frontend && npm run dev) &
-FRONTEND_PID=$!
-
-trap "kill $BACKEND_PID $FRONTEND_PID" EXIT
-wait
+exec "$python" "$repo_root/scripts/run_local.py" "$@"
