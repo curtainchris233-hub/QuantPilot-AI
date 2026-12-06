@@ -1,22 +1,23 @@
 # QuantPilot AI 下一阶段整改与全量验收报告（QP-50+）
 
 > **基线提交**：`main @ 90664d7`
-> **本轮代码整改提交**：`ab29f54`（`fix/qp50-full-remediation-and-acceptance`）
-> **版本一致性**：`VERSION = 4.6.0` / `frontend/package.json = 4.6.0` / `backend /healthz = 4.6.0` / `db_schema_version = 4.6.0#65`
-> **Cloudflare 真实线上地址**：`https://quantpilot-web.871238480.workers.dev`（Worker ID: `quantpilot-web`，ETag: `6ded5a37588dce21e8bfde5cbe423c35d7ab3daefcd03fcf7f2b66603daf05db`）
+> **本轮整改与双轨架构提交**：`ab29f54`（QP-50 修复）→ `86e9539`（合并）→ `df851e0`（Neon PG 17 + Railway 新加坡 + Cloudflare 双域 KV/Zero Trust + HF Spaces 免费迁移包）
+> **版本一致性**：`VERSION = 4.6.0` / `frontend/package.json = 4.6.0` / `backend /healthz = 4.6.0` / 本地 SQLite `4.6.0#65` / 云端 Neon PostgreSQL 17（65 表）
+> **Cloudflare 公开只读门户**：`https://quantpilot-web.871238480.workers.dev`（纯脱敏 Workers KV + Static Assets 离线快照，私有/写接口硬拒 `401`）
+> **Cloudflare 零信任私人工作台**：`https://qp.16150587.xyz`（前置 Cloudflare Zero Trust Access Email OTP 认证 → Railway 新加坡自动休眠后端 → Neon Serverless PostgreSQL 17）
 > **实盘状态声明**：`TRADING_LIVE_ENABLED=false`（全程严格虚拟资金与模拟交易，未接通任何真实交易通道）
 
 ---
 
 ## 一、总结结论（严格按纪律声明，不提前结项）
 
-- **台账总计**：**52 项**（保留原 `QP-001` ~ `QP-038` 全部条目不删除不降标，扩充至 `QP-039` ~ `QP-050`，并针对本轮巡查发现的两项独立问题新增编号 `QP-051`、`QP-052`）。
+- **台账总计**：**53 项**（保留原 `QP-001` ~ `QP-038` 全部条目不删除不降标，扩充 `QP-039` ~ `QP-050`，并新增 `QP-051`、`QP-052`、`QP-053`）。
 - **状态统计**（与 [50项整改验收台账.csv](50项整改验收台账.csv) 逐行一致）：
-  - **已通过**：**31 项**
+  - **已通过**：**32 项**
   - **进行中**：**17 项**（含自然时间窗口未满项：72 小时连续运行、连续 5 个交易日日报、连续 2 交易日调度周期及部分细分专项补测）
-  - **阻塞**：**4 项**（`QP-009` 真实测试邮件需 SMTP/Resend 凭据；`QP-032` / `QP-033` / `QP-038` 上游公网商用再分发数据授权及 Cloudflare R2 控制台开通 `code 10042`）
+  - **阻塞**：**4 项**（`QP-009` 真实测试邮件需 SMTP/Resend 凭据；`QP-032` / `QP-033` / `QP-038` 上游公网商用再分发数据授权）
   - **未通过**：**0 项**
-- **项目结项判定**：**尚未宣告项目重构最终完成**。全部代码修复、前端 5 分辨率 × 8 页 × 4 市场与 K 线指标、策略 4 流程 + 12 模板 + 123 笔模拟交易、724 主表 99.86% 活跃覆盖与 1200 标的日抽检、脱离 Vercel 本地独立运行与备份恢复、以及 Cloudflare Workers 真实构建上线已全部实测通过；但 **连续 72 小时稳定性监测、连续 5 个交易日日报（当前 1/5）、3 次真实测试邮件（缺 SMTP/Resend 凭据）、Cloudflare R2 控制台启用（code 10042）与上游公网商用数据授权** 尚未闭环，按整改指令第六条规定，继续保持跟踪直至所有阻塞与时长门槛完成。
+- **项目结项判定**：**尚未宣告项目重构最终完成**。全部代码修复、前端 5 分辨率 × 8 页 × 4 市场与 K 线指标、策略 4 流程 + 12 模板 + 123 笔模拟交易、724 主表 99.86% 活跃覆盖与 1200 标的日抽检、本地独立双库模式（`--db neon` / `--db local`）与备份恢复、以及 **Cloudflare Workers 双域（KV 动态快照替代 R2 + Zero Trust Access）+ Railway 新加坡（开启休眠）+ Neon PostgreSQL 17** 全链路线上实测均已通过；但 **连续 72 小时稳定性监测、连续 5 个交易日日报（当前 1/5）、3 次真实测试邮件（缺 SMTP/Resend 凭据）与上游公网商用数据授权** 尚未闭环，按整改指令第六条规定，继续保持跟踪直至所有阻塞与时长门槛完成。
 
 ---
 
@@ -63,16 +64,16 @@
 | `QP-050` | 连续 72 小时无异常运行 | **进行中** | 已启动本机后台健康采样器（写入 `~/.quantpilot/logs/stability_72h.jsonl`），刚完成初始探针 | 需持续自然运行满 72 小时并复核退出码与错误率 |
 | `QP-050` / `QP-009` | 连续 5 个交易日生成日报 | **进行中** | 已生成第 1 天日报（`2026-12-06`，`report_id=1`，`LOCAL_ARCHIVE_ONLY`），进度 `1/5` | 需跨 5 个真实交易日自然累积 5 条日报记录 |
 | `QP-009` / `QP-050` | 3 次真实测试邮件发送验证 | **阻塞** | 本地未配置 SMTP / Resend 发件凭据与真实收件人，系统如实回退为 `LOCAL_ARCHIVE_ONLY` | 由用户在 `~/.quantpilot/.env` 配置有效 SMTP/Resend 凭据后实发 3 封并留存送达回执 |
-| `QP-029` / `QP-038` | Cloudflare R2 动态快照桶 | **阻塞** | Cloudflare API 返回 `HTTP 403 code 10042`（账号尚未在 Cloudflare Dashboard 开通 R2）；当前已以 Workers Static Assets 无阻塞兜底上线 | 需账号管理员在 Cloudflare Dashboard 启用 R2 后再启用动态 R2 同步 |
-| `QP-032` / `QP-033` / `QP-038` | 上游第三方行情公网商用再分发授权 | **阻塞** | `global-stock-data` / `a-stock-data` 代码许可已锁版本，但数据再分发授权为 `NOT_VERIFIED`，公网侧保持门禁拒绝 | 需获取合法商用数据授权后方可放开公网主动拉取 |
+| `QP-032` / `QP-033` / `QP-038` | 上游第三方行情公网商用再分发授权 | **阻塞** | `global-stock-data` / `a-stock-data` 代码许可已锁版本，但数据再分发授权为 `NOT_VERIFIED`，`workers.dev` 公开门户保持纯脱敏 KV 快照隔离 | 需获取合法商用数据授权后方可放开公网主动拉取 |
 
 ---
 
 ## 四、目录索引
 
-- [50项整改验收台账.csv](50项整改验收台账.csv) — 完整 52 项台账（`QP-001` ~ `QP-052`）
+- [50项整改验收台账.csv](50项整改验收台账.csv) — 完整 53 项台账（`QP-001` ~ `QP-053`）
 - [新增8项问题映射表.md](新增8项问题映射表.md) — 本轮巡查 `N-01` ~ `N-08` 逐项映射（含新增 `QP-051`、`QP-052`）
 - [QP-041-043-前端五视口四市场与K线实测.json](证据/QP-041-043-前端五视口四市场与K线实测.json) — 5 分辨率 × 8 页、4 市场、K 线指标真实浏览器实测
 - [QP-044-046-策略与模拟交易实测.json](证据/QP-044-046-策略与模拟交易实测.json) — 4 类策略流程、12 模板、因果零泄露与 123 笔受控模拟交易实测
 - [QP-047-数据与724主表验收.json](证据/QP-047-数据与724主表验收.json) — 724 主表、99.86% 活跃覆盖、1200 标的日抽检、备份恢复与 Day 1 日报实测
 - [QP-049-052-Cloudflare线上实测.json](证据/QP-049-052-Cloudflare线上实测.json) — Cloudflare Workers 真实线上 8 页、9 快照、503/401 边界与 Playwright 实测
+- [QP-053-Neon-Railway-Cloudflare双轨云地实测.json](证据/QP-053-Neon-Railway-Cloudflare双轨云地实测.json) — Neon PG 17 + Railway 新加坡（休眠）+ Cloudflare 双域（KV/Zero Trust Access）+ 本地双库全链路实测

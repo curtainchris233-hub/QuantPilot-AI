@@ -1,0 +1,261 @@
+{
+  "verified_at_utc": "2026-12-06T13:01:55.843Z",
+  "version": "4.6.0",
+  "architecture": {
+    "frontend_public_url": "https://quantpilot-web.871238480.workers.dev",
+    "frontend_private_url": "https://qp.16150587.xyz",
+    "cloud_backend_url": "https://quantpilot-backend-production.up.railway.app",
+    "cloud_backend_region": "asia-southeast1-eqsg3a (Singapore, co-located with Neon)",
+    "cloud_backend_sleep_enabled": true,
+    "cloud_database": "Neon Serverless PostgreSQL 17 (aws-ap-southeast-1, project noisy-pond-18023917)",
+    "edge_dynamic_snapshot_store": "Cloudflare Workers KV (QUANTPILOT_SNAPSHOTS_KV)",
+    "zero_trust_idp": "Cloudflare Access Email OTP + Service Token (achris233.cloudflareaccess.com)",
+    "long_term_free_compute_templates": [
+      "backend/Dockerfile.hf + .github/workflows/sync-hf-space.yml (HF Spaces 2vCPU/16GB Free)",
+      "render.yaml (Render Free)"
+    ]
+  },
+  "public_portal": {
+    "pages": {
+      "/": {
+        "status": 200,
+        "elapsed_ms": 982,
+        "under_5s": true,
+        "leaks": []
+      },
+      "/screener": {
+        "status": 200,
+        "elapsed_ms": 476,
+        "under_5s": true,
+        "leaks": []
+      },
+      "/trend": {
+        "status": 200,
+        "elapsed_ms": 428,
+        "under_5s": true,
+        "leaks": []
+      },
+      "/predictions": {
+        "status": 200,
+        "elapsed_ms": 394,
+        "under_5s": true,
+        "leaks": []
+      },
+      "/strategy": {
+        "status": 200,
+        "elapsed_ms": 407,
+        "under_5s": true,
+        "leaks": []
+      },
+      "/signals": {
+        "status": 200,
+        "elapsed_ms": 393,
+        "under_5s": true,
+        "leaks": []
+      },
+      "/trading": {
+        "status": 200,
+        "elapsed_ms": 372,
+        "under_5s": true,
+        "leaks": []
+      },
+      "/settings": {
+        "status": 200,
+        "elapsed_ms": 403,
+        "under_5s": true,
+        "leaks": []
+      }
+    },
+    "session": {
+      "status": 200,
+      "role": "public",
+      "access_tier": "PUBLIC_READ_ONLY",
+      "can_access_private": false,
+      "can_manage_paper_account": false
+    },
+    "kv_snapshots": {
+      "/api/qp/workbench/pulse": {
+        "status": 200,
+        "elapsed_ms": 273,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/workbench/bootstrap": {
+        "status": 200,
+        "elapsed_ms": 292,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/market/overview": {
+        "status": 200,
+        "elapsed_ms": 276,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/market/sectors?market=us": {
+        "status": 200,
+        "elapsed_ms": 256,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/market/sectors?market=hk": {
+        "status": 200,
+        "elapsed_ms": 251,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/market/sectors?market=cn": {
+        "status": 200,
+        "elapsed_ms": 279,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/market/sectors?market=crypto": {
+        "status": 200,
+        "elapsed_ms": 273,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/engine/formal-signals": {
+        "status": 200,
+        "elapsed_ms": 261,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      },
+      "/api/qp/reports/daily/latest": {
+        "status": 200,
+        "elapsed_ms": 293,
+        "under_5s": true,
+        "fallback": "edge-kv-snapshot",
+        "stale": "true",
+        "quality_status": "STALE",
+        "leaks": []
+      }
+    },
+    "auth_boundaries": {
+      "GET /api/qp/trading/accounts": {
+        "status": 401,
+        "code": "AUTH_REQUIRED"
+      },
+      "POST /api/qp/trading/orders/intent": {
+        "status": 401,
+        "code": "AUTH_REQUIRED"
+      }
+    }
+  },
+  "private_zero_trust_portal": {
+    "unauthenticated": {
+      "home_status": 302,
+      "redirects_to_cf_access": true,
+      "write_status": 302,
+      "write_blocked": true
+    },
+    "authenticated": {
+      "session": {
+        "status": 200,
+        "role": "admin",
+        "access_tier": "ADMIN",
+        "can_access_private": true,
+        "can_manage_paper_account": true,
+        "live_channel_enabled": false
+      },
+      "settings_health": {
+        "status": 200,
+        "elapsed_ms": 1899,
+        "edge_mode": "private-owner-live",
+        "database_connected": true,
+        "app_version": "4.6.0",
+        "db_dialect": null
+      },
+      "trading_accounts": {
+        "status": 200,
+        "elapsed_ms": 915,
+        "edge_mode": "private-owner-live",
+        "account_count": 1
+      },
+      "quote_nvda": {
+        "status": 200,
+        "elapsed_ms": 2699,
+        "edge_mode": "private-owner-live",
+        "symbol": "NVDA",
+        "price": 138.81,
+        "source": "tencent_rt"
+      },
+      "backtest_nvda": {
+        "status": 200,
+        "elapsed_ms": 3145,
+        "edge_mode": "private-owner-live",
+        "total_return_pct": -1.94,
+        "bars_count": 250
+      },
+      "watchlist_neon": {
+        "status": 200,
+        "elapsed_ms": 4123,
+        "edge_mode": "private-owner-live",
+        "watchlist_count": 740,
+        "custom_groups_count": 0,
+        "privacy_note": "Counts only; personal 724 symbols and 19 group names omitted."
+      }
+    }
+  },
+  "railway_direct_security": {
+    "healthz_status": 200,
+    "healthz_elapsed_ms": 1327,
+    "db_dialect": "postgresql",
+    "version": "4.6.0",
+    "unauth_accounts_status": 401,
+    "unauth_accounts_code": "GATEWAY_REQUIRED"
+  },
+  "local_dual_db_check": {
+    "db_neon_mode": {
+      "status": "HEALTHY",
+      "version": "4.6.0",
+      "app_version": "4.6.0",
+      "db_dialect": "postgresql",
+      "db_schema_version": "4.6.0#0",
+      "data_version": null
+    },
+    "db_local_sqlite_mode": {
+      "status": "HEALTHY",
+      "version": "4.6.0",
+      "app_version": "4.6.0",
+      "db_dialect": "sqlite",
+      "db_schema_version": "4.6.0#65",
+      "data_version": 2
+    }
+  },
+  "summary": {
+    "public_portal_8_pages_200_under_5s": true,
+    "public_portal_9_kv_snapshots_stale_under_5s": true,
+    "public_portal_401_boundary": true,
+    "private_portal_unauth_cf_access_redirect": true,
+    "private_portal_auth_live_railway_neon_pass": true,
+    "railway_direct_401_protected": true,
+    "local_dual_db_neon_and_sqlite_verified": true,
+    "overall_pass": true
+  }
+}
