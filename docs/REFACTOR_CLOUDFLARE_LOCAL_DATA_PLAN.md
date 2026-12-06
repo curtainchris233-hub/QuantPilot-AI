@@ -80,10 +80,10 @@ flowchart TB
 | **A 股报价、K 线、盘后包与精确复权** | `a-stock-data` (`v3.10.5 @ 0121f1e`) | 腾讯实时行情（`37` 成交额万元、`38` 换手率、`44/45` 流通/总市值、`46` PB、停牌/老码僵尸报价标 `STALE`）；腾讯三入口轮换 K 线（落实 `v3.10.1 #57` 科创板 `688/689` 成交量为「股」其余为「手」）；通达信官网每日盘后包（单交易日单次下载缓存、补齐北交所与真实成交额 `amount`）；新浪复权因子（落实 `v3.10.4 #64` 基金/ETF 份额折算 `s` 与累计分红 `u` 公式 `raw/s - u`） |
 | **A 股真实逐笔订单流、公告与快讯** | `a-stock-data` (`v3.10.5 @ 0121f1e`) | 腾讯 `getMingxiV2` 当日逐笔（落实 `v3.10.5 #66` 整秒分界 `>=5` 笔接头去重 + 收盘成交额 `min(笔数+1, 0.1%+1000)` 容差对账），A 股订单流升级为 `TRUE` 档位；深交所官方交易日历；新浪 A 股财报三表；巨潮沪深北公告；财联社电报（本地 `md5(sha1)` 零 Key 签名）与华尔街见闻 7×24 快讯及宏观日历（兼容 `importance=0`） |
 
-### 3. 二期规划（暂不纳入本轮）
+### 3. 二期扩展能力（已完成落地）
 
-- `a-stock-data` 涨停/炸板/跌停打板四池、全市场龙虎榜、可转债条款与溢价率、商品与股指期货日行情、深市互动易/上证 e 互动问答；
-- `global-stock-data` 台股证交所/柜买中心 OpenAPI、EIA 能源库存、BIS/ECB 全球利率仪表盘。
+- `a-stock-data`（`backend/data_gateway/cn_phase2_sources.py`）：东财涨停/炸板/跌停/昨涨停打板四池与情绪温度计（`/api/market/cn/limit-board`）、全市场与个股龙虎榜 TOP5 席位及机构净额（`/api/market/cn/dragon-tiger`）、可转债条款与实时转股溢价率（`/api/market/cn/convertible-bonds`）、国内六大期货交易所实时行情/主力日 K/A50 期指/上金所黄金现货（`/api/market/cn/futures`）、深市互动易与沪市上证 e 互动问答（`/api/market/cn/investor-qa/{symbol}` 并接入公司情报）；
+- `global-stock-data`（`backend/data_gateway/global_phase2_sources.py`）：SEC EDGAR Form 4 内部人逐笔交易（含 `10b5-1` 计划识别，`/api/market/sec/insider-trades/{symbol}` 并接入公司情报）与 13F 机构季度持仓明细（`/api/market/sec/holdings-13f/{cik}`）、台湾证交所/柜买中心官方 OpenAPI（`/api/market/tw/quote/{code}`）、美国能源信息署 EIA 周度石油/天然气库存与参考现货价（`/api/market/macro/eia-energy`）、BIS 全球央行政策利率与 ECB 利率/汇率（`/api/market/macro/global-rates`）。
 
 ---
 
