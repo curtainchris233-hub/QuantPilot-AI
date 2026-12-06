@@ -17,6 +17,11 @@ import {
 import { useResource } from "@/hooks/useResource";
 import { useMarketTab } from "@/lib/marketPulse";
 import { useViewer } from "@/lib/viewer";
+import {
+  VISITOR_WATCHLIST_UPDATED_EVENT,
+  readVisitorWatchlist,
+  toggleVisitorWatchlistSymbol,
+} from "@/lib/byokVault";
 import { useToast } from "@/components/motion";
 import {
   DEFAULT_FORM,
@@ -54,7 +59,7 @@ export const PAGE_SIZES = [9, 19, 29] as const;
 export function useScreenerData() {
   const router = useRouter();
   const { toast } = useToast();
-  const { canAccessPrivate, ready: viewerReady } = useViewer();
+  const { canAccessPrivate, accessTier, ready: viewerReady } = useViewer();
   const { marketTab } = useMarketTab();
   const prevTopbarMarketRef = useRef<string>(marketTab);
 
@@ -181,7 +186,15 @@ export function useScreenerData() {
   /* ----------------------------------------------------------- watchlist */
 
   useEffect(() => {
-    if (!viewerReady || !canAccessPrivate) {
+    if (!viewerReady) return;
+    if (!canAccessPrivate) {
+      if (accessTier === "PUBLIC_READ_ONLY") {
+        const syncLocal = () => setWatchSet(new Set(readVisitorWatchlist().map((s) => s.toUpperCase())));
+        syncLocal();
+        setWatchlistError(null);
+        window.addEventListener(VISITOR_WATCHLIST_UPDATED_EVENT, syncLocal);
+        return () => window.removeEventListener(VISITOR_WATCHLIST_UPDATED_EVENT, syncLocal);
+      }
       setWatchSet(new Set());
       setWatchlistError(null);
       return;
@@ -203,11 +216,22 @@ export function useScreenerData() {
     return () => {
       alive = false;
     };
-  }, [viewerReady, canAccessPrivate]);
+  }, [viewerReady, canAccessPrivate, accessTier]);
 
   const toggleWatch = useCallback(
     async (symbol: string) => {
       if (!canAccessPrivate) {
+        if (accessTier === "PUBLIC_READ_ONLY") {
+          const res = toggleVisitorWatchlistSymbol(symbol);
+          setWatchSet(new Set(res.symbols.map((s) => s.toUpperCase())));
+          toast({
+            tone: res.added ? "success" : "info",
+            title: res.added ? `已加入本机浏览器自选：${symbol.toUpperCase()}` : `已从本机自选移除 ${symbol.toUpperCase()}`,
+            description: "公开体验版自选保存在当前浏览器本地，无需登录。",
+            durationMs: 2200,
+          });
+          return;
+        }
         router.push(`/login?next=${encodeURIComponent("/screener")}`);
         return;
       }
@@ -253,7 +277,7 @@ export function useScreenerData() {
         setWatchBusySym(null);
       }
     },
-    [canAccessPrivate, router, toast, watchSet],
+    [canAccessPrivate, accessTier, router, toast, watchSet],
   );
 
   /* ------------------------------------------------------------- presets */

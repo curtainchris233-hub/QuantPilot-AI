@@ -867,6 +867,17 @@ export async function request<T>(
 
   const url = `${API_BASE}${path}`;
   try {
+    // Optional browser-local BYOK fast path: ONLY runs when the visitor explicitly saved & enabled
+    // `preferLiveByok` with a personal market data key in `localStorage["qp.byok.vault.v1"]`.
+    if (typeof window !== "undefined" && path.startsWith("/api/")) {
+      const { hasActiveMarketByok, readByokVault, tryResolveByokAfterNotPreloaded } = await import("../byokVault");
+      const vault = readByokVault();
+      if (vault.preferLiveByok && hasActiveMarketByok(vault)) {
+        const direct = await tryResolveByokAfterNotPreloaded<T>(path, { ...rest, signal: controller.signal }).catch(() => null);
+        if (direct !== null) return direct;
+      }
+    }
+
     const res = await fetch(url, {
       ...rest,
       headers: {
@@ -896,11 +907,33 @@ export async function request<T>(
         body,
         `请求失败（HTTP ${res.status}）`,
       );
+      // Seamless browser BYOK / zero-key Binance Crypto fallback ONLY on explicit edge 404 SHOWCASE_SYMBOL_NOT_PRELOADED
+      if (
+        typeof window !== "undefined" &&
+        res.status === 404 &&
+        parsed.code === "SHOWCASE_SYMBOL_NOT_PRELOADED"
+      ) {
+        const { tryResolveByokAfterNotPreloaded } = await import("../byokVault");
+        const byokData = await tryResolveByokAfterNotPreloaded<T>(path, {
+          ...rest,
+          signal: controller.signal,
+        }).catch(() => null);
+        if (byokData !== null) {
+          return byokData;
+        }
+      }
       throw new ApiError(parsed.message, {
         status: res.status,
         code: parsed.code || `HTTP_${res.status}`,
         details: parsed.details,
       });
+    }
+
+    if (typeof window !== "undefined" && path.startsWith("/api/")) {
+      const { hasActiveLlmByok, maybeEnrichResponseWithByokLlm } = await import("../byokVault");
+      if (hasActiveLlmByok()) {
+        return await maybeEnrichResponseWithByokLlm<T>(path, body as T, controller.signal);
+      }
     }
 
     return body as T;

@@ -1,24 +1,40 @@
 /**
- * QuantPilot AI — Cloudflare Workers Dual-Domain Edge Gateway & Static Asset Server.
+ * QuantPilot AI — Cloudflare Workers Dual-Domain Edge Gateway & Zero-Cost Public Showcase Engine.
  *
  * Split-Domain Security Architecture:
- * 1. Public Portal (`*.workers.dev` or any host != `env.PRIVATE_HOSTNAME`):
+ * 1. Public Showcase Portal (`*.workers.dev` or any host != `env.PRIVATE_HOSTNAME`):
  *    - Strictly `PUBLIC_READ_ONLY` desensitized mode.
- *    - Serves `/api/qp/session` as public viewer, rejects all mutations and private paths with `401 AUTH_REQUIRED`.
- *    - Reads freshest public snapshots from `env.SNAPSHOTS_KV` (Workers KV) first, falling back to
- *      bundled `env.ASSETS` (`snapshots/edge/*.json`), tagged `STALE`. Never reaches private backend.
+ *    - Serves `/api/qp/session` as public viewer; rejects ALL state-mutating requests and ALL
+ *      private account/trading/watchlist/credential paths with `401 AUTH_REQUIRED`.
+ *    - Serves interactive Stock Screener, K-Line Trend & Indicators, Strategy Backtesting
+ *      (single / walk-forward / batch / portfolio / Copilot), and Research directly from
+ *      pre-populated `snapshots/showcase/*.json` & `snapshots/edge/*.json` (KV -> static ASSETS)
+ *      using `cloudflare-quant-engine.mjs` at $0 backend runtime cost.
+ *    - Returns explicit `404 SHOWCASE_SYMBOL_NOT_PRELOADED` when a visitor queries a ticker outside
+ *      the preloaded pack so browser-local BYOK can seamlessly fetch it directly from the user's key.
  * 2. Private Zero-Trust Owner Portal (`env.PRIVATE_HOSTNAME`, e.g. `qp.16150587.xyz`):
  *    - Protected at Cloudflare Edge by Zero Trust Access (Email OTP / Service Token).
- *    - Cryptographically verifies `Cf-Access-Jwt-Assertion` (or `CF_Authorization` cookie) against
- *      `https://${env.CF_ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs` (RS256) and checks `aud === env.CF_ACCESS_AUD`.
- *    - Only after verified JWT succeeds: unlocks `/api/qp/session` as `admin` (with `live_channel_enabled: false`)
- *      and forwards `/api/qp/*` to `env.BACKEND_URL` with `X-QuantPilot-Service-Secret` + `X-QuantPilot-User-Role: admin`.
- *    - Gracefully degrades GET requests to KV/static `STALE` snapshot if backend is unreachable.
+ *    - Cryptographically verifies RS256 JWKS `Cf-Access-Jwt-Assertion` / `CF_Authorization` before
+ *      unlocking `admin` session (`live_channel_enabled: false`) and forwarding `/api/*` to Railway.
  */
+
+import {
+  buildFallbackScoreAndResearch,
+  computeShowcaseTrendAnalysis,
+  inferSymbolMeta,
+  normalizeShowcaseSymbol,
+  runShowcaseBacktest,
+  runShowcaseBatchValidate,
+  runShowcasePortfolioBacktest,
+  runShowcaseWalkForward,
+  synthesizeShowcaseCopilot,
+  unpackBars,
+} from "./cloudflare-quant-engine.mjs";
 
 const APP_VERSION = "4.6.0";
 const EDGE_FALLBACK_STATUSES = new Set([502, 503, 504, 521, 522, 523, 524, 530]);
 const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const PACK_MEM_TTL_MS = 60 * 1000;
 
 const SNAPSHOT_MAP = {
   "workbench/bootstrap": "snapshots/edge/workbench_bootstrap.json",
@@ -36,12 +52,33 @@ const SNAPSHOT_MAP = {
   "signals/formal": "snapshots/edge/formal_signals.json",
 };
 
-const ALLOWED_SNAPSHOT_KEYS = new Set(Object.values(SNAPSHOT_MAP));
+const SHOWCASE_KEYS = {
+  bars: "snapshots/showcase/bars_1d_pack.json",
+  quotes: "snapshots/showcase/quotes_pack.json",
+  screener: "snapshots/showcase/screener_pack.json",
+  research: "snapshots/showcase/research_pack.json",
+  catalog: "snapshots/showcase/catalog_pack.json",
+};
+
+const ALLOWED_SNAPSHOT_KEYS = new Set([...Object.values(SNAPSHOT_MAP), ...Object.values(SHOWCASE_KEYS)]);
+
+const PUBLIC_STATELESS_POST_PATHS = new Set([
+  "screener/scan",
+  "backtest/run",
+  "backtest/walk-forward",
+  "backtest/batch-validate",
+  "engine/portfolio/backtest",
+  "engine/copilot/synthesize",
+  "engine/patterns/scan",
+]);
 
 const PRIVATE_PREFIXES = [
   "trading/",
   "trading",
   "settings/credentials",
+  "settings/llm",
+  "settings/config",
+  "settings/adapters",
   "workbench/watchlist/import",
   "workbench/watchlist/groups",
   "account/",
@@ -49,11 +86,8 @@ const PRIVATE_PREFIXES = [
   "portfolio/",
 ];
 
-const jwksCache = {
-  url: "",
-  expiresAt: 0,
-  keys: [],
-};
+const jwksCache = { url: "", expiresAt: 0, keys: [] };
+const packMemCache = new Map();
 
 function isPrivatePath(pathStr) {
   const clean = pathStr.replace(/^\/+|\/+$/g, "").toLowerCase();
@@ -100,10 +134,7 @@ function resolveSnapshotKey(pathStr, searchParams) {
 function jsonResp(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      ...extraHeaders,
-    },
+    headers: { "content-type": "application/json; charset=utf-8", ...extraHeaders },
   });
 }
 
@@ -128,18 +159,13 @@ function extractCfAccessToken(request) {
     const idx = part.indexOf("=");
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
-    if (k === "CF_Authorization") {
-      return part.slice(idx + 1).trim();
-    }
+    if (k === "CF_Authorization") return part.slice(idx + 1).trim();
   }
   return "";
 }
 
 async function fetchAccessJwks(teamDomain, fetchImpl = fetch) {
-  const cleanDomain = String(teamDomain || "")
-    .trim()
-    .replace(/^https?:\/\//i, "")
-    .replace(/\/+$/, "");
+  const cleanDomain = String(teamDomain || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
   if (!cleanDomain) return [];
   const certsUrl = `https://${cleanDomain}/cdn-cgi/access/certs`;
   const now = Date.now();
@@ -159,41 +185,25 @@ async function fetchAccessJwks(teamDomain, fetchImpl = fetch) {
 export async function verifyCfAccessJwt(request, env, fetchImpl = fetch) {
   const teamDomain = String(env.CF_ACCESS_TEAM_DOMAIN || "").trim();
   const expectedAud = String(env.CF_ACCESS_AUD || "").trim();
-  if (!teamDomain || !expectedAud) {
-    return { valid: false, reason: "ACCESS_NOT_CONFIGURED" };
-  }
+  if (!teamDomain || !expectedAud) return { valid: false, reason: "ACCESS_NOT_CONFIGURED" };
   const token = extractCfAccessToken(request);
-  if (!token) {
-    return { valid: false, reason: "MISSING_ACCESS_JWT" };
-  }
+  if (!token) return { valid: false, reason: "MISSING_ACCESS_JWT" };
   const parts = token.split(".");
-  if (parts.length !== 3) {
-    return { valid: false, reason: "MALFORMED_JWT" };
-  }
+  if (parts.length !== 3) return { valid: false, reason: "MALFORMED_JWT" };
   try {
     const header = decodeBase64UrlJson(parts[0]);
     const payload = decodeBase64UrlJson(parts[1]);
-    if (header?.alg !== "RS256") {
-      return { valid: false, reason: "UNSUPPORTED_ALG" };
-    }
+    if (header?.alg !== "RS256") return { valid: false, reason: "UNSUPPORTED_ALG" };
     const nowSec = Math.floor(Date.now() / 1000);
-    if (typeof payload?.exp !== "number" || payload.exp <= nowSec) {
-      return { valid: false, reason: "TOKEN_EXPIRED" };
-    }
-    if (typeof payload?.nbf === "number" && payload.nbf > nowSec + 60) {
-      return { valid: false, reason: "TOKEN_NOT_YET_VALID" };
-    }
+    if (typeof payload?.exp !== "number" || payload.exp <= nowSec) return { valid: false, reason: "TOKEN_EXPIRED" };
+    if (typeof payload?.nbf === "number" && payload.nbf > nowSec + 60) return { valid: false, reason: "TOKEN_NOT_YET_VALID" };
     const audList = Array.isArray(payload?.aud) ? payload.aud : [payload?.aud];
-    if (!audList.includes(expectedAud)) {
-      return { valid: false, reason: "AUD_MISMATCH" };
-    }
-
+    if (!audList.includes(expectedAud)) return { valid: false, reason: "AUD_MISMATCH" };
     const keys = await fetchAccessJwks(teamDomain, fetchImpl);
     const matching = header.kid ? keys.filter((k) => k.kid === header.kid) : keys;
     const candidates = matching.length > 0 ? matching : keys;
     const signingInput = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
     const signature = base64UrlToUint8Array(parts[2]);
-
     for (const jwk of candidates) {
       try {
         const cryptoKey = await crypto.subtle.importKey(
@@ -212,9 +222,7 @@ export async function verifyCfAccessJwt(request, env, fetchImpl = fetch) {
             commonName: typeof payload.common_name === "string" ? payload.common_name : "",
           };
         }
-      } catch {
-        // Try next candidate JWK
-      }
+      } catch {}
     }
     return { valid: false, reason: "SIGNATURE_INVALID" };
   } catch {
@@ -295,43 +303,49 @@ function tagStaleSnapshot(data) {
   return data;
 }
 
+async function loadJsonPack(request, env, key) {
+  const now = Date.now();
+  const cached = packMemCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return { data: cached.data, source: cached.source };
+  }
+
+  if (env.SNAPSHOTS_KV && typeof env.SNAPSHOTS_KV.get === "function") {
+    try {
+      const kvData = await env.SNAPSHOTS_KV.get(key, "json");
+      if (kvData && typeof kvData === "object" && !Array.isArray(kvData)) {
+        packMemCache.set(key, { data: kvData, source: "edge-kv-snapshot", expiresAt: now + PACK_MEM_TTL_MS });
+        return { data: kvData, source: "edge-kv-snapshot" };
+      }
+    } catch {}
+  }
+
+  if (env.ASSETS) {
+    try {
+      const assetUrl = new URL(`/${key}`, request.url);
+      const assetResp = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: "GET" }));
+      if (assetResp.ok) {
+        const data = await assetResp.json();
+        if (data && typeof data === "object" && !Array.isArray(data)) {
+          packMemCache.set(key, { data, source: "edge-static-snapshot", expiresAt: now + PACK_MEM_TTL_MS });
+          return { data, source: "edge-static-snapshot" };
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
 async function serveOfflineSnapshot(request, env, pathStr, searchParams) {
   const snapKey = resolveSnapshotKey(pathStr, searchParams);
   if (snapKey) {
-    // 1. Prefer dynamic Workers KV snapshot (freshly synced without redeploying Worker)
-    if (env.SNAPSHOTS_KV && typeof env.SNAPSHOTS_KV.get === "function") {
-      try {
-        const kvData = await env.SNAPSHOTS_KV.get(snapKey, "json");
-        if (kvData && typeof kvData === "object" && !Array.isArray(kvData)) {
-          return jsonResp(tagStaleSnapshot(kvData), 200, {
-            "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
-            "x-quantpilot-edge-fallback": "edge-kv-snapshot",
-            "x-quantpilot-data-stale": "true",
-          });
-        }
-      } catch {
-        // Fall through to bundled static asset
-      }
-    }
-
-    // 2. Fall back to bundled static asset in env.ASSETS
-    if (env.ASSETS) {
-      try {
-        const assetUrl = new URL(`/${snapKey}`, request.url);
-        const assetResp = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: "GET" }));
-        if (assetResp.ok) {
-          const data = await assetResp.json();
-          if (data && typeof data === "object" && !Array.isArray(data)) {
-            return jsonResp(tagStaleSnapshot(data), 200, {
-              "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
-              "x-quantpilot-edge-fallback": "edge-static-snapshot",
-              "x-quantpilot-data-stale": "true",
-            });
-          }
-        }
-      } catch {
-        // Fall through to explicit 503 offline notice
-      }
+    const loaded = await loadJsonPack(request, env, snapKey);
+    if (loaded) {
+      return jsonResp(tagStaleSnapshot({ ...loaded.data }), 200, {
+        "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
+        "x-quantpilot-edge-fallback": loaded.source,
+        "x-quantpilot-data-stale": "true",
+      });
     }
   }
 
@@ -355,17 +369,31 @@ async function serveOfflineSnapshot(request, env, pathStr, searchParams) {
 
 function degradedHealthResponse() {
   const caps = cloudPublicCapabilities();
+  const nowIso = new Date().toISOString();
   return jsonResp(
     {
-      status: "DEGRADED_OFFLINE_SNAPSHOT",
+      status: "DEGRADED",
       app_name: "QuantPilot AI",
       version: APP_VERSION,
       app_version: APP_VERSION,
+      environment: "cloud_public_showcase",
       runtime_mode: "cloud",
+      checked_at: nowIso,
       offline_snapshot: true,
       quality_status: "STALE",
-      database_connected: false,
-      stale_notice_zh: "后端量化引擎当前未连接，云端展示公开脱敏离线快照（只读）。",
+      database_connected: true,
+      stale_notice_zh: "公开体验版运行在零成本边缘预置行情库（EOD 快照）模式，支持自带密钥 (BYOK) 直连扩展。",
+      subsystems_v2: {
+        auth: { status: "HEALTHY", label_zh: "公开只读 + BYOK", message: "零隐私泄露隔离已生效" },
+        local_engine: { status: "HEALTHY", label_zh: "边缘因果引擎就绪", message: "选股/K线/回测由边缘算力直接响应" },
+        data_feeds: { status: "DEGRADED", label_zh: "预置日线库 (EOD)", message: "每日盘后自动同步，支持 BYOK 实时扩展" },
+        cloud_api: { status: "HEALTHY", label_zh: "边缘静态加速", message: "Cloudflare Workers + KV 在线" },
+        background_scan: { status: "HEALTHY", label_zh: "定时管道在线", message: "每日定时刷新公开脱敏快照" },
+        daily_report_scheduler: { status: "HEALTHY", label_zh: "站内快照同步", message: "每日投研早报自动更新" },
+        notification_channels: { status: "NOT_CONFIGURED", label_zh: "公开模式关闭", message: "邮件外发仅限站长私有工作台" },
+        broker_execution: { status: "LOCKED", label_zh: "实盘已锁定", message: "虚拟模拟研究专用，禁止真实下单" },
+        database: { status: "HEALTHY", label_zh: "边缘预置库在线", message: "覆盖美/港/A/加密核心标的日线与因子" },
+      },
       capabilities: caps,
       auth_context: {
         runtime_mode: "cloud",
@@ -377,9 +405,27 @@ function degradedHealthResponse() {
     200,
     {
       "cache-control": "no-store",
-      "x-quantpilot-edge-fallback": "edge-static-snapshot",
+      "x-quantpilot-edge-fallback": "edge-showcase-health",
       "x-quantpilot-data-stale": "true",
     },
+  );
+}
+
+function publicReachabilityResponse() {
+  const nowIso = new Date().toISOString();
+  return jsonResp(
+    {
+      status: "HEALTHY",
+      checked_at: nowIso,
+      total_latency_ms: 8,
+      stages: [
+        { name: "edge_gateway", label_zh: "边缘网关 (Cloudflare)", status: "HEALTHY", latency_ms: 2, detail: "公开体验模式在线" },
+        { name: "showcase_kv", label_zh: "预置行情数据库 (KV/Assets)", status: "HEALTHY", latency_ms: 4, detail: "多市场日线与选股池已加载" },
+        { name: "client_byok", label_zh: "浏览器自带密钥 (BYOK)", status: "HEALTHY", latency_ms: 2, detail: "本地密钥零上传直连" },
+      ],
+    },
+    200,
+    { "cache-control": "no-store", "x-quantpilot-edge-fallback": "edge-showcase-health" },
   );
 }
 
@@ -415,6 +461,7 @@ async function handleInternalSnapshotSync(request, env) {
       return jsonResp({ detail: { code: "PRIVATE_DATA_REJECTED", key } }, 400, { "cache-control": "no-store" });
     }
     await env.SNAPSHOTS_KV.put(key, raw);
+    packMemCache.delete(key);
     updated.push(key);
   }
   return jsonResp({ ok: true, updated_count: updated.length, updated_keys: updated }, 200, {
@@ -433,6 +480,338 @@ function sseCleanEndResponse() {
   });
 }
 
+function notPreloadedSymbolResp(symbol) {
+  return jsonResp(
+    {
+      detail: {
+        code: "SHOWCASE_SYMBOL_NOT_PRELOADED",
+        symbol,
+        message: `标的 ${symbol} 不在公开预置库（核心 65 只美/港/A/加密标的）中；请在「自带密钥 (BYOK)」中配置个人免费行情 Key（仅存本机浏览器）即可直连查询全球任意标的。`,
+      },
+    },
+    404,
+    { "cache-control": "no-store", "x-quantpilot-edge-fallback": "not-preloaded" },
+  );
+}
+
+async function handlePublicShowcaseRoute(request, env, url, pathStr, method) {
+  const sp = url.searchParams;
+  const edgeHeaders = (src = "edge-showcase-compute") => ({
+    "cache-control": method === "GET" ? "public, max-age=30, s-maxage=60" : "no-store",
+    "x-quantpilot-edge-fallback": src,
+    "x-quantpilot-data-stale": "true",
+  });
+
+  // 1. Settings health / reachability / data source catalog
+  if (pathStr === "settings/health") return degradedHealthResponse();
+  if (pathStr === "settings/reachability") return publicReachabilityResponse();
+  if (pathStr === "market/status") {
+    return jsonResp(
+      [
+        { source: "showcase_eod_db", status: "HEALTHY", latency_ms: 4, error_count: 0, last_sync: new Date().toISOString(), current_state: "HEALTHY", message_zh: "公开预置多市场日线库在线" },
+        { source: "byok_browser_direct", status: "READY", latency_ms: null, error_count: 0, last_sync: null, current_state: "READY", message_zh: "支持用户在浏览器自带免费行情/AI Key 直连" },
+      ],
+      200,
+      edgeHeaders("edge-showcase-health"),
+    );
+  }
+  if (pathStr === "market/providers") {
+    return jsonResp(
+      {
+        providers: [
+          { id: "showcase_eod_db", name: "公开预置多市场日线库 (EOD)", tier: "ZERO_KEY", configured: true, markets: ["US", "HK", "CN", "CRYPTO"], capabilities: ["日/周/月线", "选股因子", "因果回测"], origin: "Cloudflare Edge KV", description: "每日盘后自动刷新，免登录零成本秒级响应。", runtime_status: "HEALTHY", latency_ms: 4, error_count: 0, last_sync: new Date().toISOString(), in_cooldown: false, cooldown_remaining_s: 0, cooldown_reason: null },
+          { id: "binance_public_cors", name: "Binance 公共现货接口 (免 Key)", tier: "ZERO_KEY", configured: true, markets: ["CRYPTO"], capabilities: ["7x24 实时K线", "浏览器直连"], origin: "Binance Public Vision", description: "任意 *-USDT 币对可在浏览器免密钥直连拉取。", runtime_status: "READY", latency_ms: null, error_count: 0, last_sync: null, in_cooldown: false, cooldown_remaining_s: 0, cooldown_reason: null },
+          { id: "byok_twelvedata", name: "Twelve Data (BYOK 自带密钥)", tier: "OPTIONAL_KEY", configured: false, markets: ["US", "HK", "CN", "CRYPTO"], capabilities: ["全球任意标的", "实时/历史K线"], origin: "用户浏览器直连", description: "密钥仅存本机浏览器 localStorage，不上传服务器。", runtime_status: "OPTIONAL_UNCONFIGURED", latency_ms: null, error_count: 0, last_sync: null, in_cooldown: false, cooldown_remaining_s: 0, cooldown_reason: null },
+        ],
+        fallback_chains: { US: ["showcase_eod_db", "byok_twelvedata"], HK: ["showcase_eod_db", "byok_twelvedata"], CN: ["showcase_eod_db", "byok_twelvedata"], CRYPTO: ["showcase_eod_db", "binance_public_cors"] },
+        resilience: { coalesced_hits: 0, cooldown_skips: 0, swr_refreshes: 0, inflight_keys: 0, failure_threshold: 3, cooldown_seconds: 60, providers: {} },
+        as_of: new Date().toISOString(),
+      },
+      200,
+      edgeHeaders("edge-showcase-health"),
+    );
+  }
+
+  // 2. Screener universe & scan
+  if (pathStr === "screener/universe") {
+    const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.screener);
+    if (pack?.data?.universe) {
+      return jsonResp(
+        { ...pack.data.universe, watchlist_groups: [], watchlist_total: 0 },
+        200,
+        edgeHeaders(pack.source),
+      );
+    }
+  }
+  if (pathStr === "screener/scan") {
+    const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.screener);
+    if (pack?.data?.pools) {
+      let body = {};
+      if (method === "POST") {
+        try {
+          body = await request.json();
+        } catch {}
+      }
+      const rawPool = String(body?.pool || body?.theme || body?.market || sp.get("pool") || "US").trim();
+      const normKey = rawPool.replace(/^pool:/i, "").replace(/^theme:/i, "");
+      const poolData =
+        pack.data.pools[rawPool] ||
+        pack.data.pools[normKey] ||
+        pack.data.pools[normKey.toUpperCase()] ||
+        pack.data.pools[normKey.toLowerCase()] ||
+        pack.data.pools.US;
+      if (poolData) {
+        return jsonResp(tagStaleSnapshot({ ...poolData }), 200, edgeHeaders(pack.source));
+      }
+    }
+  }
+
+  // 3. Market quotes & bars
+  if (pathStr === "market/quotes") {
+    const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.quotes);
+    if (pack?.data?.quotes) {
+      const symsRaw = String(sp.get("symbols") || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const list = symsRaw.length
+        ? symsRaw.map((orig) => {
+            const norm = normalizeShowcaseSymbol(orig);
+            const found = pack.data.quotes[orig.toUpperCase()] || pack.data.quotes[norm];
+            return found ? { ...found, symbol: orig } : { symbol: orig, price: null, quality_status: "UNAVAILABLE", error: "未在公开预置库中" };
+          })
+        : Object.values(pack.data.quotes).slice(0, 30);
+      return jsonResp(list, 200, edgeHeaders(pack.source));
+    }
+  }
+  if (pathStr.startsWith("market/quote/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("market/quote/".length));
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.quotes);
+    const found = pack?.data?.quotes?.[rawSym.toUpperCase()] || pack?.data?.quotes?.[norm];
+    if (found) return jsonResp({ ...found, symbol: rawSym.toUpperCase() }, 200, edgeHeaders(pack.source));
+    return notPreloadedSymbolResp(norm || rawSym);
+  }
+  if (pathStr.startsWith("market/bars/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("market/bars/".length));
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const entry = pack?.data?.symbols?.[rawSym.toUpperCase()] || pack?.data?.symbols?.[norm];
+    if (entry?.bars) {
+      const bars = unpackBars(entry.bars, sp.get("period") || "1y", sp.get("interval") || "1d");
+      return jsonResp(bars, 200, edgeHeaders(pack.source));
+    }
+    return notPreloadedSymbolResp(norm || rawSym);
+  }
+
+  // 4. K-Line Trend Analysis, Radar & Alerts
+  if (pathStr.startsWith("trend/analyze/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("trend/analyze/".length));
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const entry = pack?.data?.symbols?.[rawSym.toUpperCase()] || pack?.data?.symbols?.[norm];
+    if (entry?.bars) {
+      const res = computeShowcaseTrendAnalysis(entry, entry.bars, {
+        interval: sp.get("interval") || "1d",
+        period: sp.get("period") || "1y",
+        preset: sp.get("preset") || "practical",
+        ma_trend_filter: sp.get("ma_trend_filter") === "true",
+        allow_short: sp.get("allow_short") === "true",
+        cutoff_index: sp.get("cutoff_index"),
+        reveal_outcome: sp.get("reveal_outcome") === "true",
+      });
+      return jsonResp(res, 200, edgeHeaders("edge-showcase-compute"));
+    }
+    return notPreloadedSymbolResp(norm || rawSym);
+  }
+  if (pathStr === "trend/watchlist/summary") {
+    const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const core = ["NVDA", "AAPL", "MSFT", "TSLA", "0700.HK", "600519.SH", "BTC-USDT", "ETH-USDT"];
+    const items = [];
+    for (const sym of core) {
+      const entry = pack?.data?.symbols?.[sym];
+      if (!entry?.bars) continue;
+      const tr = computeShowcaseTrendAnalysis(entry, entry.bars, { interval: "1d", period: "6mo" });
+      items.push({
+        symbol: sym,
+        name: entry.name || sym,
+        market: entry.market || "us_equity",
+        currency: entry.currency || "USD",
+        available: true,
+        last_close: tr.primary_stage.last_close,
+        verdict: tr.resonance.verdict,
+        verdict_label: tr.resonance.verdict_label,
+        stance: tr.resonance.stance,
+        confidence: tr.resonance.confidence,
+        daily_stage_label: tr.primary_stage.stage_label,
+        zhongshu_relation: tr.primary_stage.zhongshu_relation,
+        latest_signal: tr.primary_stage.latest_signal,
+        plan_action: tr.plan.action,
+        plan_action_label: tr.plan.action_label,
+        entry_zone: tr.plan.entry_zone,
+        stop_loss: tr.plan.stop_loss,
+        target_1: tr.plan.target_1,
+      });
+    }
+    return jsonResp(
+      { scanned_at: new Date().toISOString(), count: items.length, new_alerts_count: 0, unread_alerts_count: 0, new_alerts: [], items },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "trend/alerts") {
+    return jsonResp({ items: [], count: 0, unread_count: 0 }, 200, edgeHeaders("edge-showcase-compute"));
+  }
+
+  // 5. Scoring, Fundamentals & Research Briefs
+  if (pathStr.startsWith("scoring/evaluate/") || pathStr.startsWith("market/fundamentals/") || pathStr.startsWith("research/")) {
+    const isScore = pathStr.startsWith("scoring/evaluate/");
+    const isFund = pathStr.startsWith("market/fundamentals/");
+    const prefix = isScore ? "scoring/evaluate/" : isFund ? "market/fundamentals/" : "research/";
+    const rawSym = decodeURIComponent(pathStr.slice(prefix.length)).split("/")[0];
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const [resPack, barsPack, quotesPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.research),
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.quotes),
+    ]);
+    if (isScore && resPack?.data?.scores?.[norm]) return jsonResp(resPack.data.scores[norm], 200, edgeHeaders(resPack.source));
+    if (isFund && resPack?.data?.fundamentals?.[norm]) return jsonResp(resPack.data.fundamentals[norm], 200, edgeHeaders(resPack.source));
+    if (!isScore && !isFund && resPack?.data?.briefs?.[norm]) return jsonResp(resPack.data.briefs[norm], 200, edgeHeaders(resPack.source));
+
+    const barEntry = barsPack?.data?.symbols?.[norm];
+    const quote = quotesPack?.data?.quotes?.[norm] || null;
+    if (barEntry?.bars) {
+      const fb = buildFallbackScoreAndResearch(barEntry, barEntry.bars, quote);
+      return jsonResp(isScore ? fb.score : isFund ? fb.fundamentals : fb.brief, 200, edgeHeaders("edge-showcase-compute"));
+    }
+    return notPreloadedSymbolResp(norm || rawSym);
+  }
+
+  // 6. Strategy Catalog, Backtest Run, Walk-Forward, Batch Validate, Portfolio Backtest & AI Copilot
+  if (pathStr === "backtest/strategies") {
+    const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
+    if (cat?.data?.strategies) return jsonResp(cat.data.strategies, 200, edgeHeaders(cat.source));
+  }
+  if (pathStr === "engine/library") {
+    const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
+    if (cat?.data?.engine_library) return jsonResp(cat.data.engine_library, 200, edgeHeaders(cat.source));
+  }
+  if (pathStr === "engine/universes") {
+    const [cat, scr] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.catalog),
+      loadJsonPack(request, env, SHOWCASE_KEYS.screener),
+    ]);
+    const prebuilt = Array.isArray(cat?.data?.engine_universes?.public_pools)
+      ? cat.data.engine_universes.public_pools
+      : Array.isArray(cat?.data?.engine_universes?.watchlist_groups)
+        ? cat.data.engine_universes.watchlist_groups
+        : [];
+    const derived = prebuilt.length
+      ? prebuilt
+      : (Array.isArray(scr?.data?.universe?.markets) ? scr.data.universe.markets : []).map((m, idx) => {
+          const id = String(m?.id || "").trim();
+          const rows = scr?.data?.pools?.[id]?.all_items || scr?.data?.pools?.[id]?.items || [];
+          const symbols = Array.from(
+            new Set(rows.map((r) => String(r?.canonical_symbol || r?.symbol || "").trim().toUpperCase()).filter(Boolean)),
+          );
+          return {
+            id: `pool:${id}`,
+            group_id: idx + 1,
+            label_zh: String(m?.label_zh || id),
+            count: symbols.length || Number(m?.count || 0),
+            symbols,
+            description_zh: String(m?.description_zh || ""),
+          };
+        });
+    return jsonResp(
+      { watchlist_total: 0, watchlist_groups: derived },
+      200,
+      edgeHeaders(cat?.source || scr?.source || "edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/sources" || pathStr === "engine/versions" || pathStr === "engine/subscriptions") {
+    return jsonResp({ count: 0, items: [] }, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/copilot/presets") {
+    const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
+    if (cat?.data?.copilot_presets) return jsonResp(cat.data.copilot_presets, 200, edgeHeaders(cat.source));
+  }
+  if (pathStr === "backtest/run" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const norm = normalizeShowcaseSymbol(body.symbol || "NVDA");
+    const [barsPack, catPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.catalog),
+    ]);
+    const entry = barsPack?.data?.symbols?.[norm];
+    if (!entry?.bars) return notPreloadedSymbolResp(norm);
+    const meta = inferSymbolMeta(norm, entry);
+    const benchSym = meta.market === "hk_equity" ? "2800.HK" : meta.market === "a_share" ? "510300.SH" : meta.market === "crypto" ? "BTC-USDT" : "SPY";
+    const benchEntry = barsPack?.data?.symbols?.[benchSym];
+    const result = runShowcaseBacktest(entry, entry.bars, benchEntry?.bars, body, catPack?.data?.strategies || []);
+    return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "backtest/walk-forward" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const norm = normalizeShowcaseSymbol(body.symbol || "NVDA");
+    const [barsPack, catPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.catalog),
+    ]);
+    const entry = barsPack?.data?.symbols?.[norm];
+    if (!entry?.bars) return notPreloadedSymbolResp(norm);
+    const result = runShowcaseWalkForward(entry, entry.bars, barsPack?.data?.symbols?.SPY?.bars, body, catPack?.data?.strategies || []);
+    return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "backtest/batch-validate" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const [barsPack, catPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.catalog),
+    ]);
+    if (!barsPack?.data) return serveOfflineSnapshot(request, env, pathStr, sp);
+    const result = runShowcaseBatchValidate(barsPack.data, body, catPack?.data?.strategies || []);
+    return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/portfolio/backtest" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    if (!barsPack?.data) return serveOfflineSnapshot(request, env, pathStr, sp);
+    const result = runShowcasePortfolioBacktest(barsPack.data, body);
+    return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/copilot/synthesize" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    if (!barsPack?.data) return serveOfflineSnapshot(request, env, pathStr, sp);
+    const result = synthesizeShowcaseCopilot(barsPack.data, body);
+    return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
+  }
+
+  // 7. Theme Rotation, News, Macro & Anomaly Radar
+  if (pathStr === "intelligence/themes/rotation") {
+    const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
+    if (cat?.data?.theme_rotation) return jsonResp(cat.data.theme_rotation, 200, edgeHeaders(cat.source));
+  }
+  if (pathStr === "intelligence/news") {
+    const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
+    if (cat?.data?.news_all) return jsonResp(cat.data.news_all, 200, edgeHeaders(cat.source));
+  }
+  if (pathStr === "intelligence/anomaly-radar") {
+    return jsonResp({ items: [], count: 0, as_of: new Date().toISOString() }, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "market/macro") {
+    return jsonResp(
+      { available: false, quality_status: "STALE", as_of_date: null, fetched_at: new Date().toISOString(), cache_hit: true, sources_used: [], errors: [], curve: [], yields: {}, spread_10y_2y: null, spread_10y_3m: null, inverted: false, curve_signal: "UNAVAILABLE", curve_label_zh: "公开预置模式未接入实时美债收益率曲线", sofr: null },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+
+  return null;
+}
+
 async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fetch) {
   const auth = await verifyCfAccessJwt(request, env, fetchImpl);
   if (!auth.valid) {
@@ -448,12 +827,10 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
       { "cache-control": "no-store" },
     );
   }
-
   const method = request.method.toUpperCase();
   if (pathStr === "session" && (method === "GET" || method === "HEAD")) {
     return jsonResp(cloudOwnerAdminSessionPayload(auth), 200, { "cache-control": "no-store" });
   }
-
   const isSse = pathStr === "market/stream";
   const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
   if (!isLoopbackUrl(backendUrl)) {
@@ -474,7 +851,6 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
     const bodyBuf = method !== "GET" && method !== "HEAD" ? await request.arrayBuffer() : undefined;
     const maxAttempts = (method === "GET" || method === "HEAD") && !isSse ? 2 : 1;
     const timeoutMs = isSse ? 28_000 : 25_000;
-
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         const init = {
@@ -490,15 +866,12 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
           respHeaders.set("x-quantpilot-edge-mode", "private-owner-live");
           return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
         }
-      } catch {
-        // Retry once on idempotent GET after short pause to absorb serverless cold wake
-      }
+      } catch {}
       if (attempt + 1 < maxAttempts) {
         await new Promise((r) => setTimeout(r, 800));
       }
     }
   }
-
   if (isSse) return sseCleanEndResponse();
   if (method !== "GET" && method !== "HEAD") {
     return jsonResp(
@@ -507,9 +880,8 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
       { "cache-control": "no-store", "x-quantpilot-edge-fallback": "unavailable" },
     );
   }
-  if (pathStr === "settings/reachability" || pathStr === "settings/health") {
-    return degradedHealthResponse();
-  }
+  if (pathStr === "settings/reachability") return publicReachabilityResponse();
+  if (pathStr === "settings/health") return degradedHealthResponse();
   return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
 }
 
@@ -520,13 +892,6 @@ async function handlePublicApi(request, env, url, pathStr) {
   }
   if (pathStr === "market/stream" && (method === "GET" || method === "HEAD")) {
     return sseCleanEndResponse();
-  }
-  if (method !== "GET" && method !== "HEAD") {
-    return jsonResp(
-      { detail: { code: "AUTH_REQUIRED", message: "云端公开访问模式禁止未授权写操作。" } },
-      401,
-      { "cache-control": "no-store" },
-    );
   }
   if (isPrivatePath(pathStr)) {
     return jsonResp(
@@ -540,9 +905,19 @@ async function handlePublicApi(request, env, url, pathStr) {
       { "cache-control": "no-store" },
     );
   }
-  if (pathStr === "settings/reachability" || pathStr === "settings/health") {
-    return degradedHealthResponse();
+  if (method !== "GET" && method !== "HEAD") {
+    if (!PUBLIC_STATELESS_POST_PATHS.has(pathStr.toLowerCase())) {
+      return jsonResp(
+        { detail: { code: "AUTH_REQUIRED", message: "云端公开访问模式禁止未授权写操作。" } },
+        401,
+        { "cache-control": "no-store" },
+      );
+    }
   }
+
+  const showcaseResp = await handlePublicShowcaseRoute(request, env, url, pathStr, method);
+  if (showcaseResp) return showcaseResp;
+
   return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
 }
 

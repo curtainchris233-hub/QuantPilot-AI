@@ -34,6 +34,7 @@ import {
   type SubsystemV2Key,
 } from "@/lib/api";
 import { DailyReportSettingsCard } from "@/components/DailyReportSettingsCard";
+import { ByokLocalVaultCard } from "@/components/ByokLocalVaultCard";
 import { DatasetImportExportCard } from "@/components/DatasetImportExportCard";
 import { DataSourceCatalogCard } from "@/components/DataSourceCatalogCard";
 import { LlmSettingsCard } from "@/components/LlmSettingsCard";
@@ -212,6 +213,16 @@ export default function SettingsPage() {
   } = usePreferences();
 
   const [category, setCategory] = useState<SettingsCategoryKey>("appearance");
+  useEffect(() => {
+    try {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "data" || tab === "notifications" || tab === "trading_risk" || tab === "account" || tab === "system" || tab === "appearance") {
+        setCategory(tab);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>("CNY");
   useEffect(() => {
     setBaseCurrency(readSavedBaseCurrency("CNY"));
@@ -643,6 +654,7 @@ export default function SettingsPage() {
             </h2>
             <Pill tone="neutral">只读说明 · 本地数据集</Pill>
           </div>
+          <ByokLocalVaultCard />
           <DataSourceCatalogCard />
           <DatasetImportExportCard canMutate={canMutateLocalResearch} />
         </section>

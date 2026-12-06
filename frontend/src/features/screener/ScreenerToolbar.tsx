@@ -3,7 +3,9 @@
 import clsx from "clsx";
 import { RefreshCw, Search, SlidersHorizontal, RotateCcw } from "lucide-react";
 import { Pill } from "@/components/ui";
+import { ByokTriggerButton } from "@/components/ByokLocalVaultCard";
 import { usePrefersReducedMotion } from "@/lib/motion";
+import { useViewer } from "@/lib/viewer";
 import { MARKET_GROUPS, SORT_OPTIONS, groupOfPool, poolsOfGroup } from "./screenerHelpers";
 import type { ScreenerData } from "./useScreenerData";
 
@@ -38,6 +40,7 @@ function formatHm(iso?: string | null): string | null {
 export function ScreenerHeader({ data }: { data: ScreenerData }) {
   const status = useDataStatus(data);
   const { result, busy, refresh, stats, activePoolLabel } = data;
+  const { accessTier } = useViewer();
   const reduced = usePrefersReducedMotion();
   const asOf = formatHm(result.state === "ready" ? result.data.as_of : null);
 
@@ -53,6 +56,7 @@ export function ScreenerHeader({ data }: { data: ScreenerData }) {
         </span>
       </div>
       <div className="flex items-center gap-2">
+        {accessTier === "PUBLIC_READ_ONLY" ? <ByokTriggerButton /> : null}
         <span className="num text-nano text-muted">
           {asOf ? `数据更新 ${asOf}` : "数据更新时间未知"}
         </span>

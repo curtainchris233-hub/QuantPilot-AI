@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { normalizeSymbolInput } from "@/lib/format";
 import { AiStrategyCopilotPanel } from "@/components/AiStrategyCopilotPanel";
+import { ByokTriggerButton } from "@/components/ByokLocalVaultCard";
 import { MotionPanel } from "@/components/motion";
 import { Badge, Button, LoadingBlock, PageHead, Pill, SegmentedTabs } from "@/components/ui";
 import {
@@ -223,6 +224,7 @@ function StrategyLabInner() {
           <Pill tone="caution">仅回测与模拟 · 不连接实盘</Pill>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {accessTier === "PUBLIC_READ_ONLY" ? <ByokTriggerButton /> : null}
           <Button
             variant="secondary"
             size="sm"

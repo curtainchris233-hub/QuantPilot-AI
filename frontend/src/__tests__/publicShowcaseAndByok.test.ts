@@ -1,0 +1,248 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  computeShowcaseTrendAnalysis,
+  runShowcaseBacktest,
+  runShowcaseBatchValidate,
+  runShowcasePortfolioBacktest,
+  runShowcaseWalkForward,
+  synthesizeShowcaseCopilot,
+  unpackBars,
+} from "../../cloudflare-quant-engine.mjs";
+import { handleFetch } from "../../cloudflare-edge-worker.mjs";
+import {
+  clearAllVisitorLocalData,
+  exportVisitorLocalBundle,
+  hasActiveLlmByok,
+  hasActiveMarketByok,
+  importVisitorLocalBundle,
+  readByokVault,
+  readVisitorWatchlist,
+  saveByokVault,
+  toggleVisitorWatchlistSymbol,
+} from "../lib/byokVault";
+
+function makeSyntheticDailyBars(count = 280, startPrice = 100, drift = 0.0012): [string, number, number, number, number, number][] {
+  const out: [string, number, number, number, number, number][] = [];
+  let px = startPrice;
+  const start = Date.UTC(2025, 0, 2);
+  let dayOffset = 0;
+  for (let i = 0; i < count; i++) {
+    while (true) {
+      const d = new Date(start + dayOffset * 86400000);
+      dayOffset++;
+      const wd = d.getUTCDay();
+      if (wd !== 0 && wd !== 6) {
+        const wave = Math.sin(i / 9) * 0.018 + drift;
+        const open = px;
+        const close = Math.max(5, px * (1 + wave));
+        const high = Math.max(open, close) * 1.012;
+        const low = Math.min(open, close) * 0.988;
+        out.push([d.toISOString().slice(0, 10), Number(open.toFixed(4)), Number(high.toFixed(4)), Number(low.toFixed(4)), Number(close.toFixed(4)), 1_200_000]);
+        px = close;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+describe("Public showcase deterministic quant engine & Edge Worker routes", () => {
+  const nvdaBars = makeSyntheticDailyBars(280, 120, 0.0015);
+  const spyBars = makeSyntheticDailyBars(280, 500, 0.0006);
+  const btcBars = makeSyntheticDailyBars(280, 60000, 0.001);
+
+  const barsPack = {
+    as_of: "2026-12-06T00:00:00Z",
+    symbols: {
+      NVDA: { symbol: "NVDA", canonical_symbol: "NVDA", name: "英伟达", market: "us_equity", currency: "USD", market_timezone: "America/New_York", source: "showcase_eod_db", bars: nvdaBars },
+      SPY: { symbol: "SPY", canonical_symbol: "SPY", name: "标普500 ETF", market: "us_equity", currency: "USD", market_timezone: "America/New_York", source: "showcase_eod_db", bars: spyBars },
+      "BTC-USDT": { symbol: "BTC-USDT", canonical_symbol: "BTC-USDT", name: "比特币", market: "crypto", currency: "USDT", market_timezone: "UTC", source: "showcase_eod_db", bars: btcBars },
+    },
+  };
+
+  it("resamples daily bars to weekly/monthly and computes Chanlun trend analysis", () => {
+    const daily = unpackBars(nvdaBars, "1y", "1d");
+    const weekly = unpackBars(nvdaBars, "1y", "1wk");
+    expect(daily.length).toBe(252);
+    expect(weekly.length).toBeGreaterThan(40);
+    expect(weekly.length).toBeLessThan(70);
+
+    const trend = computeShowcaseTrendAnalysis(barsPack.symbols.NVDA, nvdaBars, { interval: "1d", period: "1y", preset: "practical" });
+    expect(trend.canonical_symbol).toBe("NVDA");
+    expect(trend.chanlun.bars.length).toBe(252);
+    expect(trend.chanlun.fractals.length).toBeGreaterThan(4);
+    expect(trend.chanlun.strokes.length).toBeGreaterThan(2);
+    expect(trend.plan.stop_loss).toBeGreaterThan(0);
+    expect(trend.resonance.levels.length).toBe(2);
+  });
+
+  it("runs causal single-stock, walk-forward, batch, portfolio, and copilot backtests", () => {
+    const bt = runShowcaseBacktest(barsPack.symbols.NVDA, nvdaBars, spyBars, {
+      symbol: "NVDA",
+      strategy_id: "ma_trend_cross",
+      period: "1y",
+      initial_capital: 100000,
+      commission: 1,
+      slippage_pct: 0.001,
+    });
+    expect(bt.success).toBe(true);
+    expect(bt.equity_curve.length).toBe(252);
+    expect(bt.trades.length).toBeGreaterThan(0);
+    expect(bt.metrics.final_equity).toBeGreaterThan(0);
+
+    const wf = runShowcaseWalkForward(barsPack.symbols.NVDA, nvdaBars, spyBars, {
+      symbol: "NVDA",
+      strategy_id: "tsmom_vol_target",
+      n_splits: 3,
+    });
+    expect(wf.success).toBe(true);
+    expect(wf.folds.length).toBe(3);
+
+    const batch = runShowcaseBatchValidate(barsPack, { symbols: ["NVDA", "SPY", "UNKNOWN"], strategy_id: "ma_trend_cross" });
+    expect(batch.succeeded_count).toBe(2);
+    expect(batch.leaderboard.find((x) => x.symbol === "UNKNOWN")?.success).toBe(false);
+
+    const port = runShowcasePortfolioBacktest(barsPack, { universe_ref: "pool:US", top_n: 2, rebalance: "weekly", period: "1y" });
+    expect(port.equity_curve.length).toBeGreaterThan(100);
+    expect(port.metrics.final_equity).toBeGreaterThan(0);
+
+    const copilot = synthesizeShowcaseCopilot(barsPack, { prompt: "美股动量前2只，每周调仓，回撤控制15%" });
+    expect(copilot.dsl.top_n).toBe(2);
+    expect(copilot.backtest?.metrics).toBeTruthy();
+  });
+
+  it("serves public showcase endpoints on Edge Worker while keeping private routes strictly 401", async () => {
+    const kv = new Map<string, string>([
+      ["snapshots/showcase/bars_1d_pack.json", JSON.stringify(barsPack)],
+      ["snapshots/showcase/quotes_pack.json", JSON.stringify({ quotes: { NVDA: { symbol: "NVDA", price: 150, quality_status: "STALE" } } })],
+      ["snapshots/showcase/screener_pack.json", JSON.stringify({ universe: { markets: [{ id: "US", label_zh: "美股核心池" }], themes: [], watchlist_groups: [] }, pools: { US: { pool: { id: "US" }, all_items: [{ symbol: "NVDA", canonical_symbol: "NVDA", composite_score: 82 }], items: [{ symbol: "NVDA", canonical_symbol: "NVDA", composite_score: 82 }] } } })],
+      ["snapshots/showcase/catalog_pack.json", JSON.stringify({ strategies: [{ id: "ma_trend_cross", name: "均线趋势" }], engine_library: { strategies_count: 1, indicators_count: 0, strategies: [], indicators: [] }, engine_universes: { watchlist_total: 0, watchlist_groups: [] }, copilot_presets: { presets: [], llm_configured: false } })],
+    ]);
+    const env = {
+      PRIVATE_HOSTNAME: "qp.16150587.xyz",
+      SNAPSHOTS_KV: {
+        get: async (k: string) => (kv.has(k) ? JSON.parse(kv.get(k)!) : null),
+        put: async (k: string, v: string) => {
+          kv.set(k, v);
+        },
+      },
+      ASSETS: { fetch: async () => new Response("not found", { status: 404 }) },
+    };
+
+    const healthResp = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/settings/health"), env);
+    expect(healthResp.status).toBe(200);
+    const healthJson = await healthResp.json();
+    expect(healthJson.environment).toBe("cloud_public_showcase");
+    expect(healthJson.subsystems_v2?.local_engine?.status).toBe("HEALTHY");
+
+    const uniResp = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/screener/universe"), env);
+    expect(uniResp.status).toBe(200);
+    const uniJson = await uniResp.json();
+    expect(Array.isArray(uniJson.watchlist_groups)).toBe(true);
+    expect(uniJson.watchlist_groups.length).toBe(0);
+
+    const engUniResp = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/engine/universes"), env);
+    expect(engUniResp.status).toBe(200);
+    const engUniJson = await engUniResp.json();
+    expect(engUniJson.watchlist_groups.length).toBeGreaterThanOrEqual(1);
+    expect(engUniJson.watchlist_groups[0].id).toBe("pool:US");
+    expect(engUniJson.watchlist_groups[0].symbols).toContain("NVDA");
+
+    const scanResp = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/screener/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pool: "US" }),
+      }),
+      env,
+    );
+    expect(scanResp.status).toBe(200);
+    expect((await scanResp.json()).all_items.length).toBe(1);
+
+    const trendResp = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/trend/analyze/NVDA?interval=1d&period=1y"), env);
+    expect(trendResp.status).toBe(200);
+    expect((await trendResp.json()).chanlun.bars.length).toBe(252);
+
+    const btResp = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/backtest/run", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ symbol: "NVDA", strategy_id: "ma_trend_cross", period: "1y" }),
+      }),
+      env,
+    );
+    expect(btResp.status).toBe(200);
+    expect((await btResp.json()).success).toBe(true);
+
+    const missingResp = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/market/bars/IONQ"), env);
+    expect(missingResp.status).toBe(404);
+    expect((await missingResp.json()).detail.code).toBe("SHOWCASE_SYMBOL_NOT_PRELOADED");
+
+    const privBlocked = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/trading/accounts"), env);
+    expect(privBlocked.status).toBe(401);
+
+    const writeBlocked = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/trading/orders/intent", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+      env,
+    );
+    expect(writeBlocked.status).toBe(401);
+  });
+});
+
+describe("Browser-local BYOK vault & visitor local storage", () => {
+  const store = new Map<string, string>();
+  const origWindow = globalThis.window;
+
+  beforeEach(() => {
+    store.clear();
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+          removeItem: (k: string) => store.delete(k),
+        },
+        dispatchEvent: () => true,
+      },
+      configurable: true,
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, "window", { value: origWindow, configurable: true });
+  });
+
+  it("saves BYOK keys locally, manages visitor watchlist, and exports redacted backups by default", () => {
+    expect(hasActiveMarketByok()).toBe(false);
+    expect(hasActiveLlmByok()).toBe(false);
+
+    saveByokVault({
+      marketProvider: "twelvedata",
+      marketApiKey: "td_demo_key_123456",
+      llmProvider: "deepseek",
+      llmApiKey: "sk-demo-key-987654",
+    });
+    expect(hasActiveMarketByok()).toBe(true);
+    expect(hasActiveLlmByok()).toBe(true);
+    expect(readByokVault().marketProvider).toBe("twelvedata");
+
+    const toggled = toggleVisitorWatchlistSymbol("PLTR");
+    expect(toggled.added).toBe(true);
+    expect(readVisitorWatchlist()).toContain("PLTR");
+
+    const redacted = exportVisitorLocalBundle(false);
+    expect(redacted.watchlist).toContain("PLTR");
+    expect(redacted.byok?.marketApiKey).toBeUndefined();
+    expect(redacted.byok?.llmApiKey).toBeUndefined();
+
+    clearAllVisitorLocalData();
+    expect(hasActiveMarketByok()).toBe(false);
+
+    const restored = importVisitorLocalBundle(redacted);
+    expect(restored.watchlistCount).toBeGreaterThanOrEqual(8);
+    expect(restored.keysImported).toBe(false);
+  });
+});

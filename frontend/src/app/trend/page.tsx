@@ -4,6 +4,8 @@ import { Suspense } from "react";
 import dynamic from "next/dynamic";
 import { PanelRight, RefreshCw } from "lucide-react";
 import { SymbolTabStrip } from "@/components/SymbolTabStrip";
+import { ByokTriggerButton } from "@/components/ByokLocalVaultCard";
+import { useViewer } from "@/lib/viewer";
 import { ConfirmDialog } from "@/components/motion";
 import { Button, LoadingBlock, PageHead, Pill, QualityBadge, fmtMoney } from "@/components/ui";
 import { useTrendWorkbenchState } from "@/features/trend/useTrendWorkbenchState";
@@ -25,6 +27,7 @@ const DirectionScorecardPanel = dynamic(
 );
 
 function TrendWorkbenchInner() {
+  const { accessTier } = useViewer();
   const tw = useTrendWorkbenchState();
   const {
     matchedAnalysis,
@@ -73,6 +76,7 @@ function TrendWorkbenchInner() {
           />
         </div>
         <div className="flex items-center gap-1">
+          {accessTier === "PUBLIC_READ_ONLY" ? <ByokTriggerButton /> : null}
           <Button
             variant="secondary"
             size="sm"
