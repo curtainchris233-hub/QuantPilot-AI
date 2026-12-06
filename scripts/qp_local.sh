@@ -109,6 +109,9 @@ cmd_start() {
             if [[ -f ".next/standalone/server.js" ]]; then
                 nohup env PORT="$FRONTEND_PORT" HOSTNAME="127.0.0.1" node .next/standalone/server.js \
                     >> "$LOG_DIR/frontend.log" 2>&1 &
+            elif [[ -f ".next/BUILD_ID" && "${QP_LOCAL_DEV_MODE:-false}" != "true" ]]; then
+                nohup npx next start -H 127.0.0.1 -p "$FRONTEND_PORT" \
+                    >> "$LOG_DIR/frontend.log" 2>&1 &
             else
                 nohup npm run dev -- --hostname 127.0.0.1 --port "$FRONTEND_PORT" \
                     >> "$LOG_DIR/frontend.log" 2>&1 &
@@ -169,13 +172,151 @@ cmd_publish_r2() {
     (cd "$BACKEND_DIR" && "$PYTHON_BIN" worker.py --mode publish-r2-snapshot "$@")
 }
 
+cmd_backup() {
+    ensure_layout
+    load_optional_env
+    "$PYTHON_BIN" - "$QUANTPILOT_USER_DATA_DIR" <<'PY'
+import hashlib, json, os, sqlite3, sys
+from datetime import datetime, timezone
+
+data_dir = sys.argv[1]
+candidates = [
+    os.path.join(data_dir, "state", "quantpilot_local.db"),
+    os.path.join(data_dir, "quantpilot.db"),
+]
+db_path = next((p for p in candidates if os.path.isfile(p)), "")
+if not db_path:
+    print(json.dumps({"ok": False, "error": "DATABASE_NOT_FOUND"}))
+    sys.exit(1)
+
+ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+backup_dir = os.path.join(data_dir, "backups")
+os.makedirs(backup_dir, exist_ok=True)
+dest = os.path.join(backup_dir, f"quantpilot-{ts}.db")
+
+src = sqlite3.connect(db_path)
+dst = sqlite3.connect(dest)
+try:
+    src.backup(dst)
+    dst.commit()
+finally:
+    dst.close()
+    src.close()
+os.chmod(dest, 0o600)
+
+h = hashlib.sha256()
+with open(dest, "rb") as f:
+    for chunk in iter(lambda: f.read(65536), b""):
+        h.update(chunk)
+sha = h.hexdigest()
+
+conn = sqlite3.connect(dest)
+try:
+    integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()]
+    counts = {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+finally:
+    conn.close()
+
+manifest = {
+    "ok": integrity == "ok",
+    "created_at": datetime.now(timezone.utc).isoformat(),
+    "backup_file": os.path.basename(dest),
+    "size_bytes": os.path.getsize(dest),
+    "sha256": sha,
+    "integrity_check": integrity,
+    "table_count": len(tables),
+    "total_rows": sum(counts.values()),
+}
+with open(dest + ".manifest.json", "w", encoding="utf-8") as mf:
+    json.dump(manifest, mf, ensure_ascii=False, indent=2)
+os.chmod(dest + ".manifest.json", 0o600)
+print(json.dumps(manifest, ensure_ascii=False))
+PY
+}
+
+cmd_restore_verify() {
+    ensure_layout
+    load_optional_env
+    "$PYTHON_BIN" - "$QUANTPILOT_USER_DATA_DIR" <<'PY'
+import glob, hashlib, json, os, shutil, sqlite3, sys, tempfile
+
+data_dir = sys.argv[1]
+candidates = [
+    os.path.join(data_dir, "state", "quantpilot_local.db"),
+    os.path.join(data_dir, "quantpilot.db"),
+]
+live_db = next((p for p in candidates if os.path.isfile(p)), candidates[0])
+backups = sorted(glob.glob(os.path.join(data_dir, "backups", "quantpilot-*.db")))
+if not backups:
+    print(json.dumps({"ok": False, "error": "NO_BACKUP_FOUND"}))
+    sys.exit(1)
+
+latest = backups[-1]
+manifest_path = latest + ".manifest.json"
+expected_sha = None
+if os.path.isfile(manifest_path):
+    with open(manifest_path, "r", encoding="utf-8") as mf:
+        expected_sha = json.load(mf).get("sha256")
+
+h = hashlib.sha256()
+with open(latest, "rb") as f:
+    for chunk in iter(lambda: f.read(65536), b""):
+        h.update(chunk)
+actual_sha = h.hexdigest()
+sha_match = (expected_sha is None) or (actual_sha == expected_sha)
+
+tmp_dir = tempfile.mkdtemp(prefix="qp-restore-verify-")
+try:
+    restored = os.path.join(tmp_dir, "restored.db")
+    shutil.copy2(latest, restored)
+    rc = sqlite3.connect(restored)
+    try:
+        integrity = rc.execute("PRAGMA integrity_check").fetchone()[0]
+        r_tables = [r[0] for r in rc.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()]
+        r_counts = {t: rc.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in r_tables}
+    finally:
+        rc.close()
+
+    live_match = True
+    live_diff = {}
+    if os.path.isfile(live_db):
+        lc = sqlite3.connect(live_db)
+        try:
+            l_tables = [r[0] for r in lc.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()]
+            l_counts = {t: lc.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in l_tables}
+            for t in set(r_tables) | set(l_tables):
+                if r_counts.get(t) != l_counts.get(t):
+                    live_match = False
+                    live_diff[t] = {"backup": r_counts.get(t), "live": l_counts.get(t)}
+        finally:
+            lc.close()
+
+    out = {
+        "ok": integrity == "ok" and sha_match and live_match,
+        "backup_file": os.path.basename(latest),
+        "sha256_match": sha_match,
+        "integrity_check": integrity,
+        "restored_table_count": len(r_tables),
+        "restored_total_rows": sum(r_counts.values()),
+        "live_table_counts_match": live_match,
+        "diff": live_diff,
+    }
+    print(json.dumps(out, ensure_ascii=False))
+    if not out["ok"]:
+        sys.exit(1)
+finally:
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+PY
+}
+
 cmd_logs() {
     ensure_layout
     tail -n 60 "$LOG_DIR/backend.log" "$LOG_DIR/frontend.log" 2>/dev/null || echo "No logs yet in $LOG_DIR"
 }
 
 usage() {
-    echo "Usage: $0 {start|stop|status|sync|publish-r2|logs}"
+    echo "Usage: $0 {start|stop|status|sync|publish-r2|backup|restore-verify|logs}"
 }
 
 subcmd="${1:-start}"
@@ -186,6 +327,8 @@ case "$subcmd" in
     status) cmd_status "$@" ;;
     sync) cmd_sync "$@" ;;
     publish-r2) cmd_publish_r2 "$@" ;;
+    backup) cmd_backup "$@" ;;
+    restore-verify) cmd_restore_verify "$@" ;;
     logs) cmd_logs "$@" ;;
     -h|--help|help) usage ;;
     *) usage >&2; exit 1 ;;

@@ -321,6 +321,50 @@ _SECTOR_BENCHMARKS = [
     {"symbol": "XLY", "name": "可选消费", "en_name": "Consumer Disc."},
 ]
 
+_MARKET_SECTOR_BENCHMARKS: Dict[str, List[Dict[str, str]]] = {
+    "us": _SECTOR_BENCHMARKS,
+    "hk": [
+        {"symbol": "3033.HK", "name": "恒生科技", "en_name": "Hang Seng Tech"},
+        {"symbol": "2828.HK", "name": "国企金融", "en_name": "HSCEI"},
+        {"symbol": "2800.HK", "name": "蓝筹综合", "en_name": "Tracker Fund"},
+        {"symbol": "3110.HK", "name": "高股息", "en_name": "High Dividend"},
+        {"symbol": "3067.HK", "name": "资讯科技", "en_name": "HK Tech"},
+        {"symbol": "2801.HK", "name": "中国消费", "en_name": "China Consumer"},
+        {"symbol": "3191.HK", "name": "半导体", "en_name": "Semiconductor"},
+        {"symbol": "2820.HK", "name": "生物科技", "en_name": "Biotech"},
+        {"symbol": "3173.HK", "name": "新能源", "en_name": "New Energy"},
+    ],
+    "cn": [
+        {"symbol": "512480.SH", "name": "半导体", "en_name": "Semiconductor"},
+        {"symbol": "512800.SH", "name": "银行", "en_name": "Banking"},
+        {"symbol": "512000.SH", "name": "券商", "en_name": "Securities"},
+        {"symbol": "512010.SH", "name": "医药", "en_name": "Pharma"},
+        {"symbol": "159928.SZ", "name": "主要消费", "en_name": "Consumer Staples"},
+        {"symbol": "515030.SH", "name": "新能源车", "en_name": "NEV"},
+        {"symbol": "512660.SH", "name": "军工", "en_name": "Defense"},
+        {"symbol": "515880.SH", "name": "通信设备", "en_name": "Telecom"},
+        {"symbol": "515220.SH", "name": "能源煤炭", "en_name": "Energy & Coal"},
+    ],
+    "crypto": [
+        {"symbol": "BTC-USDT", "name": "价值存储", "en_name": "Store of Value"},
+        {"symbol": "ETH-USDT", "name": "智能合约L1", "en_name": "Smart Contract L1"},
+        {"symbol": "SOL-USDT", "name": "高性能公链", "en_name": "High-TPS L1"},
+        {"symbol": "BNB-USDT", "name": "平台生态", "en_name": "Exchange Ecosystem"},
+        {"symbol": "XRP-USDT", "name": "跨境清算", "en_name": "Payments"},
+        {"symbol": "LINK-USDT", "name": "预言机基建", "en_name": "Oracle Infra"},
+        {"symbol": "AVAX-USDT", "name": "模块化子网", "en_name": "Subnets"},
+        {"symbol": "UNI-USDT", "name": "去中心化交易", "en_name": "DEX"},
+        {"symbol": "DOGE-USDT", "name": "社区资产", "en_name": "Community"},
+    ],
+}
+
+_MARKET_SECTOR_BASIS: Dict[str, str] = {
+    "us": "US SPDR Sector ETFs (等权重矩阵，无虚构市值面积)",
+    "hk": "港股行业/主题 ETF 代表标的 (HKD 等权重，缺失不估算)",
+    "cn": "A 股行业 ETF 代表标的 (CNY 等权重，缺失不估算)",
+    "crypto": "加密现货赛道代表交易对 (USDT 等权重，缺失不估算)",
+}
+
 
 @router.get(
     "/sectors",
@@ -330,10 +374,12 @@ _SECTOR_BENCHMARKS = [
 def get_sector_heatmap(
     period: str = Query("1d", description="1d | 5d | 1m"),
     refresh: bool = Query(False, description="Force refresh underlying sector ETF quotes"),
+    market: str = Query("us", description="us | hk | cn | crypto"),
 ):
     """
-    Real equal-weight US sector ETF heatmap backed by SPDR sector ETFs (XLK..XLY).
-    Never fabricates returns: unavailable feeds return `available=False` and `change_percent=None`.
+    Real equal-weight sector heatmap per market (US SPDR ETFs, HKEX sector ETFs,
+    A-share sector ETFs, and Crypto category leaders). Never fabricates returns:
+    unavailable feeds return `available=False` and `change_percent=None`.
     """
     from datetime import datetime, timezone
 
@@ -343,6 +389,20 @@ def get_sector_heatmap(
             status_code=400,
             detail={"code": "INVALID_PARAMETER", "message": "period must be one of: 1d, 5d, 1m"},
         )
+
+    norm_market = (market or "us").strip().lower()
+    if norm_market in ("a_share", "a-share", "ashare", "sh", "sz"):
+        norm_market = "cn"
+    elif norm_market in ("us_equity",):
+        norm_market = "us"
+    elif norm_market in ("hk_equity",):
+        norm_market = "hk"
+    if norm_market not in _MARKET_SECTOR_BENCHMARKS:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": "market must be one of: us, hk, cn, crypto"},
+        )
+    benchmarks = _MARKET_SECTOR_BENCHMARKS[norm_market]
 
     from concurrent.futures import ThreadPoolExecutor
     import os
@@ -431,13 +491,14 @@ def get_sector_heatmap(
 
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         with ThreadPoolExecutor(max_workers=4) as pool:
-            items = list(pool.map(_eval_sector, _SECTOR_BENCHMARKS))
+            items = list(pool.map(_eval_sector, benchmarks))
     else:
-        items = [_eval_sector(m) for m in _SECTOR_BENCHMARKS]
+        items = [_eval_sector(m) for m in benchmarks]
 
     return {
+        "market": norm_market,
         "period": norm_period,
-        "basis": "US SPDR Sector ETFs (等权重矩阵，无虚构市值面积)",
+        "basis": _MARKET_SECTOR_BASIS[norm_market],
         "as_of": datetime.now(timezone.utc).isoformat(),
         "items": items,
     }

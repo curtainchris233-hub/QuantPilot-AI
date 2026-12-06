@@ -1066,9 +1066,25 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
     )
     probe_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    db_table_count = 0
+    db_data_version = None
+    if db_ok and db_dialect == "sqlite":
+        try:
+            with database.engine.connect() as conn:
+                trow = conn.exec_driver_sql("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()
+                db_table_count = int(trow[0]) if trow else 0
+                dv = conn.exec_driver_sql("PRAGMA data_version").fetchone()
+                db_data_version = int(dv[0]) if dv else None
+        except Exception:
+            pass
+
     return {
         "app_name": settings.APP_NAME,
         "version": settings.APP_VERSION,
+        "app_version": settings.APP_VERSION,
+        "db_schema_version": f"{settings.APP_VERSION}#{db_table_count}" if db_ok else None,
+        "data_version": db_data_version,
         "environment": settings.ENVIRONMENT,
         "runtime_mode": runtime_mode,
         "database_connected": db_ok,
@@ -1219,6 +1235,8 @@ def get_reachability_probe(request: Request):
     return {
         "status": "REACHABLE" if db_ok else "DEGRADED_DB",
         "version": settings.APP_VERSION,
+        "app_version": settings.APP_VERSION,
+        "db_schema_version": settings.APP_VERSION if db_ok else None,
         "runtime_mode": auth_summary["runtime_mode"],
         "access_tier": auth_summary["access_tier"],
         "gateway_auth_enabled": auth_summary["gateway_auth_enabled"],

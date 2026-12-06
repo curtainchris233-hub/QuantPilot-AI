@@ -116,6 +116,10 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
     setLinkedCrosshairTime,
     layers,
     toggleLayer,
+    mainOverlays,
+    toggleMainOverlay,
+    chartSubPane,
+    setChartSubPane,
     companionSpec,
     linkedMtfQuery,
     matchedLinkedAnalysis,
@@ -378,6 +382,66 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
         {/* 指标叠加面板 */}
         <Collapsible open={indicatorPanelOpen}>
           <div className="space-y-1.5 border-t border-line/60 bg-panelAlt/40 px-2.5 py-2">
+            {/* 标准技术指标真实开关：主图（MA/EMA/BOLL）+ 副图（成交量/MACD/RSI/KDJ/ATR） */}
+            <div className="flex flex-wrap items-center gap-1.5 text-nano">
+              <span className="font-medium text-inkSoft">主图指标</span>
+              {(
+                [
+                  { id: "ma", label: "MA 均线" },
+                  { id: "ema", label: "EMA" },
+                  { id: "boll", label: "BOLL 布林带" },
+                ] as const
+              ).map((item) => {
+                const on = mainOverlays[item.id];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-indicator-toggle={`main:${item.id}`}
+                    aria-pressed={on}
+                    onClick={() => toggleMainOverlay(item.id)}
+                    className={clsx(
+                      "pressable rounded-pill border px-2 py-0.5 font-medium",
+                      on
+                        ? "border-accent/45 bg-accentSoft text-accentStrong"
+                        : "border-line bg-panelSolid text-muted hover:text-ink",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <span className="mx-1 h-3.5 w-px bg-line" aria-hidden />
+              <span className="font-medium text-inkSoft">副图指标</span>
+              {(
+                [
+                  { id: "volume", label: "成交量" },
+                  { id: "macd", label: "MACD" },
+                  { id: "rsi", label: "RSI" },
+                  { id: "kdj", label: "KDJ" },
+                  { id: "atr", label: "ATR" },
+                ] as const
+              ).map((item) => {
+                const on = chartSubPane === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-indicator-toggle={`sub:${item.id}`}
+                    aria-pressed={on}
+                    onClick={() => setChartSubPane(item.id)}
+                    className={clsx(
+                      "pressable rounded-pill border px-2 py-0.5 font-medium",
+                      on
+                        ? "border-accent/45 bg-accentSoft text-accentStrong"
+                        : "border-line bg-panelSolid text-muted hover:text-ink",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 text-nano font-medium text-inkSoft">
                 <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
@@ -593,6 +657,9 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                 pending={matchedAnalysis.chanlun.pending || []}
                 plan={planSafe ?? PLAN_FALLBACK}
                 layers={layers}
+                mainOverlays={mainOverlays}
+                subPaneMode={chartSubPane}
+                onSubPaneModeChange={setChartSubPane}
                 currency={ccy}
                 intervalLabel={matchedAnalysis.interval_label}
                 isIntraday={

@@ -1,0 +1,111 @@
+{
+  "period": "1d",
+  "basis": "加密现货赛道代表交易对 (USDT 等权重，缺失不估算)",
+  "as_of": "2026-12-06T04:31:34.441989+00:00",
+  "items": [
+    {
+      "symbol": "BTC-USDT",
+      "name": "价值存储",
+      "en_name": "Store of Value",
+      "price": 44323.2,
+      "change_percent": -0.89,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:16.072000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "ETH-USDT",
+      "name": "智能合约L1",
+      "en_name": "Smart Contract L1",
+      "price": 1397.58,
+      "change_percent": -0.71,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:31.327000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "SOL-USDT",
+      "name": "高性能公链",
+      "en_name": "High-TPS L1",
+      "price": 58.97,
+      "change_percent": 3.35,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:32.168000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "BNB-USDT",
+      "name": "平台生态",
+      "en_name": "Exchange Ecosystem",
+      "price": 440.57,
+      "change_percent": 2.07,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:32.367000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "XRP-USDT",
+      "name": "跨境清算",
+      "en_name": "Payments",
+      "price": 0.74,
+      "change_percent": 1.66,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:32.368000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "LINK-USDT",
+      "name": "预言机基建",
+      "en_name": "Oracle Infra",
+      "price": 7.42,
+      "change_percent": -0.51,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:32.571000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "AVAX-USDT",
+      "name": "模块化子网",
+      "en_name": "Subnets",
+      "price": 5.46,
+      "change_percent": 0.39,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:33.767000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "UNI-USDT",
+      "name": "去中心化交易",
+      "en_name": "DEX",
+      "price": 3.83,
+      "change_percent": 0.58,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:33.465000+00:00",
+      "available": true
+    },
+    {
+      "symbol": "DOGE-USDT",
+      "name": "社区资产",
+      "en_name": "Community",
+      "price": 0.05,
+      "change_percent": -0.92,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "as_of": "2026-12-06T04:31:33.969000+00:00",
+      "available": true
+    }
+  ],
+  "market": "crypto",
+  "offline_snapshot": true,
+  "quality_status": "STALE",
+  "snapshot_generated_at": "2026-12-06T04:31:13.355436+00:00",
+  "stale_notice_zh": "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。"
+}

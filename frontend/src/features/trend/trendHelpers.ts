@@ -185,6 +185,149 @@ export function describeMaAlignment(latest: Record<number, number | null>): {
   return { label: "均线交织（方向未明）", tone: "neutral" };
 }
 
+/** EMA(period) 指数移动均线；不足 period 根返回空值（绝不前视）。 */
+export function computeEmaSeries(closes: (number | null)[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(closes.length).fill(null);
+  if (period <= 0) return out;
+  const k = 2 / (period + 1);
+  let ema: number | null = null;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < closes.length; i += 1) {
+    const v = closes[i];
+    if (!isFiniteNumber(v)) continue;
+    if (ema === null) {
+      sum += v;
+      count += 1;
+      if (count === period) {
+        ema = sum / period;
+        out[i] = ema;
+      }
+    } else {
+      ema = v * k + ema * (1 - k);
+      out[i] = ema;
+    }
+  }
+  return out;
+}
+
+export type BollingerSeries = {
+  mid: (number | null)[];
+  upper: (number | null)[];
+  lower: (number | null)[];
+};
+
+/** BOLL(period, mult) 布林带；不足 period 根返回空值。 */
+export function computeBollingerSeries(
+  closes: (number | null)[],
+  period = 20,
+  mult = 2,
+): BollingerSeries {
+  const mid: (number | null)[] = new Array(closes.length).fill(null);
+  const upper: (number | null)[] = new Array(closes.length).fill(null);
+  const lower: (number | null)[] = new Array(closes.length).fill(null);
+  if (period <= 1) return { mid, upper, lower };
+  for (let i = period - 1; i < closes.length; i += 1) {
+    let sum = 0;
+    let valid = true;
+    for (let j = i - period + 1; j <= i; j += 1) {
+      const v = closes[j];
+      if (!isFiniteNumber(v)) {
+        valid = false;
+        break;
+      }
+      sum += v;
+    }
+    if (!valid) continue;
+    const mean = sum / period;
+    let sq = 0;
+    for (let j = i - period + 1; j <= i; j += 1) {
+      const d = (closes[j] as number) - mean;
+      sq += d * d;
+    }
+    const std = Math.sqrt(sq / period);
+    mid[i] = mean;
+    upper[i] = mean + mult * std;
+    lower[i] = mean - mult * std;
+  }
+  return { mid, upper, lower };
+}
+
+export type KdjSeries = {
+  k: (number | null)[];
+  d: (number | null)[];
+  j: (number | null)[];
+};
+
+/** 逐根 KDJ(n, kSmooth, dSmooth) 序列，供副图真实绘制。 */
+export function computeKdjSeries(
+  bars: ChanlunBar[],
+  n = 9,
+  kSmooth = 3,
+  dSmooth = 3,
+): KdjSeries {
+  const kArr: (number | null)[] = new Array(bars.length).fill(null);
+  const dArr: (number | null)[] = new Array(bars.length).fill(null);
+  const jArr: (number | null)[] = new Array(bars.length).fill(null);
+  if (bars.length < n) return { k: kArr, d: dArr, j: jArr };
+  let k = 50;
+  let d = 50;
+  const alphaK = 1 / kSmooth;
+  const alphaD = 1 / dSmooth;
+  for (let i = n - 1; i < bars.length; i += 1) {
+    let highN = -Infinity;
+    let lowN = Infinity;
+    for (let j = i - n + 1; j <= i; j += 1) {
+      const b = bars[j];
+      if (isFiniteNumber(b.high)) highN = Math.max(highN, b.high);
+      if (isFiniteNumber(b.low)) lowN = Math.min(lowN, b.low);
+    }
+    const close = bars[i].close;
+    if (!Number.isFinite(highN) || !Number.isFinite(lowN) || !isFiniteNumber(close)) continue;
+    const span = highN - lowN;
+    const rsv = span > 0 ? ((close - lowN) / span) * 100 : 50;
+    k = (1 - alphaK) * k + alphaK * rsv;
+    d = (1 - alphaD) * d + alphaD * k;
+    kArr[i] = k;
+    dArr[i] = d;
+    jArr[i] = 3 * k - 2 * d;
+  }
+  return { k: kArr, d: dArr, j: jArr };
+}
+
+/** 逐根 ATR(period) Wilder 真实波幅序列，供副图真实绘制。 */
+export function computeAtrSeries(bars: ChanlunBar[], period = 14): (number | null)[] {
+  const out: (number | null)[] = new Array(bars.length).fill(null);
+  if (bars.length < period + 1) return out;
+  let trSum = 0;
+  let atr: number | null = null;
+  let validCount = 0;
+  for (let i = 1; i < bars.length; i += 1) {
+    const cur = bars[i];
+    const prevClose = bars[i - 1]?.close;
+    if (!isFiniteNumber(cur.high) || !isFiniteNumber(cur.low) || !isFiniteNumber(prevClose)) {
+      continue;
+    }
+    const tr = Math.max(
+      cur.high - cur.low,
+      Math.abs(cur.high - prevClose),
+      Math.abs(cur.low - prevClose),
+    );
+    if (atr === null) {
+      trSum += tr;
+      validCount += 1;
+      if (validCount === period) {
+        atr = trSum / period;
+        out[i] = atr;
+      }
+    } else {
+      atr = (atr * (period - 1) + tr) / period;
+      out[i] = atr;
+    }
+  }
+  return out;
+}
+
 /** RSI(period)，Wilder 平滑；不足 period+1 根返回空值。 */
 export function computeRsiSeries(closes: (number | null)[], period = 14): (number | null)[] {
   const out: (number | null)[] = new Array(closes.length).fill(null);

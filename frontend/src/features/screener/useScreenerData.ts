@@ -15,6 +15,7 @@ import {
   type ScreenerUniverseResponse,
 } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
+import { useMarketTab } from "@/lib/marketPulse";
 import { useViewer } from "@/lib/viewer";
 import { useToast } from "@/components/motion";
 import {
@@ -54,6 +55,8 @@ export function useScreenerData() {
   const router = useRouter();
   const { toast } = useToast();
   const { canAccessPrivate, ready: viewerReady } = useViewer();
+  const { marketTab } = useMarketTab();
+  const prevTopbarMarketRef = useRef<string>(marketTab);
 
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const [applied, setApplied] = useState<FormState>(DEFAULT_FORM);
@@ -144,6 +147,27 @@ export function useScreenerData() {
     return () => abortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Sync top-bar 4-market selector (us/hk/cn/crypto) into Screener active pool (QP-051)
+  useEffect(() => {
+    if (prevTopbarMarketRef.current === marketTab) return;
+    prevTopbarMarketRef.current = marketTab;
+    const poolMap: Record<string, string> = {
+      us: "US",
+      hk: "HK",
+      cn: "CN",
+      crypto: "CRYPTO",
+    };
+    const nextPool = poolMap[marketTab];
+    if (!nextPool) return;
+    lastMarketPoolRef.current = nextPool;
+    const nextForm: FormState = { ...formRef.current, pool: nextPool };
+    setForm(nextForm);
+    setApplied(nextForm);
+    setPage(1);
+    setTab("filtered");
+    void scan(nextForm, true);
+  }, [marketTab, scan]);
 
   // 1024px 及以下允许收纳筛选区：默认收起，只显示当前门槛摘要。
   useEffect(() => {
