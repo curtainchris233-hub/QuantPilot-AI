@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import threading
 from typing import Any, Callable, List, Optional, Sequence, Tuple
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -40,7 +41,36 @@ def _attach_sqlite_pragmas(target_engine: Any) -> None:
             cursor.close()
 
 
+def _normalize_database_url(database_url: str) -> str:
+    """Normalize PostgreSQL URLs across Neon/Railway/Render/HF Spaces.
+
+    Rewrites legacy ``postgres://`` and bare ``postgresql://`` (which SQLAlchemy 2.1+
+    maps to psycopg v3 by default) to ``postgresql+psycopg2://`` so our declared
+    ``psycopg2-binary`` driver is always selected, and removes libpq
+    ``channel_binding`` query parameters while preserving ``sslmode=require``.
+    """
+    cleaned = str(database_url or "").strip()
+    if not cleaned:
+        return cleaned
+    if cleaned.startswith("postgres://"):
+        cleaned = "postgresql+psycopg2://" + cleaned[len("postgres://") :]
+    elif cleaned.startswith("postgresql://"):
+        cleaned = "postgresql+psycopg2://" + cleaned[len("postgresql://") :]
+    if not cleaned.startswith("postgresql"):
+        return cleaned
+    parts = urlsplit(cleaned)
+    if not parts.query:
+        return cleaned
+    filtered = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k.strip().lower() != "channel_binding"
+    ]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(filtered), parts.fragment))
+
+
 def _create_configured_engine(database_url: str):
+    database_url = _normalize_database_url(database_url)
     sqlite_mode = database_url.startswith("sqlite")
     c_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
     extra_kwargs: dict[str, Any] = (

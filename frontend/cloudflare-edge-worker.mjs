@@ -1,17 +1,24 @@
 /**
- * QuantPilot AI — Cloudflare Workers Edge Gateway & Static Asset Server (Scheme A).
+ * QuantPilot AI — Cloudflare Workers Dual-Domain Edge Gateway & Static Asset Server.
  *
- * Serves the pre-rendered Next.js 15 + React 19 UI via Workers Static Assets (`env.ASSETS`)
- * and routes `/api/qp/*` with:
- * - Zero-trust Cloudflare Named Tunnel forwarding when `env.BACKEND_URL` is configured
- * - Strict `< 5s` upstream timeout (`3200ms`) with automatic 4-market desensitized offline
- *   snapshot fallback (`snapshots/edge/*.json`, tagged `STALE`)
- * - Explicit `503 LOCAL_ENGINE_OFFLINE` on uncached live endpoints
- * - Hard `401 AUTH_REQUIRED` rejection on private/account/write endpoints in public cloud mode
+ * Split-Domain Security Architecture:
+ * 1. Public Portal (`*.workers.dev` or any host != `env.PRIVATE_HOSTNAME`):
+ *    - Strictly `PUBLIC_READ_ONLY` desensitized mode.
+ *    - Serves `/api/qp/session` as public viewer, rejects all mutations and private paths with `401 AUTH_REQUIRED`.
+ *    - Reads freshest public snapshots from `env.SNAPSHOTS_KV` (Workers KV) first, falling back to
+ *      bundled `env.ASSETS` (`snapshots/edge/*.json`), tagged `STALE`. Never reaches private backend.
+ * 2. Private Zero-Trust Owner Portal (`env.PRIVATE_HOSTNAME`, e.g. `qp.16150587.xyz`):
+ *    - Protected at Cloudflare Edge by Zero Trust Access (Email OTP / Service Token).
+ *    - Cryptographically verifies `Cf-Access-Jwt-Assertion` (or `CF_Authorization` cookie) against
+ *      `https://${env.CF_ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs` (RS256) and checks `aud === env.CF_ACCESS_AUD`.
+ *    - Only after verified JWT succeeds: unlocks `/api/qp/session` as `admin` (with `live_channel_enabled: false`)
+ *      and forwards `/api/qp/*` to `env.BACKEND_URL` with `X-QuantPilot-Service-Secret` + `X-QuantPilot-User-Role: admin`.
+ *    - Gracefully degrades GET requests to KV/static `STALE` snapshot if backend is unreachable.
  */
 
 const APP_VERSION = "4.6.0";
 const EDGE_FALLBACK_STATUSES = new Set([502, 503, 504, 521, 522, 523, 524, 530]);
+const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
 
 const SNAPSHOT_MAP = {
   "workbench/bootstrap": "snapshots/edge/workbench_bootstrap.json",
@@ -29,6 +36,8 @@ const SNAPSHOT_MAP = {
   "signals/formal": "snapshots/edge/formal_signals.json",
 };
 
+const ALLOWED_SNAPSHOT_KEYS = new Set(Object.values(SNAPSHOT_MAP));
+
 const PRIVATE_PREFIXES = [
   "trading/",
   "trading",
@@ -39,6 +48,12 @@ const PRIVATE_PREFIXES = [
   "admin/",
   "portfolio/",
 ];
+
+const jwksCache = {
+  url: "",
+  expiresAt: 0,
+  keys: [],
+};
 
 function isPrivatePath(pathStr) {
   const clean = pathStr.replace(/^\/+|\/+$/g, "").toLowerCase();
@@ -58,6 +73,17 @@ function isLoopbackUrl(raw) {
   } catch {
     return true;
   }
+}
+
+export function timingSafeEqualStr(a, b) {
+  const sa = typeof a === "string" ? a : "";
+  const sb = typeof b === "string" ? b : "";
+  if (!sa || !sb || sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 function resolveSnapshotKey(pathStr, searchParams) {
@@ -81,11 +107,126 @@ function jsonResp(body, status = 200, extraHeaders = {}) {
   });
 }
 
-function cloudOfflineCapabilities() {
+function base64UrlToUint8Array(segment) {
+  const padded = segment.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (segment.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function decodeBase64UrlJson(segment) {
+  const bytes = base64UrlToUint8Array(segment);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function extractCfAccessToken(request) {
+  const headerToken = (request.headers.get("Cf-Access-Jwt-Assertion") || "").trim();
+  if (headerToken) return headerToken;
+  const cookie = request.headers.get("Cookie") || "";
+  for (const part of cookie.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === "CF_Authorization") {
+      return part.slice(idx + 1).trim();
+    }
+  }
+  return "";
+}
+
+async function fetchAccessJwks(teamDomain, fetchImpl = fetch) {
+  const cleanDomain = String(teamDomain || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  if (!cleanDomain) return [];
+  const certsUrl = `https://${cleanDomain}/cdn-cgi/access/certs`;
+  const now = Date.now();
+  if (jwksCache.url === certsUrl && jwksCache.expiresAt > now && jwksCache.keys.length > 0) {
+    return jwksCache.keys;
+  }
+  const resp = await fetchImpl(certsUrl, { method: "GET" });
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  const keys = Array.isArray(data?.keys) ? data.keys : [];
+  jwksCache.url = certsUrl;
+  jwksCache.expiresAt = now + JWKS_CACHE_TTL_MS;
+  jwksCache.keys = keys;
+  return keys;
+}
+
+export async function verifyCfAccessJwt(request, env, fetchImpl = fetch) {
+  const teamDomain = String(env.CF_ACCESS_TEAM_DOMAIN || "").trim();
+  const expectedAud = String(env.CF_ACCESS_AUD || "").trim();
+  if (!teamDomain || !expectedAud) {
+    return { valid: false, reason: "ACCESS_NOT_CONFIGURED" };
+  }
+  const token = extractCfAccessToken(request);
+  if (!token) {
+    return { valid: false, reason: "MISSING_ACCESS_JWT" };
+  }
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    return { valid: false, reason: "MALFORMED_JWT" };
+  }
+  try {
+    const header = decodeBase64UrlJson(parts[0]);
+    const payload = decodeBase64UrlJson(parts[1]);
+    if (header?.alg !== "RS256") {
+      return { valid: false, reason: "UNSUPPORTED_ALG" };
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (typeof payload?.exp !== "number" || payload.exp <= nowSec) {
+      return { valid: false, reason: "TOKEN_EXPIRED" };
+    }
+    if (typeof payload?.nbf === "number" && payload.nbf > nowSec + 60) {
+      return { valid: false, reason: "TOKEN_NOT_YET_VALID" };
+    }
+    const audList = Array.isArray(payload?.aud) ? payload.aud : [payload?.aud];
+    if (!audList.includes(expectedAud)) {
+      return { valid: false, reason: "AUD_MISMATCH" };
+    }
+
+    const keys = await fetchAccessJwks(teamDomain, fetchImpl);
+    const matching = header.kid ? keys.filter((k) => k.kid === header.kid) : keys;
+    const candidates = matching.length > 0 ? matching : keys;
+    const signingInput = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+    const signature = base64UrlToUint8Array(parts[2]);
+
+    for (const jwk of candidates) {
+      try {
+        const cryptoKey = await crypto.subtle.importKey(
+          "jwk",
+          jwk,
+          { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+          false,
+          ["verify"],
+        );
+        const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", cryptoKey, signature, signingInput);
+        if (ok) {
+          return {
+            valid: true,
+            email: typeof payload.email === "string" ? payload.email : "",
+            sub: typeof payload.sub === "string" ? payload.sub : "",
+            commonName: typeof payload.common_name === "string" ? payload.common_name : "",
+          };
+        }
+      } catch {
+        // Try next candidate JWK
+      }
+    }
+    return { valid: false, reason: "SIGNATURE_INVALID" };
+  } catch {
+    return { valid: false, reason: "JWT_PARSE_ERROR" };
+  }
+}
+
+function cloudPublicCapabilities() {
   return {
     authenticated: false,
     viewer_role: "public",
-    access_tier: "PUBLIC_READONLY",
+    access_tier: "PUBLIC_READ_ONLY",
     runtime_mode: "cloud",
     can_read_public_research: true,
     can_manage_cloud: false,
@@ -99,31 +240,98 @@ function cloudOfflineCapabilities() {
   };
 }
 
+function cloudPublicSessionPayload() {
+  return {
+    gateway_auth_enabled: true,
+    role: "public",
+    access_tier: "PUBLIC_READ_ONLY",
+    runtime_mode: "cloud",
+    can_access_private: false,
+    can_mutate: false,
+    can_mutate_local_research: false,
+    can_manage_cloud: false,
+    can_manage_paper_account: false,
+    live_channel_enabled: false,
+    can_execute_live: false,
+    can_submit_live_order: false,
+    requires_second_confirmation: true,
+    live_restriction_reason: "CLOUD_PUBLIC_READONLY",
+    user: null,
+  };
+}
+
+function cloudOwnerAdminSessionPayload(auth) {
+  return {
+    gateway_auth_enabled: true,
+    role: "admin",
+    access_tier: "ADMIN",
+    runtime_mode: "cloud",
+    can_access_private: true,
+    can_mutate: true,
+    can_mutate_local_research: false,
+    can_manage_cloud: true,
+    can_manage_paper_account: true,
+    live_channel_enabled: false,
+    can_execute_live: false,
+    can_submit_live_order: false,
+    requires_second_confirmation: true,
+    live_restriction_reason: "LIVE_CHANNEL_NOT_CONFIGURED",
+    user: {
+      email: auth.email || "owner@quantpilot.local",
+      role: "admin",
+      name: auth.email ? auth.email.split("@")[0] : "Owner",
+    },
+  };
+}
+
+function tagStaleSnapshot(data) {
+  data.edge_snapshot = true;
+  data.offline_snapshot = true;
+  data.quality_status = "STALE";
+  data.snapshot_status = "STALE_SNAPSHOT";
+  if (!data.stale_notice_zh) {
+    data.stale_notice_zh = "当前展示最近一次公开脱敏离线快照（只读）。";
+  }
+  return data;
+}
+
 async function serveOfflineSnapshot(request, env, pathStr, searchParams) {
   const snapKey = resolveSnapshotKey(pathStr, searchParams);
-  if (snapKey && env.ASSETS) {
-    try {
-      const assetUrl = new URL(`/${snapKey}`, request.url);
-      const assetResp = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: "GET" }));
-      if (assetResp.ok) {
-        const data = await assetResp.json();
-        if (data && typeof data === "object" && !Array.isArray(data)) {
-          data.edge_snapshot = true;
-          data.offline_snapshot = true;
-          data.quality_status = "STALE";
-          data.snapshot_status = "STALE_SNAPSHOT";
-          if (!data.stale_notice_zh) {
-            data.stale_notice_zh = "本地计算服务已断开，当前展示最近一次公开脱敏离线快照。";
-          }
-          return jsonResp(data, 200, {
+  if (snapKey) {
+    // 1. Prefer dynamic Workers KV snapshot (freshly synced without redeploying Worker)
+    if (env.SNAPSHOTS_KV && typeof env.SNAPSHOTS_KV.get === "function") {
+      try {
+        const kvData = await env.SNAPSHOTS_KV.get(snapKey, "json");
+        if (kvData && typeof kvData === "object" && !Array.isArray(kvData)) {
+          return jsonResp(tagStaleSnapshot(kvData), 200, {
             "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
-            "x-quantpilot-edge-fallback": "edge-static-snapshot",
+            "x-quantpilot-edge-fallback": "edge-kv-snapshot",
             "x-quantpilot-data-stale": "true",
           });
         }
+      } catch {
+        // Fall through to bundled static asset
       }
-    } catch {
-      // Fall through to explicit 503 offline notice
+    }
+
+    // 2. Fall back to bundled static asset in env.ASSETS
+    if (env.ASSETS) {
+      try {
+        const assetUrl = new URL(`/${snapKey}`, request.url);
+        const assetResp = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: "GET" }));
+        if (assetResp.ok) {
+          const data = await assetResp.json();
+          if (data && typeof data === "object" && !Array.isArray(data)) {
+            return jsonResp(tagStaleSnapshot(data), 200, {
+              "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
+              "x-quantpilot-edge-fallback": "edge-static-snapshot",
+              "x-quantpilot-data-stale": "true",
+            });
+          }
+        }
+      } catch {
+        // Fall through to explicit 503 offline notice
+      }
     }
   }
 
@@ -131,7 +339,7 @@ async function serveOfflineSnapshot(request, env, pathStr, searchParams) {
     {
       detail: {
         code: "LOCAL_ENGINE_OFFLINE",
-        message: "本地量化引擎当前未连接，且该接口无可用公开离线快照。",
+        message: "后端量化引擎当前未连接，且该接口无可用公开离线快照。",
         offline: true,
         market: searchParams.get("market") || undefined,
       },
@@ -145,23 +353,154 @@ async function serveOfflineSnapshot(request, env, pathStr, searchParams) {
   );
 }
 
-async function handleApiQp(request, env, url) {
-  const pathStr = url.pathname.replace(/^\/api\/qp\/?/, "").replace(/\/+$/, "");
-  const method = request.method.toUpperCase();
+function degradedHealthResponse() {
+  const caps = cloudPublicCapabilities();
+  return jsonResp(
+    {
+      status: "DEGRADED_OFFLINE_SNAPSHOT",
+      app_name: "QuantPilot AI",
+      version: APP_VERSION,
+      app_version: APP_VERSION,
+      runtime_mode: "cloud",
+      offline_snapshot: true,
+      quality_status: "STALE",
+      database_connected: false,
+      stale_notice_zh: "后端量化引擎当前未连接，云端展示公开脱敏离线快照（只读）。",
+      capabilities: caps,
+      auth_context: {
+        runtime_mode: "cloud",
+        viewer_role: "public",
+        access_tier: "PUBLIC_READ_ONLY",
+        capabilities: caps,
+      },
+    },
+    200,
+    {
+      "cache-control": "no-store",
+      "x-quantpilot-edge-fallback": "edge-static-snapshot",
+      "x-quantpilot-data-stale": "true",
+    },
+  );
+}
 
-  if (method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+async function handleInternalSnapshotSync(request, env) {
+  if (request.method.toUpperCase() !== "POST" && request.method.toUpperCase() !== "PUT") {
+    return jsonResp({ detail: { code: "METHOD_NOT_ALLOWED" } }, 405, { "cache-control": "no-store" });
   }
+  const provided = request.headers.get("X-QuantPilot-Service-Secret") || "";
+  if (!timingSafeEqualStr(provided, String(env.INTERNAL_SERVICE_SECRET || ""))) {
+    return jsonResp({ detail: { code: "AUTH_REQUIRED", message: "未授权的快照同步请求。" } }, 401, {
+      "cache-control": "no-store",
+    });
+  }
+  if (!env.SNAPSHOTS_KV || typeof env.SNAPSHOTS_KV.put !== "function") {
+    return jsonResp({ detail: { code: "KV_NOT_BOUND" } }, 503, { "cache-control": "no-store" });
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResp({ detail: { code: "INVALID_JSON" } }, 400, { "cache-control": "no-store" });
+  }
+  const snapshots = body?.snapshots && typeof body.snapshots === "object" ? body.snapshots : null;
+  if (!snapshots) {
+    return jsonResp({ detail: { code: "MISSING_SNAPSHOTS_MAP" } }, 400, { "cache-control": "no-store" });
+  }
+  const updated = [];
+  for (const [key, payload] of Object.entries(snapshots)) {
+    if (!ALLOWED_SNAPSHOT_KEYS.has(key)) continue;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) continue;
+    const raw = JSON.stringify(payload);
+    if (raw.includes("/Users/") || raw.includes("broker_accounts") || raw.includes("private_watchlist")) {
+      return jsonResp({ detail: { code: "PRIVATE_DATA_REJECTED", key } }, 400, { "cache-control": "no-store" });
+    }
+    await env.SNAPSHOTS_KV.put(key, raw);
+    updated.push(key);
+  }
+  return jsonResp({ ok: true, updated_count: updated.length, updated_keys: updated }, 200, {
+    "cache-control": "no-store",
+  });
+}
 
-  // Strict cloud public read-only boundary: reject private paths and all non-GET mutations
-  if (method !== "GET" && method !== "HEAD") {
+async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fetch) {
+  const auth = await verifyCfAccessJwt(request, env, fetchImpl);
+  if (!auth.valid) {
     return jsonResp(
       {
         detail: {
           code: "AUTH_REQUIRED",
-          message: "云端公开访问模式禁止未授权写操作。",
+          message: "私人工作台需要通过 Cloudflare Access 身份验证。",
+          reason: auth.reason,
         },
       },
+      401,
+      { "cache-control": "no-store" },
+    );
+  }
+
+  const method = request.method.toUpperCase();
+  if (pathStr === "session" && (method === "GET" || method === "HEAD")) {
+    return jsonResp(cloudOwnerAdminSessionPayload(auth), 200, { "cache-control": "no-store" });
+  }
+
+  const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
+  if (!isLoopbackUrl(backendUrl)) {
+    try {
+      const target = `${backendUrl}/api/${pathStr}${url.search}`;
+      const fwdHeaders = new Headers({
+        accept: request.headers.get("accept") || "application/json",
+        "X-QuantPilot-User-Role": "admin",
+      });
+      const ct = request.headers.get("content-type");
+      if (ct) fwdHeaders.set("content-type", ct);
+      if (env.INTERNAL_SERVICE_SECRET) {
+        fwdHeaders.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
+      }
+      if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
+        fwdHeaders.set("CF-Access-Client-Id", String(env.CF_ACCESS_CLIENT_ID));
+        fwdHeaders.set("CF-Access-Client-Secret", String(env.CF_ACCESS_CLIENT_SECRET));
+      }
+      const init = {
+        method,
+        headers: fwdHeaders,
+        signal: AbortSignal.timeout(15_000),
+      };
+      if (method !== "GET" && method !== "HEAD") {
+        init.body = await request.arrayBuffer();
+      }
+      const upstream = await fetchImpl(target, init);
+      if (!EDGE_FALLBACK_STATUSES.has(upstream.status)) {
+        const respHeaders = new Headers(upstream.headers);
+        respHeaders.set("cache-control", "no-store");
+        respHeaders.set("x-quantpilot-edge-mode", "private-owner-live");
+        return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+      }
+    } catch {
+      // Upstream cold-start timeout or down -> graceful fallback below
+    }
+  }
+
+  if (method !== "GET" && method !== "HEAD") {
+    return jsonResp(
+      { detail: { code: "BACKEND_UNAVAILABLE", message: "云端计算引擎正在唤醒或暂不可达，请稍后重试。", offline: true } },
+      503,
+      { "cache-control": "no-store", "x-quantpilot-edge-fallback": "unavailable" },
+    );
+  }
+  if (pathStr === "settings/reachability" || pathStr === "settings/health") {
+    return degradedHealthResponse();
+  }
+  return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
+}
+
+async function handlePublicApi(request, env, url, pathStr) {
+  const method = request.method.toUpperCase();
+  if (pathStr === "session" && (method === "GET" || method === "HEAD")) {
+    return jsonResp(cloudPublicSessionPayload(), 200, { "cache-control": "no-store" });
+  }
+  if (method !== "GET" && method !== "HEAD") {
+    return jsonResp(
+      { detail: { code: "AUTH_REQUIRED", message: "云端公开访问模式禁止未授权写操作。" } },
       401,
       { "cache-control": "no-store" },
     );
@@ -178,102 +517,80 @@ async function handleApiQp(request, env, url) {
       { "cache-control": "no-store" },
     );
   }
+  if (pathStr === "settings/reachability" || pathStr === "settings/health") {
+    return degradedHealthResponse();
+  }
+  return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
+}
 
-  // Live tunnel forwarding when BACKEND_URL is a valid non-loopback HTTPS endpoint
-  const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
-  if (!isLoopbackUrl(backendUrl)) {
-    try {
-      const target = `${backendUrl}/api/${pathStr}${url.search}`;
-      const fwdHeaders = new Headers({ accept: request.headers.get("accept") || "application/json" });
-      if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
-        fwdHeaders.set("CF-Access-Client-Id", String(env.CF_ACCESS_CLIENT_ID));
-        fwdHeaders.set("CF-Access-Client-Secret", String(env.CF_ACCESS_CLIENT_SECRET));
-      }
-      const upstream = await fetch(target, {
-        method,
-        headers: fwdHeaders,
-        signal: AbortSignal.timeout(3_200),
-      });
-      if (!EDGE_FALLBACK_STATUSES.has(upstream.status)) {
-        const respHeaders = new Headers(upstream.headers);
-        respHeaders.set("cache-control", "no-store");
-        return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
-      }
-    } catch {
-      // Timeout or tunnel down -> fall through immediately (< 5s) to offline snapshot
-    }
+export async function handleFetch(request, env, fetchImpl = fetch) {
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  const isPrivateHost =
+    Boolean(env.PRIVATE_HOSTNAME) &&
+    url.hostname.toLowerCase() === String(env.PRIVATE_HOSTNAME).trim().toLowerCase();
+
+  if (url.pathname === "/api/internal/snapshots") {
+    return handleInternalSnapshotSync(request, env);
   }
 
-  // Truthful cloud read-only status for reachability / health probes
-  if (pathStr === "settings/reachability" || pathStr === "settings/health") {
+  if (url.pathname.startsWith("/api/qp/")) {
+    if (method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+    const pathStr = url.pathname.replace(/^\/api\/qp\/?/, "").replace(/\/+$/, "");
+    if (isPrivateHost) {
+      return handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl);
+    }
+    return handlePublicApi(request, env, url, pathStr);
+  }
+
+  if (url.pathname === "/api/auth/get-session") {
+    if (isPrivateHost) {
+      const auth = await verifyCfAccessJwt(request, env, fetchImpl);
+      if (auth.valid) {
+        return jsonResp(
+          {
+            session: { id: "cf-access", active: true },
+            user: { email: auth.email || "owner@quantpilot.local", role: "admin", name: "Owner" },
+          },
+          200,
+          { "cache-control": "no-store" },
+        );
+      }
+    }
+    return jsonResp({ session: null, user: null }, 200, { "cache-control": "no-store" });
+  }
+
+  if (url.pathname.startsWith("/api/")) {
     return jsonResp(
-      {
-        status: "DEGRADED_OFFLINE_SNAPSHOT",
-        app_name: "QuantPilot AI",
-        version: APP_VERSION,
-        app_version: APP_VERSION,
-        runtime_mode: "cloud",
-        offline_snapshot: true,
-        quality_status: "STALE",
-        database_connected: false,
-        stale_notice_zh: "本地量化引擎当前未连接，云端展示公开脱敏离线快照（只读）。",
-        capabilities: cloudOfflineCapabilities(),
-        auth_context: {
-          runtime_mode: "cloud",
-          viewer_role: "public",
-          access_tier: "PUBLIC_READONLY",
-          capabilities: cloudOfflineCapabilities(),
-        },
-      },
-      200,
-      {
-        "cache-control": "no-store",
-        "x-quantpilot-edge-fallback": "edge-static-snapshot",
-        "x-quantpilot-data-stale": "true",
-      },
+      { detail: { code: "LOCAL_ENGINE_OFFLINE", message: "云端边缘模式暂不支持该服务端接口。", offline: true } },
+      503,
+      { "cache-control": "no-store", "x-quantpilot-edge-fallback": "unavailable" },
     );
   }
 
-  return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
+  let resp = await env.ASSETS.fetch(request);
+  if (resp.status === 404 && url.pathname.startsWith("/stock/")) {
+    const fallbackUrl = new URL("/stock/NVDA/", request.url);
+    resp = await env.ASSETS.fetch(new Request(fallbackUrl.toString(), { method: "GET", headers: request.headers }));
+  }
+
+  const ct = resp.headers.get("content-type") || "";
+  if (ct.includes("text/html")) {
+    const hdrs = new Headers(resp.headers);
+    hdrs.set("X-Content-Type-Options", "nosniff");
+    hdrs.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    hdrs.set("X-Frame-Options", "DENY");
+    hdrs.set("X-QuantPilot-Runtime", isPrivateHost ? "cloudflare-workers-private" : "cloudflare-workers-public");
+    return new Response(resp.body, { status: resp.status, headers: hdrs });
+  }
+  return resp;
 }
 
 const worker = {
   async fetch(request, env) {
-    const url = new URL(request.url);
-
-    if (url.pathname.startsWith("/api/qp/")) {
-      return handleApiQp(request, env, url);
-    }
-
-    if (url.pathname === "/api/auth/get-session") {
-      return jsonResp({ session: null, user: null }, 200, { "cache-control": "no-store" });
-    }
-
-    if (url.pathname.startsWith("/api/")) {
-      return jsonResp(
-        { detail: { code: "LOCAL_ENGINE_OFFLINE", message: "云端离线只读模式暂不支持该服务端接口。", offline: true } },
-        503,
-        { "cache-control": "no-store", "x-quantpilot-edge-fallback": "unavailable" },
-      );
-    }
-
-    // Serve Next.js static assets & pre-rendered routes via Workers Assets binding
-    let resp = await env.ASSETS.fetch(request);
-    if (resp.status === 404 && url.pathname.startsWith("/stock/")) {
-      const fallbackUrl = new URL("/stock/NVDA/", request.url);
-      resp = await env.ASSETS.fetch(new Request(fallbackUrl.toString(), { method: "GET", headers: request.headers }));
-    }
-
-    const ct = resp.headers.get("content-type") || "";
-    if (ct.includes("text/html")) {
-      const hdrs = new Headers(resp.headers);
-      hdrs.set("X-Content-Type-Options", "nosniff");
-      hdrs.set("Referrer-Policy", "strict-origin-when-cross-origin");
-      hdrs.set("X-Frame-Options", "DENY");
-      hdrs.set("X-QuantPilot-Runtime", "cloudflare-workers-edge");
-      return new Response(resp.body, { status: resp.status, headers: hdrs });
-    }
-    return resp;
+    return handleFetch(request, env);
   },
 };
 

@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: quantpilot-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: RUNTIME_MODE
+        value: cloud
+      - key: TRADING_LIVE_ENABLED
+        value: "false"
+      - key: QUANTPILOT_DATA_ENV
+        value: local_research
+      - key: QUANTPILOT_DATA_PROFILE
+        value: toolkits_v2
+      - key: ALLOW_TIER_D_PROVIDERS
+        value: "true"
+      - key: ENABLE_SCHEDULER
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: INTERNAL_SERVICE_SECRET
+        sync: false

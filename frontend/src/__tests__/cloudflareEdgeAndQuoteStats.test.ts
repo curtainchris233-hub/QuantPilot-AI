@@ -182,4 +182,103 @@ describe("Cloudflare edge snapshot helpers and quote turnover formatting", () =>
     expect(fmtTurnoverRate(-0.5)).toBe("不可用");
     expect(fmtTurnoverRate(3.456)).toBe("3.46%");
   });
+
+  it("enforces split-domain public/private routing, KV priority, and /api/qp/session in cloudflare-edge-worker", async () => {
+    const { handleFetch } = await import("../../cloudflare-edge-worker.mjs");
+    const kvStore = new Map<string, string>([
+      [
+        "snapshots/edge/market_overview.json",
+        JSON.stringify({ market_regime: "BULL_KV", source: "kv_sync" }),
+      ],
+    ]);
+    const mockEnv = {
+      PRIVATE_HOSTNAME: "qp.16150587.xyz",
+      CF_ACCESS_TEAM_DOMAIN: "achris233.cloudflareaccess.com",
+      CF_ACCESS_AUD: "aud-test-123",
+      BACKEND_URL: "https://backend.example.up.railway.app",
+      INTERNAL_SERVICE_SECRET: "super-secret-token-value-12345678",
+      SNAPSHOTS_KV: {
+        get: async (key: string) => {
+          const v = kvStore.get(key);
+          return v ? JSON.parse(v) : null;
+        },
+        put: async (key: string, val: string) => {
+          kvStore.set(key, val);
+        },
+      },
+      ASSETS: {
+        fetch: async () =>
+          new Response(JSON.stringify({ market_regime: "STATIC_FALLBACK" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+    };
+
+    // 1. Public workers.dev /api/qp/session returns public readonly viewer
+    const pubSession = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/qp/session"),
+      mockEnv,
+    );
+    expect(pubSession.status).toBe(200);
+    expect(await pubSession.json()).toMatchObject({
+      role: "public",
+      access_tier: "PUBLIC_READ_ONLY",
+      can_access_private: false,
+      can_manage_paper_account: false,
+    });
+
+    // 2. Public workers.dev prefers KV snapshot over static ASSETS and marks STALE
+    const kvHit = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/qp/market/overview"),
+      mockEnv,
+    );
+    expect(kvHit.status).toBe(200);
+    expect(kvHit.headers.get("x-quantpilot-edge-fallback")).toBe("edge-kv-snapshot");
+    expect(kvHit.headers.get("x-quantpilot-data-stale")).toBe("true");
+    expect(await kvHit.json()).toMatchObject({
+      market_regime: "BULL_KV",
+      offline_snapshot: true,
+      quality_status: "STALE",
+    });
+
+    // 3. Private host without Cloudflare Access JWT is rejected with 401 AUTH_REQUIRED
+    const unauthPrivate = await handleFetch(
+      new Request("https://qp.16150587.xyz/api/qp/trading/accounts"),
+      mockEnv,
+    );
+    expect(unauthPrivate.status).toBe(401);
+    expect(await unauthPrivate.json()).toMatchObject({
+      detail: { code: "AUTH_REQUIRED" },
+    });
+
+    // 4. Internal KV sync rejects wrong secret and accepts valid secret
+    const badSync = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/internal/snapshots", {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-QuantPilot-Service-Secret": "wrong" },
+        body: JSON.stringify({ snapshots: {} }),
+      }),
+      mockEnv,
+    );
+    expect(badSync.status).toBe(401);
+
+    const goodSync = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/internal/snapshots", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "X-QuantPilot-Service-Secret": "super-secret-token-value-12345678",
+        },
+        body: JSON.stringify({
+          snapshots: {
+            "snapshots/edge/formal_signals.json": { items: [], quality_status: "EOD" },
+          },
+        }),
+      }),
+      mockEnv,
+    );
+    expect(goodSync.status).toBe(200);
+    expect(await goodSync.json()).toMatchObject({ ok: true, updated_count: 1 });
+  });
 });

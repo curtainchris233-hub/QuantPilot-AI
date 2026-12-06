@@ -1,0 +1,53 @@
+name: Sync Backend to Hugging Face Space
+
+on:
+  workflow_dispatch:
+    inputs:
+      space_id:
+        description: "Target Hugging Face Space ID (e.g. username/quantpilot-engine). Defaults to HF_SPACE_ID secret."
+        required: false
+        type: string
+
+jobs:
+  sync-hf-space:
+    name: Push FastAPI Docker backend to HF Space (2 vCPU / 16 GB Free)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Hugging Face credentials
+        id: check
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ inputs.space_id || secrets.HF_SPACE_ID }}
+        run: |
+          if [[ -z "$HF_TOKEN" || -z "$HF_SPACE_ID" ]]; then
+            echo "::error::Configure HF_TOKEN and HF_SPACE_ID secrets (or pass space_id input) to sync Hugging Face Space."
+            exit 1
+          fi
+          echo "space_id=$HF_SPACE_ID" >> "$GITHUB_OUTPUT"
+      - name: Stage HF Space Docker context and push
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          TARGET_SPACE: ${{ steps.check.outputs.space_id }}
+        run: |
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          rsync -a \
+            --exclude '.venv' \
+            --exclude '__pycache__' \
+            --exclude '.pytest_cache' \
+            --exclude 'tests' \
+            --exclude 'data/*.db*' \
+            --exclude '.env*' \
+            backend/ "$STAGE/"
+          cp VERSION "$STAGE/VERSION"
+          cp backend/Dockerfile.hf "$STAGE/Dockerfile"
+          cp backend/README.hf.md "$STAGE/README.md"
+          cd "$STAGE"
+          git init -b main
+          git config user.name "QuantPilot CI"
+          git config user.email "quantpilot-ci@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: sync QuantPilot backend for HF Spaces Docker"
+          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${TARGET_SPACE}" main

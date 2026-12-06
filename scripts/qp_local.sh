@@ -41,12 +41,51 @@ ensure_layout() {
 }
 
 load_optional_env() {
-    if [[ -f "$QUANTPILOT_USER_DATA_DIR/.env.local" ]]; then
-        set -a
-        # shellcheck disable=SC1090
-        source "$QUANTPILOT_USER_DATA_DIR/.env.local"
-        set +a
+    for env_candidate in "$QUANTPILOT_USER_DATA_DIR/.env" "$QUANTPILOT_USER_DATA_DIR/.env.local"; do
+        if [[ -f "$env_candidate" ]]; then
+            set -a
+            # shellcheck disable=SC1090
+            source "$env_candidate"
+            set +a
+        fi
+    done
+}
+
+resolve_local_or_neon_db() {
+    local requested_mode="${1:-${QP_DB_MODE:-auto}}"
+    if [[ "$requested_mode" == "local" ]]; then
+        unset DATABASE_URL
+        export QP_ACTIVE_DB_MODE="local_sqlite"
+        return 0
     fi
+    if [[ -n "${NEON_DATABASE_URL:-}" ]]; then
+        if "$PYTHON_BIN" - "$NEON_DATABASE_URL" <<'PY' >/dev/null 2>&1
+import socket, sys
+from urllib.parse import urlsplit
+p = urlsplit(sys.argv[1])
+host = p.hostname
+port = p.port or 5432
+if not host:
+    sys.exit(1)
+with socket.create_connection((host, port), timeout=3.0):
+    pass
+PY
+        then
+            export DATABASE_URL="$NEON_DATABASE_URL"
+            export QP_ACTIVE_DB_MODE="neon_postgresql"
+            echo "Database : Neon PostgreSQL 17 (shared cloud-local live DB)"
+            return 0
+        else
+            if [[ "$requested_mode" == "neon" ]]; then
+                echo "Warning: --db neon requested, but Neon endpoint is unreachable; falling back to local SQLite." >&2
+            else
+                echo "Notice: Neon endpoint unreachable offline; automatically falling back to local SQLite." >&2
+            fi
+        fi
+    fi
+    unset DATABASE_URL
+    export QP_ACTIVE_DB_MODE="local_sqlite"
+    echo "Database : Local SQLite ($QUANTPILOT_USER_DATA_DIR/state/quantpilot_local.db)"
 }
 
 is_running() {
@@ -79,8 +118,26 @@ stop_service() {
 }
 
 cmd_start() {
+    local db_mode="${QP_DB_MODE:-auto}"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --db)
+                db_mode="${2:-auto}"
+                shift 2
+                ;;
+            --db=*)
+                db_mode="${1#--db=}"
+                shift
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+
     ensure_layout
     load_optional_env
+    resolve_local_or_neon_db "$db_mode"
 
     if [[ ! -x "$PYTHON_BIN" ]]; then
         echo "Error: Python venv not found at $PYTHON_BIN" >&2
@@ -310,13 +367,49 @@ finally:
 PY
 }
 
+cmd_sync_neon() {
+    ensure_layout
+    load_optional_env
+    if [[ -z "${NEON_DATABASE_URL:-}" ]]; then
+        echo "Error: NEON_DATABASE_URL is not configured in $QUANTPILOT_USER_DATA_DIR/.env" >&2
+        exit 1
+    fi
+    local xlsx_file="${1:-$QUANTPILOT_USER_DATA_DIR/longbridge_watchlist_2026-11-29.xlsx}"
+    if [[ ! -f "$xlsx_file" ]]; then
+        echo "Error: Watchlist file not found at $xlsx_file" >&2
+        exit 1
+    fi
+    echo "Syncing local watchlist into Neon PostgreSQL 17..."
+    (
+        cd "$BACKEND_DIR"
+        DATABASE_URL="$NEON_DATABASE_URL" "$PYTHON_BIN" - "$xlsx_file" <<'PY'
+import json, pathlib, sys
+import database
+from intelligence.workbench_service import import_watchlist_from_payload, parse_longbridge_watchlist_xlsx_bytes
+
+xlsx_path = pathlib.Path(sys.argv[1])
+database.init_db()
+parsed = parse_longbridge_watchlist_xlsx_bytes(xlsx_path.read_bytes(), source_filename=xlsx_path.name)
+res = import_watchlist_from_payload(parsed, actor="qp_local_sync_neon")
+print(json.dumps({
+    "ok": True,
+    "dialect": database.engine.dialect.name,
+    "status": res.get("status"),
+    "total_items": (res.get("counts") or {}).get("total"),
+    "net_added": (res.get("watchlist") or {}).get("net_added"),
+    "custom_groups": (res.get("groups") or {}).get("custom_groups_synced"),
+}, ensure_ascii=False))
+PY
+    )
+}
+
 cmd_logs() {
     ensure_layout
     tail -n 60 "$LOG_DIR/backend.log" "$LOG_DIR/frontend.log" 2>/dev/null || echo "No logs yet in $LOG_DIR"
 }
 
 usage() {
-    echo "Usage: $0 {start|stop|status|sync|publish-r2|backup|restore-verify|logs}"
+    echo "Usage: $0 {start [--db auto|neon|local]|stop|status|sync|sync-neon|publish-r2|backup|restore-verify|logs}"
 }
 
 subcmd="${1:-start}"
@@ -326,6 +419,7 @@ case "$subcmd" in
     stop) cmd_stop "$@" ;;
     status) cmd_status "$@" ;;
     sync) cmd_sync "$@" ;;
+    sync-neon) cmd_sync_neon "$@" ;;
     publish-r2) cmd_publish_r2 "$@" ;;
     backup) cmd_backup "$@" ;;
     restore-verify) cmd_restore_verify "$@" ;;

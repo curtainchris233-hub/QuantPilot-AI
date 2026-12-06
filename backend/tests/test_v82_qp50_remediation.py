@@ -389,3 +389,21 @@ def test_version_alignment_endpoints_and_snapshot_privacy_guard(qp50_client: Tes
     with pytest.raises(ValueError, match="private"):
         assert_no_private_data_in_snapshot({"broker_accounts": []})
     assert_no_private_data_in_snapshot({"market_regime": "NEUTRAL", "indices": []})
+
+
+def test_normalize_database_url_for_neon_and_paas():
+    from database import _normalize_database_url
+
+    assert (
+        _normalize_database_url(
+            "postgres://user:pass@ep-demo.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+        )
+        == "postgresql+psycopg2://user:pass@ep-demo.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+    )
+    assert (
+        _normalize_database_url(
+            "postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require"
+        )
+        == "postgresql+psycopg2://user:pass@ep-demo.neon.tech/neondb?sslmode=require"
+    )
+    assert _normalize_database_url("sqlite:///./data/quantpilot.db") == "sqlite:///./data/quantpilot.db"
