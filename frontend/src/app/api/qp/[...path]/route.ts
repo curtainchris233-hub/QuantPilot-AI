@@ -6,6 +6,11 @@ import {
   resolveAccessCapabilities,
   type NormalizedAccessCapabilities,
 } from "@/lib/accessCapabilities";
+import {
+  applyCloudflareAccessHeaders,
+  EDGE_FALLBACK_STATUSES,
+  tryReadEdgeSnapshotFallback,
+} from "@/lib/edgeSnapshots";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -85,8 +90,10 @@ function resolveServerRuntimeMode(): ServerRuntimeMode {
 }
 
 function getClientIp(req: NextRequest): string {
-  // SEC-05: Prefer Vercel's trusted edge header & x-real-ip; fall back to the rightmost
-  // (proxy-appended) x-forwarded-for entry rather than the spoofable leftmost value.
+  // SEC-05: Prefer Cloudflare's trusted edge header, then Vercel's header & x-real-ip;
+  // fall back to the rightmost (proxy-appended) x-forwarded-for entry.
+  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
   const vercelFwd = req.headers.get("x-vercel-forwarded-for");
   if (vercelFwd) {
     const parts = vercelFwd.split(",").map((s) => s.trim()).filter(Boolean);
@@ -112,8 +119,9 @@ function backendBaseUrl(): string {
 
 async function probeBackendCapabilities(headers: Headers): Promise<CapabilityProbeResult> {
   try {
+    const probeHeaders = applyCloudflareAccessHeaders(new Headers(headers));
     const probe = await fetch(`${backendBaseUrl()}/api/settings/reachability`, {
-      headers,
+      headers: probeHeaders,
       cache: "no-store",
       signal: AbortSignal.timeout(3_000),
     });
@@ -560,6 +568,10 @@ async function proxyRequest(
       forwardHeaders.set("X-QuantPilot-Local-Token", localSessionToken);
     }
   }
+  applyCloudflareAccessHeaders(forwardHeaders);
+
+  const canUseEdgeSnapshotFallback =
+    runtimeMode === "cloud" && method === "GET" && !admin;
 
   const body =
     method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer().catch(() => undefined);
@@ -590,6 +602,19 @@ async function proxyRequest(
       signal: AbortSignal.timeout(isSseRoute ? 36_000 : isLongRoute ? 90_000 : 45_000),
     });
 
+    if (canUseEdgeSnapshotFallback && EDGE_FALLBACK_STATUSES.has(upstream.status)) {
+      const snap = await tryReadEdgeSnapshotFallback(pathStr);
+      if (snap) {
+        return NextResponse.json(snap, {
+          status: 200,
+          headers: {
+            "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
+            "x-quantpilot-edge-fallback": "r2-snapshot",
+          },
+        });
+      }
+    }
+
     const respContentType = upstream.headers.get("content-type") || "";
     if (respContentType.includes("text/event-stream") && upstream.body) {
       return new NextResponse(upstream.body, {
@@ -619,6 +644,18 @@ async function proxyRequest(
       headers: respHeaders,
     });
   } catch {
+    if (canUseEdgeSnapshotFallback) {
+      const snap = await tryReadEdgeSnapshotFallback(pathStr);
+      if (snap) {
+        return NextResponse.json(snap, {
+          status: 200,
+          headers: {
+            "cache-control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
+            "x-quantpilot-edge-fallback": "r2-snapshot",
+          },
+        });
+      }
+    }
     return NextResponse.json(
       {
         detail: {

@@ -95,6 +95,11 @@ class Settings(BaseSettings):
     HOST: str = "127.0.0.1"
     PORT: int = 8000
 
+    # Local research & data toolkit routing (v8.0)
+    QUANTPILOT_DATA_ENV: str = ""
+    QUANTPILOT_DATA_PROFILE: str = ""
+    ALLOW_TIER_D_PROVIDERS: bool = False
+
     # Desktop / Local Research OS UserData directory & per-launch loopback session token (v4.5 D02)
     QUANTPILOT_USER_DATA_DIR: str = Field(
         default="",

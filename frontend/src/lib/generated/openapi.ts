@@ -150,6 +150,7 @@ export interface components {
     BarItem: {
       adj_close?: number | null;
       adjustment?: string | null;
+      amount?: number | null;
       asset_type?: string | null;
       available_at_utc?: string | null;
       bar_end_utc?: string | null;
@@ -171,6 +172,7 @@ export interface components {
       session_date?: string | null;
       source_id?: string | null;
       symbol?: string | null;
+      turnover_rate?: number | null;
       venue?: string | null;
       volume: number;
       [key: string]: unknown;
@@ -188,6 +190,16 @@ export interface components {
       portfolio_allocation?: Record<string, unknown> | null;
       strategy_id: string;
       succeeded_count: number;
+      [key: string]: unknown;
+    };
+    BlsMacroSnapshotResponse: {
+      available?: boolean;
+      citation?: string | null;
+      error?: string | null;
+      indicators?: Record<string, Record<string, unknown>>;
+      retrieved_at?: string | null;
+      series_count?: number;
+      source?: string;
       [key: string]: unknown;
     };
     BrokerAccountDeleteResponse: {
@@ -2013,6 +2025,7 @@ export interface components {
       [key: string]: unknown;
     };
     QuoteResponse: {
+      amount?: number | null;
       canonical_symbol?: string | null;
       change?: number | null;
       change_percent?: number | null;
@@ -2035,6 +2048,7 @@ export interface components {
       quality_status?: "REALTIME" | "DELAYED" | "EOD" | "STALE" | "UNAVAILABLE" | "PIT_FILTERED" | (string & {}) | null;
       source?: string | null;
       symbol?: string | null;
+      turnover_rate?: number | null;
       updated_at?: string | null;
       volume?: number | null;
       [key: string]: unknown;
@@ -2602,6 +2616,22 @@ export interface components {
       short_sale_volume?: Record<string, unknown>;
       symbol: string;
       weekly_ats?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    ShortVolumeResponse: {
+      available?: boolean;
+      finra_symbol?: string | null;
+      market?: string | null;
+      note_zh?: string | null;
+      short_exempt_volume?: number | null;
+      short_ratio?: number | null;
+      short_ratio_pct?: number | null;
+      short_volume?: number | null;
+      source?: string;
+      symbol: string;
+      total_volume?: number | null;
+      trade_date?: string | null;
+      updated_at?: string | null;
       [key: string]: unknown;
     };
     SignalCalibrationResponse: {
@@ -3206,6 +3236,24 @@ export interface components {
       items?: Array<components["schemas"]["ValidationReportResponse"]>;
       [key: string]: unknown;
     };
+    VixTermStructureResponse: {
+      as_of_date?: string | null;
+      available?: boolean;
+      dates?: Record<string, string | null>;
+      errors?: Array<string>;
+      source?: string;
+      structure?: string;
+      structure_zh?: string;
+      updated_at?: string | null;
+      vix?: number | null;
+      vix1y?: number | null;
+      vix3m?: number | null;
+      vix3m_minus_vix?: number | null;
+      vix6m?: number | null;
+      vix9d?: number | null;
+      vix9d_to_vix_ratio?: number | null;
+      [key: string]: unknown;
+    };
     WalkForwardResponse: {
       completed_at: string;
       folds?: Array<Record<string, unknown>>;
@@ -3400,6 +3448,18 @@ export interface components {
       week_start?: string | null;
       [key: string]: unknown;
     };
+    WorkbenchBootstrapResponse: {
+      as_of?: string | null;
+      autopilot_status?: Record<string, unknown> | null;
+      daily_brief_latest?: Record<string, unknown> | null;
+      edge_snapshot?: boolean | null;
+      formal_signals?: Record<string, unknown> | null;
+      generated_at?: string | null;
+      market_overview?: Record<string, unknown> | null;
+      source_mode?: string | null;
+      workbench_pulse?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
     WorkbenchPulseResponse: {
       as_of?: string | null;
       earnings_radar?: Array<Record<string, unknown>> | Record<string, unknown> | null;
@@ -3429,6 +3489,7 @@ export type BarIdentity = components["schemas"]["BarIdentity"];
 export type BarItem = components["schemas"]["BarItem"];
 export type BatchRunSummaryResponse = components["schemas"]["BatchRunSummaryResponse"];
 export type BatchValidateResponse = components["schemas"]["BatchValidateResponse"];
+export type BlsMacroSnapshotResponse = components["schemas"]["BlsMacroSnapshotResponse"];
 export type BrokerAccountDeleteResponse = components["schemas"]["BrokerAccountDeleteResponse"];
 export type BrokerAccountMutationResponse = components["schemas"]["BrokerAccountMutationResponse"];
 export type BrokerAccountSyncResponse = components["schemas"]["BrokerAccountSyncResponse"];
@@ -3612,6 +3673,7 @@ export type ShadowSessionMutationResponse = components["schemas"]["ShadowSession
 export type ShadowSessionStepResponse = components["schemas"]["ShadowSessionStepResponse"];
 export type ShadowSessionsListResponse = components["schemas"]["ShadowSessionsListResponse"];
 export type ShortOtcResponse = components["schemas"]["ShortOtcResponse"];
+export type ShortVolumeResponse = components["schemas"]["ShortVolumeResponse"];
 export type SignalCalibrationResponse = components["schemas"]["SignalCalibrationResponse"];
 export type SignalItemSchema = components["schemas"]["SignalItemSchema"];
 export type SignalLedgerBackfillResponse = components["schemas"]["SignalLedgerBackfillResponse"];
@@ -3664,6 +3726,7 @@ export type UniverseScanRunResponse = components["schemas"]["UniverseScanRunResp
 export type ValidationError = components["schemas"]["ValidationError"];
 export type ValidationReportResponse = components["schemas"]["ValidationReportResponse"];
 export type ValidationReportsListResponse = components["schemas"]["ValidationReportsListResponse"];
+export type VixTermStructureResponse = components["schemas"]["VixTermStructureResponse"];
 export type WalkForwardResponse = components["schemas"]["WalkForwardResponse"];
 export type WatchlistCatalogImportResponse = components["schemas"]["WatchlistCatalogImportResponse"];
 export type WatchlistGroupMutationResponse = components["schemas"]["WatchlistGroupMutationResponse"];
@@ -3684,6 +3747,7 @@ export type WebhookSettingsPublicResponse = components["schemas"]["WebhookSettin
 export type WebhookSettingsUpdateResponse = components["schemas"]["WebhookSettingsUpdateResponse"];
 export type WeeklyDigestPushResponse = components["schemas"]["WeeklyDigestPushResponse"];
 export type WeeklyDigestResponse = components["schemas"]["WeeklyDigestResponse"];
+export type WorkbenchBootstrapResponse = components["schemas"]["WorkbenchBootstrapResponse"];
 export type WorkbenchPulseResponse = components["schemas"]["WorkbenchPulseResponse"];
 
 export interface operations {
@@ -6489,6 +6553,21 @@ export interface operations {
       };
     };
   };
+  get_bls_macro_snapshot_api_market_macro_bls_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BlsMacroSnapshotResponse"];
+        };
+      };
+    };
+  };
   get_daily_brief_api_signals_daily_brief_get: {
     parameters: {
       path?: never;
@@ -6926,6 +7005,28 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineVirtualAccountResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_finra_short_volume_api_market_short_volume__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ShortVolumeResponse"];
         };
       };
       "422": {
@@ -7694,6 +7795,21 @@ export interface operations {
       "422": {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_vix_term_structure_api_market_vix_term_structure_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["VixTermStructureResponse"];
         };
       };
     };
@@ -9607,6 +9723,28 @@ export interface operations {
       };
     };
   };
+  workbench_bootstrap_api_workbench_bootstrap_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WorkbenchBootstrapResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   workbench_create_watchlist_group_api_workbench_watchlist_groups_post: {
     parameters: {
       path?: never;
@@ -10182,6 +10320,9 @@ export interface paths {
   "/api/market/macro-calendar": {
     get: operations["get_us_macro_calendar_api_market_macro_calendar_get"];
   };
+  "/api/market/macro/bls": {
+    get: operations["get_bls_macro_snapshot_api_market_macro_bls_get"];
+  };
   "/api/market/options/{symbol}": {
     get: operations["get_symbol_options_wall_api_market_options__symbol__get"];
   };
@@ -10203,6 +10344,9 @@ export interface paths {
   "/api/market/sectors": {
     get: operations["get_sector_heatmap_api_market_sectors_get"];
   };
+  "/api/market/short-volume/{symbol}": {
+    get: operations["get_finra_short_volume_api_market_short_volume__symbol__get"];
+  };
   "/api/market/snapshots/{symbol}": {
     get: operations["get_market_snapshot_api_market_snapshots__symbol__get"];
   };
@@ -10220,6 +10364,9 @@ export interface paths {
   };
   "/api/market/temperature": {
     get: operations["get_market_temperature_api_market_temperature_get"];
+  };
+  "/api/market/vix-term-structure": {
+    get: operations["get_vix_term_structure_api_market_vix_term_structure_get"];
   };
   "/api/monitor/deliveries": {
     get: operations["api_list_unified_deliveries_api_monitor_deliveries_get"];
@@ -10603,6 +10750,9 @@ export interface paths {
   };
   "/api/trend/{symbol}/pine": {
     get: operations["get_symbol_pine_script_api_trend__symbol__pine_get"];
+  };
+  "/api/workbench/bootstrap": {
+    get: operations["workbench_bootstrap_api_workbench_bootstrap_get"];
   };
   "/api/workbench/pulse": {
     get: operations["workbench_pulse_api_workbench_pulse_get"];

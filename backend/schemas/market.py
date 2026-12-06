@@ -44,6 +44,8 @@ class BarItem(FlexibleSchema):
     close: float
     volume: float
     adj_close: Optional[float] = None
+    amount: Optional[float] = None
+    turnover_rate: Optional[float] = None
     instrument_id: Optional[str] = None
     market: Optional[str] = None
     symbol: Optional[str] = None
@@ -79,6 +81,8 @@ class QuoteResponse(FlexibleSchema):
     low: Optional[float] = None
     previous_close: Optional[float] = None
     volume: Optional[float] = None
+    amount: Optional[float] = None
+    turnover_rate: Optional[float] = None
     market_cap: Optional[float] = None
     pe_ratio: Optional[float] = None
     pb_ratio: Optional[float] = None
@@ -399,4 +403,54 @@ class DatasetImportResponse(FlexibleSchema):
     bar_start_utc: Optional[str] = None
     bar_end_utc: Optional[str] = None
     fetched_at_utc: str
+
+
+class VixTermStructureResponse(FlexibleSchema):
+    """CBOE VIX term structure snapshot (VIX9D / VIX / VIX3M / VIX6M / VIX1Y)."""
+
+    available: bool = False
+    structure: str = "unavailable"
+    structure_zh: str = ""
+    vix9d: Optional[float] = None
+    vix: Optional[float] = None
+    vix3m: Optional[float] = None
+    vix6m: Optional[float] = None
+    vix1y: Optional[float] = None
+    vix3m_minus_vix: Optional[float] = None
+    vix9d_to_vix_ratio: Optional[float] = None
+    as_of_date: Optional[str] = None
+    dates: Dict[str, Optional[str]] = {}
+    source: str = "cboe_cdn"
+    errors: List[str] = []
+    updated_at: Optional[str] = None
+
+
+class BlsMacroSnapshotResponse(FlexibleSchema):
+    """Official US BLS Public API v1 core macro indicator batch snapshot."""
+
+    available: bool = False
+    series_count: int = 0
+    indicators: Dict[str, Dict[str, Any]] = {}
+    retrieved_at: Optional[str] = None
+    citation: Optional[str] = None
+    source: str = "bls_public_api_v1"
+    error: Optional[str] = None
+
+
+class ShortVolumeResponse(FlexibleSchema):
+    """FINRA Reg SHO daily short volume snapshot (non-redistributable research context)."""
+
+    symbol: str
+    finra_symbol: Optional[str] = None
+    available: bool = False
+    trade_date: Optional[str] = None
+    short_volume: Optional[float] = None
+    short_exempt_volume: Optional[float] = None
+    total_volume: Optional[float] = None
+    short_ratio: Optional[float] = None
+    short_ratio_pct: Optional[float] = None
+    market: Optional[str] = None
+    source: str = "finra_regsho"
+    note_zh: Optional[str] = None
+    updated_at: Optional[str] = None
 

@@ -222,6 +222,27 @@ export function fmtVolume(value: number | null | undefined, code: StockMarketCod
   return `${n.toLocaleString("en-US")} ${unit}`.trim();
 }
 
+/** 成交额 → 「12.34 亿元 / 万美元」。缺失或负值严格返回「不可用」，不用成交量乘现价估算。 */
+export function fmtTurnoverAmount(
+  value: number | null | undefined,
+  currency?: string | null,
+): string {
+  if (!isFiniteNumber(value) || value < 0) return "不可用";
+  const unit = currencyUnitZh(currency);
+  if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 亿${unit}`;
+  if (value >= 1e4) return `${(value / 1e4).toFixed(2)} 万${unit}`;
+  return `${value.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} ${unit}`;
+}
+
+/** 换手率（百分比数值，如 1.28 → 「1.28%」）。缺失或负值严格返回「不可用」。 */
+export function fmtTurnoverRate(value: number | null | undefined, digits = 2): string {
+  if (!isFiniteNumber(value) || value < 0) return "不可用";
+  return `${value.toFixed(digits)}%`;
+}
+
 /* ------------------------------ 信号口径 ------------------------------- */
 
 export const SIGNAL_ACTION_LABEL: Record<string, string> = {

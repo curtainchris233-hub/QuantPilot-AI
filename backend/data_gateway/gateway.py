@@ -1,5 +1,6 @@
 import logging
 import math
+import os
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -79,6 +80,19 @@ from data_gateway.commercial_providers import (
     supports_fmp,
     supports_polygon,
 )
+from data_gateway.global_sources import (
+    fetch_eastmoney_us_hk_fundamentals,
+    fetch_eastmoney_us_hk_quote,
+    fetch_sina_hk_quote,
+    fetch_sina_us_daily_bars,
+    fetch_sina_us_quote,
+    fetch_tencent_hk_bars,
+)
+from data_gateway.cn_sources import (
+    fetch_cn_tencent_kline,
+    fetch_sina_cn_financials,
+)
+from config import settings
 from data_gateway.quality import (
     QualityStatus,
     assess_bar_series_quality,
@@ -778,6 +792,63 @@ class MarketDataGateway:
     ) -> BarFetchResult:
         return fetch_yfinance_intraday_bars(ident, period=period, interval=interval)
 
+    @staticmethod
+    def _is_toolkits_v2_profile() -> bool:
+        raw = (os.getenv("QUANTPILOT_DATA_PROFILE") or settings.QUANTPILOT_DATA_PROFILE or "").strip().lower()
+        return raw == "toolkits_v2"
+
+    @staticmethod
+    def _allow_tier_d_providers() -> bool:
+        raw = os.getenv("ALLOW_TIER_D_PROVIDERS")
+        if raw is not None and raw.strip():
+            return raw.strip().lower() in ("1", "true", "yes", "on")
+        return bool(settings.ALLOW_TIER_D_PROVIDERS)
+
+    def _effective_bar_providers(self, market: str) -> Optional[List[str]]:
+        if not self._is_toolkits_v2_profile():
+            return MARKET_BAR_PROVIDERS.get(market)
+        tier_d = self._allow_tier_d_providers()
+        if market == "us_equity":
+            base = ["sina_us_daily", "cboe_cdn", "polygon", "alpha_vantage", "tencent", "stooq"]
+            return base + (["yahoo_v8", "yfinance", "nasdaq_api"] if tier_d else [])
+        if market == "hk_equity":
+            base = ["tencent_hk_toolkit", "tencent"]
+            return base + (["yahoo_v8", "yfinance"] if tier_d else [])
+        if market == "a_share":
+            base = ["tencent_cn_toolkit", "tencent"]
+            return base + (["yahoo_v8", "yfinance"] if tier_d else [])
+        if market == "crypto":
+            base = ["okx_public", "binance_public"]
+            return base + (["yahoo_v8", "yfinance"] if tier_d else [])
+        return MARKET_BAR_PROVIDERS.get(market)
+
+    def _effective_quote_providers(self, market: str) -> Optional[List[str]]:
+        if not self._is_toolkits_v2_profile():
+            return MARKET_QUOTE_PROVIDERS.get(market)
+        tier_d = self._allow_tier_d_providers()
+        if market == "us_equity":
+            base = [
+                "tencent_rt",
+                "sina_us_rt",
+                "eastmoney_push2",
+                "cboe_cdn",
+                "finnhub",
+                "polygon",
+                "fmp",
+                "federal_reserve",
+            ]
+            return base + (["yahoo_v8", "yfinance", "nasdaq_api"] if tier_d else [])
+        if market == "hk_equity":
+            base = ["tencent_rt", "sina_hk_rt", "eastmoney_push2"]
+            return base + (["yahoo_v8", "yfinance"] if tier_d else [])
+        if market == "a_share":
+            base = ["tencent_rt"]
+            return base + (["yahoo_v8", "yfinance"] if tier_d else [])
+        if market == "crypto":
+            base = ["okx_public", "binance_public"]
+            return base + (["yahoo_v8", "yfinance"] if tier_d else [])
+        return MARKET_QUOTE_PROVIDERS.get(market)
+
     def _dispatch_bar_provider(
         self,
         prov_name: str,
@@ -787,6 +858,17 @@ class MarketDataGateway:
         *,
         prefer_raw: bool = False,
     ) -> BarFetchResult:
+        if prov_name == "sina_us_daily":
+            return fetch_sina_us_daily_bars(ident, count=tencent_count)
+        if prov_name == "tencent_hk_toolkit":
+            return fetch_tencent_hk_bars(ident, interval="1d", count=tencent_count)
+        if prov_name == "tencent_cn_toolkit":
+            return fetch_cn_tencent_kline(
+                ident,
+                interval="1d",
+                count=tencent_count,
+                adjust="" if prefer_raw else "qfq",
+            )
         if prov_name == "yahoo_v8":
             if prefer_raw:
                 try:
@@ -826,6 +908,12 @@ class MarketDataGateway:
         raise ValueError(f"Unknown bar provider: {prov_name}")
 
     def _dispatch_quote_provider(self, prov_name: str, ident: Dict[str, str]) -> Dict[str, Any]:
+        if prov_name == "sina_us_rt":
+            return fetch_sina_us_quote(ident)
+        if prov_name == "sina_hk_rt":
+            return fetch_sina_hk_quote(ident)
+        if prov_name == "eastmoney_push2":
+            return fetch_eastmoney_us_hk_quote(ident)
         if prov_name == "yahoo_v8":
             return self._fetch_yahoo_v8_quote(ident)
         if prov_name == "yfinance":
@@ -851,6 +939,16 @@ class MarketDataGateway:
         raise ValueError(f"Unknown quote provider: {prov_name}")
 
     def _provider_supports_symbol(self, prov_name: str, ident: Dict[str, str]) -> bool:
+        if prov_name in ("sina_us_rt", "sina_us_daily"):
+            canon = (ident.get("canonical") or "").strip()
+            return ident.get("market") == "us_equity" and bool(canon) and not canon.startswith("^") and "=" not in canon
+        if prov_name in ("sina_hk_rt", "tencent_hk_toolkit"):
+            return ident.get("market") == "hk_equity"
+        if prov_name == "tencent_cn_toolkit":
+            return ident.get("market") == "a_share"
+        if prov_name == "eastmoney_push2":
+            canon = (ident.get("canonical") or "").strip()
+            return ident.get("market") in ("us_equity", "hk_equity") and not canon.startswith("^") and "=" not in canon
         if prov_name == "cboe_cdn":
             return supports_cboe(ident)
         if prov_name == "nasdaq_api":
@@ -972,7 +1070,7 @@ class MarketDataGateway:
         *,
         prefer_raw: bool = False,
     ) -> Tuple[Optional[BarFetchResult], List[str]]:
-        providers = MARKET_BAR_PROVIDERS.get(ident["market"])
+        providers = self._effective_bar_providers(ident["market"])
         if providers is None:
             return None, [f"unsupported_market:{ident['market']}"]
         skipped = skip_providers or set()
@@ -1075,6 +1173,8 @@ class MarketDataGateway:
             "low": round(float(last["low"]), 4),
             "previous_close": round(prev_close, 4),
             "volume": round(max(0.0, float(last["volume"])), 2),
+            "amount": safe_float(last.get("amount")),
+            "turnover_rate": safe_float(last.get("turnover_rate")),
             "market_cap": None,
             "pe_ratio": None,
             "pb_ratio": None,
@@ -1129,7 +1229,7 @@ class MarketDataGateway:
         tried: List[str] = []
         failed_live: Set[str] = set()
         deferred_cooldown: List[str] = []
-        quote_providers = MARKET_QUOTE_PROVIDERS.get(ident["market"])
+        quote_providers = self._effective_quote_providers(ident["market"])
         if quote_providers is None:
             quote_providers = []
             tried.append(f"unsupported_market:{ident['market']}")
@@ -1192,6 +1292,8 @@ class MarketDataGateway:
                     "low": round(low_val, 4),
                     "previous_close": round(prev_val, 4),
                     "volume": round(vol_val, 2),
+                    "amount": safe_float(raw_quote.get("amount")),
+                    "turnover_rate": safe_float(raw_quote.get("turnover_rate")),
                     "market_cap": safe_float(raw_quote.get("market_cap")),
                     "pe_ratio": safe_float(raw_quote.get("pe_ratio")),
                     "pb_ratio": safe_float(raw_quote.get("pb_ratio")),
@@ -1322,6 +1424,8 @@ class MarketDataGateway:
             "low": None,
             "previous_close": None,
             "volume": 0.0,
+            "amount": None,
+            "turnover_rate": None,
             "market_cap": None,
             "pe_ratio": None,
             "pb_ratio": None,
@@ -1924,7 +2028,35 @@ class MarketDataGateway:
                         ),
                     ]
                 )
-            if ident.get("yahoo"):
+            if self._is_toolkits_v2_profile():
+                if ident["market"] == "a_share":
+                    intraday_candidates.append(
+                        (
+                            "tencent_cn_toolkit",
+                            lambda: _from_60m_if_needed(
+                                fetch_cn_tencent_kline(
+                                    ident,
+                                    interval=provider_interval,
+                                    count=320,
+                                    adjust="",
+                                )
+                            ),
+                        )
+                    )
+                elif ident["market"] == "hk_equity":
+                    intraday_candidates.append(
+                        (
+                            "tencent_hk_toolkit",
+                            lambda: _from_60m_if_needed(
+                                fetch_tencent_hk_bars(
+                                    ident,
+                                    interval=provider_interval,
+                                    count=320,
+                                )
+                            ),
+                        )
+                    )
+            if ident.get("yahoo") and (not self._is_toolkits_v2_profile() or self._allow_tier_d_providers()):
                 intraday_candidates.extend(
                     [
                         (
@@ -2654,32 +2786,69 @@ class MarketDataGateway:
                 self.resilience.record_failure("alpha_vantage", str(exc))
                 self._record_health("alpha_vantage", elapsed_ms, False, str(exc), was_fallback=True)
 
+        # Tier 2f: Toolkits V2 fundamentals supplements (Eastmoney US/HK GMAININDICATOR + Sina CN)
+        tk_fields: Dict[str, Any] = {}
+        if self._is_toolkits_v2_profile():
+            if ident["market"] in ("us_equity", "hk_equity") and not self.resilience.is_in_cooldown("eastmoney_gmain"):
+                tried.append("eastmoney_gmain")
+                t6 = time.perf_counter()
+                try:
+                    with self.resilience.acquire_slot("eastmoney_gmain"):
+                        em_raw = fetch_eastmoney_us_hk_fundamentals(ident)
+                    elapsed_ms = (time.perf_counter() - t6) * 1000.0
+                    if isinstance(em_raw, dict) and any(v is not None for k, v in em_raw.items() if k != "name"):
+                        tk_fields = em_raw
+                        self.resilience.record_success("eastmoney_gmain")
+                        self._record_health("eastmoney_gmain", elapsed_ms, True, was_fallback=True)
+                except Exception as exc:
+                    elapsed_ms = (time.perf_counter() - t6) * 1000.0
+                    self.resilience.record_failure("eastmoney_gmain", str(exc))
+                    self._record_health("eastmoney_gmain", elapsed_ms, False, str(exc), was_fallback=True)
+            elif ident["market"] == "a_share" and not self.resilience.is_in_cooldown("sina_cn_financials"):
+                tried.append("sina_cn_financials")
+                t6 = time.perf_counter()
+                try:
+                    with self.resilience.acquire_slot("sina_cn_financials"):
+                        sn_raw = fetch_sina_cn_financials(ident)
+                    elapsed_ms = (time.perf_counter() - t6) * 1000.0
+                    if isinstance(sn_raw, dict) and any(v is not None for v in sn_raw.values()):
+                        tk_fields = sn_raw
+                        self.resilience.record_success("sina_cn_financials")
+                        self._record_health("sina_cn_financials", elapsed_ms, True, was_fallback=True)
+                except Exception as exc:
+                    elapsed_ms = (time.perf_counter() - t6) * 1000.0
+                    self.resilience.record_failure("sina_cn_financials", str(exc))
+                    self._record_health("sina_cn_financials", elapsed_ms, False, str(exc), was_fallback=True)
+
         operating_margin = _pick_float(
             yf_raw_fields["operating_margin"],
             sec_fields.get("operating_margin"),
+            tk_fields.get("operating_margin"),
             fmp_fields.get("operating_margin"),
             av_fields.get("operating_margin"),
         )
         debt_to_equity = _pick_float(
             yf_raw_fields["debt_to_equity"],
             sec_fields.get("debt_to_equity"),
+            tk_fields.get("debt_to_equity"),
             fmp_fields.get("debt_to_equity"),
         )
         current_ratio = _pick_float(
             yf_raw_fields["current_ratio"],
             sec_fields.get("current_ratio"),
+            tk_fields.get("current_ratio"),
             fmp_fields.get("current_ratio"),
         )
         fcf_merged = _pick_float(fcf, sec_fields.get("free_cash_flow"))
-        tot_rev_merged = _pick_float(tot_rev, sec_fields.get("total_revenue"), av_fields.get("total_revenue"))
-        rev_growth_merged = _pick_float(rev_growth, sec_fields.get("revenue_growth_yoy"), av_fields.get("revenue_growth_yoy"))
-        earn_growth_merged = _pick_float(earn_growth, sec_fields.get("earnings_growth_yoy"), av_fields.get("earnings_growth_yoy"))
+        tot_rev_merged = _pick_float(tot_rev, sec_fields.get("total_revenue"), tk_fields.get("total_revenue"), av_fields.get("total_revenue"))
+        rev_growth_merged = _pick_float(rev_growth, sec_fields.get("revenue_growth_yoy"), tk_fields.get("revenue_growth_yoy"), av_fields.get("revenue_growth_yoy"))
+        earn_growth_merged = _pick_float(earn_growth, sec_fields.get("earnings_growth_yoy"), tk_fields.get("earnings_growth_yoy"), av_fields.get("earnings_growth_yoy"))
         pe_ttm = _pick_float(pe_ttm, fmp_fields.get("pe_ttm"), av_fields.get("pe_ttm"))
         pb = _pick_float(pb, fmp_fields.get("pb"), av_fields.get("pb"))
         ps_ttm_merged = _pick_float(yf_raw_fields["ps_ttm"], fmp_fields.get("ps_ttm"), av_fields.get("ps_ttm"))
         ev_ebitda_merged = _pick_float(yf_raw_fields["ev_ebitda"], fmp_fields.get("ev_ebitda"), av_fields.get("ev_ebitda"))
-        roe = _pick_float(roe, fmp_fields.get("roe"), av_fields.get("roe"))
-        gross_margin = _pick_float(gross_margin, fmp_fields.get("gross_margin"))
+        roe = _pick_float(roe, tk_fields.get("roe"), fmp_fields.get("roe"), av_fields.get("roe"))
+        gross_margin = _pick_float(gross_margin, tk_fields.get("gross_margin"), fmp_fields.get("gross_margin"))
         market_cap = _pick_float(market_cap, av_fields.get("market_cap"))
         dividend_yield = _pick_float(dividend_yield, fmp_fields.get("dividend_yield"), av_fields.get("dividend_yield"))
 
@@ -3128,6 +3297,8 @@ class MarketDataGateway:
             q.low = data.get("low")
             q.previous_close = data.get("previous_close")
             q.volume = float(data.get("volume") or 0.0)
+            q.amount = safe_float(data.get("amount"))
+            q.turnover_rate = safe_float(data.get("turnover_rate"))
             q.market_cap = data.get("market_cap")
             q.pe_ratio = data.get("pe_ratio")
             q.pb_ratio = data.get("pb_ratio")
@@ -3180,6 +3351,8 @@ class MarketDataGateway:
                 "low": q.low,
                 "previous_close": q.previous_close,
                 "volume": q.volume if q.volume is not None else 0.0,
+                "amount": q.amount,
+                "turnover_rate": q.turnover_rate,
                 "market_cap": q.market_cap,
                 "pe_ratio": q.pe_ratio,
                 "pb_ratio": q.pb_ratio,
@@ -3237,6 +3410,10 @@ class MarketDataGateway:
             v_r = round(max(0.0, v if v is not None else 0.0), 8)
             if not math.isfinite(v_r) or v_r < 0.0:
                 v_r = 0.0
+            raw_amt = safe_float(b.get("amount"))
+            amt_r = round(raw_amt, 4) if (raw_amt is not None and math.isfinite(raw_amt) and raw_amt >= 0.0) else None
+            raw_tr = safe_float(b.get("turnover_rate"))
+            tr_r = round(raw_tr, 6) if (raw_tr is not None and math.isfinite(raw_tr) and raw_tr >= 0.0) else None
             deduped[d_str] = {
                 "symbol": canonical_symbol,
                 "date": d_str,
@@ -3246,6 +3423,8 @@ class MarketDataGateway:
                 "close": c_r,
                 "adj_close": c_r if adjustment_mode in ("adjusted", "qfq") else None,
                 "volume": v_r,
+                "amount": amt_r,
+                "turnover_rate": tr_r,
                 "source": source,
                 "adjustment_mode": adjustment_mode,
                 "market_tz": market_tz,
@@ -3284,6 +3463,8 @@ class MarketDataGateway:
                             "close": stmt.excluded.close,
                             "adj_close": stmt.excluded.adj_close,
                             "volume": stmt.excluded.volume,
+                            "amount": stmt.excluded.amount,
+                            "turnover_rate": stmt.excluded.turnover_rate,
                             "source": stmt.excluded.source,
                             "adjustment_mode": stmt.excluded.adjustment_mode,
                             "market_tz": stmt.excluded.market_tz,
@@ -3357,16 +3538,19 @@ class MarketDataGateway:
                 c_r = round(c, 8)
                 if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
                     continue
-                bars.append(
-                    {
-                        "date": d_str,
-                        "open": o_r,
-                        "high": h_r,
-                        "low": l_r,
-                        "close": c_r,
-                        "volume": round(max(0.0, v if v is not None else 0.0), 8),
-                    }
-                )
+                bar_item: Dict[str, Any] = {
+                    "date": d_str,
+                    "open": o_r,
+                    "high": h_r,
+                    "low": l_r,
+                    "close": c_r,
+                    "volume": round(max(0.0, v if v is not None else 0.0), 8),
+                }
+                if r.amount is not None and math.isfinite(float(r.amount)) and float(r.amount) >= 0.0:
+                    bar_item["amount"] = round(float(r.amount), 4)
+                if r.turnover_rate is not None and math.isfinite(float(r.turnover_rate)) and float(r.turnover_rate) >= 0.0:
+                    bar_item["turnover_rate"] = round(float(r.turnover_rate), 6)
+                bars.append(bar_item)
                 modes.add(r.adjustment_mode if r.adjustment_mode else "unknown")
                 if r.source:
                     last_source = r.source

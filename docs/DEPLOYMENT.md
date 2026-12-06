@@ -10,7 +10,19 @@
 
 早期试用环境若已在 `public` 建过网页表，请先备份并确认表归属，再按需迁移到 `quantpilot_web`。部署脚本不会自动搬移或覆盖原有表。
 
-## GitHub 自动发布到 Vercel
+## 方案 A：Cloudflare Workers 边缘层 + 本地主力工作站（推荐 · 零配额压力）
+
+为消除 Vercel Hobby 套餐的 Fluid Compute 与冷启动配额消耗，推荐使用方案 A：
+
+1. **保留云端 Supabase PostgreSQL（`quantpilot_web`）**：继续承载 Better Auth 管理员会话与云端配置，无需改动表结构。
+2. **本地主力工作站（`~/.quantpilot`）**：在本机运行 `./scripts/qp_local.sh start`（默认开启 `RUNTIME_MODE=local_research`、`QUANTPILOT_DATA_ENV=research`、`QUANTPILOT_DATA_PROFILE=toolkits_v2`），本地维护 SQLite WAL + `float64` Parquet/DuckDB + 通达信盘后包缓存。
+3. **Cloudflare Named Tunnel 零信任穿透**：在 Cloudflare Zero Trust 创建固定域名 Named Tunnel（支持 `/api/market/stream` SSE 流，勿使用缓冲 SSE 的临时 `trycloudflare.com`）指向本机 `http://127.0.0.1:8000`，并配置 Access Service Token（`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`）与 `INTERNAL_SERVICE_SECRET` 构成双层鉴权。
+4. **部署前端至 Cloudflare Workers**：在 GitHub Actions 配置 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`（可选 `CLOUDFLARE_PUBLIC_URL`），CI 自动运行 `scripts/deploy_cloudflare.sh`（基于 `frontend/wrangler.jsonc` 与 `@opennextjs/cloudflare` 构建部署，探活失败自动执行 `wrangler rollback`）。
+5. **本机休眠自动降级 R2 脱敏快照**：本机定时执行 `./scripts/qp_local.sh publish-r2`（或 `backend/.venv/bin/python backend/worker.py --mode publish-r2-snapshot`）将公开脱敏快照上传至 Cloudflare R2；在 Worker 环境变量中设置 `R2_SNAPSHOT_BASE_URL` 后，当本机离线或 Tunnel 返回 `502/503/504/521-524/530` 时，公开只读 `GET` 路由自动降级返回 R2 快照并附带 `X-QuantPilot-Edge-Fallback: r2-snapshot` 响应头。
+
+> 旧 Vercel 发布任务已在 `.github/workflows/ci.yml` 中改为仅手动勾选 `deploy_legacy_vercel=true` 时执行，`quant_worker.yml` 也已移除硬编码 Vercel URL 回退。
+
+## GitHub 自动发布到 Vercel（历史兼容 · 默认停用）
 
 Vercel 网页项目的根目录设为 `frontend`。PR 的预览由 Vercel 的 GitHub 集成构建，正式版由 GitHub Actions 发布。两者都使用 [网页部署配置](../frontend/vercel.json)，并由 `frontend/package.json` 中的 `engines.node = "22.x"` 锁定与 CI 一致的 Node 22 运行时。
 

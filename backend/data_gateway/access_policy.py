@@ -322,6 +322,118 @@ GLOBAL_STOCK_DATA_POLICY = UpstreamSourcePolicy(
             ),
             notes_zh="BLS 官方限制每日 25 次、每次 25 个序列；生产使用还须落实取数日期署名的授权核验。",
         ),
+        CapabilityPolicy(
+            name="us_hk_bars_toolkit",
+            functions=("us_kline_sina", "hk_kline_tencent"),
+            markets=("US", "HK"),
+            data_sources=("Sina", "Tencent"),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="provider",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="新浪美股日线与腾讯港股前复权 K 线仅供本地个人研究环境启用，生产直连默认关闭。",
+        ),
+        CapabilityPolicy(
+            name="us_hk_fundamentals",
+            functions=("us_financials_em", "hk_financials_em", "us_quote_em", "hk_quote_em"),
+            markets=("US", "HK"),
+            data_sources=("Eastmoney",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="eastmoney",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="东财美/港股行情与核心财务指标须串行抖动限速，403 立即停止重试，仅限个人研究。",
+        ),
+        CapabilityPolicy(
+            name="cboe_vol_options",
+            functions=("cboe_vix_term", "cboe_options_chain"),
+            markets=("US", "MACRO"),
+            data_sources=("CBOE",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="cboe",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="CBOE 公开延迟期权链与 VIX 期限结构仅供研究使用，未获得商用再分发授权。",
+        ),
+        CapabilityPolicy(
+            name="finra_short_volume",
+            functions=("finra_daily_short_volume",),
+            markets=("US",),
+            data_sources=("FINRA",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="finra",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/global-stock-data/blob/"
+                        f"{_GLOBAL_COMMIT}/SKILL.md#数据源合规分级"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/global-stock-data/blob/"
+                f"{_GLOBAL_COMMIT}/README_zh.md#数据源合规分级",
+            ),
+            notes_zh="FINRA Reg SHO 每日空头成交量文件为 B 级非商用公开数据，仅限研究环境使用。",
+        ),
     ),
     notes_zh=(
         "上游 README 声称 Apache-2.0 代码许可且只分发代码、不分发数据；"
@@ -451,6 +563,124 @@ A_STOCK_DATA_POLICY = UpstreamSourcePolicy(
             ),
             notes_zh="东财接口须串行限流并带随机抖动；未完成授权前不得进入生产或公共兜底列表。",
         ),
+        CapabilityPolicy(
+            name="a_adjust_factors",
+            functions=("sina_adjust_factor",),
+            markets=("CN",),
+            data_sources=("Sina",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="sina",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="新浪前/后复权因子（含 ETF 份额折算 s 与分红 u）仅限个人研究使用。",
+        ),
+        CapabilityPolicy(
+            name="a_ticks",
+            functions=("tencent_ticks",),
+            markets=("CN",),
+            data_sources=("Tencent",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="tencent_ticks",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="腾讯 getMingxiV2 当日逐笔成交须按整秒接头拼接并对账成交额，仅限个人研究。",
+        ),
+        CapabilityPolicy(
+            name="a_fundamentals_cn",
+            functions=("sina_cn_financials",),
+            markets=("CN",),
+            data_sources=("Sina",),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="sina",
+                    requests=1,
+                    window_seconds=1.0,
+                    burst=1,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="新浪 A 股核心财务指标接口仅用于个人研究补全。",
+        ),
+        CapabilityPolicy(
+            name="a_calendar_announcements_news",
+            functions=(
+                "szse_trading_calendar",
+                "cninfo_announcements",
+                "cls_telegraph",
+                "wallstreetcn_news",
+                "wallstreetcn_macro",
+            ),
+            markets=("CN", "MACRO"),
+            data_sources=("SZSE", "CNINFO", "CLS", "WallstreetCN"),
+            data_authorization=AuthorizationStatus.NOT_VERIFIED,
+            production_network_allowed=False,
+            research_network_allowed=True,
+            public_display_allowed=False,
+            fallback_allowed=False,
+            rate_limits=(
+                RateLimitPolicy(
+                    scope="cn_news_calendar",
+                    requests=2,
+                    window_seconds=1.0,
+                    burst=2,
+                    evidence_url=(
+                        "https://github.com/simonlin1212/a-stock-data/blob/"
+                        f"{_A_STOCK_COMMIT}/SKILL.md"
+                    ),
+                ),
+            ),
+            evidence_urls=(
+                "https://github.com/simonlin1212/a-stock-data/blob/"
+                f"{_A_STOCK_COMMIT}/SKILL.md",
+            ),
+            notes_zh="深交所日历、巨潮公告、财联社电报与华尔街见闻快讯/宏观日历仅限本地研究环境。",
+        ),
     ),
     notes_zh=(
         "Apache-2.0 仅覆盖工具包源码。README/SKILL 同时记录了多个第三方网页接口、"
@@ -472,6 +702,9 @@ APPROVED_PROVIDER_MODULES: Tuple[str, ...] = (
     "backend/data_gateway/commercial_providers.py",
     "backend/data_gateway/openbb_providers.py",
     "backend/data_gateway/split_guard.py",
+    "backend/data_gateway/transport.py",
+    "backend/data_gateway/global_sources.py",
+    "backend/data_gateway/cn_sources.py",
 )
 
 # Literal hosts that the approved market-data provider modules may target.  The
@@ -479,26 +712,45 @@ APPROVED_PROVIDER_MODULES: Tuple[str, ...] = (
 # production module.
 APPROVED_PROVIDER_HOSTS: Tuple[str, ...] = (
     "alphavantage.co",
+    "api-one-wscn.awtmt.com",
     "api.binance.com",
+    "api.bls.gov",
     "api.nasdaq.com",
     "api.polygon.io",
     "api.stlouisfed.org",
     "cdn.cboe.com",
+    "cdn.finra.org",
     "data.sec.gov",
+    "datacenter-web.eastmoney.com",
+    "finance.sina.com.cn",
     "financialmodelingprep.com",
     "finnhub.io",
     "fred.stlouisfed.org",
+    "gu.qq.com",
+    "hq.sinajs.cn",
+    "ifzq.gtimg.cn",
     "markets.newyorkfed.org",
-    "query1.finance.yahoo.com",
+    "money.finance.sina.com.cn",
+    "proxy.finance.qq.com",
+    "push2.eastmoney.com",
     "qt.gtimg.cn",
+    "query1.finance.yahoo.com",
+    "static.cninfo.com.cn",
+    "stock.finance.sina.com.cn",
     "stooq.com",
+    "wallstreetcn.com",
     "web.ifzq.gtimg.cn",
     "www.alphavantage.co",
+    "www.bls.gov",
     "www.cboe.com",
+    "www.cls.cn",
+    "www.cninfo.com.cn",
     "www.federalreserve.gov",
     "www.nasdaq.com",
     "www.okx.com",
     "www.sec.gov",
+    "www.szse.cn",
+    "www.tdx.com.cn",
 )
 
 

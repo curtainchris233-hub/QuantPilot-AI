@@ -10,6 +10,10 @@ on:
         description: "生成供审核的 Linux 截图候选文件（仅在有批准理由时勾选，不发布）"
         type: boolean
         default: false
+      deploy_legacy_vercel:
+        description: "仅紧急手动发布旧 Vercel 环境时勾选（默认关闭防配额超限）"
+        type: boolean
+        default: false
 
 jobs:
   security-scan:
@@ -139,14 +143,60 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  deploy:
-    name: Deploy production to Vercel
+  deploy-cloudflare:
+    name: Deploy web edge to Cloudflare Workers
     needs: [security-scan, backend, frontend]
     if: >-
       github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines != true))
+      (github.event_name == 'workflow_dispatch' &&
+      inputs.update_visual_baselines != true &&
+      inputs.deploy_legacy_vercel != true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: quantpilot-cloudflare-production
+      cancel-in-progress: false
+    steps:
+      - name: Check Cloudflare publishing credentials
+        id: cf_credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -n "$CLOUDFLARE_API_TOKEN" && -n "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Cloudflare Workers deployment skipped (configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to enable automatic deploy).'
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: steps.cf_credentials.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.cf_credentials.outputs.configured == 'true'
+        with:
+          node-version: "22"
+      - name: Build OpenNext bundle and deploy to Cloudflare Workers
+        if: steps.cf_credentials.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}
+        run: bash scripts/deploy_cloudflare.sh
+
+  deploy:
+    name: Deploy production to Vercel (legacy manual only)
+    needs: [security-scan, backend, frontend]
+    if: >-
+      github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.deploy_legacy_vercel == true &&
+      inputs.update_visual_baselines != true
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:

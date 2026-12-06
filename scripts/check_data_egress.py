@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import sys
 from collections import Counter
@@ -153,10 +154,53 @@ def _default_approved_hosts() -> Tuple[str, ...]:
     )
 
 
+def _extract_policy_tuples_via_ast(policy_path: Path) -> Optional[Tuple[Tuple[str, ...], Tuple[str, ...]]]:
+    try:
+        tree = ast.parse(policy_path.read_text(encoding="utf-8"), filename=str(policy_path))
+    except (OSError, SyntaxError):
+        return None
+    found: Dict[str, Tuple[str, ...]] = {}
+    for node in tree.body:
+        target_name: Optional[str] = None
+        value_node: Optional[ast.AST] = None
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target_name = node.target.id
+            value_node = node.value
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            target_name = node.targets[0].id
+            value_node = node.value
+        if target_name in ("APPROVED_PROVIDER_MODULES", "APPROVED_PROVIDER_HOSTS") and value_node is not None:
+            try:
+                val = ast.literal_eval(value_node)
+                if isinstance(val, (tuple, list)):
+                    found[target_name] = tuple(str(item) for item in val)
+            except Exception:
+                continue
+    if "APPROVED_PROVIDER_MODULES" in found and "APPROVED_PROVIDER_HOSTS" in found:
+        return found["APPROVED_PROVIDER_MODULES"], found["APPROVED_PROVIDER_HOSTS"]
+    return None
+
+
 def _load_policy_defaults() -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
     backend = _project_root_for_import()
     if backend is None:
         return _default_approved_modules(), _default_approved_hosts()
+    policy_path = backend / "data_gateway" / "access_policy.py"
+    if policy_path.is_file():
+        ast_pair = _extract_policy_tuples_via_ast(policy_path)
+        if ast_pair is not None:
+            return ast_pair
+        try:
+            spec = importlib.util.spec_from_file_location("_qp_access_policy_standalone", policy_path)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                mods = getattr(mod, "APPROVED_PROVIDER_MODULES", None)
+                hosts = getattr(mod, "APPROVED_PROVIDER_HOSTS", None)
+                if mods and hosts:
+                    return tuple(mods), tuple(hosts)
+        except Exception:
+            pass
     backend_text = str(backend)
     inserted = backend_text not in sys.path
     if inserted:

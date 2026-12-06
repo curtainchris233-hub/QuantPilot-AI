@@ -49,6 +49,8 @@ export type Quote = {
   low?: number | null;
   previous_close?: number | null;
   volume?: number | null;
+  amount?: number | null;
+  turnover_rate?: number | null;
   market_cap?: number | null;
   pe_ratio?: number | null;
   pb_ratio?: number | null;
@@ -68,6 +70,8 @@ export type Bar = {
   low: number;
   close: number;
   volume: number;
+  amount?: number | null;
+  turnover_rate?: number | null;
 };
 
 export type MarketOverviewResponse = {

@@ -919,6 +919,17 @@
             ],
             "title": "Adjustment"
           },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
           "asset_type": {
             "anyOf": [
               {
@@ -1126,6 +1137,17 @@
             ],
             "title": "Symbol"
           },
+          "turnover_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Rate"
+          },
           "venue": {
             "anyOf": [
               {
@@ -1229,6 +1251,71 @@
           "completed_at"
         ],
         "title": "BatchValidateResponse",
+        "type": "object"
+      },
+      "BlsMacroSnapshotResponse": {
+        "additionalProperties": true,
+        "description": "Official US BLS Public API v1 core macro indicator batch snapshot.",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "citation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "indicators": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "default": {},
+            "title": "Indicators",
+            "type": "object"
+          },
+          "retrieved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieved At"
+          },
+          "series_count": {
+            "default": 0,
+            "title": "Series Count",
+            "type": "integer"
+          },
+          "source": {
+            "default": "bls_public_api_v1",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "title": "BlsMacroSnapshotResponse",
         "type": "object"
       },
       "BrokerAccountDeleteResponse": {
@@ -13051,6 +13138,17 @@
       "QuoteResponse": {
         "additionalProperties": true,
         "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
           "canonical_symbol": {
             "anyOf": [
               {
@@ -13303,6 +13401,17 @@
               }
             ],
             "title": "Symbol"
+          },
+          "turnover_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Rate"
           },
           "updated_at": {
             "anyOf": [
@@ -17318,6 +17427,141 @@
           "anti_misleading_warning_zh"
         ],
         "title": "ShortOtcResponse",
+        "type": "object"
+      },
+      "ShortVolumeResponse": {
+        "additionalProperties": true,
+        "description": "FINRA Reg SHO daily short volume snapshot (non-redistributable research context).",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "finra_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finra Symbol"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "short_exempt_volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Exempt Volume"
+          },
+          "short_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Ratio"
+          },
+          "short_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Ratio Pct"
+          },
+          "short_volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Volume"
+          },
+          "source": {
+            "default": "finra_regsho",
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "total_volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Volume"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "ShortVolumeResponse",
         "type": "object"
       },
       "SignalCalibrationResponse": {
@@ -21375,6 +21619,156 @@
         "title": "ValidationReportsListResponse",
         "type": "object"
       },
+      "VixTermStructureResponse": {
+        "additionalProperties": true,
+        "description": "CBOE VIX term structure snapshot (VIX9D / VIX / VIX3M / VIX6M / VIX1Y).",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "dates": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Dates",
+            "type": "object"
+          },
+          "errors": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "source": {
+            "default": "cboe_cdn",
+            "title": "Source",
+            "type": "string"
+          },
+          "structure": {
+            "default": "unavailable",
+            "title": "Structure",
+            "type": "string"
+          },
+          "structure_zh": {
+            "default": "",
+            "title": "Structure Zh",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "vix": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix"
+          },
+          "vix1y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix1Y"
+          },
+          "vix3m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix3M"
+          },
+          "vix3m_minus_vix": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix3M Minus Vix"
+          },
+          "vix6m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix6M"
+          },
+          "vix9d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix9D"
+          },
+          "vix9d_to_vix_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vix9D To Vix Ratio"
+          }
+        },
+        "title": "VixTermStructureResponse",
+        "type": "object"
+      },
       "WalkForwardResponse": {
         "additionalProperties": true,
         "properties": {
@@ -22531,6 +22925,117 @@
           "status"
         ],
         "title": "WeeklyDigestResponse",
+        "type": "object"
+      },
+      "WorkbenchBootstrapResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "autopilot_status": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Autopilot Status"
+          },
+          "daily_brief_latest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Brief Latest"
+          },
+          "edge_snapshot": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Snapshot"
+          },
+          "formal_signals": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formal Signals"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "market_overview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Overview"
+          },
+          "source_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Mode"
+          },
+          "workbench_pulse": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workbench Pulse"
+          }
+        },
+        "title": "WorkbenchBootstrapResponse",
         "type": "object"
       },
       "WorkbenchPulseResponse": {
@@ -27950,6 +28455,28 @@
         ]
       }
     },
+    "/api/market/macro/bls": {
+      "get": {
+        "description": "Return official US BLS 23-indicator macro snapshot (1h cached, 25/day capped).",
+        "operationId": "get_bls_macro_snapshot_api_market_macro_bls_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlsMacroSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Bls Macro Snapshot",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
     "/api/market/options/{symbol}": {
       "get": {
         "description": "US equity/ETF options anomaly wall, directional dollar PCR, ATM IV & weekly Expected Move.\nNon-US markets gracefully return `supported: false` without error noise.",
@@ -28257,6 +28784,49 @@
           }
         },
         "summary": "Get Sector Heatmap",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/short-volume/{symbol}": {
+      "get": {
+        "description": "Return FINRA Reg SHO daily short volume ratio for US equities.",
+        "operationId": "get_finra_short_volume_api_market_short_volume__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortVolumeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Finra Short Volume",
         "tags": [
           "Market Data"
         ]
@@ -28713,6 +29283,28 @@
           }
         },
         "summary": "Get Market Temperature",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/vix-term-structure": {
+      "get": {
+        "description": "Return CBOE VIX term structure (VIX9D / VIX / VIX3M / VIX6M / VIX1Y) with honest fallback.",
+        "operationId": "get_vix_term_structure_api_market_vix_term_structure_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VixTermStructureResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Vix Term Structure",
         "tags": [
           "Market Data"
         ]
@@ -35745,6 +36337,52 @@
         "summary": "Get Symbol Pine Script",
         "tags": [
           "K-Line Trend Workbench"
+        ]
+      }
+    },
+    "/api/workbench/bootstrap": {
+      "get": {
+        "description": "Aggregated public-safe workbench payload designed for low-invocation Cloudflare edge delivery.",
+        "operationId": "workbench_bootstrap_api_workbench_bootstrap_get",
+        "parameters": [
+          {
+            "description": "Force refresh public bootstrap snapshot",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Force refresh public bootstrap snapshot",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchBootstrapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workbench Bootstrap",
+        "tags": [
+          "Workbench & Market Intelligence"
         ]
       }
     },

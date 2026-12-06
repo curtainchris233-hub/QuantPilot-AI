@@ -20,7 +20,15 @@ import { Pill, SegmentedTabs } from "@/components/ui";
 import type { Quote } from "@/lib/api";
 import type { StockDetail } from "./useStockDetail";
 import { useStockBars } from "./useStockDetail";
-import { fmtPrice, fmtVolume, qualityLabel, qualityTone, type StockMarketCode } from "./stockHelpers";
+import {
+  fmtPrice,
+  fmtTurnoverAmount,
+  fmtTurnoverRate,
+  fmtVolume,
+  qualityLabel,
+  qualityTone,
+  type StockMarketCode,
+} from "./stockHelpers";
 
 const Chart = dynamic(() => import("@/components/CandlestickChart").then((m) => m.CandlestickChart), {
   ssr: false,
@@ -147,16 +155,16 @@ export function StockChartCard({
       },
       {
         label: "成交额",
-        value: "不可用",
-        hint: "后端行情契约未提供成交额字段，本页不按「成交量 × 现价」估算冒充",
+        value: fmtTurnoverAmount(q?.amount, currency),
+        hint: "当日真实成交额；上游未提供时显示不可用，不按成交量乘现价估算冒充",
       },
       {
         label: "换手率",
-        value: "不可用",
-        hint: "后端未提供流通股本，无法计算换手率，因此不显示估算值",
+        value: fmtTurnoverRate(q?.turnover_rate),
+        hint: "当日真实换手率；上游未提供时显示不可用，不显示估算值",
       },
     ],
-    [q, marketCode],
+    [q, marketCode, currency],
   );
 
   const rangeLabel = RANGES.find((item) => item.id === period)?.label ?? `近 ${period}`;

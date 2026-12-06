@@ -1021,6 +1021,47 @@ def get_market_news(
         tasks.append(("yahoo_rss", "yahoo_rss", lambda: _fetch_yahoo_rss_news(rss_syms, known_symbols)))
     if should_fetch_cn_hk:
         tasks.append(("cn_hk_rss", "cn_hk_rss", lambda: _fetch_cn_hk_rss_news(known_symbols)))
+        if gateway._is_toolkits_v2_profile():
+            def _fetch_toolkits_cn_telegraph() -> List[Dict[str, Any]]:
+                from data_gateway.cn_sources import fetch_cls_telegraph, fetch_wallstreetcn_lives
+
+                raw_rows: List[Dict[str, Any]] = []
+                for fn in (lambda: fetch_cls_telegraph(limit=15), lambda: fetch_wallstreetcn_lives(limit=15)):
+                    try:
+                        raw_rows.extend(fn())
+                    except Exception:
+                        continue
+                normalized: List[Dict[str, Any]] = []
+                for row in raw_rows:
+                    title = _clean_text(row.get("title"), max_len=180)
+                    summary = _clean_text(row.get("summary") or title, max_len=420)
+                    if not title:
+                        continue
+                    pub_dt = _parse_datetime_utc(row.get("published_at"))
+                    url = str(row.get("url") or "")
+                    src = str(row.get("source") or "cls_telegraph")
+                    matched_syms = [
+                        s for s in known_symbols
+                        if s.upper() in title.upper() or s.upper() in summary.upper()
+                    ][:6]
+                    mkt = "a_share" if any(s.endswith((".SH", ".SZ", ".BJ")) for s in matched_syms) else "macro"
+                    normalized.append(
+                        {
+                            "news_id": _make_news_id(url, src, title, pub_dt),
+                            "title": title,
+                            "summary": summary,
+                            "url": url,
+                            "source": src,
+                            "market": mkt,
+                            "category": _classify_category(title, summary),
+                            "symbols": matched_syms,
+                            "published_at": pub_dt,
+                            "has_explicit_published_at": True,
+                        }
+                    )
+                return normalized
+
+            tasks.append(("toolkits_cn_news", "cls_wallstreetcn", _fetch_toolkits_cn_telegraph))
 
     if tasks:
         pool = ThreadPoolExecutor(max_workers=min(6, len(tasks)))

@@ -1333,6 +1333,7 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
         .replace('from "@/lib/auth"', 'from "./lib/auth"')
         .replace('from "@/lib/redis"', 'from "./lib/redis"')
         .replace('from "@/lib/accessCapabilities"', 'from "./lib/accessCapabilities"')
+        .replace('from "@/lib/edgeSnapshots"', 'from "./lib/edgeSnapshots"')
     )
     (harness_dir / "route.ts").write_text(route_code, encoding="utf-8")
     (harness_dir / "lib" / "auth.ts").write_text(
@@ -1348,6 +1349,10 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
     )
     (harness_dir / "lib" / "accessCapabilities.ts").write_text(
         (REPO_ROOT / "frontend" / "src" / "lib" / "accessCapabilities.ts").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (harness_dir / "lib" / "edgeSnapshots.ts").write_text(
+        (REPO_ROOT / "frontend" / "src" / "lib" / "edgeSnapshots.ts").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     (harness_dir / "tsconfig.json").write_text(
@@ -1366,7 +1371,8 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
                     str(harness_dir / "route.ts"),
                     str(harness_dir / "lib" / "auth.ts"),
                     str(harness_dir / "lib" / "redis.ts"),
-                        str(harness_dir / "lib" / "accessCapabilities.ts"),
+                    str(harness_dir / "lib" / "accessCapabilities.ts"),
+                    str(harness_dir / "lib" / "edgeSnapshots.ts"),
                 ],
             }
         ),
