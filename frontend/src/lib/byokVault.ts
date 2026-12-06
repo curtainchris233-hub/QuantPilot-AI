@@ -329,7 +329,33 @@ export function clearAllVisitorLocalData(): void {
 /* ------------------------------------------- Browser-Direct BYOK Fetchers */
 
 const BYOK_BARS_CACHE = new Map<string, { bars: Bar[]; ts: number; source: string }>();
+const BYOK_INFLIGHT = new Map<string, Promise<{ bars: Bar[]; source: string } | null>>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
+
+function sliceBarsByPeriod(bars: Bar[], period = "1y"): Bar[] {
+  const p = String(period || "1y").toLowerCase();
+  if (p === "1mo") return bars.slice(-30);
+  if (p === "3mo") return bars.slice(-70);
+  if (p === "6mo") return bars.slice(-135);
+  if (p === "1y") return bars.slice(-260);
+  return bars;
+}
+
+function cleanAndSortBars(rows: Bar[]): Bar[] {
+  const byDate = new Map<string, Bar>();
+  for (const b of rows) {
+    if (!b.date || !Number.isFinite(b.close) || b.close <= 0) continue;
+    byDate.set(b.date, {
+      date: b.date,
+      open: Number.isFinite(b.open) && b.open > 0 ? b.open : b.close,
+      high: Number.isFinite(b.high) && b.high > 0 ? b.high : b.close,
+      low: Number.isFinite(b.low) && b.low > 0 ? b.low : b.close,
+      close: b.close,
+      volume: Number.isFinite(b.volume) && b.volume >= 0 ? b.volume : 0,
+    });
+  }
+  return Array.from(byDate.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
 
 function toTwelveDataSymbol(sym: string): string {
   if (sym.endsWith(".HK")) return `${sym.replace(/\.HK$/, "")}:HKEX`;
@@ -339,24 +365,91 @@ function toTwelveDataSymbol(sym: string): string {
   return sym;
 }
 
-async function fetchBinancePublicBars(sym: string, period = "1y", signal?: AbortSignal): Promise<Bar[]> {
+function providerTimeoutSignal(ms = 7000): AbortSignal | undefined {
+  return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? AbortSignal.timeout(ms)
+    : undefined;
+}
+
+async function fetchZeroKeyCryptoBars(sym: string): Promise<{ bars: Bar[]; source: string }> {
   const pair = sym.replace(/-/g, "").toUpperCase();
-  const limit = period === "2y" || period === "5y" ? 500 : period === "6mo" ? 180 : 300;
-  const resp = await fetch(
-    `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=1d&limit=${limit}`,
-    { signal },
-  );
-  if (!resp.ok) throw new Error(`Binance 公共接口返回 HTTP ${resp.status}`);
-  const rows = (await resp.json()) as unknown[][];
-  if (!Array.isArray(rows) || !rows.length) throw new Error("Binance 未返回该币对日线数据");
-  return rows.map((r) => ({
-    date: new Date(Number(r[0])).toISOString().slice(0, 10),
-    open: Number(r[1]),
-    high: Number(r[2]),
-    low: Number(r[3]),
-    close: Number(r[4]),
-    volume: Number(r[5]),
-  }));
+  const base = sym.replace(/-USDT$/i, "").toUpperCase();
+  const errors: string[] = [];
+
+  // Provider 1: Binance Public Vision (CORS: *)
+  try {
+    const resp = await fetch(
+      `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=1d&limit=365`,
+      { signal: providerTimeoutSignal(7000) },
+    );
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const rows = (await resp.json()) as unknown[][];
+    const bars = cleanAndSortBars(
+      (Array.isArray(rows) ? rows : []).map((r) => ({
+        date: new Date(Number(r[0])).toISOString().slice(0, 10),
+        open: Number(r[1]),
+        high: Number(r[2]),
+        low: Number(r[3]),
+        close: Number(r[4]),
+        volume: Number(r[5]),
+      })),
+    );
+    if (bars.length >= 10) return { bars, source: "binance_public_cors" };
+    throw new Error("empty");
+  } catch (err) {
+    errors.push(`binance: ${(err as Error).message}`);
+  }
+
+  // Provider 2: Bitget Public Spot Candles (CORS: *)
+  try {
+    const resp = await fetch(
+      `https://api.bitget.com/api/v2/spot/market/candles?symbol=${encodeURIComponent(pair)}&granularity=1day&limit=300`,
+      { signal: providerTimeoutSignal(7000) },
+    );
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const payload = (await resp.json()) as { data?: unknown[][] };
+    const rows = Array.isArray(payload?.data) ? payload.data : [];
+    const bars = cleanAndSortBars(
+      rows.map((r) => ({
+        date: new Date(Number(r[0])).toISOString().slice(0, 10),
+        open: Number(r[1]),
+        high: Number(r[2]),
+        low: Number(r[3]),
+        close: Number(r[4]),
+        volume: Number(r[5] ?? 0),
+      })),
+    );
+    if (bars.length >= 10) return { bars, source: "bitget_public_cors" };
+    throw new Error("empty");
+  } catch (err) {
+    errors.push(`bitget: ${(err as Error).message}`);
+  }
+
+  // Provider 3: Coinbase Exchange Public Candles (CORS: *)
+  try {
+    const resp = await fetch(
+      `https://api.exchange.coinbase.com/products/${encodeURIComponent(base)}-USD/candles?granularity=86400`,
+      { signal: providerTimeoutSignal(7000) },
+    );
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const rows = (await resp.json()) as unknown[][];
+    const bars = cleanAndSortBars(
+      (Array.isArray(rows) ? rows : []).map((r) => ({
+        date: new Date(Number(r[0]) * 1000).toISOString().slice(0, 10),
+        low: Number(r[1]),
+        high: Number(r[2]),
+        open: Number(r[3]),
+        close: Number(r[4]),
+        volume: Number(r[5] ?? 0),
+      })),
+    );
+    if (bars.length >= 10) return { bars, source: "coinbase_public_cors" };
+    throw new Error("empty");
+  } catch (err) {
+    errors.push(`coinbase: ${(err as Error).message}`);
+  }
+
+  throw new Error(`公共加密行情源均不可用 (${errors.join("; ")})`);
 }
 
 async function fetchTwelveDataBars(sym: string, apiKey: string, period = "1y", signal?: AbortSignal): Promise<Bar[]> {
@@ -436,37 +529,48 @@ export async function fetchByokBars(
 ): Promise<{ bars: Bar[]; source: string } | null> {
   const sym = normalizeShowcaseSymbol(rawSymbol);
   if (!sym) return null;
-  const cacheKey = `${sym}:${period}`;
-  const hit = BYOK_BARS_CACHE.get(cacheKey);
+  const hit = BYOK_BARS_CACHE.get(sym);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
-    return { bars: hit.bars, source: hit.source };
+    return { bars: sliceBarsByPeriod(hit.bars, period), source: hit.source };
   }
 
-  // Zero-key public Binance CORS for any *-USDT crypto pair
-  if (sym.endsWith("-USDT")) {
-    const bars = await fetchBinancePublicBars(sym, period, signal);
-    BYOK_BARS_CACHE.set(cacheKey, { bars, ts: Date.now(), source: "binance_public_cors" });
-    return { bars, source: "binance_public_cors" };
+  let pending = BYOK_INFLIGHT.get(sym);
+  if (!pending) {
+    pending = (async (): Promise<{ bars: Bar[]; source: string } | null> => {
+      // Zero-key multi-provider public CORS for any *-USDT crypto pair
+      if (sym.endsWith("-USDT")) {
+        const res = await fetchZeroKeyCryptoBars(sym);
+        BYOK_BARS_CACHE.set(sym, { bars: res.bars, ts: Date.now(), source: res.source });
+        return res;
+      }
+
+      const cfg = readByokVault();
+      if (!hasActiveMarketByok(cfg)) return null;
+      const key = cfg.marketApiKey.trim();
+
+      let bars: Bar[];
+      if (cfg.marketProvider === "twelvedata") {
+        bars = await fetchTwelveDataBars(sym, key, "2y");
+      } else if (cfg.marketProvider === "fmp") {
+        bars = await fetchFmpBars(sym, key);
+      } else if (cfg.marketProvider === "finnhub") {
+        bars = await fetchFinnhubBars(sym, key, "2y");
+      } else {
+        return null;
+      }
+
+      const source = `byok_${cfg.marketProvider}`;
+      BYOK_BARS_CACHE.set(sym, { bars, ts: Date.now(), source });
+      return { bars, source };
+    })().finally(() => {
+      BYOK_INFLIGHT.delete(sym);
+    });
+    BYOK_INFLIGHT.set(sym, pending);
   }
 
-  const cfg = readByokVault();
-  if (!hasActiveMarketByok(cfg)) return null;
-  const key = cfg.marketApiKey.trim();
-
-  let bars: Bar[];
-  if (cfg.marketProvider === "twelvedata") {
-    bars = await fetchTwelveDataBars(sym, key, period, signal);
-  } else if (cfg.marketProvider === "fmp") {
-    bars = await fetchFmpBars(sym, key, signal);
-  } else if (cfg.marketProvider === "finnhub") {
-    bars = await fetchFinnhubBars(sym, key, period, signal);
-  } else {
-    return null;
-  }
-
-  const source = `byok_${cfg.marketProvider}`;
-  BYOK_BARS_CACHE.set(cacheKey, { bars, ts: Date.now(), source });
-  return { bars, source };
+  const res = await pending;
+  if (signal?.aborted || !res) return null;
+  return { bars: sliceBarsByPeriod(res.bars, period), source: res.source };
 }
 
 export function quoteFromBars(sym: string, bars: Bar[], source: string): Quote {

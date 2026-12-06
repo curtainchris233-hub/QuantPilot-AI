@@ -12,6 +12,7 @@ import { handleFetch } from "../../cloudflare-edge-worker.mjs";
 import {
   clearAllVisitorLocalData,
   exportVisitorLocalBundle,
+  fetchByokBars,
   hasActiveLlmByok,
   hasActiveMarketByok,
   importVisitorLocalBundle,
@@ -261,5 +262,50 @@ describe("Browser-local BYOK vault & visitor local storage", () => {
     const restored = importVisitorLocalBundle(redacted);
     expect(restored.watchlistCount).toBeGreaterThanOrEqual(8);
     expect(restored.keysImported).toBe(false);
+  });
+
+  it("coalesces concurrent zero-key crypto fetches and falls back to Bitget when Binance fails", async () => {
+    const origFetch = globalThis.fetch;
+    let binanceCalls = 0;
+    let bitgetCalls = 0;
+    const sampleRows = Array.from({ length: 40 }, (_, i) => [
+      String(Date.UTC(2026, 0, 1 + i)),
+      "50.0",
+      "52.0",
+      "49.0",
+      String(50.5 + i * 0.2),
+      "10000",
+    ]);
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("data-api.binance.vision")) {
+        binanceCalls += 1;
+        throw new Error("simulated TLS reset");
+      }
+      if (url.includes("api.bitget.com")) {
+        bitgetCalls += 1;
+        return new Response(JSON.stringify({ code: "00000", data: sampleRows }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new Error("unexpected url: " + url);
+    }) as typeof fetch;
+
+    try {
+      const [r1, r2, r3] = await Promise.all([
+        fetchByokBars("COALESCE-USDT", "1y"),
+        fetchByokBars("COALESCE-USDT", "1mo"),
+        fetchByokBars("COALESCE-USDT", "1y"),
+      ]);
+      expect(binanceCalls).toBe(1);
+      expect(bitgetCalls).toBe(1);
+      expect(r1?.source).toBe("bitget_public_cors");
+      expect(r1?.bars.length).toBe(40);
+      expect(r2?.bars.length).toBe(30);
+      expect(r3?.bars.length).toBe(40);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });
