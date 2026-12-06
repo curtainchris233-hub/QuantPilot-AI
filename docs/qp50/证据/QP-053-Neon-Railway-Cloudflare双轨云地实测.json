@@ -1,5 +1,6 @@
 {
-  "verified_at_utc": "2026-12-06T13:01:55.843Z",
+  "verified_at_utc": "2026-12-06T14:36:44Z",
+  "commit_sha": "c2e7651",
   "version": "4.6.0",
   "architecture": {
     "frontend_public_url": "https://quantpilot-web.871238480.workers.dev",
@@ -248,6 +249,52 @@
       "data_version": 2
     }
   },
+  "hardening_and_live_playwright_2026_12_06": {
+    "local_ports_8000_3000_off": true,
+    "railway_fast_cold_wake": {
+      "deployment_id": "e92f9aec-4f71-4f6e-9848-5adf2b67d93e",
+      "image_tag": "37d1331f876c9db7dc60ec3a663325feeebb6da7",
+      "startup_duration_ms": 142,
+      "matplotlib_warnings": 0,
+      "healthz_status": 200,
+      "db_dialect": "postgresql"
+    },
+    "cloudflare_worker": {
+      "script_id": "quantpilot-web",
+      "etag": "bd07b60be52368b6ccb2a77d1174aba8bdc0a58caaebf302b6f42ae23f66034b",
+      "static_assets_count": 165,
+      "bindings_count": 9,
+      "bare_api_rewrite_enabled": true,
+      "sse_clean_end_on_public": true
+    },
+    "github_actions": {
+      "ci_run_id": 47659656111,
+      "ci_conclusion": "success",
+      "ci_jobs_passed": 4,
+      "daily_pipeline_run_id": 47661790560,
+      "daily_pipeline_conclusion": "success",
+      "daily_pipeline_duration_sec": 53,
+      "daily_report_date": "2026-12-06",
+      "kv_snapshots_synced": 10,
+      "legacy_vercel_removed": true
+    },
+    "playwright_8_page_live_audit": {
+      "viewport": "1366x768",
+      "public_portal_8_pages_passed": 8,
+      "public_portal_page_errors": 0,
+      "public_portal_overflow_pages": 0,
+      "public_bare_api_overview_200_kv": true,
+      "public_bare_api_trading_401": true,
+      "private_portal_unauth_302_cf_access": true,
+      "private_portal_8_pages_passed": 8,
+      "private_portal_page_errors": 0,
+      "private_portal_overflow_pages": 0,
+      "private_portal_backend_offline_badge": false,
+      "private_portal_trend_nvda_live_canvases": 15,
+      "private_portal_watchlist_count": 740,
+      "private_portal_live_channel_enabled": false
+    }
+  },
   "summary": {
     "public_portal_8_pages_200_under_5s": true,
     "public_portal_9_kv_snapshots_stale_under_5s": true,
@@ -256,6 +303,9 @@
     "private_portal_auth_live_railway_neon_pass": true,
     "railway_direct_401_protected": true,
     "local_dual_db_neon_and_sqlite_verified": true,
+    "live_playwright_dual_domain_8_pages_zero_errors": true,
+    "railway_fast_cold_wake_under_2s": true,
+    "github_ci_and_daily_cron_green": true,
     "overall_pass": true
   }
 }
