@@ -259,6 +259,22 @@ def test_deploy_job_cannot_appear_green_without_publish_credentials():
     assert "exit 1" in workflow_text
 
 
+def test_hosted_workflows_are_explicitly_opt_in():
+    import yaml
+
+    workflows = REPO_ROOT / ".github" / "workflows"
+    ci = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))
+    dispatch_inputs = ci[True]["workflow_dispatch"]["inputs"]
+    assert dispatch_inputs["publish_legacy_cloud"]["default"] is False
+    condition = ci["jobs"]["deploy"]["if"]
+    assert "github.event_name == 'workflow_dispatch'" in condition
+    assert "inputs.publish_legacy_cloud == true" in condition
+    assert "inputs.update_visual_baselines != true" in condition
+    assert "github.event_name == 'push'" not in condition
+    worker = yaml.safe_load((workflows / "quant_worker.yml").read_text(encoding="utf-8"))
+    assert worker["jobs"]["run-quant-worker"]["if"] == "${{ vars.QP_ENABLE_HOSTED_WORKER == 'true' }}"
+
+
 def test_frontend_vercel_crons_are_hobby_plan_daily_compliant():
     fe_vercel = REPO_ROOT / "frontend" / "vercel.json"
     data = json.loads(fe_vercel.read_text(encoding="utf-8"))

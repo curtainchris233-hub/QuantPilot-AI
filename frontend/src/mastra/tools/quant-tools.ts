@@ -1,15 +1,26 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 
-function getBackendBase(): string {
-  return (
+function getBackendBase(localSessionToken?: string): string {
+  const base = (
     process.env.BACKEND_URL ||
     process.env.INTERNAL_API_BASE_URL ||
     "http://127.0.0.1:8000"
   ).replace(/\/+$/, "");
+  if (localSessionToken && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::[1-9]\d{0,4})?$/.test(base)) {
+    throw new Error("本地组合诊断只能连接本机计算引擎。");
+  }
+  return base;
 }
 
-function internalHeaders(): Record<string, string> {
+function internalHeaders(localSessionToken?: string): Record<string, string> {
+  if (localSessionToken) {
+    return {
+      Accept: "application/json",
+      "X-QuantPilot-User-Role": "local_owner",
+      "X-QuantPilot-Local-Token": localSessionToken,
+    };
+  }
   const secret = process.env.INTERNAL_SERVICE_SECRET?.trim();
   return {
     Accept: "application/json",
@@ -20,13 +31,15 @@ function internalHeaders(): Record<string, string> {
 
 export async function fetchQuantEngineJson<T>(
   path: string,
+  localSessionToken?: string,
 ): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
-  const url = `${getBackendBase()}${path}`;
   try {
+    const url = `${getBackendBase(localSessionToken)}${path}`;
     const res = await fetch(url, {
       method: "GET",
-      headers: internalHeaders(),
+      headers: internalHeaders(localSessionToken),
       cache: "no-store",
+      redirect: localSessionToken ? "error" : undefined,
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
@@ -50,17 +63,19 @@ export async function fetchQuantEngineJson<T>(
 export async function postQuantEngineJson<T>(
   path: string,
   payload: Record<string, unknown>,
+  localSessionToken?: string,
 ): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
-  const url = `${getBackendBase()}${path}`;
   try {
+    const url = `${getBackendBase(localSessionToken)}${path}`;
     const res = await fetch(url, {
       method: "POST",
       headers: {
-        ...internalHeaders(),
+        ...internalHeaders(localSessionToken),
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
       cache: "no-store",
+      redirect: localSessionToken ? "error" : undefined,
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {

@@ -21,6 +21,7 @@ from sentinel.email_providers import (
     resolve_resend_from,
     sanitize_provider_error,
 )
+from engine.email_vault import resolve_effective_resend_credentials
 from sentinel.ledger import AlertLedgerService, build_dedupe_key
 from sentinel.provider_responses import (
     ProviderAcceptance,
@@ -45,13 +46,14 @@ class AlertDispatcher:
 
     @staticmethod
     def configured_channels() -> Dict[str, bool]:
+        resend = resolve_effective_resend_credentials()
         has_recipients = bool(
             parse_recipients(settings.ALERT_EMAIL_TO)
             or parse_recipients(settings.DAILY_REPORT_RECIPIENTS)
             or resolve_alert_recipients()
         )
         return {
-            "resend": bool((settings.RESEND_API_KEY or "").strip() and has_recipients),
+            "resend": bool(str(resend.get("api_key") or "").strip() and has_recipients),
             "pushplus": bool((settings.PUSHPLUS_TOKEN or "").strip()),
             "discord": bool((settings.DISCORD_WEBHOOK_URL or "").strip()),
         }

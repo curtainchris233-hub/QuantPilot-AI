@@ -3,8 +3,13 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { adminAuditLogs } from "@/db/schema";
 import { getServerSession, isAdminSession } from "@/lib/auth";
+import {
+  isValidLocalSessionToken,
+  localRequestError,
+  resolveServerRuntimeMode,
+} from "@/lib/localRuntime";
 import { checkDailyBudget } from "@/lib/redis";
-import { isLlmConfigured } from "@/mastra";
+import { isLlmConfigured } from "@/mastra/agents/research-agents";
 import { runPortfolioAdvisorWorkflow } from "@/mastra/portfolio";
 
 export const dynamic = "force-dynamic";
@@ -29,12 +34,30 @@ const PortfolioAdvisorRequestSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const isLocalResearch = resolveServerRuntimeMode() === "local_research";
+  let localSessionToken: string | undefined;
+  if (isLocalResearch) {
+    const requestError = localRequestError(req.headers)
+      ?? (req.headers.has("origin") ? null : "ORIGIN_FORBIDDEN");
+    if (requestError) {
+      return NextResponse.json({ detail: requestError, code: requestError }, { status: 403 });
+    }
+    const configuredToken = process.env.LOCAL_SESSION_TOKEN;
+    if (!isValidLocalSessionToken(configuredToken)) {
+      return NextResponse.json(
+        { code: "LOCAL_SESSION_UNAUTHORIZED", message: "请通过本机启动入口打开 QuantPilot。" },
+        { status: 401 },
+      );
+    }
+    localSessionToken = configuredToken;
+  }
+
   const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
   const isDevLocal =
     (process.env.NODE_ENV || "development") === "development" && !serviceSecret;
-  const session = await getServerSession(req.headers);
+  const session = isLocalResearch ? null : await getServerSession(req.headers);
 
-  if (!isDevLocal) {
+  if (!isLocalResearch && !isDevLocal) {
     if (!session) {
       return NextResponse.json(
         {
@@ -85,7 +108,7 @@ export async function POST(req: NextRequest) {
   }
 
   const dailyMax = Math.max(1, Number(process.env.MASTRA_DAILY_MAX_CALLS || 25));
-  const actorId = session?.user?.id || "local_dev";
+  const actorId = isLocalResearch ? "local_owner" : session?.user?.id || "local_dev";
   const budget = await checkDailyBudget(`mastra:portfolio:${actorId}`, dailyMax);
   if (!budget.allowed) {
     return NextResponse.json(
@@ -98,12 +121,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const result = await runPortfolioAdvisorWorkflow({
-      base_currency: parsed.data.base_currency,
-      items: parsed.data.items,
-    });
+    const result = await runPortfolioAdvisorWorkflow(
+      { base_currency: parsed.data.base_currency, items: parsed.data.items },
+      localSessionToken,
+    );
 
-    const db = getDb();
+    const db = session?.user ? getDb() : null;
     if (db && session?.user) {
       try {
         await db.insert(adminAuditLogs).values({

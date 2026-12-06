@@ -2839,13 +2839,18 @@ def invoke_bff_route(
 ) -> Dict[str, Any]:
     seg_part = "/".join(path_segments)
     url = f"http://127.0.0.1:3000/api/qp/{seg_part}{('?' + query.lstrip('?')) if query else ''}"
+    request_headers = dict(headers or {})
+    if not any(key.lower() == "host" for key in request_headers):
+        # A real HTTP client always sends Host. Keep the test transport faithful so
+        # local-only routes exercise their production security contract.
+        request_headers["host"] = urllib.parse.urlsplit(url).netloc
     arg = json.dumps(
         {
             "repoRoot": str(REPO_ROOT),
             "method": method,
             "url": url,
             "pathSegments": list(path_segments),
-            "headers": headers or {},
+            "headers": request_headers,
             "body": body,
             "env": env or {},
             "mockUpstream": mock_upstream,

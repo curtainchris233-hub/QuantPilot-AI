@@ -737,12 +737,24 @@ def test_quote_failure_does_not_skip_history_fetch(monkeypatch):
             "price": 100.0,
             "quality_status": "EOD",
             "source": "offline_fixture",
-            "as_of": datetime.now(timezone.utc).isoformat(),
+            "as_of": "2026-12-04T20:59:00+00:00",
         }
 
     def history_empty(*args, **kwargs):
         return [], {"quality_status": "EMPTY", "source": "offline_fixture"}
 
+    fixed_now = datetime(2026, 12, 4, 21, 30, tzinfo=timezone.utc)
+    production_freshness = universe_scan.assess_quote_freshness
+
+    def fixed_freshness(market, updated_at, **kwargs):
+        return production_freshness(
+            market,
+            updated_at,
+            now_utc=fixed_now,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(universe_scan, "assess_quote_freshness", fixed_freshness)
     monkeypatch.setattr(gateway, "get_quote", quote_ok)
     monkeypatch.setattr(gateway, "get_bars_with_provenance", history_empty)
     result = universe_scan.fetch_market_snapshot(

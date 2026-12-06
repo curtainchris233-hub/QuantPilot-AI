@@ -1,3 +1,5 @@
+import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
@@ -44,6 +46,7 @@ from schemas.market import (
 from security.local_auth import QuantPilotHttpError
 
 router = APIRouter(prefix="/api/market", tags=["Market Data"])
+logger = logging.getLogger(__name__)
 
 
 def _invalid_symbol_http(exc: InvalidSymbolError) -> HTTPException:
@@ -102,6 +105,43 @@ def _require_supported_instrument(symbol: str) -> Dict[str, str]:
         }
         raise _instrument_gate_http(classification)
     return classification
+
+
+def _unavailable_batch_quote(symbol: str) -> Dict[str, Any]:
+    """Keep a valid batch request successful when one gateway lookup fails unexpectedly."""
+    classification = _require_supported_instrument(symbol)
+    canonical = classification["canonical"]
+    return {
+        "symbol": classification["input"],
+        "canonical_symbol": canonical,
+        "name": canonical,
+        "exchange": classification.get("venue"),
+        "currency": classification.get("currency"),
+        "market": classification.get("market_code"),
+        "market_timezone": classification.get("timezone"),
+        "price": None,
+        "change": None,
+        "change_percent": None,
+        "open": None,
+        "high": None,
+        "low": None,
+        "previous_close": None,
+        "volume": None,
+        "quality_status": QualityStatus.UNAVAILABLE,
+        "source": "none",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "fallback_chain_tried": ["gateway_exception"],
+        "cache_hit": False,
+        "error": "Quote lookup failed temporarily; retry later.",
+    }
+
+
+def _safe_batch_quote(symbol: str) -> Dict[str, Any]:
+    try:
+        return gateway.get_quote(symbol)
+    except Exception as exc:
+        logger.warning("Batch quote lookup failed for %s: %s", symbol, exc)
+        return _unavailable_batch_quote(symbol)
 
 
 @router.get(
@@ -187,11 +227,11 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=min(8, len(symbol_list))) as pool:
-            return list(pool.map(gateway.get_quote, symbol_list))
+            return list(pool.map(_safe_batch_quote, symbol_list))
 
     results = []
     for sym in symbol_list:
-        results.append(gateway.get_quote(sym))
+        results.append(_safe_batch_quote(sym))
     return results
 
 

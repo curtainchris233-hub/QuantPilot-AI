@@ -1085,6 +1085,7 @@ def run_monitor_cycle(
     dispatch_notifications: bool = True,
     include_price_alerts: bool = True,
     include_trends: bool = False,
+    evaluate_strategy_drift: bool = True,
     channels: Optional[Sequence[str]] = None,
     now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
@@ -1528,12 +1529,13 @@ def run_monitor_cycle(
         )
 
         # 4b) Strategy Drift & Invalidation Check (auto-pause + immediate L1 alert on drift!)
-        try:
-            from strategy_lab.registry import evaluate_strategy_drift_and_health
+        if evaluate_strategy_drift:
+            try:
+                from strategy_lab.registry import evaluate_strategy_drift_and_health
 
-            evaluate_strategy_drift_and_health(dispatch_notifications=dispatch_notifications)
-        except Exception as exc:
-            logger.debug("Strategy drift sweep skipped: %s", exc)
+                evaluate_strategy_drift_and_health(dispatch_notifications=dispatch_notifications)
+            except Exception as exc:
+                logger.debug("Strategy drift sweep skipped: %s", exc)
 
         # 5) Price/SMA alerts sweep (on already-refreshed quotes)
         price_alert_summary = None
@@ -1541,7 +1543,9 @@ def run_monitor_cycle(
             try:
                 from services.price_alerts import check_all_price_alerts
 
-                price_alert_summary = check_all_price_alerts(force_refresh=False)
+                price_alert_summary = check_all_price_alerts(
+                    force_refresh=False, dispatch_notifications=dispatch_notifications
+                )
             except Exception as exc:
                 errors.append({"symbol": "PRICE_ALERTS", "error": type(exc).__name__})
 
@@ -1551,7 +1555,7 @@ def run_monitor_cycle(
             try:
                 from trend.monitor import scan_watchlist_trends
 
-                trend_summary = scan_watchlist_trends(trigger_alerts=True, force_refresh=False)
+                trend_summary = scan_watchlist_trends(trigger_alerts=dispatch_notifications, force_refresh=False)
             except Exception as exc:
                 errors.append({"symbol": "TREND_MONITOR", "error": type(exc).__name__})
 

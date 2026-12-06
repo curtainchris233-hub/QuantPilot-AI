@@ -87,6 +87,31 @@ def test_resilience_inflight_coalescing_deduplicates_concurrent_fetches():
     assert ctrl.snapshot()["coalesced_hits"] == 4
 
 
+def test_resilience_inflight_coalescing_times_out_instead_of_returning_none():
+    ctrl = ProviderResilienceController()
+    started = threading.Event()
+    release = threading.Event()
+
+    def _slow_fetch() -> Dict[str, Any]:
+        started.set()
+        release.wait(timeout=2.0)
+        return {"symbol": "NVDA", "price": 142.5}
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        owner = ex.submit(ctrl.run_coalesced, "quote:NVDA:timeout", _slow_fetch)
+        assert started.wait(timeout=1.0)
+        follower = ex.submit(
+            ctrl.run_coalesced,
+            "quote:NVDA:timeout",
+            lambda: {"symbol": "NVDA", "price": 1.0},
+            wait_timeout=0.05,
+        )
+        with pytest.raises(TimeoutError, match="Coalesced call timed out"):
+            follower.result(timeout=1.0)
+        release.set()
+        assert owner.result(timeout=2.0)[0]["price"] == 142.5
+
+
 def test_resilience_circuit_breaker_on_429_and_consecutive_failures():
     ctrl = ProviderResilienceController(cooldown_seconds=30.0, rate_limit_cooldown_seconds=45.0, failure_threshold=3)
     assert ctrl.is_in_cooldown("cboe_cdn") is False

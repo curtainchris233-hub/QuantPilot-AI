@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Mapping
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from adapters.detector import AdaptersDetector
-from config import get_effective_runtime_mode, mask_secret, settings
+from config import get_effective_runtime_mode, is_local_research_scheduler_enabled, mask_secret, settings
 from data_gateway.gateway import gateway
 import database
 from database import SessionLocal, ensure_settings_tables
@@ -375,9 +375,15 @@ def _build_public_safe_subsystems(
         except Exception:
             pass
 
-    if runtime_mode == "local_research":
+    local_scheduling = runtime_mode == "local_research" and is_local_research_scheduler_enabled()
+    if local_scheduling:
+        if not in_proc_running or last_monitor_status in {"FAILED", "DEGRADED"}:
+            sched_status, sched_label = "DEGRADED", "本地调度或最近一次巡检异常"
+        else:
+            sched_status, sched_label = "HEALTHY", "本地研究任务已启用"
+    elif runtime_mode == "local_research":
         sched_status = "LOCAL_DISABLED"
-        sched_label = "本地研究工作站（云端定时 Worker 已禁用）"
+        sched_label = "本地研究工作站（本地定时任务已关闭）"
     else:
         sched_active = in_proc_running or bool(settings.MONITOR_ENABLED) or last_monitor_at is not None
         sched_status = "DEGRADED" if last_monitor_status == "FAILED" else ("HEALTHY" if sched_active else "IDLE")
@@ -389,8 +395,8 @@ def _build_public_safe_subsystems(
     sched_sub = {
         "status": sched_status,
         "label_zh": sched_label,
-        "in_process_scheduler": False if runtime_mode == "local_research" else in_proc_running,
-        "monitor_enabled": False if runtime_mode == "local_research" else bool(settings.MONITOR_ENABLED),
+        "in_process_scheduler": in_proc_running if local_scheduling or runtime_mode != "local_research" else False,
+        "monitor_enabled": bool(settings.MONITOR_ENABLED) if local_scheduling or runtime_mode != "local_research" else False,
         "last_monitor_at": last_monitor_at,
         "last_daily_report_at": last_report_at,
     }
@@ -411,19 +417,23 @@ def _build_public_safe_subsystems(
         pass
     if db_ok:
         try:
-            from services.report_delivery import get_daily_report_settings
+            from services.report_delivery import get_report_settings
 
-            rcfg = get_daily_report_settings()
+            rcfg = get_report_settings()
             report_enabled = bool(rcfg.get("enabled", report_enabled))
             send_time = str(rcfg.get("send_time") or send_time)
             report_tz = str(rcfg.get("timezone") or report_tz)
         except Exception:
             pass
 
-    push_status = "READY" if configured_channels > 0 else "UNCONFIGURED"
+    push_status = "READY" if configured_channels > 0 else ("LOCAL_ARCHIVE" if local_scheduling else "UNCONFIGURED")
     email_sub = {
         "status": push_status,
-        "label_zh": f"已就绪 {configured_channels} 路通知通道" if configured_channels > 0 else "本地归档模式（未配置外发密钥）",
+        "label_zh": (
+            f"已就绪 {configured_channels} 路通知通道"
+            if configured_channels > 0
+            else "本地归档模式（未配置外发通道）"
+        ),
         "configured_channels_count": configured_channels,
         "daily_report_enabled": report_enabled,
         "send_time": send_time,
@@ -448,7 +458,7 @@ def _build_public_safe_subsystems(
     broker_sub = {
         "status": "LOCAL_ISOLATED" if runtime_mode == "local_research" else ("HALTED" if kill_active else "READY"),
         "label_zh": (
-            "桌面端实盘已隔离（仅限云端权威执行）"
+            "桌面端实盘已隔离（本机不执行真实委托）"
             if runtime_mode == "local_research"
             else ("全局急停锁定中（Kill-Switch）" if kill_active else f"风控闸门在线（{exec_mode}）")
         ),
@@ -502,6 +512,8 @@ def _build_subsystems_v2(
     now_iso = now_dt.isoformat()
     now_naive = now_dt.replace(tzinfo=None)
     runtime_mode = str(auth_summary.get("runtime_mode") or get_effective_runtime_mode())
+    local_scheduling = runtime_mode == "local_research" and is_local_research_scheduler_enabled()
+    local_scheduler_running = bool((legacy_subsystems.get("scheduler_worker") or {}).get("in_process_scheduler"))
     access_tier = str(auth_summary.get("access_tier") or "LOCAL_DEV")
     viewer_role = str(auth_summary.get("viewer_role") or "public")
     access_capabilities = auth_summary.get("capabilities") or resolve_access_capabilities(auth_summary)
@@ -654,7 +666,7 @@ def _build_subsystems_v2(
         public_base = (settings.PUBLIC_BASE_URL or "").strip()
         cloud_api_entry = {
             "key": "cloud_api",
-            "status": "offline",
+            "status": "disabled" if local_scheduling else "offline",
             "label_zh": "本地研究工作站模式（未强制依赖云端 API）",
             "last_success_at": None,
             "freshness_seconds": None,
@@ -779,7 +791,7 @@ def _build_subsystems_v2(
 
     # 5. background_scan — 60s independent monitor & worker heartbeat
     mon_interval_s = max(15, int(getattr(settings, "MONITOR_INTERVAL_SECONDS", 60) or 60))
-    if runtime_mode == "local_research":
+    if runtime_mode == "local_research" and (not local_scheduling or not settings.MONITOR_ENABLED):
         bg_entry = {
             "key": "background_scan",
             "status": "disabled",
@@ -788,7 +800,7 @@ def _build_subsystems_v2(
             "freshness_seconds": None,
             "data_freshness": "not_applicable",
             "error": None,
-            "next_action_zh": "后台实时巡检由云端独立 Worker 单权威执行，防止重复通知。",
+            "next_action_zh": "如需后台巡检，请使用本机启动入口并允许本地调度；独立部署时只运行一套服务端任务。",
             "blocks_operations": False,
             "details": {"monitor_enabled": False, "interval_seconds": mon_interval_s},
         }
@@ -802,10 +814,14 @@ def _build_subsystems_v2(
             bg_status, bg_fresh, bg_label = "offline", "unknown", "数据库离线，无法读取后台巡检状态"
             bg_err = str(db_error or "DB_UNAVAILABLE")
             bg_next = "请先恢复数据库连接。"
+        elif local_scheduling and not local_scheduler_running:
+            bg_status, bg_fresh, bg_label = "offline", "stale", "本地后台巡检未运行"
+            bg_err = "LOCAL_SCHEDULER_STOPPED"
+            bg_next = "请检查本地应用运行记录。"
         elif mon_latest is None:
             bg_status, bg_fresh, bg_label = "idle", "no_sample", "后台 60s 巡检尚未产生执行记录"
             bg_err = None
-            bg_next = "如在生产环境运行，请确认独立 worker.py --mode monitor 进程已启动。"
+            bg_next = "等待本地巡检首次执行。" if local_scheduling else "如在生产环境运行，请确认独立 worker.py --mode monitor 进程已启动。"
         elif mon_latest.status == "FAILED":
             bg_status, bg_fresh, bg_label = "degraded", "stale", "最近一次后台巡检失败"
             bg_err = mon_latest.error_detail
@@ -817,9 +833,9 @@ def _build_subsystems_v2(
         elif mon_age is not None and mon_age > stale_limit:
             bg_status, bg_fresh, bg_label = "stale", "stale", "后台巡检心跳已超过预期周期"
             bg_err = "HEARTBEAT_STALE"
-            bg_next = "请检查云端监控 Worker 进程与租约心跳状态。"
+            bg_next = "请检查本地应用是否持续运行。" if local_scheduling else "请检查云端监控 Worker 进程与租约心跳状态。"
         else:
-            bg_status, bg_fresh, bg_label = "healthy", "fresh", "60s 独立后台巡检正常"
+            bg_status, bg_fresh, bg_label = "healthy", "fresh", "本地后台巡检正常" if local_scheduling else "60s 独立后台巡检正常"
             bg_err = None
             bg_next = None
 
@@ -861,7 +877,7 @@ def _build_subsystems_v2(
         except Exception:
             pass
 
-    if runtime_mode == "local_research":
+    if runtime_mode == "local_research" and not local_scheduling:
         rep_entry = {
             "key": "daily_report_scheduler",
             "status": "disabled",
@@ -870,7 +886,7 @@ def _build_subsystems_v2(
             "freshness_seconds": None,
             "data_freshness": "not_applicable",
             "error": None,
-            "next_action_zh": "每日 08:00 BJT 日报由云端单权威 Worker 定时生成与投递。",
+            "next_action_zh": "如需每日 08:00 BJT 日报，请使用本机启动入口并允许本地调度；独立部署时只运行一套服务端任务。",
             "blocks_operations": False,
             "details": {"enabled": False, "send_time": send_time, "timezone": report_tz},
         }
@@ -882,14 +898,19 @@ def _build_subsystems_v2(
             r_status, r_fresh, r_label, r_err = "offline", "unknown", "数据库离线，日报调度不可用", str(db_error)
             r_next = "请先恢复数据库连接。"
         elif not report_enabled:
-            r_status, r_fresh, r_label, r_err = "disabled", "not_applicable", "定时日报外发已在设置中关闭", None
-            r_next = "如需恢复每日 08:00 自动外发，请在设置中开启日报调度。"
+            r_status, r_fresh, r_label, r_err = "disabled", "not_applicable", (
+                "本地定时日报已关闭" if local_scheduling else "定时日报外发已在设置中关闭"
+            ), None
+            r_next = None if local_scheduling else "如需恢复每日 08:00 自动外发，请在设置中开启日报调度。"
+        elif local_scheduling and not local_scheduler_running:
+            r_status, r_fresh, r_label, r_err = "offline", "stale", "本地日报调度未运行", "LOCAL_SCHEDULER_STOPPED"
+            r_next = "请检查本地应用运行记录。"
         elif rep_latest and rep_latest.status == "FAILED":
             r_status, r_fresh, r_label, r_err = "degraded", "stale", "最近一次日报调度执行失败", rep_latest.error_detail
-            r_next = "请查看投递记录并手动触发重试（保持稳定幂等键）。"
+            r_next = "请检查本地数据与报告生成记录。" if local_scheduling else "请查看投递记录并手动触发重试（保持稳定幂等键）。"
         elif rep_latest and rep_latest.status in ("OK", "DEGRADED"):
             report_delivery_failed = (
-                latest_report_deliv_stage in _DELIVERY_FAILURE_STAGES
+                not local_scheduling and latest_report_deliv_stage in _DELIVERY_FAILURE_STAGES
             )
             r_status = (
                 "healthy"
@@ -907,7 +928,7 @@ def _build_subsystems_v2(
                 r_next = "请查看日报投递记录并修复通知通道后重试。"
             else:
                 r_label = (
-                    "08:00 BJT 日报调度正常"
+                    ("本地日报已生成并归档" if local_scheduling else "08:00 BJT 日报调度正常")
                     if r_status == "healthy"
                     else "日报调度已运行但存在数据降级"
                 )
@@ -1013,12 +1034,12 @@ def _build_subsystems_v2(
         brk_entry = {
             "key": "broker_execution",
             "status": "restricted",
-            "label_zh": "桌面端本地研究模式已硬隔离实盘执行（仅云端权威）",
+            "label_zh": "桌面端本地研究模式不执行真实资金委托",
             "last_success_at": None,
             "freshness_seconds": None,
             "data_freshness": "not_applicable",
             "error": None,
-            "next_action_zh": "桌面端仅用于研究分析，所有模拟/实盘委托均在云端统一风控执行。",
+            "next_action_zh": "桌面端仅用于研究分析；本机不执行真实资金委托，独立服务端如启用实盘仍须通过独立风控与显式授权。",
             # Local research is intentionally isolated from execution; that
             # expected restriction is not a degradation of the research app.
             "blocks_operations": False,

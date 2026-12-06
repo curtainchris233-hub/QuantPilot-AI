@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession, isAdminSession } from "@/lib/auth";
 import { checkDailyBudget, checkRateLimit } from "@/lib/redis";
+import { isValidLocalSessionToken, localRequestError, resolveServerRuntimeMode } from "@/lib/localRuntime";
 import {
   closedAccessCapabilities,
   resolveAccessCapabilities,
@@ -35,54 +36,11 @@ const ALLOWED_PREFIXES = new Set([
   "securities",
 ]);
 
-type ServerRuntimeMode = "local_research" | "cloud" | "development";
-
 type CapabilityProbeResult = {
   ok: boolean;
   capabilities: unknown;
   missing: boolean;
 };
-
-const MIN_LOCAL_SESSION_TOKEN_LENGTH = 32;
-const LOOPBACK_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost)(?::([1-9]\d{0,4}))?$/;
-
-function isValidLocalSessionToken(token: string | undefined): token is string {
-  return Boolean(
-    token &&
-      token === token.trim() &&
-      token.length >= MIN_LOCAL_SESSION_TOKEN_LENGTH,
-  );
-}
-
-function isValidLoopbackOrigin(origin: string | null): boolean {
-  if (origin === null) return true;
-  if (origin !== origin.trim() || origin.includes("\n") || origin.includes("\r")) {
-    return false;
-  }
-  const m = LOOPBACK_ORIGIN_RE.exec(origin);
-  if (!m) return false;
-  if (m[2] !== undefined) {
-    const port = Number(m[2]);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function resolveServerRuntimeMode(): ServerRuntimeMode {
-  const rawMode = (process.env.RUNTIME_MODE || "").trim().toLowerCase().replace(/-/g, "_");
-  if (rawMode === "local_research") return "local_research";
-  if (rawMode === "cloud" || rawMode === "production" || rawMode === "prod") return "cloud";
-  if (rawMode === "development" || rawMode === "dev" || rawMode === "local_dev") {
-    return "development";
-  }
-  const serviceSecret = process.env.INTERNAL_SERVICE_SECRET?.trim();
-  const rawLocalToken = process.env.LOCAL_SESSION_TOKEN;
-  if (!serviceSecret && isValidLocalSessionToken(rawLocalToken)) return "local_research";
-  if (serviceSecret || process.env.NODE_ENV === "production") return "cloud";
-  return "development";
-}
 
 function getClientIp(req: NextRequest): string {
   // SEC-05: Prefer Vercel's trusted edge header & x-real-ip; fall back to the rightmost
@@ -166,13 +124,9 @@ async function proxyRequest(
   context: { params: Promise<{ path: string[] }> },
 ) {
   const runtimeMode = resolveServerRuntimeMode();
-  if (runtimeMode === "local_research" && req.headers.has("origin")) {
-    if (!isValidLoopbackOrigin(req.headers.get("origin"))) {
-      return NextResponse.json(
-        { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" },
-        { status: 403 },
-      );
-    }
+  const requestError = runtimeMode === "local_research" ? localRequestError(req.headers) : null;
+  if (requestError) {
+    return NextResponse.json({ detail: requestError, code: requestError }, { status: 403 });
   }
 
   const { path } = await context.params;
@@ -653,14 +607,9 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ path: st
 }
 
 export async function OPTIONS(req: NextRequest, _ctx: { params: Promise<{ path: string[] }> }) {
-  const runtimeMode = resolveServerRuntimeMode();
-  if (runtimeMode === "local_research" && req.headers.has("origin")) {
-    if (!isValidLoopbackOrigin(req.headers.get("origin"))) {
-      return NextResponse.json(
-        { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" },
-        { status: 403 },
-      );
-    }
+  const requestError = resolveServerRuntimeMode() === "local_research" ? localRequestError(req.headers) : null;
+  if (requestError) {
+    return NextResponse.json({ detail: requestError, code: requestError }, { status: 403 });
   }
   return new NextResponse(null, {
     status: 204,

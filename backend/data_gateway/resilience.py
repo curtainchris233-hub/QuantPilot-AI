@@ -269,7 +269,13 @@ class ProviderResilienceController:
                 self._global_in_use = max(0, self._global_in_use - 1)
             self._global_semaphore.release()
 
-    def run_coalesced(self, key: str, fn: Callable[[], T]) -> Tuple[T, bool]:
+    def run_coalesced(
+        self,
+        key: str,
+        fn: Callable[[], T],
+        *,
+        wait_timeout: float = 20.0,
+    ) -> Tuple[T, bool]:
         """Deduplicate identical in-flight calls across threads.
 
         Returns `(result, was_coalesced)`.
@@ -286,7 +292,8 @@ class ProviderResilienceController:
                 is_owner = True
 
         if not is_owner:
-            call.event.wait(timeout=20.0)
+            if not call.event.wait(timeout=max(0.0, float(wait_timeout))):
+                raise TimeoutError(f"Coalesced call timed out after {wait_timeout:.1f}s: {key}")
             if call.error is not None:
                 raise call.error
             return call.result, True

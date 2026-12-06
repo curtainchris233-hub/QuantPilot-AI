@@ -812,6 +812,8 @@ async function installDeterministicApiMocks(page: Page) {
               category: "confluence",
               suitable_market: "全市场",
               risk_note_zh: "震荡市注意假突破。",
+              applicable_markets: ["US", "HK", "CN", "CRYPTO"],
+              supported_intervals: ["1d", "4h", "60m"],
               params: [],
               source_code: "# mock",
             },
@@ -826,6 +828,8 @@ async function installDeterministicApiMocks(page: Page) {
               category: "volatility",
               suitable_market: "全市场",
               risk_note_zh: "结合动能柱方向。",
+              applicable_markets: ["US", "HK", "CN", "CRYPTO"],
+              supported_intervals: ["1d", "4h", "60m"],
               params: [],
               source_code: "# mock",
             },
@@ -2215,7 +2219,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     if (isMobile) {
       const mobileMenuBtn = page.getByRole("button", { name: "打开导航菜单" });
       await expect(mobileMenuBtn).toBeVisible();
-      await mobileMenuBtn.click();
+      await expect(async () => {
+        await mobileMenuBtn.click();
+        await expect(page.getByRole("dialog", { name: "导航菜单" })).toBeVisible({ timeout: 1500 });
+      }).toPass({ timeout: 20_000 });
     }
 
     await expect(page.getByText(/本地研究|Local Research/).filter({ visible: true }).first()).toBeVisible();
@@ -2677,13 +2684,18 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     // 5. V6.0 `/strategy?tab=copilot`: visitor runs 1x+2x backtest and saves to local browser sandbox
     await page.goto("/strategy?tab=copilot", { waitUntil: "domcontentloaded" });
     await expect(page.getByText("AI 一句话写策略 · 自动回测 & 一键投入影子盘")).toBeVisible();
-    await page.getByRole("button", { name: "立即生成策略并跑历史回测" }).click();
-    await expect(page.getByTestId("copilot-draft-result")).toBeVisible();
+    const draftResult = page.getByTestId("copilot-draft-result");
+    await expect(async () => {
+      await page.getByRole("button", { name: "立即生成策略并跑历史回测" }).click();
+      await expect(draftResult).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 20_000 });
     await expect(
-      page.getByTestId("copilot-draft-result").getByText("+18.60%", { exact: true }),
+      draftResult.getByText("+18.60%", { exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "一键固化并投入自动影子虚拟盘" }).click();
-    await expect(page.getByText(/已保存至浏览器本地模拟沙箱/).first()).toBeVisible();
+    await expect(async () => {
+      await page.getByRole("button", { name: "一键固化并投入自动影子虚拟盘" }).click();
+      await expect(page.getByText(/已保存至浏览器本地模拟沙箱/).first()).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 20_000 });
 
     expect(pageErrors).toEqual([]);
   });
@@ -2950,8 +2962,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     // Unified ResearchHubSwitch switches cleanly to inline AI Evidence Report (?view=report&symbol=NVDA)
     const hubSwitch = page.getByTestId("research-hub-switcher");
     await expect(hubSwitch).toBeVisible();
-    await hubSwitch.getByRole("button", { name: /AI 证据链研报/ }).click();
-    await expect(page).toHaveURL(/\/predictions\?.*view=report/);
+    await expect(async () => {
+      await hubSwitch.getByRole("button", { name: /AI 证据链研报/ }).click();
+      await expect(page).toHaveURL(/\/predictions\?.*view=report/, { timeout: 1500 });
+    }).toPass({ timeout: 20_000 });
     await expect(page).toHaveURL(/symbol=NVDA/);
     if (!isMobile) {
       await expect(page.locator('nav[aria-label="主导航"] a[href="/predictions"]')).toHaveAttribute(
@@ -3054,8 +3068,12 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       await expect(page.getByTestId("topbar-admin-login")).toBeVisible();
       await page.keyboard.press("Escape");
     } else {
-      await page.getByRole("button", { name: "打开导航菜单" }).click();
-      await expect(page.getByTestId("mobile-admin-login")).toBeVisible();
+      // The server-rendered menu button can receive an early click before hydration
+      // attaches its handler. Retry the real interaction without weakening the assertion.
+      await expect(async () => {
+        await page.getByRole("button", { name: "打开导航菜单" }).click();
+        await expect(page.getByTestId("mobile-admin-login")).toBeVisible({ timeout: 1500 });
+      }).toPass({ timeout: 20_000 });
       await page.keyboard.press("Escape");
     }
 

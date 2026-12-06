@@ -1629,11 +1629,15 @@ def generate_daily_report(
             f"缺失项与休市市场均已显式标注，未伪造任何行情{cal_note}；本晨报由规则拼装，非投资建议。"
         )
 
-    l1_empty_note = (
-        f"本次检查有 {len(failed)} 只标的数据缺失/评估失败（{', '.join(f['symbol'] for f in failed[:6])}），不构成「无风险」结论。"
-        if failed
-        else "本次检查覆盖全部有效标的且均评估成功，未发现触发 L1 规则的标的。"
-    )
+    if failed:
+        l1_empty_note = (
+            f"本次检查有 {len(failed)} 只标的数据缺失/评估失败（{', '.join(f['symbol'] for f in failed[:6])}），"
+            "不构成「无风险」结论。"
+        )
+    elif not evaluated_items:
+        l1_empty_note = "本次没有可评估的标的，暂无法判断是否触发 L1 规则。"
+    else:
+        l1_empty_note = "本次检查覆盖全部有效标的且均评估成功，未发现触发 L1 规则的标的。"
 
     report: Dict[str, Any] = {
         "schema_version": "3.9",

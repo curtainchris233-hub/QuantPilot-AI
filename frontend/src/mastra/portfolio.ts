@@ -43,10 +43,13 @@ function extractTokens(rawUsage: unknown): { input: number; output: number } {
   };
 }
 
-export async function runPortfolioAdvisorWorkflow(params: {
-  base_currency?: string;
-  items?: Array<{ symbol: string; weight_pct: number }>;
-}): Promise<MastraPortfolioAdvisorResult> {
+export async function runPortfolioAdvisorWorkflow(
+  params: {
+    base_currency?: string;
+    items?: Array<{ symbol: string; weight_pct: number }>;
+  },
+  localSessionToken?: string,
+): Promise<MastraPortfolioAdvisorResult> {
   if (!isLlmConfigured()) {
     throw new Error("LLM_UNCONFIGURED: LLM_API_KEY is required to run Mastra portfolio advisor.");
   }
@@ -54,12 +57,14 @@ export async function runPortfolioAdvisorWorkflow(params: {
   const baseCcy = (params.base_currency || "CNY").toUpperCase();
   const diagRes =
     params.items && params.items.length >= 2
-      ? await postQuantEngineJson<Record<string, unknown>>("/api/trading/portfolio/diagnostics", {
-          base_currency: baseCcy,
-          items: params.items,
-        })
+      ? await postQuantEngineJson<Record<string, unknown>>(
+          "/api/trading/portfolio/diagnostics",
+          { base_currency: baseCcy, items: params.items },
+          localSessionToken,
+        )
       : await fetchQuantEngineJson<Record<string, unknown>>(
           `/api/trading/portfolio/diagnostics?base_currency=${encodeURIComponent(baseCcy)}`,
+          localSessionToken,
         );
 
   if (!diagRes.ok || !diagRes.data.available) {
@@ -105,16 +110,10 @@ export async function runPortfolioAdvisorWorkflow(params: {
     },
   );
 
-  const fallbackVerdict: PortfolioAdvisorVerdict = {
-    risk_posture: "BALANCED",
-    executive_summary: out.text?.trim() || "已完成跨标的组合相关性与情景冲击复核，请对照上方确定性矩阵调整仓位。",
-    crowding_diagnosis: ["请优先关注相关系数 ρ ≥ 0.72 的高联动持仓对。"],
-    rebalance_priorities: ["参考 skfolio HRP / Min-CVaR 目标权重适度平滑单一高波动敞口。"],
-    hedge_tradeoffs: ["短债停泊（BIL）零久期回撤低，黄金（GLD）提供跨资产低相关缓冲。"],
-    invalidation_conditions: ["若市场波动率体制切换或持仓结构变更，请重新运行组合诊断。"],
-  };
-
-  const verdict = PortfolioAdvisorSchema.parse(out.object ?? fallbackVerdict);
+  const verdict = PortfolioAdvisorSchema.safeParse(out.object);
+  if (!verdict.success) {
+    throw new Error("模型未返回完整的结构化组合诊断，请重试。确定性矩阵与压测结果仍可使用。");
+  }
   const rawUsage = (out as unknown as Record<string, unknown>).usage;
   const tok = extractTokens(rawUsage);
   const cost = estimateStageCostUsd(cfg.modelId, tok.input, tok.output);
@@ -124,7 +123,7 @@ export async function runPortfolioAdvisorWorkflow(params: {
     model_name: cfg.modelId,
     source_mode: String(d.source_mode || "HOLDINGS"),
     symbols: Array.isArray(d.symbols) ? (d.symbols as string[]) : [],
-    verdict,
+    verdict: verdict.data,
     token_usage: {
       input_tokens: tok.input,
       output_tokens: tok.output,

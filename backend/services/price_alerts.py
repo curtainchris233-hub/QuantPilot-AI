@@ -381,6 +381,7 @@ def check_all_price_alerts(
     *,
     force_refresh: bool = False,
     symbol: Optional[str] = None,
+    dispatch_notifications: bool = True,
 ) -> Dict[str, Any]:
     """Evaluate all active non-triggered Price & SMA alerts against live market data."""
     ensure_alert_tables()
@@ -516,7 +517,7 @@ def check_all_price_alerts(
         except Exception as exc:
             logger.debug("Signal ledger write skipped for alert #%s: %s", alert_id, exc)
 
-        if notify_wh:
+        if notify_wh and dispatch_notifications:
             from types import SimpleNamespace
 
             row_snap = SimpleNamespace(

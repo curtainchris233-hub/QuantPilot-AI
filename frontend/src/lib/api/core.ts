@@ -3,10 +3,17 @@
  *
  * By default requests target same-origin `/api/...` so Next.js rewrites proxy
  * through the same server-side gateway in local and hosted environments.
- * Set `NEXT_PUBLIC_API_URL` (e.g. `http://127.0.0.1:8000`) to override.
+ * An explicitly deployed remote web client can set `NEXT_PUBLIC_API_URL`.
+ * A loopback browser always uses the local gateway for its private data.
  */
 
-export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+const isLoopbackBrowser =
+  typeof window !== "undefined" &&
+  ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
+
+export const API_BASE = isLoopbackBrowser
+  ? ""
+  : (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 export const DEFAULT_TIMEOUT_MS = 30_000;
 
 export class ApiError extends Error {

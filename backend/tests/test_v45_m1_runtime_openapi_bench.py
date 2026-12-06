@@ -1333,6 +1333,7 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
         .replace('from "@/lib/auth"', 'from "./lib/auth"')
         .replace('from "@/lib/redis"', 'from "./lib/redis"')
         .replace('from "@/lib/accessCapabilities"', 'from "./lib/accessCapabilities"')
+        .replace('from "@/lib/localRuntime"', 'from "./lib/localRuntime"')
     )
     (harness_dir / "route.ts").write_text(route_code, encoding="utf-8")
     (harness_dir / "lib" / "auth.ts").write_text(
@@ -1348,6 +1349,10 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
     )
     (harness_dir / "lib" / "accessCapabilities.ts").write_text(
         (REPO_ROOT / "frontend" / "src" / "lib" / "accessCapabilities.ts").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (harness_dir / "lib" / "localRuntime.ts").write_text(
+        (REPO_ROOT / "frontend" / "src" / "lib" / "localRuntime.ts").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     (harness_dir / "tsconfig.json").write_text(
@@ -1366,7 +1371,8 @@ def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
                     str(harness_dir / "route.ts"),
                     str(harness_dir / "lib" / "auth.ts"),
                     str(harness_dir / "lib" / "redis.ts"),
-                        str(harness_dir / "lib" / "accessCapabilities.ts"),
+                    str(harness_dir / "lib" / "accessCapabilities.ts"),
+                    str(harness_dir / "lib" / "localRuntime.ts"),
                 ],
             }
         ),
@@ -1398,6 +1404,7 @@ const route = require("./dist/route.js");
   process.env.RUNTIME_MODE = "local_research";
   process.env.LOCAL_SESSION_TOKEN = "bff-test_token-0123456789abcdef0123456789";
   delete process.env.INTERNAL_SERVICE_SECRET;
+  delete process.env.QP_LOCAL_WEB_PORT;
 
   for (const badOrigin of ["https://evil.example", "null", "", "   ", "http://127.0.0.1.evil.com"]) {
     const rGet = await route.GET(
@@ -1424,7 +1431,7 @@ const route = require("./dist/route.js");
   // 2. Valid loopback Origin + >=32-char token -> authenticated: true, local_owner, can_execute_live: false
   const rValid = await route.GET(
     new NextRequest("http://127.0.0.1:3000/api/qp/session", {
-      headers: { origin: "http://127.0.0.1:43123" },
+      headers: { host: "127.0.0.1:43123", origin: "http://127.0.0.1:43123" },
     }),
     ctxSession,
   );
@@ -1437,11 +1444,34 @@ const route = require("./dist/route.js");
   assert.equal(validBody.can_mutate_local_research, true);
   assert.equal(validBody.can_execute_live, false);
 
+  process.env.QP_LOCAL_WEB_PORT = "3000";
+  for (const [headers, expected] of [
+    [{ host: "rebind.example:3000" }, "LOCAL_HOST_FORBIDDEN"],
+    [{ host: "127.0.0.1:3001", "x-forwarded-host": "127.0.0.1:3000" }, "LOCAL_HOST_FORBIDDEN"],
+    [{ host: "127.0.0.1:3000", origin: "http://localhost:3000" }, "ORIGIN_FORBIDDEN"],
+    [{ host: "127.0.0.1:3000", origin: "http://127.0.0.1:3001" }, "ORIGIN_FORBIDDEN"],
+    [{}, "LOCAL_HOST_FORBIDDEN"],
+  ]) {
+    const request = new NextRequest("http://127.0.0.1:3000/api/qp/session", { headers });
+    for (const handler of [route.GET, route.OPTIONS]) {
+      const response = await handler(request, ctxSession);
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).code, expected);
+    }
+  }
+  const matchingRequest = new NextRequest("http://127.0.0.1:3000/api/qp/session", {
+    headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000" },
+  });
+  assert.equal((await route.GET(matchingRequest, ctxSession)).status, 200);
+  delete process.env.QP_LOCAL_WEB_PORT;
+
   // 3. Short (<32 chars) or whitespace-padded LOCAL_SESSION_TOKEN -> authenticated: false, can_mutate: false
   for (const weakTok of ["", "short", "x".repeat(31), "  " + "y".repeat(34) + "  "]) {
     process.env.LOCAL_SESSION_TOKEN = weakTok;
     const rWeak = await route.GET(
-      new NextRequest("http://127.0.0.1:3000/api/qp/session"),
+      new NextRequest("http://127.0.0.1:3000/api/qp/session", {
+        headers: { host: "127.0.0.1:3000" },
+      }),
       ctxSession,
     );
     assert.equal(rWeak.status, 200);

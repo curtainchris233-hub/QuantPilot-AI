@@ -186,88 +186,89 @@ export function NewsAlertsCard({
         })}
       </div>
 
-      <ul
+      <div
         id={panelId}
         role="tabpanel"
         aria-labelledby={`home-news-tab-${tab}`}
-        className="mt-3 space-y-3.5"
       >
-        {tab === "news" ? (
-          newsLoading ? (
+        <ul className="mt-3 space-y-3.5">
+          {tab === "news" ? (
+            newsLoading ? (
+              <li className="space-y-2">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="glacier-skeleton h-[38px] w-full rounded-subcard" />
+                ))}
+              </li>
+            ) : newsError ? (
+              <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
+                要闻暂不可用：{newsError}
+              </li>
+            ) : list.length === 0 ? (
+              <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
+                当前{marketLabel}市场暂无可展示且可追溯来源的要闻。
+              </li>
+            ) : (
+              (list as MarketNewsResponse["items"]).map((item) => (
+                <li key={item.news_id} className="flex items-start gap-2">
+                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-mutedSoft" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="num shrink-0 text-nano text-muted">
+                        {item.published_at ? hhmm(item.published_at) : "--:--"}
+                      </span>
+                      {item.url ? (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          title={`${item.source} · ${item.category}`}
+                          className="line-clamp-1 text-micro font-semibold text-ink hover:text-accentStrong"
+                        >
+                          {item.title}
+                        </a>
+                      ) : (
+                        <span className="line-clamp-1 text-micro font-semibold text-ink">{item.title}</span>
+                      )}
+                    </div>
+                    {item.summary ? (
+                      <p className="mt-0.5 line-clamp-1 text-nano text-muted">{item.summary}</p>
+                    ) : null}
+                  </div>
+                </li>
+              ))
+            )
+          ) : insightState.loading ? (
             <li className="space-y-2">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="glacier-skeleton h-[38px] w-full rounded-subcard" />
               ))}
             </li>
-          ) : newsError ? (
+          ) : insightState.error && list.length === 0 ? (
             <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
-              要闻暂不可用：{newsError}
+              {marketLabel}{insightLabel}暂不可用：{insightState.error}
             </li>
           ) : list.length === 0 ? (
             <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
-              当前{marketLabel}市场暂无可展示且可追溯来源的要闻。
+              {insightState.empty}
             </li>
           ) : (
-            (list as MarketNewsResponse["items"]).map((item) => (
-              <li key={item.news_id} className="flex items-start gap-2">
+            (list as InsightRow[]).map((row) => (
+              <li key={row.key} className="flex items-start gap-2">
                 <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-mutedSoft" aria-hidden />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="num shrink-0 text-nano text-muted">
-                      {item.published_at ? hhmm(item.published_at) : "--:--"}
+                    <span className="num shrink-0 text-nano text-muted">{row.time || "--:--"}</span>
+                    <span className={clsx("line-clamp-1 text-micro font-semibold", rowTone(row.tone))}>
+                      {row.title}
                     </span>
-                    {item.url ? (
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        title={`${item.source} · ${item.category}`}
-                        className="line-clamp-1 text-micro font-semibold text-ink hover:text-accentStrong"
-                      >
-                        {item.title}
-                      </a>
-                    ) : (
-                      <span className="line-clamp-1 text-micro font-semibold text-ink">{item.title}</span>
-                    )}
                   </div>
-                  {item.summary ? (
-                    <p className="mt-0.5 line-clamp-1 text-nano text-muted">{item.summary}</p>
-                  ) : null}
+                  <p className="mt-0.5 line-clamp-1 text-nano text-muted">{row.desc}</p>
                 </div>
               </li>
             ))
-          )
-        ) : insightState.loading ? (
-          <li className="space-y-2">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="glacier-skeleton h-[38px] w-full rounded-subcard" />
-            ))}
-          </li>
-        ) : insightState.error && list.length === 0 ? (
-          <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
-            {marketLabel}{insightLabel}暂不可用：{insightState.error}
-          </li>
-        ) : list.length === 0 ? (
-          <li className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
-            {insightState.empty}
-          </li>
-        ) : (
-          (list as InsightRow[]).map((row) => (
-            <li key={row.key} className="flex items-start gap-2">
-              <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-mutedSoft" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
-                  <span className="num shrink-0 text-nano text-muted">{row.time || "--:--"}</span>
-                  <span className={clsx("line-clamp-1 text-micro font-semibold", rowTone(row.tone))}>
-                    {row.title}
-                  </span>
-                </div>
-                <p className="mt-0.5 line-clamp-1 text-nano text-muted">{row.desc}</p>
-              </div>
-            </li>
-          ))
-        )}
-      </ul>
+          )}
+        </ul>
+      </div>
 
       <div className="mt-4 border-t border-line pt-3">
         <div className="mb-2.5 flex items-center justify-between gap-2">
