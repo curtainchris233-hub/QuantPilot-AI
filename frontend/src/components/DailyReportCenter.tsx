@@ -173,7 +173,7 @@ export function DailyReportCenter() {
     );
   }
 
-  if (!canAccessPrivate) {
+  if (!canAccessPrivate || (!histLoading && (histError || history.length === 0))) {
     return <PublicShadowDailyBriefPanel />;
   }
 
@@ -706,7 +706,7 @@ function PublicShadowDailyBriefPanel() {
           {delivRaw === "NOT_CONFIGURED" || delivRaw === "UNCONFIGURED" || !brief.email_delivery?.ok ? (
             <Notice tone="info" title={`外发通道状态：${delivStage.label}`}>
               <span className="text-micro">
-                当前演示站点以「站内生成」模式运行，每日早晚报可直接在页面内阅读；如需启用邮件自动外发，请由管理员登录后在「系统设置 → 邮件与提醒」中绑定发信密钥与已验证发件域名。
+                当前以「站内生成」模式展示，每日早晚报可直接在页面内阅读；如需开启云端邮件外发，请由管理员在「系统设置 → 服务接入」配置发信密钥，并在「邮件与提醒」设置推送策略。
               </span>
             </Notice>
           ) : null}

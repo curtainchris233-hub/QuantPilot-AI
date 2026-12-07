@@ -3,21 +3,25 @@ import { labelOrderStatus } from "@/lib/format";
 import type { PillTone } from "@/components/ui";
 
 export type TradingTab =
-  | "accounts"
+  | "overview"
+  | "arena"
   | "portfolio_risk"
+  | "onchain"
+  | "accounts"
   | "risk"
   | "orders"
-  | "onchain"
   | "shadow"
   | "bots"
   | "journal";
 
 export const VALID_TABS: TradingTab[] = [
-  "accounts",
+  "overview",
+  "arena",
   "portfolio_risk",
+  "onchain",
+  "accounts",
   "risk",
   "orders",
-  "onchain",
   "shadow",
   "bots",
   "journal",

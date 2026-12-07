@@ -6,11 +6,11 @@ import Link from "next/link";
 import clsx from "clsx";
 import {
   AlertOctagon,
-  BookOpenCheck,
+  Coins,
   Grid3X3,
   RefreshCw,
   ShieldCheck,
-  SlidersHorizontal,
+  Trophy,
   Unlock,
   Wallet,
 } from "lucide-react";
@@ -26,7 +26,11 @@ import {
   fmtMoney,
 } from "@/components/ui";
 import { inferCurrencyFromSymbol, labelOrderSide, normalizeSymbolInput } from "@/lib/format";
-import { TradingVisitorHub, type VisitorTradingTab } from "@/features/trading/TradingVisitorHub";
+import {
+  ExecutionSafetySummaryCard,
+  TradingVisitorHub,
+  type VisitorTradingTab,
+} from "@/features/trading/TradingVisitorHub";
 import { useTradingHubState } from "@/features/trading/useTradingHubState";
 import { usePaperTradingState } from "@/features/trading/usePaperTradingState";
 import { PaperTradingDashboard } from "@/features/trading/PaperTradingDashboard";
@@ -146,13 +150,13 @@ function TradingHubInner() {
 
   if (!canAccessPrivate) {
     const initialVTab: VisitorTradingTab =
-      rawTab === "onchain"
-        ? "onchain"
+      rawTab === "arena"
+        ? "arena"
         : rawTab === "portfolio_risk"
           ? "portfolio_risk"
-          : rawTab === "risk"
-            ? "safety_arch"
-            : "shadow_autopilot";
+          : rawTab === "onchain" || rawTab === "risk"
+            ? "onchain"
+            : "overview";
     return <TradingVisitorHub initialTab={initialVTab} />;
   }
 
@@ -300,29 +304,24 @@ function TradingHubInner() {
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <SegmentedTabs
-            ariaLabel="自动交易导航"
+          <SegmentedTabs<"overview" | "arena" | "portfolio_risk" | "onchain">
+            ariaLabel="模拟交易四维工作台"
             size="md"
             value={
-              tab === "onchain"
-                ? "portfolio_risk"
-                : tab === "bots" || tab === "shadow"
-                  ? "journal"
-                  : tab
+              tab === "arena"
+                ? "arena"
+                : tab === "portfolio_risk"
+                  ? "portfolio_risk"
+                  : tab === "onchain" || tab === "risk"
+                    ? "onchain"
+                    : "overview"
             }
-            onChange={(nextPrimary) => setTab(nextPrimary as TradingTab)}
+            onChange={(nextPrimary) => setTab(nextPrimary)}
             items={[
-              { id: "accounts", label: "账户与虚拟盘", icon: <Wallet className="h-3.5 w-3.5" aria-hidden /> },
-              {
-                id: "orders",
-                label: "委托与审计",
-                icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
-                badge: pendingCount > 0 ? pendingCount : undefined,
-                badgeTone: pendingCount > 0 ? "danger" : "neutral",
-              },
-              { id: "portfolio_risk", label: "组合与链上压测", icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden /> },
-              { id: "risk", label: "风控与授权", icon: <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> },
-              { id: "journal", label: "复盘与自动化", icon: <BookOpenCheck className="h-3.5 w-3.5" aria-hidden /> },
+              { id: "overview", label: "组合总览与持仓", icon: <Wallet className="h-3.5 w-3.5" aria-hidden /> },
+              { id: "arena", label: "多策略竞技榜单", icon: <Trophy className="h-3.5 w-3.5" aria-hidden /> },
+              { id: "portfolio_risk", label: "组合风控与压测", icon: <Grid3X3 className="h-3.5 w-3.5" aria-hidden /> },
+              { id: "onchain", label: "链上与执行风控", icon: <Coins className="h-3.5 w-3.5" aria-hidden /> },
             ]}
           />
 
@@ -331,75 +330,51 @@ function TradingHubInner() {
               href="/signals?tab=formal"
               className="pressable rounded-pill border border-lineStrong bg-panelSolid px-2.5 py-0.5 font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
             >
-              策略信号账本 & 虚拟盘 →
+              交易信号账本 →
             </Link>
             <Link
               href="/strategy"
               className="pressable rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
             >
-              策略中心 · 四步检验 →
+              策略实验室 →
             </Link>
           </div>
         </div>
 
-        {tab === "portfolio_risk" || tab === "onchain" ? (
-          <div
-            className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
-            aria-label="组合与链上风控子视图"
-          >
-            <span className="font-medium text-muted">风控压测子视图：</span>
-            {(
-              [
-                { id: "portfolio_risk" as TradingTab, label: "跨市场组合情景压测" },
-                { id: "onchain" as TradingTab, label: "链上现货六维风控" },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => setTab(sub.id)}
-                className={clsx(
-                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
-                  tab === sub.id
-                    ? "border-accent bg-accent text-onAccent"
-                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
-                )}
-              >
-                {sub.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {tab === "journal" || tab === "bots" || tab === "shadow" ? (
-          <div
-            className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
-            aria-label="复盘日志与自动化归档子视图"
-          >
-            <span className="font-medium text-muted">复盘与自动化：</span>
-            {(
-              [
-                { id: "journal" as TradingTab, label: "复盘日志（先买先卖）" },
-                { id: "bots" as TradingTab, label: "自动执行机器人" },
-                { id: "shadow" as TradingTab, label: "单标影子盘归档" },
-              ] as const
-            ).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => setTab(sub.id)}
-                className={clsx(
-                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
-                  tab === sub.id
-                    ? "border-accent bg-accent text-onAccent"
-                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
-                )}
-              >
-                {sub.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        {/* 管理员专属执行与账户管理快捷条（保留全部私有 OMS 能力，不挤占 4 个主工作台页签） */}
+        <div
+          className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
+          aria-label="管理员账户与风控子视图"
+        >
+          <span className="font-medium text-muted">管理子视图：</span>
+          {(
+            [
+              { id: "onchain" as TradingTab, label: "链上现货六维风控" },
+              { id: "risk" as TradingTab, label: "硬风控与实盘闸门" },
+              { id: "accounts" as TradingTab, label: "多账户管理" },
+              {
+                id: "orders" as TradingTab,
+                label: pendingCount > 0 ? `委托与审计 (${pendingCount})` : "委托与审计",
+              },
+              { id: "bots" as TradingTab, label: "策略机器人" },
+              { id: "journal" as TradingTab, label: "复盘日志" },
+            ] as const
+          ).map((sub) => (
+            <button
+              key={sub.id}
+              type="button"
+              onClick={() => setTab(sub.id)}
+              className={clsx(
+                "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                tab === sub.id
+                  ? "border-accent bg-accent text-onAccent"
+                  : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+              )}
+            >
+              {sub.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {(tab === "accounts" || tab === "risk" || tab === "orders") && loading && !overview ? (
@@ -413,12 +388,18 @@ function TradingHubInner() {
       ) : null}
 
       <MotionPanel panelKey={tab} className={clsx(refreshing && "opacity-80 transition-opacity duration-fast")}>
+        {tab === "overview" ? (
+          <ShadowAutopilotCockpit mode="full" hideEmailCard onAfterRun={() => void loadAll(true)} />
+        ) : null}
+        {tab === "arena" ? (
+          <ShadowAlphaArenaPanel refreshKey={refreshSignal} onAfterPrune={() => void loadAll(true)} />
+        ) : null}
         {tab === "accounts" && overview ? <TradingAccountsTab th={th} /> : null}
         {tab === "risk" && policy ? <TradingRiskTab th={th} /> : null}
         {tab === "orders" ? <TradingOrdersTab th={th} /> : null}
         {tab === "shadow" ? (
           <div className="space-y-4">
-            <ShadowAutopilotCockpit mode="full" onAfterRun={() => void loadAll(true)} />
+            <ShadowAutopilotCockpit mode="full" hideEmailCard onAfterRun={() => void loadAll(true)} />
             <ShadowAlphaArenaPanel refreshKey={refreshSignal} onAfterPrune={() => void loadAll(true)} />
             <ShadowTradingPanel refreshSignal={refreshSignal} onPromoteToBot={handlePromoteShadowToBot} />
           </div>
@@ -434,7 +415,12 @@ function TradingHubInner() {
         ) : null}
         {tab === "journal" ? <TradeJournalPanel accounts={accounts} refreshSignal={refreshSignal} /> : null}
         {tab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}
-        {tab === "onchain" ? <OnchainSpotRiskPanel /> : null}
+        {tab === "onchain" ? (
+          <div className="space-y-3.5">
+            <OnchainSpotRiskPanel />
+            <ExecutionSafetySummaryCard />
+          </div>
+        ) : null}
       </MotionPanel>
 
       </section>

@@ -244,7 +244,7 @@ export function RealtimeMonitorPanel() {
     );
   }
 
-  if (!canAccessPrivate) {
+  if (!canAccessPrivate || (!eventsLoading && eventsError && events.length === 0)) {
     return <PublicShadowMonitorPanel />;
   }
 
@@ -776,6 +776,7 @@ export function RealtimeMonitorPanel() {
 
 function PublicShadowMonitorPanel() {
   const { toast } = useToast();
+  const { canMutate } = useViewer();
   const [levelFilter, setLevelFilter] = useState<"ALL" | "L1" | "L2" | "L3">("ALL");
   const [feed, setFeed] = useState<EngineShadowMonitorFeedResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -802,16 +803,24 @@ function PublicShadowMonitorPanel() {
   const handleScanAndStep = async () => {
     setScanning(true);
     try {
-      const tick = await triggerAutopilotCronTick({
-        mode: "autopilot",
-        dispatch_email: true,
-      });
-      await loadFeed(levelFilter);
-      toast({
-        tone: tick.ok ? "success" : "warn",
-        title: "跨市场影子盘巡检已同步刷新",
-        description: tick.summary_plain_zh,
-      });
+      if (canMutate) {
+        const tick = await triggerAutopilotCronTick({
+          mode: "autopilot",
+          dispatch_email: true,
+        });
+        await loadFeed(levelFilter);
+        toast({
+          tone: tick.ok ? "success" : "warn",
+          title: "跨市场影子盘巡检已同步刷新",
+          description: tick.summary_plain_zh,
+        });
+      } else {
+        await loadFeed(levelFilter);
+        toast({
+          tone: "success",
+          title: "已同步最新盘中异动与风控流",
+        });
+      }
     } catch (e) {
       toast({
         tone: "danger",
@@ -918,7 +927,7 @@ function PublicShadowMonitorPanel() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Pill tone={lvlTone}>{it.level}</Pill>
                         <Link
-                          href={`/trend?symbol=${encodeURIComponent(it.symbol)}`}
+                          href={`/stock/${encodeURIComponent(it.symbol)}`}
                           className="num inline-flex items-center gap-0.5 text-body font-bold text-ink hover:text-accentStrong hover:underline"
                         >
                           <span>{it.symbol}</span>

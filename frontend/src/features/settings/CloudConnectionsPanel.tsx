@@ -202,6 +202,7 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
   const [testMessages, setTestMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [hasLegacyLocalByok, setHasLegacyLocalByok] = useState(false);
+  const [localVaultTick, setLocalVaultTick] = useState(0);
 
   const loadConnections = useCallback(async () => {
     if (!canAccessPrivate) {
@@ -227,9 +228,33 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
     if (typeof window === "undefined") return;
     const v = readByokVault();
     setHasLegacyLocalByok(hasActiveMarketByok(v) || hasActiveLlmByok(v));
-  }, []);
+  }, [localVaultTick]);
 
-  const providers = payload?.providers ?? GUEST_DEFAULT_PROVIDERS;
+  const localVault = typeof window !== "undefined" ? readByokVault() : null;
+  const providers = (payload?.providers ?? GUEST_DEFAULT_PROVIDERS).map((p) => {
+    if (canAccessPrivate || !localVault) return p;
+    if (
+      (p.provider === "twelvedata" || p.provider === "finnhub") &&
+      localVault.marketProvider === p.provider &&
+      Boolean(localVault.marketApiKey?.trim())
+    ) {
+      return {
+        ...p,
+        configured: true,
+        status: "CONFIGURED",
+        masked_hint: "已存当前浏览器（本机 BYOK）",
+      };
+    }
+    if (p.provider === "llm" && Boolean(localVault.llmApiKey?.trim())) {
+      return {
+        ...p,
+        configured: true,
+        status: "CONFIGURED",
+        masked_hint: "已存当前浏览器（本机 BYOK）",
+      };
+    }
+    return p;
+  });
   const quota = payload?.quota_summary ?? {
     window_key: "",
     market_requests: { label: "行情请求", connected: false, used: 0, limit: 800, warn_level: "NORMAL" },
@@ -251,12 +276,14 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
           const cur = readByokVault();
           saveByokVault({ ...cur, marketProvider: provider, marketApiKey: val });
           setInputs((prev) => ({ ...prev, [provider]: "" }));
-          toast({ tone: "success", title: `已保存 ${provider} 临时体验密钥（仅存当前浏览器）` });
+          setLocalVaultTick((t) => t + 1);
+          toast({ tone: "success", title: `已保存 ${provider} 本机体验密钥（仅存当前浏览器）` });
         } else if (provider === "llm") {
           const cur = readByokVault();
           saveByokVault({ ...cur, llmProvider: "openai", llmApiKey: val });
           setInputs((prev) => ({ ...prev, [provider]: "" }));
-          toast({ tone: "success", title: "已保存 AI 临时体验密钥（仅存当前浏览器）" });
+          setLocalVaultTick((t) => t + 1);
+          toast({ tone: "success", title: "已保存 AI 本机体验密钥（仅存当前浏览器）" });
         } else {
           toast({ tone: "info", title: "邮件推送与 Webhook 云端配置需管理员登录后保存" });
         }
@@ -315,12 +342,12 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
   return (
     <div className="space-y-4">
       {!canAccessPrivate ? (
-        <Notice tone="info" title="当前为公开访客体验模式">
-          云端加密密钥库、定时早报推送与 TradingView Webhook 仅对登录后的私人工作台开放。访客在此填写的免费行情/AI 体验密钥仅保存在当前浏览器，不会上传公开服务器。
+        <Notice tone="info" title="服务接入（云端加密库与浏览器 BYOK 统一入口）">
+          云端加密密钥库（Resend 邮件、TradingView Webhook 等）仅对管理员工作台开放；公开访客可在此填入免费的 Twelve Data、Finnhub 或 AI 密钥（仅保存在当前浏览器，绝不上传服务器）。
         </Notice>
       ) : hasLegacyLocalByok ? (
         <Notice tone="info" title="安全迁移提示：检测到本机浏览器曾保存临时体验密钥">
-          为确保关闭电脑与浏览器后云端定时任务仍可正常拉取行情和推送早报，请在下方重新填入并保存到云端加密库（系统不会自动上传本机旧密钥）。
+          为确保关闭浏览器后云端后台任务仍可正常拉取行情与分析，请在下方重新填入并保存到云端加密库（系统不会自动上传本机旧密钥）。
         </Notice>
       ) : null}
 

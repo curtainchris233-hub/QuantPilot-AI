@@ -31,25 +31,25 @@ export const SETTINGS_CATEGORIES: CategoryMeta[] = [
   {
     id: "data",
     label: "数据与任务",
-    hint: "行情源健康探针、云端后台任务记录与本地数据集导入导出",
+    hint: "全云端 3 条定时流水线、公开/付费数据源说明与本地数据集导入导出",
     icon: <Database className="h-4 w-4" aria-hidden />,
   },
   {
     id: "notifications",
     label: "邮件与提醒",
-    hint: "每日 08:00 早报、正式信号提醒与投递回执配置",
+    hint: "发送频率、免打扰时段、早报/风控开关与推送历史回执",
     icon: <Mail className="h-4 w-4" aria-hidden />,
   },
   {
     id: "account",
     label: "账户与安全",
-    hint: "当前身份权限、实盘关闭安全锁、评分权重与风控参数",
+    hint: "当前身份权限、实盘关闭安全锁、服务连通性自检与诊断导出",
     icon: <ShieldCheck className="h-4 w-4" aria-hidden />,
   },
   {
     id: "appearance",
     label: "外观偏好",
-    hint: "深浅主题、涨跌配色、默认币种与金额隐私遮罩",
+    hint: "深浅主题、涨跌配色、默认币种、隐私脱敏与 3D 综合评分权重",
     icon: <Monitor className="h-4 w-4" aria-hidden />,
   },
 ];
@@ -103,7 +103,10 @@ export function SettingsCategoryNav({
       className="flex flex-wrap items-center gap-1 border-b border-line pb-1"
     >
       {SETTINGS_CATEGORIES.map((item) => {
-        const active = value === item.id || (item.id === "data" && value === "system") || (item.id === "account" && value === "trading_risk");
+        const active =
+          value === item.id ||
+          (item.id === "account" && value === "system") ||
+          (item.id === "appearance" && value === "trading_risk");
         return (
           <button
             key={item.id}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   ApiError,
   cancelExecutionOrder,
@@ -53,14 +53,13 @@ import {
 const MODE_META = TRADING_MODE_META;
 
 export function useTradingHubState() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const { privacyMasked } = usePreferences();
   const { ready, canAccessPrivate } = useViewer();
 
   const rawTab = searchParams.get("tab") as TradingTab | null;
-  const initialTab: TradingTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "accounts";
+  const initialTab: TradingTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "overview";
 
   const [tab, setTabState] = useState<TradingTab>(initialTab);
   const [loading, setLoading] = useState(true);
@@ -146,24 +145,19 @@ export function useTradingHubState() {
     if (rawTab && VALID_TABS.includes(rawTab)) {
       setTabState(rawTab);
     } else if (!rawTab && lastPushedTabRef.current === null) {
-      setTabState("accounts");
+      setTabState("overview");
     }
   }, [rawTab]);
 
-  const setTab = useCallback(
-    (next: TradingTab) => {
-      lastPushedTabRef.current = next;
-      setTabState(next);
-      if (typeof window !== "undefined") {
-        const qs = new URLSearchParams(window.location.search);
-        qs.set("tab", next);
-        window.history.replaceState(window.history.state, "", `/trading?${qs.toString()}`);
-      } else {
-        router.replace(`/trading?tab=${encodeURIComponent(next)}`, { scroll: false });
-      }
-    },
-    [router],
-  );
+  const setTab = useCallback((next: TradingTab) => {
+    lastPushedTabRef.current = next;
+    setTabState(next);
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      qs.set("tab", next);
+      window.history.replaceState(window.history.state, "", `/trading?${qs.toString()}`);
+    }
+  }, []);
 
   useEffect(() => {
     if (killArmSeconds <= 0) return;

@@ -144,7 +144,7 @@ export function DailyReportSettingsCard() {
         toast({
           tone: "warn",
           title: "邮件服务尚未配置",
-          description: first?.delivery?.error_detail || "请在服务端 .env 配置 Resend 或 SMTP 凭据。",
+          description: first?.delivery?.error_detail || "请先前往「服务接入」配置 Resend 发信密钥。",
         });
       } else {
         toast({
@@ -186,7 +186,7 @@ export function DailyReportSettingsCard() {
         }
         description={
           <span className="text-micro text-muted">
-            后台常驻进程（VPS）与 GitHub Actions 共享去重台账，默认每日北京时间 08:00 推送中文多市场投研邮件；API Key / SMTP 授权码仅存于服务端 .env，绝不暴露至前端。
+            设置每日自动早报的发送时间、覆盖市场与授权收件箱；发信 API 密钥统一在「服务接入」中加密管理。
           </span>
         }
         aside={
@@ -221,10 +221,8 @@ export function DailyReportSettingsCard() {
       {!loading && cfg ? (
         <div className="space-y-3 border-t border-line px-4 py-3.5">
           {!providerMeta?.configured ? (
-            <Notice tone="warn">
-              当前服务端尚未配置真实邮件通道。请在服务端 <code>backend/.env</code> 中配置{" "}
-              <code>RESEND_API_KEY + ALERT_EMAIL_FROM</code> 或{" "}
-              <code>SMTP_HOST / SMTP_USER / SMTP_PASSWORD</code>；未配置时系统会如实标记为「未配置」，绝不伪装成功。
+            <Notice tone="info">
+              当前尚未配置外部邮件发信密钥，早报将继续在站内自动生成；如需开启邮件外发，请前往「服务接入」完成 Resend 密钥绑定。
             </Notice>
           ) : providerMeta.sandbox_note_zh ? (
             <Notice tone="info">{providerMeta.sandbox_note_zh}</Notice>

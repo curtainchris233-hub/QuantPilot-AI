@@ -34,6 +34,11 @@ export function BrierCalibrationCard({
     bins,
   } = calibration;
 
+  const MIN_SAMPLE = 10;
+  const hasEnoughResolved = resolved_count >= MIN_SAMPLE;
+  const t1Resolved = (t1_race_stats?.wins ?? 0) + (t1_race_stats?.losses ?? 0);
+  const hasEnoughT1 = t1Resolved >= MIN_SAMPLE;
+
   return (
     <div className="rounded-subcard border border-line/80 bg-panelSolid p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -42,11 +47,11 @@ export function BrierCalibrationCard({
           <span className="text-micro font-semibold text-ink">
             历史预测准确度与止盈止损校准
           </span>
-          <InfoTip text="仅在信号触发次日起按已收盘日线结算：先触及目标位记为命中，先触及止损位或同日双触一律按保守原则记为未命中。满 20 笔后按实际命中率对偏高预估做向下校准（只降不升）。" />
+          <InfoTip text="仅在信号触发次日起按已收盘日线结算：先触及目标位记为命中，先触及止损位或同日双触一律按保守原则记为未命中。样本不足 10 笔时不展示胜率百分比；满 20 笔后按实际命中率对偏高预估做向下校准（只降不升）。" />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Pill tone={brierTone(brier_score)}>
-            Brier {brier_score != null ? brier_score.toFixed(3) : "待积累"}
+          <Pill tone={hasEnoughResolved ? brierTone(brier_score) : "neutral"}>
+            Brier {hasEnoughResolved && brier_score != null ? brier_score.toFixed(3) : "样本不足"}
           </Pill>
           <Pill tone={calibration_active ? "accent" : "neutral"}>
             {calibration_active
@@ -61,18 +66,28 @@ export function BrierCalibrationCard({
         <div className="rounded-control border border-line/60 bg-panelAlt/55 px-2.5 py-2">
           <div className="text-nano text-muted">预测均值 vs 实际命中</div>
           <div className="mt-0.5 font-semibold text-ink">
-            {mean_p_pred != null ? `${(mean_p_pred * 100).toFixed(1)}%` : "—"}
-            <span className="mx-1 text-muted">→</span>
-            {hit_rate != null ? `${(hit_rate * 100).toFixed(1)}%` : "—"}
+            {hasEnoughResolved ? (
+              <>
+                {mean_p_pred != null ? `${(mean_p_pred * 100).toFixed(1)}%` : "—"}
+                <span className="mx-1 text-muted">→</span>
+                {hit_rate != null ? `${(hit_rate * 100).toFixed(1)}%` : "—"}
+              </>
+            ) : (
+              <span className="text-muted">样本不足（&lt;10 笔）</span>
+            )}
           </div>
         </div>
 
         <div className="rounded-control border border-line/60 bg-panelAlt/55 px-2.5 py-2">
           <div className="text-nano text-muted">T1 先于止损胜率</div>
           <div className="mt-0.5 font-semibold text-ink">
-            {t1_race_stats.win_rate_pct != null ? `${t1_race_stats.win_rate_pct.toFixed(1)}%` : "—"}
+            {hasEnoughT1 && t1_race_stats.win_rate_pct != null ? (
+              `${t1_race_stats.win_rate_pct.toFixed(1)}%`
+            ) : (
+              <span className="text-muted">样本不足（&lt;10 笔）</span>
+            )}
             <span className="ml-1.5 text-nano font-normal text-muted">
-              ({t1_race_stats.wins}W / {t1_race_stats.losses}L · {t1_race_stats.open} 待决)
+              ({t1_race_stats.wins} 胜 / {t1_race_stats.losses} 负 · {t1_race_stats.open} 待决)
             </span>
           </div>
         </div>
@@ -100,7 +115,9 @@ export function BrierCalibrationCard({
       {/* 4-Bin Reliability Table */}
       <div className="mt-2.5 grid grid-cols-2 gap-2 lg:grid-cols-4">
         {bins.map((b) => {
-          const hitPct = b.actual_hit_rate != null ? Math.round(b.actual_hit_rate * 100) : null;
+          const binEnough = b.count >= MIN_SAMPLE;
+          const hitPct =
+            binEnough && b.actual_hit_rate != null ? Math.round(b.actual_hit_rate * 100) : null;
           const predPct = b.mean_p_pred != null ? Math.round(b.mean_p_pred * 100) : null;
           return (
             <div
@@ -108,7 +125,7 @@ export function BrierCalibrationCard({
               className="rounded-control border border-line/70 bg-panelAlt/80 px-2.5 py-2 text-nano"
             >
               <div className="flex items-center justify-between gap-1">
-                <span className="num font-semibold text-inkSoft">p ∈ [{b.bin_label}]</span>
+                <span className="num font-semibold text-inkSoft">预测区间 [{b.bin_label}]</span>
                 <span className="num text-muted">{b.count} 笔</span>
               </div>
               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surfaceMuted">
@@ -126,8 +143,8 @@ export function BrierCalibrationCard({
               </div>
               <div className="num mt-1 flex items-center justify-between text-muted">
                 <span>预测 {predPct != null ? `${predPct}%` : "—"}</span>
-                <span className="font-medium text-ink">
-                  实测 {hitPct != null ? `${hitPct}%` : "—"}
+                <span className={binEnough ? "font-medium text-ink" : "text-muted"}>
+                  {hitPct != null ? `实测 ${hitPct}%` : "样本不足"}
                 </span>
               </div>
             </div>
@@ -138,7 +155,7 @@ export function BrierCalibrationCard({
       <div className="mt-2 flex items-center gap-1.5 text-nano text-muted">
         <Gauge className="h-3 w-3 shrink-0 text-accent" aria-hidden />
         <span>
-          Brier 参考锚点：0.000 为完美校准，0.250 为 50% 抛硬币基准；校准系数永远 ≤ 1.00（只下调过度自信胜率，绝不放大仓位）。
+          校准说明：Brier 越接近 0 越准确（0.250 为随机基准）；样本不足 10 笔不展示胜率百分比，避免小样本误导。
         </span>
       </div>
     </div>

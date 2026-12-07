@@ -42,6 +42,16 @@ import {
 const INPUT =
   "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
+function signingModeLabelZh(mode?: string | null): string {
+  const upper = String(mode || "").trim().toUpperCase();
+  if (upper === "UNSIGNED_INTENT_ONLY" || upper === "UNSIGNED_INTENT") {
+    return "仅输出未签名意图";
+  }
+  if (upper === "BLOCKED") return "风控已拦截";
+  if (upper === "SIMULATED") return "模拟测算";
+  return "零私钥托管";
+}
+
 function shortAddr(addr: string): string {
   if (!addr || addr.length <= 14) return addr;
   return `${addr.slice(0, 8)}…${addr.slice(-6)}`;
@@ -214,10 +224,10 @@ export default function OnchainSpotRiskPanel() {
 
   return (
     <div className="space-y-3.5">
-      <Notice tone="info" title="链上 DEX 纯现货安全红线（M4 · 零私钥托管 · 零无限授权 · 零杠杆）">
+      <Notice tone="info" title="链上纯现货安全红线（零私钥托管 · 零无限授权 · 零杠杆）">
         <span className="text-micro">
-          所有链上资产均强制以 <code>(链名称, 合约地址)</code> 复合唯一标识，严禁仅凭同名代号（如同名假币）匹配；风控引擎仅输出{" "}
-          <strong>未签名精确额度现货意图（leverage = 1.0x，拒绝无限 Allowance）</strong>，服务端永不保存或触碰钱包私钥，亦不自动广播上链。
+          所有链上资产均强制以 <code>(公链, 合约地址)</code> 唯一标识，严禁仅凭同名代号匹配；风控引擎仅输出{" "}
+          <strong>未签名精确额度现货意图（1.0x 纯现货，拒绝无限授权）</strong>，服务端永不保存或触碰钱包私钥，亦不自动广播上链。
         </span>
       </Notice>
 
@@ -260,7 +270,7 @@ export default function OnchainSpotRiskPanel() {
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-micro font-medium text-inkSoft">
-                    代币合约地址（Contract Address）
+                    代币合约地址
                   </label>
                   <input
                     value={simForm.contract_address}
@@ -346,7 +356,7 @@ export default function OnchainSpotRiskPanel() {
                     }
                     className="h-3.5 w-3.5 accent-accent"
                   />
-                  <span>模拟无限额度授权（MAX_UINT256）以测试闸门硬拦截</span>
+                  <span>模拟无限额度授权以测试风控硬拦截</span>
                 </label>
                 <Button
                   type="submit"
@@ -379,7 +389,7 @@ export default function OnchainSpotRiskPanel() {
                     <span className="text-label font-semibold text-ink">
                       {evalResult.verdict_label_zh}
                     </span>
-                    <Pill tone="neutral">{evalResult.signing_mode}</Pill>
+                    <Pill tone="neutral">{signingModeLabelZh(evalResult.signing_mode)}</Pill>
                   </div>
                   <div className="font-mono text-nano text-muted">
                     ({evalResult.composite_identity.chain},{" "}
@@ -443,7 +453,7 @@ export default function OnchainSpotRiskPanel() {
                           {ck.passed ? "✓" : "✕"} 支柱 {ck.pillar} · {ck.name_zh}
                         </span>
                         <Badge tone={ck.passed ? "positive" : "negative"}>
-                          {ck.passed ? "PASS" : "BLOCK"}
+                          {ck.passed ? "通过" : "拦截"}
                         </Badge>
                       </div>
                       <p className="mt-0.5 text-nano leading-relaxed opacity-90">{ck.detail_zh}</p>

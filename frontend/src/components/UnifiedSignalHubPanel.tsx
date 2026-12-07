@@ -156,7 +156,7 @@ export function UnifiedSignalHubPanel() {
 
   const handleOptimize = async () => {
     if (!canMutate) {
-      toast({ tone: "danger", title: "Walk-Forward 参数寻优需要管理员或本地研究模式权限" });
+      toast({ tone: "danger", title: "滚动窗口参数寻优需要管理员或本地研究模式权限" });
       return;
     }
     setOptLoading(true);
@@ -245,16 +245,16 @@ export function UnifiedSignalHubPanel() {
 
   return (
     <div className="space-y-3">
-      <Notice tone="info" title="「一处定义、三处消费」实战信号中枢">
-        所有内置交易信号共用同一套持久化阈值：在下方通过历史胜率检验或 Walk-Forward 寻优点击<strong>「保存并全站生效」</strong>后，
-        <strong>分组扫描、历史胜率回测、信号订阅提醒</strong>三处立刻同步读取最新规则，绝不出现「页面写一套、后台跑另一套」。
+      <Notice tone="info" title="统一信号扫描中枢">
+        所有内置信号共用同一套参数阈值：通过历史验证或滚动窗口寻优并点击<strong>「保存并全站生效」</strong>后，
+        <strong>主题分组扫描、历史胜率验证、信号订阅提醒</strong>将同步生效。
       </Notice>
 
       {/* Top Universe Bar + One-Click Group Signal Scan */}
       <Card>
         <CardHeader
-          title="1. 按长桥主题分组扫描最新实战信号（近 2 个交易日）"
-          description="一次扫遍 6 大量价与趋势实战信号，附带大白话触发依据与止损失效参考价。"
+          title="1. 按主题分组扫描最新实战信号（近 2 个交易日）"
+          description="一次扫描 6 类量价与趋势信号，附带触发依据与止损失效参考价。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <select

@@ -145,14 +145,14 @@ export function WeeklyDigestCard() {
       } else if (d.deduped_count > 0) {
         toast({
           tone: "info",
-          title: `本周周报 ${res.period_key} 已推送过（幂等拦截 ${d.deduped_count} 个通道）`,
-          description: "AlertLedger 保证同一自然周不重复打扰。",
+          title: `本周周报 ${res.period_key} 已推送过（幂等跳过 ${d.deduped_count} 个通道）`,
+          description: "同一自然周自动去重，避免重复打扰。",
         });
       } else {
         toast({
           tone: "warn",
-          title: "尚未配置外部通知通道（Resend / PushPlus / Discord）",
-          description: "可在系统配置或环境变量中填入任一通道密钥，或直接点击左侧「复制 Markdown」分享。",
+          title: "尚未配置外部邮件或推送通道",
+          description: "管理员可在「系统设置 → 服务接入」中配置密钥，或直接点击左侧「复制 Markdown」分享。",
         });
       }
     } catch (err) {
@@ -172,12 +172,12 @@ export function WeeklyDigestCard() {
         title={
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <CalendarRange className="h-4 w-4 text-accent" aria-hidden />
-            <span>机构级每周投研与归因复盘周报</span>
+            <span>每周复盘与归因周报</span>
             {!canAccessPrivate ? <Pill tone="neutral">公开脱敏版</Pill> : null}
-            <InfoTip text="按 ISO 自然周（YYYY-Www）幂等汇总五大维度：① 多币种净值与 Alpha/FX 零残差归因 ② FIFO 闭环交易与滑点审计 ③ 信号记账本与 Brier 概率校准 ④ 零资金影子盘优胜劣汰 ⑤ 下周宏观与财报黑窗前瞻。" />
+            <InfoTip text="按自然周汇总五大维度：① 多币种净值与收益/汇率归因 ② 闭环成交与滑点复盘 ③ 信号账本与概率校准 ④ 模拟组合优胜劣汰 ⑤ 下周宏观与财报日历前瞻。" />
           </span>
         }
-        description="零 LLM 幻觉确定性归因，支持 CNY / USD / HKD 零延迟切换、⌘+Shift+H 金额隐私遮罩与多渠道周六自动推送。"
+        description="基于真实闭环数据生成周度复盘，支持 CNY / USD / HKD 即时切换与金额脱敏。"
         aside={
           <div className="flex flex-wrap items-center gap-1.5">
             {data ? (
@@ -214,9 +214,13 @@ export function WeeklyDigestCard() {
           {/* Action & Channel Status Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-line/70 bg-panelAlt/60 px-3 py-2">
             <div className="flex flex-wrap items-center gap-1.5 text-nano text-muted">
-              <span>汇率源：</span>
+              <span>汇率口径：</span>
               <Pill tone={data.fx_quality === "LIVE" ? "positive" : "neutral"}>
-                {data.fx_quality}
+                {data.fx_quality === "LIVE"
+                  ? "实时汇率"
+                  : data.fx_quality === "EOD"
+                    ? "收盘汇率"
+                    : "基准汇率"}
               </Pill>
               <span className="ml-1">通知通道：</span>
               {configuredChannels.length > 0 ? (
