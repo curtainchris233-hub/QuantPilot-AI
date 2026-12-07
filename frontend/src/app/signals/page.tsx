@@ -687,10 +687,10 @@ function SignalCenterContent() {
                       <Scale className="h-4 w-4 text-accent" aria-hidden />
                       <div>
                         <div className="text-label font-semibold text-ink">
-                          进阶统计审计：Brier 概率校准与 TradingView 三闸联审桥接
+                          历史概率校准评估与外部信号接入
                         </div>
                         <div className="text-nano text-muted">
-                          零未来函数收盘后验结算 · 样本不足 10 笔时只显示样本量，不给百分比
+                          按收盘后验结果检验信号命中率（样本不足 10 笔时仅展示样本量，不给百分比）
                         </div>
                       </div>
                     </div>
@@ -700,23 +700,30 @@ function SignalCenterContent() {
                       aria-expanded={showAdvancedAudit}
                       className="pressable inline-flex items-center gap-1 rounded-pill border border-lineStrong bg-panelAlt px-3 py-1 text-micro font-medium text-ink hover:border-accent/50"
                     >
-                      <span>{showAdvancedAudit ? "收起进阶校准面板" : "展开进阶校准面板"}</span>
+                      <span>{showAdvancedAudit ? "收起历史校准" : "展开历史校准"}</span>
                       <ChevronToggle open={showAdvancedAudit} />
                     </button>
                   </div>
                   <Collapsible open={showAdvancedAudit}>
                     <div className="space-y-4 border-t border-line p-4">
                       {calLoading ? (
-                        <LoadingBlock label="正在读取历史 Brier 概率校准记分卡…" rows={3} />
+                        <LoadingBlock label="正在读取历史信号校准统计…" rows={3} />
                       ) : calibration ? (
                         <BrierCalibrationCard calibration={calibration} />
                       ) : (
                         <EmptyBlock
                           title="暂无历史概率校准样本"
-                          description="待自动影子盘信号完成结算周期后将自动展示分桶校准曲线。"
+                          description="待模拟策略信号完成结算周期后将自动展示命中率校准统计。"
                         />
                       )}
-                      <PineWebhookBridgeCard />
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-line bg-panelAlt/45 px-3.5 py-2.5 text-micro">
+                        <span className="text-inkSoft">
+                          TradingView 外部告警 Webhook 与 Resend 邮件通知已统一收敛至「系统设置 · 服务接入」。
+                        </span>
+                        <Button size="sm" variant="secondary" href="/settings?tab=integrations">
+                          前往服务接入配置 →
+                        </Button>
+                      </div>
                     </div>
                   </Collapsible>
                 </Card>

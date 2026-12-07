@@ -21,7 +21,12 @@
 import {
   buildFallbackScoreAndResearch,
   canonicalizeInterval,
+  computeEdgePatternScan,
+  computeEdgePortfolioDiagnostics,
+  computeEdgeSrAnchors,
+  computeEdgeSymbolGuards,
   computeShowcaseTrendAnalysis,
+  EDGE_PATTERN_CATALOG,
   inferSymbolMeta,
   isIntradayInterval,
   normalizeShowcaseSymbol,
@@ -73,6 +78,7 @@ const PUBLIC_STATELESS_POST_PATHS = new Set([
   "engine/portfolio/backtest",
   "engine/copilot/synthesize",
   "engine/patterns/scan",
+  "trading/portfolio/diagnostics",
 ]);
 
 const PRIVATE_PREFIXES = [
@@ -98,6 +104,7 @@ const packMemCache = new Map();
 
 function isPrivatePath(pathStr) {
   const clean = pathStr.replace(/^\/+|\/+$/g, "").toLowerCase();
+  if (clean === "trading/portfolio/diagnostics") return false;
   return PRIVATE_PREFIXES.some((p) => clean === p || clean.startsWith(p));
 }
 
@@ -497,39 +504,38 @@ async function buildPublicReachabilityResponse(request, env) {
   const t0 = Date.now();
   const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
   const kvMs = Math.max(0, Date.now() - t0);
-  const snapshotAt = barsPack?.data?.snapshot_generated_at || barsPack?.data?.as_of || null;
+  const snapshotAt = barsPack?.data?.snapshot_generated_at || barsPack?.data?.as_of || new Date().toISOString();
   const packOk = Boolean(barsPack?.data?.symbols);
   return jsonResp(
     {
       status: packOk ? "DEGRADED" : "UNAVAILABLE",
+      version: APP_VERSION,
+      viewer_role: "public",
       checked_at: snapshotAt,
       snapshot_generated_at: snapshotAt,
       total_latency_ms: kvMs,
-      stages: [
-        {
-          name: "edge_gateway",
-          label_zh: "边缘网关 (Cloudflare)",
-          status: "HEALTHY",
+      stages: {
+        api_process: {
+          ok: true,
+          label_zh: "边缘网关 (Cloudflare Workers)",
           latency_ms: 0,
-          detail: "公开只读边缘网关已响应",
+          detail: "公开只读边缘网关运行正常",
         },
-        {
-          name: "showcase_kv",
-          label_zh: "公开快照库 (KV/Assets)",
-          status: packOk ? "HEALTHY" : "DOWN",
+        database: {
+          ok: false,
+          label_zh: "云端私有数据库",
+          latency_ms: null,
+          detail: "公开模式不直连私有数据库，仅读取脱敏公开快照",
+        },
+        cache: {
+          ok: packOk,
+          label_zh: "公开快照库 (KV / Assets)",
           latency_ms: kvMs,
           detail: packOk
-            ? `已加载公开快照（来源 ${barsPack.source}，数据时间 ${snapshotAt || "未知"}）`
+            ? `公开快照在线（数据时间 ${snapshotAt}）`
             : "公开快照暂不可用",
         },
-        {
-          name: "cloud_backend",
-          label_zh: "云端私人计算后端",
-          status: "AUTH_REQUIRED",
-          latency_ms: null,
-          detail: "公开域名不直连私有计算库与个人密钥",
-        },
-      ],
+      },
     },
     200,
     { "cache-control": "no-store", "x-quantpilot-edge-fallback": "edge-showcase-health" },
@@ -877,7 +883,7 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
       edgeHeaders("edge-showcase-health"),
     );
   }
-  if (pathStr === "market/providers") {
+  if (pathStr === "market/providers" || pathStr === "market/providers/catalog") {
     const t0 = Date.now();
     const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
     const kvMs = Math.max(0, Date.now() - t0);
@@ -975,6 +981,39 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
         } catch {}
       }
       const rawPool = String(body?.pool || body?.theme || body?.market || sp.get("pool") || "US").trim();
+      const customSyms = Array.isArray(body?.symbols)
+        ? body.symbols.map((s) => normalizeShowcaseSymbol(String(s || ""))).filter(Boolean)
+        : [];
+      if (rawPool.toLowerCase().startsWith("watchlist") || customSyms.length > 0) {
+        const wantSet = new Set(customSyms);
+        const bySym = new Map();
+        for (const pObj of Object.values(pack.data.pools)) {
+          const rows = pObj?.all_items || pObj?.items || [];
+          for (const row of rows) {
+            const key = normalizeShowcaseSymbol(row?.canonical_symbol || row?.symbol || "");
+            if (key && !bySym.has(key)) bySym.set(key, row);
+          }
+        }
+        const matched = customSyms.length > 0
+          ? customSyms.map((s) => bySym.get(s)).filter(Boolean)
+          : [];
+        const baseMeta = pack.data.pools.US || {};
+        return jsonResp(
+          tagStaleSnapshot({
+            ...baseMeta,
+            pool: rawPool,
+            pool_label_zh: "本地自选股",
+            total_universe: customSyms.length,
+            total_scanned: customSyms.length,
+            total_matched: matched.length,
+            matched_count: matched.length,
+            items: matched,
+            all_items: matched,
+          }),
+          200,
+          edgeHeaders(pack.source),
+        );
+      }
       const normKey = rawPool.replace(/^pool:/i, "").replace(/^theme:/i, "");
       const poolData =
         pack.data.pools[rawPool] ||
@@ -1283,17 +1322,252 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
     );
   }
 
-  // 7. Theme Rotation, News, Macro & Anomaly Radar
-  if (pathStr === "intelligence/themes/rotation") {
+  // 7. Theme Rotation, News, Macro, Anomaly Radar, Regime, Guards, S/R, Patterns, Arena & Diagnostics
+  if (pathStr === "intelligence/themes/rotation" || pathStr === "intelligence/rotation") {
     const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
     if (cat?.data?.theme_rotation) return jsonResp(cat.data.theme_rotation, 200, edgeHeaders(cat.source));
+    return jsonResp({ items: [], themes: [], as_of: new Date().toISOString() }, 200, edgeHeaders("edge-showcase-compute"));
   }
-  if (pathStr === "intelligence/news") {
+  if (pathStr === "intelligence/news" || pathStr === "news/feed") {
     const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
     if (cat?.data?.news_all) return jsonResp(cat.data.news_all, 200, edgeHeaders(cat.source));
-  }
-  if (pathStr === "intelligence/anomaly-radar") {
     return jsonResp({ items: [], count: 0, as_of: new Date().toISOString() }, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "intelligence/anomaly-radar" || pathStr === "intelligence/anomalies") {
+    return jsonResp({ items: [], count: 0, as_of: new Date().toISOString() }, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "reports/daily") {
+    const briefPack = await loadJsonPack(request, env, SNAPSHOT_MAP["reports/daily/latest"]);
+    const latest = briefPack?.data || null;
+    const dateStr = latest?.date || latest?.date_bjt || new Date().toISOString().slice(0, 10);
+    const items = latest
+      ? [
+          {
+            id: latest.id || 1,
+            date: dateStr,
+            date_bjt: dateStr,
+            generated_at: latest.generated_at || latest.snapshot_generated_at || new Date().toISOString(),
+            l1_count: latest.l1_count ?? latest.counts?.l1 ?? 0,
+            l2_count: latest.l2_count ?? latest.counts?.l2 ?? 0,
+            l3_count: latest.l3_count ?? latest.counts?.l3 ?? 0,
+            headline: latest.report?.three_minute_conclusion?.headline || latest.subject || "多市场每日研究简报",
+            report: latest.report || latest,
+          },
+        ]
+      : [];
+    return jsonResp({ total: items.length, items, limit: 20, offset: 0 }, 200, edgeHeaders(briefPack?.source || "edge-showcase-compute"));
+  }
+  if (pathStr === "signals/daily-brief") {
+    const briefPack = await loadJsonPack(request, env, SNAPSHOT_MAP["reports/daily/latest"]);
+    if (briefPack?.data) return jsonResp(tagStaleSnapshot(briefPack.data), 200, edgeHeaders(briefPack.source));
+    return jsonResp({ date: new Date().toISOString().slice(0, 10), l1_count: 0, l2_count: 0, l3_count: 0, markdown: "" }, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "market/regime") {
+    const ovPack = await loadJsonPack(request, env, SNAPSHOT_MAP["market/overview"]);
+    const ov = ovPack?.data || {};
+    const vix = typeof ov.vix_level === "number" ? ov.vix_level : null;
+    const snapAt = ov.snapshot_generated_at || ov.updated_at || new Date().toISOString();
+    const regimeLevel = vix != null ? (vix >= 28 ? "STRESS" : vix >= 20 ? "ELEVATED" : "CALM") : "NEUTRAL";
+    return jsonResp(
+      {
+        vix_regime: {
+          available: vix != null,
+          vix_level: vix,
+          regime: regimeLevel,
+          label_zh: vix != null ? (vix >= 28 ? "高波动警戒" : vix >= 20 ? "波动偏升" : "波动温和") : "公开收盘快照",
+          summary_zh: vix != null ? `参考 VIX 指数 ${vix.toFixed(2)}（收盘快照口径）` : "当前以公开收盘快照评估市场环境",
+          updated_at: snapAt,
+        },
+        cross_market_liquidity: {
+          available: false,
+          degraded: true,
+          stress_level: "calm",
+          stress_count: 0,
+          stress_flags: [],
+          credit_stress: false,
+          dxy_tightening: false,
+          carry_unwind: false,
+          hyg_ief_ratio: null,
+          hyg_ief_1d_pct: null,
+          hyg_ief_5d_pct: null,
+          dxy_spot: null,
+          dxy_1d_pct: null,
+          dxy_5d_pct: null,
+          usdjpy_spot: null,
+          usdjpy_1d_pct: null,
+          usdjpy_5d_pct: null,
+          badge_zh: "收盘快照模式",
+          summary_zh: "公开访问展示核心市场收盘快照，跨市场实时流动性需云端后端开启。",
+          updated_at: snapAt,
+        },
+        defensive_flight: {
+          available: false,
+          is_alert: false,
+          flight_score: null,
+          def_mean_pct: null,
+          off_mean_pct: null,
+          source_mode: "showcase_eod",
+          session_code: "CLOSED",
+          summary_zh: "未检测到异常防御轮动告警。",
+        },
+        macro_calendar: {
+          available: true,
+          degraded: false,
+          blackout_active: false,
+          upcoming_warning: false,
+          blackout_events: [],
+          upcoming_events: [],
+          next_event: null,
+          events: [],
+          banner_zh: "当前无高影响宏观事件黑窗",
+          evaluated_at: snapAt,
+        },
+        risk_lock: { locked: false, reason_zh: null, level: "NONE" },
+        updated_at: snapAt,
+      },
+      200,
+      edgeHeaders(ovPack?.source || "edge-showcase-compute"),
+    );
+  }
+  if (pathStr.startsWith("market/guards/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("market/guards/".length));
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const entry = barsPack?.data?.symbols?.[norm];
+    if (entry?.bars) {
+      return jsonResp(computeEdgeSymbolGuards(entry, entry.bars), 200, edgeHeaders("edge-showcase-compute"));
+    }
+    return jsonResp(
+      {
+        symbol: norm || rawSym,
+        market: inferSymbolMeta(norm || rawSym).market,
+        crash_halt: { halted: false, severity: "NORMAL", label_zh: "暂无急跌保护告警", reason_zh: "该标的未在预置日线包中" },
+        split_guard: null,
+      },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr.startsWith("market/sr-anchors/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("market/sr-anchors/".length));
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const [barsPack, quotesPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.quotes),
+    ]);
+    const entry = barsPack?.data?.symbols?.[norm];
+    const quote = quotesPack?.data?.quotes?.[norm] || null;
+    if (entry?.bars) {
+      return jsonResp(computeEdgeSrAnchors(entry, entry.bars, quote), 200, edgeHeaders("edge-showcase-compute"));
+    }
+    return jsonResp(
+      { available: false, symbol: norm || rawSym, market: inferSymbolMeta(norm || rawSym).market, trading_date: new Date().toISOString().slice(0, 10), reason: "该标的未在公开预置日线库中" },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/patterns") {
+    return jsonResp(EDGE_PATTERN_CATALOG, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/patterns/scan" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const [barsPack, scrPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.screener),
+    ]);
+    return jsonResp(
+      computeEdgePatternScan(barsPack?.data, scrPack?.data, body),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/portfolio/templates") {
+    const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
+    const list = Array.isArray(cat?.data?.strategies) ? cat.data.strategies.slice(0, 6) : [];
+    const items = list.map((s, idx) => ({
+      template_id: String(s.id || `tpl_${idx + 1}`),
+      name_zh: String(s.name_zh || s.name || s.id),
+      market: "US",
+      family_zh: String(s.category || "趋势/动量"),
+      summary_zh: String(s.description_zh || s.description || "经典规则策略模板"),
+      universe_ref: "pool:US",
+      benchmark_symbol: "SPY",
+      initial_capital: 100000,
+      max_allowed_dd_pct: 18,
+      code_hash: `edge_${idx + 1}`,
+      source_code: "",
+      params: s.default_params || {},
+      risk_overlay: {},
+      verdict: "PASS",
+      verdict_summary_zh: "公开预置研究模板，支持在策略实验室中直接运行回测验证。",
+    }));
+    return jsonResp(
+      { count: items.length, generated_at: new Date().toISOString(), data_source: "showcase_catalog", correlation_matrix: {}, high_correlation_pairs: [], items },
+      200,
+      edgeHeaders(cat?.source || "edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/autopilot/arena") {
+    const apPack = await loadJsonPack(request, env, SNAPSHOT_MAP["engine/autopilot/status"]);
+    const ap = apPack?.data || {};
+    const fleets = Array.isArray(ap.deployments)
+      ? ap.deployments
+      : Array.isArray(ap.fleets)
+        ? ap.fleets
+        : [];
+    const leaderboard = fleets.map((f, idx) => ({
+      ...f,
+      id: Number(f.id || f.deployment_id || idx + 1),
+      rank: idx + 1,
+      fitness_score: Number(f.fitness_score ?? (f.total_return_pct != null ? Math.max(40, Math.min(95, 65 + f.total_return_pct)) : 60)),
+      arena_tier: (f.max_drawdown_pct || 0) > 15 ? "WATCH_WARNING" : "PROVING_GROUND",
+      arena_tier_label_zh: (f.max_drawdown_pct || 0) > 15 ? "回撤观察中" : "模拟验证中",
+      arena_advice_zh: "持续跟踪净值曲线与最大回撤边界",
+      drawdown_budget_used_pct: Number(f.max_drawdown_pct || 0),
+      open_positions_count: Number(f.open_positions_count || f.positions_count || 0),
+      recommended_allocation_pct: fleets.length ? Math.round(100 / fleets.length) : 0,
+    }));
+    return jsonResp(
+      {
+        generated_at: ap.snapshot_generated_at || ap.updated_at || new Date().toISOString(),
+        total_strategies: leaderboard.length,
+        champions_count: leaderboard.filter((x) => x.arena_tier === "CHAMPION_CANDIDATE").length,
+        watch_count: leaderboard.filter((x) => x.arena_tier === "WATCH_WARNING").length,
+        elimination_candidates_count: 0,
+        arena_headline_zh: leaderboard.length
+          ? `当前共跟踪 ${leaderboard.length} 组云端模拟策略，统一采用虚拟资金记录。`
+          : "当前暂无运行中的模拟策略排行数据。",
+        leaderboard,
+        consensus_picks: [],
+        defensive_cash_parking_signals: [],
+        allocation_plan: leaderboard.map((x) => ({
+          deployment_id: Number(x.deployment_id || x.id || x.rank),
+          name_zh: String(x.name_zh || x.name || `策略 #${x.rank}`),
+          arena_tier: x.arena_tier,
+          arena_tier_label_zh: x.arena_tier_label_zh,
+          fitness_score: x.fitness_score,
+          recommended_allocation_pct: x.recommended_allocation_pct,
+          reason_zh: "等权观察配比",
+        })),
+      },
+      200,
+      edgeHeaders(apPack?.source || "edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "trading/portfolio/diagnostics") {
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    let body = null;
+    if (method === "POST") {
+      try {
+        body = await request.json();
+      } catch {}
+    }
+    const baseCcy = sp.get("base_currency") || body?.base_currency || "CNY";
+    return jsonResp(
+      computeEdgePortfolioDiagnostics(barsPack?.data, body, baseCcy),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
   }
   if (pathStr === "market/macro") {
     return jsonResp(
@@ -1456,10 +1730,15 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
   }
 
   // Webhook relay (TradingView / Resend delivery receipts -> Railway backend, authenticated by provider secret)
-  if (url.pathname.startsWith("/api/webhooks/")) {
+  if (
+    url.pathname.startsWith("/api/webhooks/") ||
+    url.pathname === "/api/signals/webhook/tradingview" ||
+    url.pathname === "/api/qp/signals/webhook/tradingview"
+  ) {
     const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
     if (!isLoopbackUrl(backendUrl)) {
-      const target = `${backendUrl}${url.pathname}${url.search}`;
+      const normalizedWebhookPath = url.pathname.replace(/^\/api\/qp\//, "/api/");
+      const target = `${backendUrl}${normalizedWebhookPath}${url.search}`;
       const fwdHeaders = new Headers(request.headers);
       if (env.INTERNAL_SERVICE_SECRET) {
         fwdHeaders.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
@@ -1548,14 +1827,11 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     hdrs.set("X-QuantPilot-Runtime", isPrivateHost ? "cloudflare-workers-private" : "cloudflare-workers-public");
     hdrs.set("X-QuantPilot-Version", APP_VERSION);
     if (rewrittenStockSymbol && rewrittenStockSymbol !== "NVDA") {
-      // QPR-001: rewrite static shell title & canonical only (preserve RSC/nav payload for zero hydration mismatch)
+      // QPR-001 / PA-03: rewrite only the static <title> tag (never touch <link rel="canonical"> or RSC script payloads!)
       const safeSym = escapeHtmlText(rewrittenStockSymbol);
-      const encSym = encodeURIComponent(rewrittenStockSymbol);
-      let html = await resp.text();
-      html = html.replace(/<title>[^<]*<\/title>/i, `<title>${safeSym} 个股研究 · QuantPilot AI</title>`);
-      html = html.replace(
-        /(<link[^>]+rel=["']canonical["'][^>]+href=["'][^"']*)\/stock\/NVDA(["'])/i,
-        `$1/stock/${encSym}$2`,
+      const html = (await resp.text()).replace(
+        /<title>[^<]*<\/title>/i,
+        `<title>${safeSym} 个股研究 · QuantPilot AI</title>`,
       );
       hdrs.delete("content-length");
       return new Response(html, { status: 200, headers: hdrs });

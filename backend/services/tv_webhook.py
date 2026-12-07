@@ -178,11 +178,24 @@ def _load_saved_secret_record() -> Dict[str, Any]:
 
 
 def resolve_webhook_secret() -> Tuple[str, str, Optional[str]]:
-    """Return `(secret, source, updated_at)` where source is `'saved' | 'env' | 'none'`."""
+    """Return `(secret, source, updated_at)` where source is `'vault' | 'saved' | 'env' | 'none'`."""
+    try:
+        from services.service_connections import get_decrypted_provider_credentials
+
+        vault_sec = str(get_decrypted_provider_credentials("tradingview").get("api_key") or "").strip()
+        if vault_sec:
+            return vault_sec, "vault", None
+    except Exception:
+        pass
     saved = _load_saved_secret_record()
     if saved.get("secret"):
         return str(saved["secret"]), "saved", saved.get("updated_at")
-    env_sec = (os.environ.get("TRADINGVIEW_WEBHOOK_SECRET") or settings.TRADINGVIEW_WEBHOOK_SECRET or "").strip()
+    env_sec = (
+        os.environ.get("TRADINGVIEW_WEBHOOK_SECRET")
+        or os.environ.get("TV_WEBHOOK_SECRET")
+        or settings.TRADINGVIEW_WEBHOOK_SECRET
+        or ""
+    ).strip()
     if env_sec:
         return env_sec, "env", None
     return "", "none", saved.get("updated_at")

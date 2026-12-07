@@ -89,7 +89,8 @@ PROVIDER_SPECS: Dict[str, Dict[str, Any]] = {
         "category": "webhook",
         "requires_key": True,
         "daily_quota_limit": 1000,
-        "env_var": "TV_WEBHOOK_SECRET",
+        "env_var": "TRADINGVIEW_WEBHOOK_SECRET",
+        "alt_env_vars": ("TV_WEBHOOK_SECRET",),
         "placeholder": "配置 Webhook 验签密钥",
         "description_zh": "接收 TradingView 外部告警 Webhook，经去重与规则校验后进入信号账本。",
     },
@@ -191,9 +192,36 @@ def get_decrypted_provider_credentials(
     finally:
         db.close()
 
-    env_var = PROVIDER_SPECS[prov].get("env_var") or ""
-    env_val = os.environ.get(env_var, "").strip() if env_var else ""
-    return {"api_key": env_val} if env_val else {}
+    env_candidates = [PROVIDER_SPECS[prov].get("env_var") or "", *(PROVIDER_SPECS[prov].get("alt_env_vars") or ())]
+    for env_var in env_candidates:
+        if env_var:
+            env_val = os.environ.get(env_var, "").strip()
+            if env_val:
+                return {"api_key": env_val}
+    return {}
+
+
+def get_provider_public_config(
+    provider: str,
+    owner_scope: str = DEFAULT_OWNER_SCOPE,
+) -> Dict[str, Any]:
+    """Return non-secret JSON configuration stored on a ServiceConnection row."""
+    prov = (provider or "").strip().lower()
+    if prov not in PROVIDER_SPECS:
+        return {}
+    ensure_service_connection_tables()
+    db = database.SessionLocal()
+    try:
+        row = (
+            db.query(ServiceConnection)
+            .filter(ServiceConnection.owner_scope == owner_scope, ServiceConnection.provider == prov)
+            .first()
+        )
+        return _sanitize_public_config(_safe_parse_json(row.config_json)) if row is not None else {}
+    except Exception:
+        return {}
+    finally:
+        db.close()
 
 
 def record_provider_usage(provider: str, count: int = 1) -> Dict[str, Any]:
@@ -222,7 +250,15 @@ def record_provider_usage(provider: str, count: int = 1) -> Dict[str, Any]:
             row.used_count = max(0, int(row.used_count or 0) + int(count))
             row.quota_limit = limit
         row.warn_level = _compute_warn_level(int(row.used_count), limit)
-        row.updated_at = _utc_now_naive()
+        now_naive = _utc_now_naive()
+        row.updated_at = now_naive
+        conn_row = (
+            db.query(ServiceConnection)
+            .filter(ServiceConnection.owner_scope == DEFAULT_OWNER_SCOPE, ServiceConnection.provider == prov)
+            .first()
+        )
+        if conn_row is not None:
+            conn_row.last_used_at = now_naive
         db.commit()
         return {
             "provider": prov,
@@ -306,8 +342,8 @@ def list_service_connections(owner_scope: str = DEFAULT_OWNER_SCOPE) -> Dict[str
         spec = PROVIDER_SPECS[pid]
         row = rows.get(pid)
         u_row = usage_rows.get(pid)
-        env_var = spec.get("env_var") or ""
-        has_env = bool(env_var and os.environ.get(env_var, "").strip())
+        env_candidates = [spec.get("env_var") or "", *(spec.get("alt_env_vars") or ())]
+        has_env = any(bool(ev and os.environ.get(ev, "").strip()) for ev in env_candidates)
         has_db_secret = bool(row and row.ciphertext)
         configured = has_db_secret or has_env or (not spec["requires_key"])
 
@@ -447,6 +483,14 @@ def save_service_connection(
     finally:
         db.close()
 
+    if prov == "finnhub":
+        try:
+            from data_gateway.openbb_providers import reset_finnhub_pool
+
+            reset_finnhub_pool()
+        except Exception:
+            pass
+
     return next(p for p in list_service_connections(owner_scope)["providers"] if p["provider"] == prov)
 
 
@@ -477,6 +521,13 @@ def delete_service_connection(
         raise
     finally:
         db.close()
+    if prov == "finnhub":
+        try:
+            from data_gateway.openbb_providers import reset_finnhub_pool
+
+            reset_finnhub_pool()
+        except Exception:
+            pass
     return next(p for p in list_service_connections(owner_scope)["providers"] if p["provider"] == prov)
 
 

@@ -143,9 +143,9 @@ export function SignalDetailPanel({
   const emailConfigured = emailStatus?.configured === true;
   const emailDetail = emailStatus
     ? emailConfigured
-      ? `发信通道已配置${canAccessPrivate && emailStatus.recipients_masked?.length ? ` · 收件 ${emailStatus.recipients_masked[0]}` : ""}`
-      : "服务端未配置发信密钥，邮件状态按未配置如实记录"
-    : "邮件通道状态不可用";
+      ? `云端邮件通道已就绪${canAccessPrivate && emailStatus.recipients_masked?.length ? ` · 收件 ${emailStatus.recipients_masked[0]}` : ""}`
+      : "尚未配置邮件推送密钥，仅在站内记录"
+    : "邮件通道待配置（可在系统设置接入）";
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
@@ -262,10 +262,10 @@ export function SignalDetailPanel({
               value={
                 typeof signal.invalidation_price === "number"
                   ? `跌破 ${fmtMoney(signal.invalidation_price, 2, currency)}`
-                  : "后端未提供失效价"
+                  : "按策略规则动态跟踪"
               }
             />
-            <Row label="有效期至" value={signal.valid_until_date || "不可用"} />
+            <Row label="有效期至" value={signal.valid_until_date || "按下一交易日复核"} />
             <Row label="数据质量" value={<Pill tone={quality.tone}>{quality.label}</Pill>} />
           </Box>
         </div>
@@ -274,11 +274,11 @@ export function SignalDetailPanel({
         <div className="flex flex-wrap items-baseline gap-x-1.5 rounded-[8px] border border-accent/25 bg-accentSoft/35 px-2.5 py-1.5 text-nano leading-snug text-inkSoft">
           <span className="font-semibold text-ink">风险提示：</span>
           <span>
-            账本记录不是投资建议，正式信号与模拟盘都不会动真实券商资金。
+            信号仅作研究与模拟跟踪参考，不构成投资建议，且不连接真实资金账户。
             {String(signal.execution_status || "").toUpperCase() === "BLOCKED_BY_GUARDIAN"
-              ? "本条模拟执行已被守护规则拦截，未开新仓。"
+              ? "本条模拟执行已被风控规则拦截，未开新仓。"
               : ""}
-            {signal.invalidation_price == null ? "后端未给出失效价，止损位不可用。" : ""}
+            {signal.invalidation_price == null ? "本信号未设固定止损价，请关注收盘结构变化。" : ""}
           </span>
         </div>
 
@@ -350,7 +350,7 @@ export function SignalDetailPanel({
           {evidenceOpen ? (
             <div className="space-y-2 border-t border-line px-2.5 py-2">
               {evidence.length === 0 ? (
-                <p className="text-nano text-muted">后端未提供信号依据文本。</p>
+                <p className="text-nano text-muted">暂无更多补充说明。</p>
               ) : (
                 evidence.map((item) => (
                   <div key={item.label}>

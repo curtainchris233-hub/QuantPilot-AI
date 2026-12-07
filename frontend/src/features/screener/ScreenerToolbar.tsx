@@ -91,21 +91,37 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
     setSearch,
     handleSortFieldChange,
     patchThresholds,
+    applyPreset,
     resetFilters,
     advancedOpen,
     setAdvancedOpen,
     setPanelOpen,
     panelOpen,
+    canAccessPrivate,
+    savedPresets,
+    savePreset,
+    deletePreset,
   } = data;
 
   const group = groupOfPool(form.pool, markets);
   const poolLabel =
-    [...markets, ...watchlistGroups].find((p) => p.id.toLowerCase() === form.pool.toLowerCase())?.label_zh || "";
+    [...markets, ...watchlistGroups].find((p) => p.id.toLowerCase() === form.pool.toLowerCase())?.label_zh ||
+    (form.pool === "watchlist:all" ? (canAccessPrivate ? "全部自选池" : "本地自选股") : "");
   const themeActive = !group && !form.pool.startsWith("group:") && form.pool !== "watchlist:all";
   const watchActive = form.pool.startsWith("group:") || form.pool === "watchlist:all";
   const currentPools = group ? poolsOfGroup(markets, group) : [];
 
+  const activeThresholdCount = [
+    form.min_composite_score,
+    form.min_investment_score,
+    form.min_timing_score,
+    form.max_risk_score,
+    form.max_pe,
+    form.max_pb,
+  ].filter((v) => v !== "" && v !== null && v !== undefined).length;
+
   return (
+    <div className="space-y-2.5">
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
       <label className="flex items-center gap-1.5 text-label font-medium text-inkSoft">
         <span className="whitespace-nowrap">市场：</span>
@@ -253,13 +269,13 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
         aria-expanded={advancedOpen}
         className={clsx(
           "pressable inline-flex h-9 items-center gap-1.5 rounded-control border px-3 text-label font-medium",
-          advancedOpen
+          advancedOpen || activeThresholdCount > 0
             ? "border-accent bg-accentSoft text-accentStrong"
             : "border-line bg-panelSolid text-inkSoft hover:border-accent/45 hover:text-accentStrong",
         )}
       >
         <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-        更多筛选
+        更多筛选{activeThresholdCount > 0 ? ` (${activeThresholdCount})` : ""}
       </button>
 
       <button
@@ -270,6 +286,161 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
         <RotateCcw className="h-3.5 w-3.5" aria-hidden />
         重置
       </button>
+    </div>
+
+    {advancedOpen ? (
+      <div className="rounded-subcard border border-line/80 bg-panelAlt/40 p-3">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+          <label className="space-y-1 text-nano text-muted">
+            <span>最低综合分</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              placeholder="如 65"
+              value={form.min_composite_score}
+              onChange={(e) => patchThresholds({ min_composite_score: e.target.value })}
+              className="num h-8 w-full rounded-control border border-line bg-panelSolid px-2.5 text-micro text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-nano text-muted">
+            <span>最低投资价值</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              placeholder="如 60"
+              value={form.min_investment_score}
+              onChange={(e) => patchThresholds({ min_investment_score: e.target.value })}
+              className="num h-8 w-full rounded-control border border-line bg-panelSolid px-2.5 text-micro text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-nano text-muted">
+            <span>最低交易时机</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              placeholder="如 60"
+              value={form.min_timing_score}
+              onChange={(e) => patchThresholds({ min_timing_score: e.target.value })}
+              className="num h-8 w-full rounded-control border border-line bg-panelSolid px-2.5 text-micro text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-nano text-muted">
+            <span>最高风险分</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              placeholder="如 55"
+              value={form.max_risk_score}
+              onChange={(e) => patchThresholds({ max_risk_score: e.target.value })}
+              className="num h-8 w-full rounded-control border border-line bg-panelSolid px-2.5 text-micro text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-nano text-muted">
+            <span>最高市盈率 PE</span>
+            <input
+              type="number"
+              min={0}
+              placeholder="如 35"
+              value={form.max_pe}
+              onChange={(e) => patchThresholds({ max_pe: e.target.value })}
+              className="num h-8 w-full rounded-control border border-line bg-panelSolid px-2.5 text-micro text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-nano text-muted">
+            <span>最高市净率 PB</span>
+            <input
+              type="number"
+              min={0}
+              step="0.5"
+              placeholder="如 6"
+              value={form.max_pb}
+              onChange={(e) => patchThresholds({ max_pb: e.target.value })}
+              className="num h-8 w-full rounded-control border border-line bg-panelSolid px-2.5 text-micro text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-nano">
+            <span className="text-muted">快捷方案：</span>
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  ...form,
+                  min_composite_score: "65",
+                  max_risk_score: "55",
+                  min_investment_score: "",
+                  min_timing_score: "",
+                })
+              }
+              className="rounded-pill border border-line bg-panelSolid px-2.5 py-1 text-inkSoft hover:border-accent/50 hover:text-accentStrong"
+            >
+              高分稳健（综合≥65·风险≤55）
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  ...form,
+                  min_timing_score: "65",
+                  max_risk_score: "65",
+                  min_composite_score: "",
+                  min_investment_score: "",
+                })
+              }
+              className="rounded-pill border border-line bg-panelSolid px-2.5 py-1 text-inkSoft hover:border-accent/50 hover:text-accentStrong"
+            >
+              动量趋势（时机≥65）
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  ...form,
+                  min_investment_score: "65",
+                  max_pe: "30",
+                  min_composite_score: "",
+                  min_timing_score: "",
+                })
+              }
+              className="rounded-pill border border-line bg-panelSolid px-2.5 py-1 text-inkSoft hover:border-accent/50 hover:text-accentStrong"
+            >
+              价值优选（价值≥65·PE≤30）
+            </button>
+            {savedPresets.map((preset) => (
+              <span
+                key={preset.id}
+                className="inline-flex items-center gap-1 rounded-pill border border-accent/30 bg-accentSoft/60 px-2 py-0.5 text-accentStrong"
+              >
+                <button type="button" onClick={() => applyPreset(preset.thresholds)}>
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deletePreset(preset.id)}
+                  aria-label={`删除预设 ${preset.name}`}
+                  className="text-muted hover:text-negative"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => savePreset(`方案 ${savedPresets.length + 1}`)}
+            className="rounded-control border border-line bg-panelSolid px-2.5 py-1 text-nano font-medium text-inkSoft hover:border-accent/50 hover:text-accentStrong"
+          >
+            保存当前条件
+          </button>
+        </div>
+      </div>
+    ) : null}
     </div>
   );
 }

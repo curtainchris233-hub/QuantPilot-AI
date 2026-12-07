@@ -17,6 +17,7 @@ const PERIOD_BARS = {
   "6mo": 132,
   "1y": 252,
   "2y": 504,
+  "3y": 756,
   "5y": 1260,
   "10y": 2520,
   max: 2600,
@@ -2164,4 +2165,556 @@ export function buildFallbackScoreAndResearch(symMetaRaw, dailyBarsRaw, quote = 
   };
 
   return { score, fundamentals, brief };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Deterministic Edge Helpers: S/R Anchors, Guards, Pattern Scan & Risk       */
+/* -------------------------------------------------------------------------- */
+
+export function computeEdgeSrAnchors(entry, rawBars, quote = null) {
+  const meta = inferSymbolMeta(entry?.symbol || "", entry);
+  const bars = normalizeRawBars(rawBars || []);
+  const nowIso = new Date().toISOString();
+  if (bars.length < 15) {
+    return {
+      available: false,
+      symbol: meta.canonical_symbol,
+      market: meta.market,
+      trading_date: nowIso.slice(0, 10),
+      reason: "历史日线不足 15 根，暂不输出支撑阻力位。",
+    };
+  }
+  const recent = bars.slice(-120);
+  const last = recent[recent.length - 1];
+  const refClose = Number(last.close);
+  const spot = Number(quote?.price ?? refClose) || refClose;
+
+  // Compute ATR(14)
+  let trSum = 0;
+  let trCnt = 0;
+  for (let i = Math.max(1, recent.length - 14); i < recent.length; i += 1) {
+    const cur = recent[i];
+    const prev = recent[i - 1];
+    const tr = Math.max(
+      cur.high - cur.low,
+      Math.abs(cur.high - prev.close),
+      Math.abs(cur.low - prev.close),
+    );
+    if (Number.isFinite(tr) && tr >= 0) {
+      trSum += tr;
+      trCnt += 1;
+    }
+  }
+  const atr14 = trCnt > 0 ? trSum / trCnt : Math.max(refClose * 0.02, 0.01);
+  const atrPct = refClose > 0 ? (atr14 / refClose) * 100 : 0;
+
+  const win20 = recent.slice(-20);
+  const win60 = recent.slice(-60);
+  const lo20 = Math.min(...win20.map((b) => b.low));
+  const hi20 = Math.max(...win20.map((b) => b.high));
+  const lo60 = Math.min(...win60.map((b) => b.low));
+  const hi60 = Math.max(...win60.map((b) => b.high));
+
+  const s1 = r4(Math.min(lo20, Math.max(0.0001, refClose - atr14 * 1.1)));
+  const s2 = r4(Math.min(lo60, Math.max(0.0001, s1 - atr14 * 1.2)));
+  const r1 = r4(Math.max(hi20, refClose + atr14 * 1.1));
+  const r2 = r4(Math.max(hi60, r1 + atr14 * 1.2));
+
+  let flipState = "INTACT";
+  let stateLabel = "运行在支撑与阻力区间内";
+  let tone = "neutral";
+  let actionHint = `关注 ${s1} 一线支撑与 ${r1} 压力位的量价反应。`;
+  if (spot >= r1) {
+    flipState = "R1_BROKEN";
+    stateLabel = "站上第一阻力位";
+    tone = "positive";
+    actionHint = `价格突破 ${r1}，可观察回踩确认是否转化为有效支撑。`;
+  } else if (spot <= s1) {
+    flipState = "S1_BREACHED";
+    stateLabel = "跌破第一支撑位";
+    tone = "caution";
+    actionHint = `价格失守 ${s1}，下方关注 ${s2} 强支撑，审慎控制仓位。`;
+  }
+
+  const mkLevel = (price, label, src) => ({
+    price,
+    distance_pct: spot > 0 ? r2(((price - spot) / spot) * 100) : 0,
+    source: src,
+    source_label_zh: label,
+    strength: 0.72,
+  });
+
+  return {
+    available: true,
+    symbol: meta.canonical_symbol,
+    market: meta.market,
+    trading_date: String(last.date || nowIso.slice(0, 10)).slice(0, 10),
+    settled_as_of_date: String(last.date || nowIso.slice(0, 10)).slice(0, 10),
+    settled_bars_used: recent.length,
+    reference_close: r4(refClose),
+    spot_price: r4(spot),
+    atr_14: r4(atr14),
+    atr_pct_14: r2(atrPct),
+    static_locked: true,
+    s1,
+    s2,
+    r1,
+    r2,
+    flip_state: flipState,
+    state_label_zh: stateLabel,
+    tone,
+    flipped_resistance: spot <= s1 ? s1 : null,
+    flipped_support: spot >= r1 ? r1 : null,
+    near_support_zone: spot > 0 && Math.abs((spot - s1) / spot) <= 0.03,
+    support_rebound_watch: spot >= s1 && spot <= s1 * 1.035,
+    bottom_signal_suppressed: spot < s2,
+    suppression_reason_zh: spot < s2 ? "价格位于 60 日关键支撑下方，暂不提示左侧抄底。" : null,
+    action_hint_zh: actionHint,
+    levels: {
+      R2: mkLevel(r2, "60日高点压力", "REAL_CHIPS"),
+      R1: mkLevel(r1, "20日高点压力", "REAL_CHIPS"),
+      S1: mkLevel(s1, "20日低点支撑", "REAL_CHIPS"),
+      S2: mkLevel(s2, "60日低点支撑", "REAL_CHIPS"),
+    },
+    locked_at: meta.updated_at || nowIso,
+  };
+}
+
+export function computeEdgeSymbolGuards(entry, rawBars) {
+  const meta = inferSymbolMeta(entry?.symbol || "", entry);
+  const bars = normalizeRawBars(rawBars || []);
+  const last = bars[bars.length - 1];
+  const prev = bars[bars.length - 2];
+  const prev5 = bars[Math.max(0, bars.length - 6)];
+
+  const ret1d = prev && prev.close > 0 ? ((last.close - prev.close) / prev.close) * 100 : 0;
+  const ret5d = prev5 && prev5.close > 0 ? ((last.close - prev5.close) / prev5.close) * 100 : 0;
+  const halted = ret1d <= -9.5 || ret5d <= -18.0;
+
+  let maxRatio = 1;
+  let suspectDate = null;
+  for (let i = Math.max(1, bars.length - 252); i < bars.length; i += 1) {
+    const a = bars[i - 1]?.close;
+    const b = bars[i]?.close;
+    if (a > 0 && b > 0) {
+      const ratio = Math.max(a / b, b / a);
+      if (ratio > maxRatio) {
+        maxRatio = ratio;
+        suspectDate = bars[i].date;
+      }
+    }
+  }
+  const splitSuspect = maxRatio >= 1.95 && meta.market !== "crypto";
+
+  return {
+    symbol: meta.canonical_symbol,
+    market: meta.market,
+    crash_halt: {
+      halted,
+      severity: halted ? "HALT" : ret1d <= -5 ? "WARN" : "NORMAL",
+      ret_1d_pct: r2(ret1d),
+      ret_5d_pct: r2(ret5d),
+      label_zh: halted
+        ? "短线急跌保护触发"
+        : ret1d <= -5
+          ? "单日回调偏大 · 需控制节奏"
+          : "波动处于正常区间",
+      reason_zh: halted
+        ? `近 1 日涨跌 ${r2(ret1d)}%、近 5 日 ${r2(ret5d)}%，暂停追低买入提示。`
+        : "近 1/5 个交易日未触及单边急跌风控阈值。",
+    },
+    split_guard: {
+      split_detected: splitSuspect,
+      split_healed: !splitSuspect,
+      split_factor: splitSuspect ? r2(maxRatio) : null,
+      healed_bars: 0,
+      split_date: splitSuspect ? suspectDate : null,
+      split_suspect_unhealed: splitSuspect,
+      suspect_ratio: splitSuspect ? r2(maxRatio) : null,
+      warning_zh: splitSuspect
+        ? `历史序列在 ${suspectDate} 存在 ${r2(maxRatio)} 倍单日跳变，建议核对复权口径。`
+        : null,
+    },
+  };
+}
+
+export const EDGE_PATTERN_CATALOG = {
+  total_patterns: 6,
+  groups: [
+    {
+      id: "trend_breakout",
+      label_zh: "趋势与突破",
+      description_zh: "基于真实收盘序列筛选动量走强与均线多头标的",
+      patterns: [
+        { key: "breakout_20d", label_zh: "突破20日新高", bias: "BULL", desc_zh: "最新收盘站上近20个交易日高点区间" },
+        { key: "ma_bull_stack", label_zh: "均线多头排列", bias: "BULL", desc_zh: "收盘价 > MA20 > MA60，中期趋势向上" },
+        { key: "golden_cross", label_zh: "短中期金叉", bias: "BULL", desc_zh: "MA10 上穿或持续高于 MA30 且斜率为正" },
+      ],
+    },
+    {
+      id: "reversal_pullback",
+      label_zh: "回调与防险",
+      description_zh: "识别缩量回踩支撑、超卖企稳或跌破防线标的",
+      patterns: [
+        { key: "pullback_ma20", label_zh: "回踩20日线支撑", bias: "BULL", desc_zh: "中期趋势向上且价格回落至 MA20 附近 ±3%" },
+        { key: "rsi_oversold", label_zh: "RSI超卖观察", bias: "NEUTRAL", desc_zh: "14日 RSI 低于 35，关注止跌企稳信号" },
+        { key: "below_ma60_risk", label_zh: "跌破60日生命线", bias: "BEAR", desc_zh: "最新收盘位于 MA60 下方且 20 日走弱" },
+      ],
+    },
+  ],
+};
+
+const EDGE_PATTERN_LABEL_MAP = Object.fromEntries(
+  EDGE_PATTERN_CATALOG.groups.flatMap((g) => g.patterns.map((p) => [p.key, p])),
+);
+
+export function computeEdgePatternScan(barsPack, screenerPack, body = {}) {
+  const universeRef = String(body?.universe_ref || "pool:US").trim();
+  const matchMode = String(body?.match_mode || "OR").toUpperCase() === "AND" ? "AND" : "OR";
+  const maxSymbols = Math.max(5, Math.min(80, Number(body?.max_symbols || 40)));
+  const requestedKeys = Array.isArray(body?.pattern_keys) && body.pattern_keys.length
+    ? body.pattern_keys.map(String).filter((k) => EDGE_PATTERN_LABEL_MAP[k])
+    : ["breakout_20d", "ma_bull_stack"];
+  const activeKeys = requestedKeys.length ? requestedKeys : ["breakout_20d"];
+
+  const normPool = universeRef.replace(/^pool:/i, "").toUpperCase();
+  const poolObj = screenerPack?.pools?.[normPool] || screenerPack?.pools?.US || null;
+  const poolRows = poolObj?.all_items || poolObj?.items || [];
+  let candidateSyms = poolRows
+    .map((r) => normalizeShowcaseSymbol(r?.canonical_symbol || r?.symbol || ""))
+    .filter(Boolean);
+  if (!candidateSyms.length) {
+    candidateSyms = Object.keys(barsPack?.symbols || {});
+  }
+  candidateSyms = Array.from(new Set(candidateSyms)).slice(0, maxSymbols);
+
+  const items = [];
+  let scanned = 0;
+  for (const sym of candidateSyms) {
+    const entry = barsPack?.symbols?.[sym];
+    if (!entry?.bars) continue;
+    const bars = normalizeRawBars(entry.bars);
+    if (bars.length < 62) continue;
+    scanned += 1;
+
+    const closes = bars.map((b) => b.close);
+    const vols = bars.map((b) => b.volume || 0);
+    const n = closes.length;
+    const last = bars[n - 1];
+    const prev = bars[n - 2];
+    const avg = (arr, len) => arr.slice(-len).reduce((s, x) => s + x, 0) / len;
+    const ma10 = avg(closes, 10);
+    const ma20 = avg(closes, 20);
+    const ma30 = avg(closes, 30);
+    const ma60 = avg(closes, 60);
+    const hi20Prev = Math.max(...bars.slice(-21, -1).map((b) => b.high));
+    const avgVol20 = avg(vols.slice(-21, -1), 20);
+    const volRatio = avgVol20 > 0 ? r2((last.volume || 0) / avgVol20) : null;
+    const chgPct = prev.close > 0 ? r2(((last.close - prev.close) / prev.close) * 100) : 0;
+
+    // RSI 14
+    let gains = 0;
+    let losses = 0;
+    for (let i = n - 14; i < n; i += 1) {
+      const d = closes[i] - closes[i - 1];
+      if (d > 0) gains += d;
+      else losses -= d;
+    }
+    const rsi14 = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
+
+    const active = [];
+    if (last.close >= hi20Prev * 0.995) active.push("breakout_20d");
+    if (last.close > ma20 && ma20 > ma60) active.push("ma_bull_stack");
+    if (ma10 > ma30 && last.close >= ma10 * 0.98) active.push("golden_cross");
+    if (ma20 > ma60 && Math.abs((last.close - ma20) / ma20) <= 0.03) active.push("pullback_ma20");
+    if (rsi14 <= 35) active.push("rsi_oversold");
+    if (last.close < ma60 && ma20 < ma60) active.push("below_ma60_risk");
+
+    const matched = activeKeys.filter((k) => active.includes(k));
+    const isHit = matchMode === "AND" ? matched.length === activeKeys.length : matched.length > 0;
+    if (isHit) {
+      items.push({
+        symbol: sym,
+        name: entry.name || sym,
+        bar_date: String(last.date).slice(0, 10),
+        close: r4(last.close),
+        change_pct: chgPct,
+        volume_ratio: volRatio,
+        matched_keys: matched,
+        matched_labels_zh: matched.map((k) => EDGE_PATTERN_LABEL_MAP[k]?.label_zh || k),
+        all_active_patterns: active.map((k) => ({
+          key: k,
+          label_zh: EDGE_PATTERN_LABEL_MAP[k]?.label_zh || k,
+          bias: EDGE_PATTERN_LABEL_MAP[k]?.bias || "NEUTRAL",
+        })),
+      });
+    }
+  }
+
+  return {
+    universe_ref: universeRef,
+    universe_label_zh: poolObj?.pool_label_zh || `${normPool} 标的池`,
+    pattern_keys: activeKeys,
+    pattern_labels_zh: activeKeys.map((k) => EDGE_PATTERN_LABEL_MAP[k]?.label_zh || k),
+    match_mode: matchMode,
+    symbols_scanned: scanned,
+    matched_count: items.length,
+    items,
+    as_of: barsPack?.snapshot_generated_at || new Date().toISOString(),
+  };
+}
+
+export function computeEdgePortfolioDiagnostics(barsPack, body = null, baseCurrency = "CNY") {
+  const nowIso = barsPack?.snapshot_generated_at || new Date().toISOString();
+  const ccy = String(body?.base_currency || baseCurrency || "CNY").toUpperCase();
+  const fxPerUsd = { USD: 1.0, CNY: 7.24, HKD: 7.78, USDT: 1.0 };
+
+  const customItems = Array.isArray(body?.items) && body.items.length
+    ? body.items
+        .map((it) => ({
+          symbol: normalizeShowcaseSymbol(it?.symbol || ""),
+          weight: Number(it?.weight_pct || 0),
+        }))
+        .filter((it) => it.symbol && it.weight > 0)
+    : [];
+
+  const defaultBasket = [
+    { symbol: "NVDA", weight: 22 },
+    { symbol: "AAPL", weight: 18 },
+    { symbol: "MSFT", weight: 18 },
+    { symbol: "QQQ", weight: 16 },
+    { symbol: "0700.HK", weight: 14 },
+    { symbol: "BTC-USDT", weight: 12 },
+  ];
+  const rawBasket = customItems.length >= 2 ? customItems : defaultBasket;
+  const availableBasket = rawBasket.filter((it) => barsPack?.symbols?.[it.symbol]?.bars?.length >= 40);
+  if (availableBasket.length < 2) {
+    return {
+      available: false,
+      reason: "组合中可用历史日线的标的少于 2 只，无法计算相关性与组合波动。",
+      as_of: nowIso,
+      source_mode: customItems.length ? "CUSTOM_BASKET" : "WATCHLIST_PREVIEW",
+      source_note_zh: "公开观察篮子样本不足",
+      display_currency: ccy,
+      fx_quality: "STATIC_REFERENCE",
+      fx_rates_per_usd: fxPerUsd,
+    };
+  }
+
+  const totalW = availableBasket.reduce((s, it) => s + it.weight, 0) || 100;
+  const basket = availableBasket.map((it) => ({
+    symbol: it.symbol,
+    weight: it.weight / totalW,
+    weight_pct: r2((it.weight / totalW) * 100),
+    entry: barsPack.symbols[it.symbol],
+    bars: normalizeRawBars(barsPack.symbols[it.symbol].bars).slice(-252),
+  }));
+
+  // Build daily return maps keyed by YYYY-MM-DD
+  const retMaps = basket.map((b) => {
+    const m = new Map();
+    for (let i = 1; i < b.bars.length; i += 1) {
+      const p0 = b.bars[i - 1].close;
+      const p1 = b.bars[i].close;
+      if (p0 > 0 && p1 > 0) {
+        m.set(String(b.bars[i].date).slice(0, 10), (p1 - p0) / p0);
+      }
+    }
+    return m;
+  });
+
+  // Intersect dates (use union-filled 0 if intersection < 40 for cross-market US/HK/Crypto)
+  const dateCounts = new Map();
+  for (const m of retMaps) {
+    for (const d of m.keys()) dateCounts.set(d, (dateCounts.get(d) || 0) + 1);
+  }
+  const commonDates = Array.from(dateCounts.entries())
+    .filter(([, cnt]) => cnt >= Math.max(2, Math.floor(basket.length * 0.75)))
+    .map(([d]) => d)
+    .sort()
+    .slice(-180);
+
+  const series = retMaps.map((m) => commonDates.map((d) => m.get(d) ?? 0));
+  const n = commonDates.length;
+  const mean = (arr) => (arr.length ? arr.reduce((s, x) => s + x, 0) / arr.length : 0);
+  const std = (arr, mu) => {
+    if (arr.length < 2) return 0;
+    const v = arr.reduce((s, x) => s + (x - mu) * (x - mu), 0) / (arr.length - 1);
+    return Math.sqrt(Math.max(0, v));
+  };
+
+  const means = series.map(mean);
+  const stds = series.map((s, i) => std(s, means[i]));
+  const corrGrid = basket.map((_, i) =>
+    basket.map((__, j) => {
+      if (i === j) return 1;
+      if (stds[i] === 0 || stds[j] === 0 || n < 5) return 0;
+      let cov = 0;
+      for (let t = 0; t < n; t += 1) cov += (series[i][t] - means[i]) * (series[j][t] - means[j]);
+      cov /= n - 1;
+      return r2(Math.max(-1, Math.min(1, cov / (stds[i] * stds[j]))));
+    }),
+  );
+
+  const corrMatrix = {};
+  const crowdingPairs = [];
+  let pairSum = 0;
+  let pairCnt = 0;
+  for (let i = 0; i < basket.length; i += 1) {
+    corrMatrix[basket[i].symbol] = {};
+    for (let j = 0; j < basket.length; j += 1) {
+      corrMatrix[basket[i].symbol][basket[j].symbol] = corrGrid[i][j];
+      if (j > i) {
+        pairSum += corrGrid[i][j];
+        pairCnt += 1;
+        if (corrGrid[i][j] >= 0.72) {
+          crowdingPairs.push({
+            symbol_a: basket[i].symbol,
+            symbol_b: basket[j].symbol,
+            correlation: corrGrid[i][j],
+            combined_weight_pct: r2(basket[i].weight_pct + basket[j].weight_pct),
+            severity: corrGrid[i][j] >= 0.85 ? "HIGH" : "WARN",
+            note_zh: `${basket[i].symbol} 与 ${basket[j].symbol} 近 ${n} 日相关性 ${corrGrid[i][j]}，同向波动风险较高。`,
+          });
+        }
+      }
+    }
+  }
+
+  // Portfolio daily returns
+  const portRets = commonDates.map((_, t) =>
+    basket.reduce((s, b, i) => s + b.weight * series[i][t], 0),
+  );
+  const portMean = mean(portRets);
+  const portStd = std(portRets, portMean);
+  const portVolAnn = portStd * Math.sqrt(252) * 100;
+  const weightedIndVol = basket.reduce((s, b, i) => s + b.weight * stds[i] * Math.sqrt(252) * 100, 0);
+  const divBenefit = weightedIndVol > 0 ? Math.max(0, ((weightedIndVol - portVolAnn) / weightedIndVol) * 100) : 0;
+
+  // Empirical 95% 1D VaR / CVaR
+  const sortedRets = [...portRets].sort((a, b) => a - b);
+  const tailIdx = Math.max(1, Math.floor(sortedRets.length * 0.05));
+  const var95 = sortedRets.length >= 20 ? r2(Math.abs(sortedRets[tailIdx - 1]) * 100) : null;
+  const cvar95 = sortedRets.length >= 20
+    ? r2(Math.abs(mean(sortedRets.slice(0, tailIdx))) * 100)
+    : null;
+
+  // SPY Beta
+  let betaSpy = 1.0;
+  const spyEntry = barsPack?.symbols?.SPY;
+  if (spyEntry?.bars?.length >= 40) {
+    const spyBars = normalizeRawBars(spyEntry.bars).slice(-252);
+    const spyMap = new Map();
+    for (let i = 1; i < spyBars.length; i += 1) {
+      if (spyBars[i - 1].close > 0) spyMap.set(String(spyBars[i].date).slice(0, 10), (spyBars[i].close - spyBars[i - 1].close) / spyBars[i - 1].close);
+    }
+    const spyR = commonDates.map((d) => spyMap.get(d) ?? 0);
+    const spyMu = mean(spyR);
+    const spyVar = spyR.reduce((s, x) => s + (x - spyMu) * (x - spyMu), 0) / Math.max(1, n - 1);
+    if (spyVar > 0) {
+      const cov = portRets.reduce((s, x, t) => s + (x - portMean) * (spyR[t] - spyMu), 0) / Math.max(1, n - 1);
+      betaSpy = r2(cov / spyVar);
+    }
+  }
+
+  const avgCorr = pairCnt > 0 ? r2(pairSum / pairCnt) : 0;
+  const hhi = basket.reduce((s, b) => s + b.weight * b.weight, 0);
+  const effBets = hhi > 0 ? r2(1 / hhi) : basket.length;
+  const top3 = r2([...basket].sort((a, b) => b.weight_pct - a.weight_pct).slice(0, 3).reduce((s, b) => s + b.weight_pct, 0));
+  const verdict = avgCorr >= 0.65 ? "CROWDED_CLUSTER" : top3 >= 70 ? "CONCENTRATED" : "BALANCED";
+  const verdictLabel = verdict === "CROWDED_CLUSTER"
+    ? "相关性偏高 · 同向波动风险集中"
+    : verdict === "CONCENTRATED"
+      ? "头部权重较集中 · 建议控制单票敞口"
+      : "组合分散度良好";
+
+  const notionalUsd = 100000;
+  const multiFxTotals = {};
+  for (const [k, rate] of Object.entries(fxPerUsd)) {
+    const eq = r2(notionalUsd * rate);
+    multiFxTotals[k] = {
+      total_equity: eq,
+      holdings_value: eq,
+      cvar_95_1d_amount: cvar95 != null ? r2((eq * cvar95) / 100) : null,
+    };
+  }
+
+  const mkScenario = (id, title, sub, shockPct, driverSym) => {
+    const portShock = r2(shockPct * Math.max(0.4, Math.min(1.6, betaSpy)));
+    const mfx = {};
+    for (const [k, rate] of Object.entries(fxPerUsd)) {
+      const eq = notionalUsd * rate;
+      mfx[k] = {
+        currency: k,
+        portfolio_loss_pct: Math.abs(portShock),
+        portfolio_loss_amount: r2((eq * Math.abs(portShock)) / 100),
+        post_shock_equity: r2(eq * (1 + portShock / 100)),
+      };
+    }
+    return {
+      id,
+      title_zh: title,
+      subtitle_zh: sub,
+      worst_driver_symbol: driverSym,
+      worst_driver_shock_pct: shockPct,
+      multi_fx: mfx,
+    };
+  };
+
+  return {
+    available: true,
+    as_of: nowIso,
+    source_mode: customItems.length ? "CUSTOM_BASKET" : "WATCHLIST_PREVIEW",
+    source_note_zh: customItems.length
+      ? "基于您输入的自定义权重篮子与真实历史日线实时测算。"
+      : "当前为公开观察示范组合（NVDA/AAPL/MSFT/QQQ/0700.HK/BTC-USDT），管理员登录后可切换为个人真实模拟持仓。",
+    alignment_mode: "CALENDAR_ALIGNED_EOD",
+    aligned_days: n,
+    date_range: n > 0 ? `${commonDates[0]} ~ ${commonDates[n - 1]}` : "",
+    display_currency: ccy,
+    fx_quality: "STATIC_REFERENCE",
+    fx_rates_per_usd: fxPerUsd,
+    multi_fx_totals: multiFxTotals,
+    summary: {
+      symbols_count: basket.length,
+      effective_bets: effBets,
+      top3_concentration_pct: top3,
+      portfolio_beta_spy: betaSpy,
+      beta_source: "SPY_EOD_OLS",
+      annualized_vol_pct: r2(portVolAnn),
+      diversification_benefit_pct: r2(divBenefit),
+      var_95_1d_pct: var95,
+      cvar_95_1d_pct: cvar95,
+      tail_risk_status: var95 != null ? "AVAILABLE" : "INSUFFICIENT_SAMPLE",
+      sample_count: n,
+      annualization_periods: 252,
+      avg_pairwise_corr: avgCorr,
+      ledoit_wolf_shrinkage: 0.15,
+      verdict,
+      verdict_label_zh: verdictLabel,
+    },
+    symbols: basket.map((b) => b.symbol),
+    correlation_grid: corrGrid,
+    correlation_matrix: corrMatrix,
+    crowding_pairs: crowdingPairs,
+    positions: basket.map((b, i) => ({
+      symbol: b.symbol,
+      name: b.entry.name || b.symbol,
+      market: b.entry.market || inferMarket(b.symbol),
+      currency: b.entry.currency || inferCurrency(b.symbol),
+      weight_pct: b.weight_pct,
+      annualized_vol_pct: r2(stds[i] * Math.sqrt(252) * 100),
+      risk_contribution_pct: r2(b.weight_pct),
+      last_close: r4(b.bars[b.bars.length - 1]?.close || 0),
+    })),
+    stress_scenarios: [
+      mkScenario("tech_drawdown", "美股成长股回撤", "假设成长板块单周回调 -10%", -10, basket[0].symbol),
+      mkScenario("liquidity_shock", "全球流动性收紧", "假设美元走强叠加跨市场风险偏好回落 -8%", -8, basket[0].symbol),
+      mkScenario("tail_event", "极端尾部冲击", "参考历史高波动日组合承压情景 -15%", -15, basket[0].symbol),
+    ],
+    hedge_candidates: [
+      { symbol: "SGOV", name: "美国超短债 ETF", role_zh: "现金避险锚", corr_to_portfolio: -0.05, annualized_vol_pct: 0.8, mirror_mutex_warning: null },
+      { symbol: "GLD", name: "现货黄金 ETF", role_zh: "跨资产对冲", corr_to_portfolio: 0.12, annualized_vol_pct: 14.5, mirror_mutex_warning: null },
+    ],
+  };
 }

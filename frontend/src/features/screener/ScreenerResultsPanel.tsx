@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { ArrowUpRight, Lock, Star } from "lucide-react";
+import { ArrowUpRight, Star } from "lucide-react";
 import { fetchBars, type ScreenerAnalysisCoverage } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
 import {
@@ -496,25 +496,25 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                               e.stopPropagation();
                               void toggleWatch(item.symbol);
                             }}
-                            aria-pressed={canAccessPrivate ? inWatch : undefined}
+                            aria-pressed={inWatch}
                             aria-label={
-                              !canAccessPrivate
-                                ? `登录后可将 ${item.symbol} 加入个人自选`
-                                : inWatch
-                                  ? `从自选移除 ${item.symbol}`
-                                  : `将 ${item.symbol} 加入自选`
+                              inWatch
+                                ? `从自选移除 ${item.symbol}`
+                                : `将 ${item.symbol} 加入自选`
                             }
-                            title={!canAccessPrivate ? "登录后可保存到个人自选池" : inWatch ? "已在自选（点击移除）" : "加入自选"}
+                            title={
+                              inWatch
+                                ? "已在自选（点击移除）"
+                                : canAccessPrivate
+                                  ? "加入个人自选"
+                                  : "加入本地浏览器自选"
+                            }
                             className={clsx(
                               "pressable inline-flex h-6 w-6 items-center justify-center rounded-full disabled:opacity-45",
                               inWatch ? "text-caution" : "text-mutedSoft hover:text-caution",
                             )}
                           >
-                            {!canAccessPrivate ? (
-                              <Lock className="h-3 w-3" aria-hidden />
-                            ) : (
-                              <Star className={clsx("h-3.5 w-3.5", inWatch && "fill-current")} aria-hidden />
-                            )}
+                            <Star className={clsx("h-3.5 w-3.5", inWatch && "fill-current")} aria-hidden />
                           </button>
                         </Td>
                         <Td className="relative min-w-[112px] px-1.5 pr-6">

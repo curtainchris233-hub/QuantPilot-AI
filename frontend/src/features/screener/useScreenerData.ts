@@ -50,7 +50,14 @@ export type ScreenerTab = "filtered" | "watch";
 const EMPTY_POOLS: ScreenerPoolSpec[] = [];
 const EMPTY_CAPS: MarketCapabilityRow[] = [];
 
-export const PAGE_SIZES = [9, 19, 29] as const;
+export const PAGE_SIZES = [10, 20, 50] as const;
+
+const MARKET_TAB_TO_POOL: Record<string, string> = {
+  us: "US",
+  hk: "HK",
+  cn: "CN",
+  crypto: "CRYPTO",
+};
 
 /**
  * 选股雷达数据与交互状态（真实接口：/api/screener/universe、/api/screener/scan、自选接口）。
@@ -63,8 +70,9 @@ export function useScreenerData() {
   const { marketTab } = useMarketTab();
   const prevTopbarMarketRef = useRef<string>(marketTab);
 
-  const [form, setForm] = useState<FormState>(DEFAULT_FORM);
-  const [applied, setApplied] = useState<FormState>(DEFAULT_FORM);
+  const initialPool = MARKET_TAB_TO_POOL[marketTab] || DEFAULT_FORM.pool;
+  const [form, setForm] = useState<FormState>(() => ({ ...DEFAULT_FORM, pool: initialPool }));
+  const [applied, setApplied] = useState<FormState>(() => ({ ...DEFAULT_FORM, pool: initialPool }));
   const [result, setResult] = useState<LoadState>({ state: "idle" });
   const [busy, setBusy] = useState(false);
   const [watchSet, setWatchSet] = useState<Set<string>>(new Set());
@@ -127,7 +135,11 @@ export function useScreenerData() {
     setBusy(true);
     setResult((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
-      const data = await fetchScreener(buildFilters(next), { signal: controller.signal });
+      const filtersPayload =
+        !canAccessPrivate && next.pool === "watchlist:all"
+          ? ({ ...buildFilters(next), symbols: readVisitorWatchlist() } as Parameters<typeof fetchScreener>[0])
+          : buildFilters(next);
+      const data = await fetchScreener(filtersPayload, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (!data || typeof data !== "object") {
         setResult({
@@ -145,10 +157,10 @@ export function useScreenerData() {
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
-  }, []);
+  }, [canAccessPrivate]);
 
   useEffect(() => {
-    void scan(DEFAULT_FORM, true);
+    void scan(formRef.current, true);
     return () => abortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -547,10 +559,13 @@ export function useScreenerData() {
     const key = pool.toLowerCase();
     const spec = [...markets, ...themes, ...watchlistGroups].find((p) => p.id.toLowerCase() === key);
     if (spec?.label_zh) return spec.label_zh;
-    if (pool === "watchlist:all") return `全部自选池（${universe?.watchlist_total ?? 0} 只）`;
+    if (pool === "watchlist:all") {
+      if (!canAccessPrivate) return `本地自选池（${watchSet.size} 只）`;
+      return `全部自选池（${universe?.watchlist_total ?? watchSet.size} 只）`;
+    }
     if (result.state === "ready" && result.data.pool?.label_zh) return result.data.pool.label_zh;
     return pool;
-  }, [form.pool, markets, themes, watchlistGroups, universe?.watchlist_total, result]);
+  }, [form.pool, markets, themes, watchlistGroups, canAccessPrivate, watchSet.size, universe?.watchlist_total, result]);
 
   const formulaText =
     (result.state === "ready" && result.data.score_formula?.description_zh) ||

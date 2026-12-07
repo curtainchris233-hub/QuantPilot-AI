@@ -89,6 +89,23 @@ describe("health presentation never treats readiness or roles as healthy", () =>
       deriveHealthStatus(health({ database_connected: false }), 0, false, null, false),
     ).toMatchObject({ state: "degraded" });
     expect(
+      deriveHealthStatus(
+        health({
+          environment: "cloud_public_showcase",
+          database_connected: false,
+          status: "DEGRADED",
+          subsystems_v2: {
+            ...healthyV2(),
+            database: subsystem("NOT_CONNECTED"),
+          },
+        }),
+        0,
+        false,
+        null,
+        false,
+      ),
+    ).toMatchObject({ state: "restricted", label: "公开快照模式" });
+    expect(
       deriveHealthStatus(health({ subsystems_v2: undefined }), 0, false, null, false),
     ).toMatchObject({ state: "unknown" });
 

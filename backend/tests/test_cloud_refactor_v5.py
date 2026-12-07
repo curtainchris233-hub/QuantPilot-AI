@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backtest.metrics import BacktestMetricsCalculator
+from database import init_db
 from data_gateway.gateway import gateway
 from data_gateway.openbb_providers import fetch_cboe_bars, fetch_cboe_quote
 from data_gateway.symbols import resolve_symbol_identity
@@ -26,6 +27,11 @@ from services.service_connections import (
 from trading.vault import CredentialVault
 
 client = TestClient(app)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _ensure_tables():
+    init_db()
 
 
 def test_qpr002_strict_intraday_422_and_multi_tf_persistence(monkeypatch):
@@ -176,3 +182,119 @@ def test_ten_year_period_support_across_gateway_and_backtest():
     assert "10 年" in verdict_5y["summary_zh"]
     verdict_10y = build_backtest_research_verdict({"trade_count": 4}, period="10y")
     assert "10 年" in verdict_10y["summary_zh"]
+
+
+def test_pa01_morning_brief_cron_uses_real_daily_report_module(monkeypatch):
+    import uuid
+    import decision.daily_report as dr
+
+    called = {}
+
+    def _fake_generate_daily_report(**kw):
+        called.update(kw)
+        return {"id": 9901, "date": "2026-12-07"}
+
+    monkeypatch.setattr(gateway, "get_bars", lambda *a, **kw: [{"date": "2026-12-04", "close": 100.0}])
+    monkeypatch.setattr(dr, "generate_daily_report", _fake_generate_daily_report)
+
+    slot = f"2026-12-07T00:{uuid.uuid4().int % 59:02d}"
+    r = client.post(
+        "/api/internal/cron/tick",
+        json={"mode": "morning_brief", "cron": "0 0 * * *", "scheduled_time": f"{slot}:00Z"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "SUCCESS"
+    assert body["errors_count"] == 0
+    assert body["summary"]["daily_brief_id"] == 9901
+    assert called.get("persist") is True
+
+
+def test_pa02_resend_webhook_fail_closed_and_unified_vault_consumers(monkeypatch):
+    from config import resolve_llm_config, settings as cfg_settings
+    from data_gateway.commercial_providers import fetch_twelvedata_bars
+    from engine.ai_strategy_copilot import _resolve_llm_credentials
+    from engine.email_vault import resolve_effective_resend_credentials
+    from sentinel.email_providers import OutgoingEmail, ResendProvider
+    from services.tv_webhook import resolve_webhook_secret
+
+    # 1. Resend webhook fails closed when header is missing or mismatched
+    monkeypatch.setattr(cfg_settings, "INTERNAL_SERVICE_SECRET", "super-secret-token-123")
+    r_missing = client.post("/api/webhooks/resend", json={"type": "email.delivered", "data": {"id": "m1"}})
+    assert r_missing.status_code == 401
+    r_wrong = client.post(
+        "/api/webhooks/resend",
+        headers={"X-QuantPilot-Service-Secret": "wrong-token"},
+        json={"type": "email.delivered", "data": {"id": "m1"}},
+    )
+    assert r_wrong.status_code == 401
+    r_ok = client.post(
+        "/api/webhooks/resend",
+        headers={"X-QuantPilot-Service-Secret": "super-secret-token-123"},
+        json={"type": "email.delivered", "data": {"id": "nonexistent_msg_id"}},
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["mapped_status"] == "DELIVERED"
+
+    # 2. Unified ServiceConnection vault consumers (LLM, Resend, TradingView)
+    monkeypatch.setattr(cfg_settings, "LLM_API_KEY", "")
+    monkeypatch.setattr(cfg_settings, "DEEPSEEK_API_KEY", "")
+    monkeypatch.setattr(cfg_settings, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(cfg_settings, "RESEND_API_KEY", "")
+    monkeypatch.setattr(cfg_settings, "TRADINGVIEW_WEBHOOK_SECRET", "")
+    for ev in ("LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "RESEND_API_KEY", "TRADINGVIEW_WEBHOOK_SECRET", "TV_WEBHOOK_SECRET"):
+        monkeypatch.delenv(ev, raising=False)
+
+    try:
+        dummy_llm = "sk-" + "test_vault_placeholder_9999"
+        save_service_connection("llm", api_key=dummy_llm, config={"model": "gpt-4o-mini"})
+        llm_cfg = resolve_llm_config()
+        assert llm_cfg["configured"] is True
+        assert llm_cfg["api_key"] == dummy_llm
+        copilot_creds = _resolve_llm_credentials()
+        assert copilot_creds is not None and copilot_creds["api_key"] == dummy_llm
+
+        dummy_resend = "re_" + "test_vault_placeholder_1234"
+        save_service_connection("resend", api_key=dummy_resend)
+        eff_resend = resolve_effective_resend_credentials()
+        assert eff_resend["api_key"] == dummy_resend
+
+        save_service_connection("tradingview", api_key="tv-unified-secret-87654321")
+        tv_sec, tv_src, _ = resolve_webhook_secret()
+        assert tv_sec == "tv-unified-secret-87654321"
+        assert tv_src in ("saved", "vault")
+
+        # 3. Canonical /api/webhooks/tradingview route alias rejects bad secret with 401/403 (not 404!)
+        r_tv = client.post(
+            "/api/webhooks/tradingview",
+            headers={"X-QuantPilot-Service-Secret": "super-secret-token-123"},
+            json={"webhook_secret": "bad-secret", "symbol": "NVDA", "price": 100},
+        )
+        assert r_tv.status_code in (401, 403)
+
+        # 4. Quota circuit breaker genuinely blocks Twelve Data & Resend at STOP_100
+        save_service_connection("twelvedata", api_key="td_quota_test_key_1234")
+        record_provider_usage("twelvedata", 900)
+        with pytest.raises(RuntimeError, match="quota circuit-breaker"):
+            fetch_twelvedata_bars(resolve_symbol_identity("NVDA"), period="1y", interval="1d")
+
+        record_provider_usage("resend", 120)
+        send_res = ResendProvider().send(
+            OutgoingEmail(to=["test@example.com"], subject="test", html="<p>hi</p>", text="hi")
+        )
+        assert send_res.ok is False
+        assert send_res.delivery_stage == "QUOTA_GUARD"
+    finally:
+        import database as _db_mod
+        from models.service_connection import ProviderUsageCounter
+
+        for prov in ("llm", "resend", "tradingview", "twelvedata"):
+            delete_service_connection(prov)
+        _s = _db_mod.SessionLocal()
+        try:
+            _s.query(ProviderUsageCounter).filter(
+                ProviderUsageCounter.provider.in_(("twelvedata", "resend"))
+            ).delete(synchronize_session=False)
+            _s.commit()
+        finally:
+            _s.close()

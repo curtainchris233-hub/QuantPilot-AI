@@ -70,11 +70,21 @@ const DEFAULT_PREFERENCES: PreferencesContextValue = {
 
 const PreferencesContext = createContext<PreferencesContextValue>(DEFAULT_PREFERENCES);
 
+function resolveEffectiveTheme(mode: ThemeMode): "light" | "dark" {
+  if (mode === "dark") return "dark";
+  if (mode === "light") return "light";
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return "light";
+}
+
 function applyDomTheme(mode: ThemeMode) {
   if (typeof document === "undefined") return;
+  const effective = resolveEffectiveTheme(mode);
   const root = document.documentElement;
-  root.dataset.theme = mode;
-  root.classList.toggle("dark", mode === "dark");
+  root.dataset.theme = effective;
+  root.classList.toggle("dark", effective === "dark");
 }
 
 function applyDomClarity(mode: ClarityMode) {
@@ -100,6 +110,7 @@ function applyDomMarketColors(scheme: MarketColorScheme) {
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
   const [theme, setThemeState] = useState<ThemeMode>("light");
+  const [systemDark, setSystemDark] = useState<boolean>(false);
   const [clarity, setClarityState] = useState<ClarityMode>("glass");
   const [privacyMasked, setPrivacyState] = useState<boolean>(false);
   const [marketColorScheme, setMarketColorSchemeState] = useState<MarketColorScheme>("us");
@@ -107,8 +118,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   // Hydrate persisted preferences on mount without SSR mismatch
   useEffect(() => {
     try {
+      const mq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+      if (mq) setSystemDark(mq.matches);
       const savedTheme = window.localStorage.getItem(THEME_KEY);
-      const initialTheme: ThemeMode = savedTheme === "dark" ? "dark" : "light";
+      const initialTheme: ThemeMode =
+        savedTheme === "dark" ? "dark" : savedTheme === "system" ? "system" : "light";
       setThemeState(initialTheme);
       applyDomTheme(initialTheme);
 
@@ -285,15 +299,31 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [togglePrivacy]);
 
+  useEffect(() => {
+    if (theme !== "system" || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (ev: MediaQueryListEvent) => {
+      setSystemDark(ev.matches);
+      applyDomTheme("system");
+    };
+    setSystemDark(mq.matches);
+    applyDomTheme("system");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [theme]);
+
+  const effectiveTheme: "light" | "dark" =
+    theme === "dark" ? "dark" : theme === "light" ? "light" : systemDark ? "dark" : "light";
+
   const marketColors = useMemo(
-    () => resolveMarketColorPalette(theme, marketColorScheme),
-    [theme, marketColorScheme],
+    () => resolveMarketColorPalette(effectiveTheme, marketColorScheme),
+    [effectiveTheme, marketColorScheme],
   );
 
   const value = useMemo<PreferencesContextValue>(
     () => ({
       theme,
-      isDark: theme === "dark",
+      isDark: effectiveTheme === "dark",
       setTheme,
       toggleTheme,
       clarity,
@@ -310,6 +340,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     }),
     [
       theme,
+      effectiveTheme,
       setTheme,
       toggleTheme,
       clarity,

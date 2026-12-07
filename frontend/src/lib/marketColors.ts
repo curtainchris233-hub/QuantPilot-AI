@@ -1,4 +1,5 @@
-export type ThemeMode = "light" | "dark";
+export type ThemeMode = "light" | "dark" | "system";
+export type ResolvedTheme = "light" | "dark";
 export type ClarityMode = "glass" | "crisp";
 export type MarketColorScheme = "cn" | "us";
 
@@ -50,7 +51,12 @@ export function resolveMarketColorPalette(
   theme: ThemeMode,
   scheme: MarketColorScheme,
 ): MarketColorPalette {
-  const isDark = theme === "dark";
+  const isDark =
+    theme === "dark" ||
+    (theme === "system" &&
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
   const red = isDark
     ? { hex: "#F45C70", soft: "#401622", ink: "#F45C70", alpha: "rgba(244, 92, 112, 0.34)" }
     : { hex: "#CF304A", soft: "#FDECEF", ink: "#C02A42", alpha: "rgba(207, 48, 74, 0.28)" };

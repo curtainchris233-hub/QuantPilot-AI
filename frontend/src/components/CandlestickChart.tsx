@@ -12,6 +12,7 @@ import {
   type ISeriesApi,
   type LineData,
   type Time,
+  type UTCTimestamp,
 } from "lightweight-charts";
 import clsx from "clsx";
 import { ExternalLink, Lock, Maximize2, Minimize2 } from "lucide-react";
@@ -38,7 +39,25 @@ type HoverReadout = {
   changePct: number | null;
 };
 
-function computeSma(bars: Bar[], windowSize: number): LineData<Time>[] {
+function toChartTime(dateStr: string, isIntraday: boolean): Time {
+  if (!isIntraday) {
+    return dateStr.slice(0, 10) as Time;
+  }
+  const normalized = dateStr.includes("T") ? dateStr : dateStr.replace(" ", "T");
+  const withTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized) ? normalized : `${normalized}Z`;
+  const ms = Date.parse(withTz);
+  if (Number.isFinite(ms)) {
+    return Math.floor(ms / 1000) as UTCTimestamp;
+  }
+  return dateStr.slice(0, 10) as Time;
+}
+
+function formatHoverDate(raw: string, isIntraday: boolean): string {
+  if (!isIntraday) return raw.slice(0, 10);
+  return raw.replace("T", " ").replace(/Z$/, "").slice(0, 16);
+}
+
+function computeSma(bars: Bar[], windowSize: number, isIntraday: boolean): LineData<Time>[] {
   const out: LineData<Time>[] = [];
   if (bars.length < windowSize) return out;
   let sum = 0;
@@ -49,7 +68,7 @@ function computeSma(bars: Bar[], windowSize: number): LineData<Time>[] {
     }
     if (i >= windowSize - 1) {
       out.push({
-        time: bars[i].date as Time,
+        time: toChartTime(bars[i].date, isIntraday),
         value: Number((sum / windowSize).toFixed(4)),
       });
     }
@@ -57,16 +76,119 @@ function computeSma(bars: Bar[], windowSize: number): LineData<Time>[] {
   return out;
 }
 
-function computeTailSmaPoint(bars: Bar[], windowSize: number): LineData<Time> | null {
+function computeEma(bars: Bar[], period: number, isIntraday: boolean): LineData<Time>[] {
+  const out: LineData<Time>[] = [];
+  if (bars.length < period) return out;
+  const k = 2 / (period + 1);
+  let ema = bars.slice(0, period).reduce((s, b) => s + b.close, 0) / period;
+  out.push({ time: toChartTime(bars[period - 1].date, isIntraday), value: Number(ema.toFixed(4)) });
+  for (let i = period; i < bars.length; i += 1) {
+    ema = bars[i].close * k + ema * (1 - k);
+    out.push({ time: toChartTime(bars[i].date, isIntraday), value: Number(ema.toFixed(4)) });
+  }
+  return out;
+}
+
+function computeBollinger(
+  bars: Bar[],
+  windowSize: number,
+  mult: number,
+  isIntraday: boolean,
+): { upper: LineData<Time>[]; lower: LineData<Time>[] } {
+  const upper: LineData<Time>[] = [];
+  const lower: LineData<Time>[] = [];
+  if (bars.length < windowSize) return { upper, lower };
+  for (let i = windowSize - 1; i < bars.length; i += 1) {
+    let sum = 0;
+    for (let j = i - windowSize + 1; j <= i; j += 1) sum += bars[j].close;
+    const mean = sum / windowSize;
+    let varSum = 0;
+    for (let j = i - windowSize + 1; j <= i; j += 1) {
+      const d = bars[j].close - mean;
+      varSum += d * d;
+    }
+    const sd = Math.sqrt(varSum / windowSize);
+    const t = toChartTime(bars[i].date, isIntraday);
+    upper.push({ time: t, value: Number((mean + mult * sd).toFixed(4)) });
+    lower.push({ time: t, value: Number(Math.max(0.0001, mean - mult * sd).toFixed(4)) });
+  }
+  return { upper, lower };
+}
+
+function computeTailSmaPoint(bars: Bar[], windowSize: number, isIntraday: boolean): LineData<Time> | null {
   if (bars.length < windowSize) return null;
   let sum = 0;
   for (let i = bars.length - windowSize; i < bars.length; i += 1) {
     sum += bars[i].close;
   }
   return {
-    time: bars[bars.length - 1].date as Time,
+    time: toChartTime(bars[bars.length - 1].date, isIntraday),
     value: Number((sum / windowSize).toFixed(4)),
   };
+}
+
+function computeOscillatorSnapshot(bars: Bar[]) {
+  const n = bars.length;
+  if (n < 15) return null;
+  const closes = bars.map((b) => b.close);
+  // RSI(14)
+  let gains = 0;
+  let losses = 0;
+  for (let i = n - 14; i < n; i += 1) {
+    const diff = closes[i] - closes[i - 1];
+    if (diff > 0) gains += diff;
+    else losses -= diff;
+  }
+  const rsi14 = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
+  // ATR(14)
+  let trSum = 0;
+  for (let i = n - 14; i < n; i += 1) {
+    const cur = bars[i];
+    const prev = bars[i - 1];
+    trSum += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
+  }
+  const atr14 = trSum / 14;
+  // MACD(12,26,9)
+  let macd: number | null = null;
+  let signal: number | null = null;
+  let hist: number | null = null;
+  if (n >= 35) {
+    const emaSeries = (p: number) => {
+      const k = 2 / (p + 1);
+      const arr: number[] = [];
+      let v = closes[0];
+      for (let i = 0; i < n; i += 1) {
+        v = i === 0 ? closes[0] : closes[i] * k + v * (1 - k);
+        arr.push(v);
+      }
+      return arr;
+    };
+    const e12 = emaSeries(12);
+    const e26 = emaSeries(26);
+    const dif = e12.map((v, i) => v - e26[i]);
+    const k9 = 2 / 10;
+    let dea = dif[0];
+    for (let i = 1; i < n; i += 1) dea = dif[i] * k9 + dea * (1 - k9);
+    macd = dif[n - 1];
+    signal = dea;
+    hist = (macd - signal) * 2;
+  }
+  // KDJ(9,3,3)
+  let kVal = 50;
+  let dVal = 50;
+  for (let i = Math.max(8, n - 40); i < n; i += 1) {
+    let lo9 = Infinity;
+    let hi9 = -Infinity;
+    for (let j = i - 8; j <= i; j += 1) {
+      if (bars[j].low < lo9) lo9 = bars[j].low;
+      if (bars[j].high > hi9) hi9 = bars[j].high;
+    }
+    const rsv = hi9 > lo9 ? ((bars[i].close - lo9) / (hi9 - lo9)) * 100 : 50;
+    kVal = (2 * kVal + rsv) / 3;
+    dVal = (2 * dVal + kVal) / 3;
+  }
+  const jVal = 3 * kVal - 2 * dVal;
+  return { rsi14, atr14, macd, signal, hist, kVal, dVal, jVal };
 }
 
 function fmtVol(v: number): string {
@@ -105,6 +227,9 @@ export function CandlestickChart({
   const [showMa5, setShowMa5] = useState(true);
   const [showMa20, setShowMa20] = useState(true);
   const [showMa60, setShowMa60] = useState(true);
+  const [showEma, setShowEma] = useState(false);
+  const [showBoll, setShowBoll] = useState(false);
+  const [showOscillators, setShowOscillators] = useState(true);
   const [hover, setHover] = useState<HoverReadout | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [windowLimit, setWindowLimit] = useState<number>(ACTIVE_VIEWPORT_WINDOW);
@@ -150,6 +275,12 @@ export function CandlestickChart({
     [cleanBars, windowLimit],
   );
   const visibleBars = windowSlice.visibleBars;
+  const isIntraday = useMemo(
+    () =>
+      visibleBars.some((b) => typeof b.date === "string" && (b.date.includes("T") || b.date.includes(" "))),
+    [visibleBars],
+  );
+  const oscillators = useMemo(() => computeOscillatorSnapshot(visibleBars), [visibleBars]);
 
   // Reset active window size back to 2,000 bars when switching symbol/dataset
   const datasetAnchor = cleanBars[0]?.date || "";
@@ -179,8 +310,14 @@ export function CandlestickChart({
   const ma5Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const ma20Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const ma60Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema12Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema26Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const bollUpRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bollLoRef = useRef<ISeriesApi<"Line"> | null>(null);
   const renderedBarsRef = useRef<Bar[]>([]);
   const barMapRef = useRef<Map<string, { bar: Bar; prev: Bar | null }>>(new Map());
+  const isIntradayRef = useRef(isIntraday);
+  isIntradayRef.current = isIntraday;
   const windowSliceRef = useRef(windowSlice);
   windowSliceRef.current = windowSlice;
   const onCrosshairRef = useRef(onCrosshairTimeChange);
@@ -215,11 +352,12 @@ export function CandlestickChart({
       },
       rightPriceScale: {
         borderColor: isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8",
-        scaleMargins: { top: 0.08, bottom: 0.24 },
+        scaleMargins: { top: 0.08, bottom: 0.22 },
       },
       timeScale: {
         borderColor: isDark ? "rgba(62, 102, 146, 0.28)" : "#DCEAF8",
-        timeVisible: false,
+        timeVisible: isIntraday,
+        secondsVisible: false,
         rightOffset: 4,
       },
     });
@@ -232,15 +370,26 @@ export function CandlestickChart({
       borderDownColor: marketColors.down,
       wickUpColor: marketColors.up,
       wickDownColor: marketColors.down,
+      autoscaleInfoProvider: (original: () => { priceRange?: { minValue: number; maxValue: number } } | null) => {
+        const res = original();
+        if (res && res.priceRange) {
+          const minVal = Math.max(0.0001, res.priceRange.minValue);
+          const maxVal = Math.max(minVal * 1.005, res.priceRange.maxValue);
+          return { ...res, priceRange: { minValue: minVal, maxValue: maxVal } };
+        }
+        return res;
+      },
     });
     candleSeriesRef.current = candleSeries;
 
     const volSeries = chart.addHistogramSeries({
       priceFormat: { type: "volume" },
       priceScaleId: "",
+      priceLineVisible: false,
+      lastValueVisible: false,
     });
     volSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.8, bottom: 0 },
+      scaleMargins: { top: 0.82, bottom: 0 },
     });
     volSeriesRef.current = volSeries;
 
@@ -272,6 +421,44 @@ export function CandlestickChart({
     });
     ma60Ref.current = ma60;
 
+    const ema12 = chart.addLineSeries({
+      color: "#0ea5e9",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: showEma,
+    });
+    ema12Ref.current = ema12;
+
+    const ema26 = chart.addLineSeries({
+      color: "#8b5cf6",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: showEma,
+    });
+    ema26Ref.current = ema26;
+
+    const bollUp = chart.addLineSeries({
+      color: "rgba(36, 134, 236, 0.55)",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: showBoll,
+    });
+    bollUpRef.current = bollUp;
+
+    const bollLo = chart.addLineSeries({
+      color: "rgba(36, 134, 236, 0.55)",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: showBoll,
+    });
+    bollLoRef.current = bollLo;
+
     // 10,000-bar historical pan lazy-loading via visible logical range subscription
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       if (!range) return;
@@ -293,7 +480,7 @@ export function CandlestickChart({
     });
 
     chart.subscribeCrosshairMove((param) => {
-      if (!param.time || typeof param.time !== "string") {
+      if (param.time === undefined || param.time === null) {
         setHover(null);
         if (!isExternalCrosshairRef.current) {
           onCrosshairRef.current?.(null);
@@ -303,7 +490,7 @@ export function CandlestickChart({
       if (!isExternalCrosshairRef.current) {
         onCrosshairRef.current?.(param.time);
       }
-      const entry = barMapRef.current.get(param.time);
+      const entry = barMapRef.current.get(String(param.time));
       if (!entry) {
         setHover(null);
         return;
@@ -311,7 +498,7 @@ export function CandlestickChart({
       const { bar, prev } = entry;
       const chg = prev && prev.close > 0 ? ((bar.close - prev.close) / prev.close) * 100 : null;
       setHover({
-        date: bar.date,
+        date: formatHoverDate(bar.date, isIntradayRef.current),
         open: bar.open,
         high: bar.high,
         low: bar.low,
@@ -341,11 +528,15 @@ export function CandlestickChart({
       ma5Ref.current = null;
       ma20Ref.current = null;
       ma60Ref.current = null;
+      ema12Ref.current = null;
+      ema26Ref.current = null;
+      bollUpRef.current = null;
+      bollLoRef.current = null;
       renderedBarsRef.current = [];
       chart.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasEnoughBars, effectiveHeight]);
+  }, [hasEnoughBars, effectiveHeight, isIntraday]);
 
   // Incremental series.update() on live bar tick/append vs full setData() on symbol/window reset
   useEffect(() => {
@@ -356,7 +547,8 @@ export function CandlestickChart({
 
     const nextMap = new Map<string, { bar: Bar; prev: Bar | null }>();
     visibleBars.forEach((b, i) => {
-      nextMap.set(b.date, { bar: b, prev: i > 0 ? visibleBars[i - 1] : null });
+      const tKey = String(toChartTime(b.date, isIntraday));
+      nextMap.set(tKey, { bar: b, prev: i > 0 ? visibleBars[i - 1] : null });
     });
     barMapRef.current = nextMap;
 
@@ -365,30 +557,31 @@ export function CandlestickChart({
 
     if (diff.mode === "update_tail") {
       const tail = visibleBars[diff.tailIndex];
+      const tTail = toChartTime(tail.date, isIntraday);
       candleSeries.update({
-        time: tail.date as Time,
+        time: tTail,
         open: tail.open,
         high: tail.high,
         low: tail.low,
         close: tail.close,
       });
       volSeries.update({
-        time: tail.date as Time,
+        time: tTail,
         value: Number.isFinite(tail.volume) && tail.volume > 0 ? tail.volume : 0,
         color: tail.close >= tail.open ? marketColors.upAlpha : marketColors.downAlpha,
       });
-      const ma5Pt = computeTailSmaPoint(visibleBars, 5);
+      const ma5Pt = computeTailSmaPoint(visibleBars, 5, isIntraday);
       if (ma5Pt && ma5Ref.current) ma5Ref.current.update(ma5Pt);
-      const ma20Pt = computeTailSmaPoint(visibleBars, 20);
+      const ma20Pt = computeTailSmaPoint(visibleBars, 20, isIntraday);
       if (ma20Pt && ma20Ref.current) ma20Ref.current.update(ma20Pt);
-      const ma60Pt = computeTailSmaPoint(visibleBars, 60);
+      const ma60Pt = computeTailSmaPoint(visibleBars, 60, isIntraday);
       if (ma60Pt && ma60Ref.current) ma60Ref.current.update(ma60Pt);
       renderedBarsRef.current = visibleBars;
       return;
     }
 
     const candleData: CandlestickData<Time>[] = visibleBars.map((b) => ({
-      time: b.date as Time,
+      time: toChartTime(b.date, isIntraday),
       open: b.open,
       high: b.high,
       low: b.low,
@@ -397,19 +590,24 @@ export function CandlestickChart({
     candleSeries.setData(candleData);
 
     const volData: HistogramData<Time>[] = visibleBars.map((b) => ({
-      time: b.date as Time,
+      time: toChartTime(b.date, isIntraday),
       value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
       color: b.close >= b.open ? marketColors.upAlpha : marketColors.downAlpha,
     }));
     volSeries.setData(volData);
 
-    ma5Ref.current?.setData(computeSma(visibleBars, 5));
-    ma20Ref.current?.setData(computeSma(visibleBars, 20));
-    ma60Ref.current?.setData(computeSma(visibleBars, 60));
+    ma5Ref.current?.setData(computeSma(visibleBars, 5, isIntraday));
+    ma20Ref.current?.setData(computeSma(visibleBars, 20, isIntraday));
+    ma60Ref.current?.setData(computeSma(visibleBars, 60, isIntraday));
+    ema12Ref.current?.setData(computeEma(visibleBars, 12, isIntraday));
+    ema26Ref.current?.setData(computeEma(visibleBars, 26, isIntraday));
+    const boll = computeBollinger(visibleBars, 20, 2, isIntraday);
+    bollUpRef.current?.setData(boll.upper);
+    bollLoRef.current?.setData(boll.lower);
 
     renderedBarsRef.current = visibleBars;
     chart.timeScale().fitContent();
-  }, [visibleBars, marketColors]);
+  }, [visibleBars, marketColors, isIntraday]);
 
   // Linked MTF external crosshair synchronization
   useEffect(() => {
@@ -461,7 +659,7 @@ export function CandlestickChart({
     if (volSeriesRef.current && renderedBarsRef.current.length >= 2) {
       volSeriesRef.current.setData(
         renderedBarsRef.current.map((b) => ({
-          time: b.date as Time,
+          time: toChartTime(b.date, isIntradayRef.current),
           value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
           color: b.close >= b.open ? marketColors.upAlpha : marketColors.downAlpha,
         })),
@@ -478,6 +676,14 @@ export function CandlestickChart({
   useEffect(() => {
     ma60Ref.current?.applyOptions({ visible: showMa60 });
   }, [showMa60]);
+  useEffect(() => {
+    ema12Ref.current?.applyOptions({ visible: showEma });
+    ema26Ref.current?.applyOptions({ visible: showEma });
+  }, [showEma]);
+  useEffect(() => {
+    bollUpRef.current?.applyOptions({ visible: showBoll });
+    bollLoRef.current?.applyOptions({ visible: showBoll });
+  }, [showBoll]);
 
   if (cleanBars.length < 2) {
     return (
@@ -552,6 +758,9 @@ export function CandlestickChart({
             { label: "MA5", active: showMa5, toggle: () => setShowMa5((v) => !v), color: "bg-accent" },
             { label: "MA20", active: showMa20, toggle: () => setShowMa20((v) => !v), color: "bg-[#d97706]" },
             { label: "MA60", active: showMa60, toggle: () => setShowMa60((v) => !v), color: "bg-[#64748b]" },
+            { label: "EMA", active: showEma, toggle: () => setShowEma((v) => !v), color: "bg-[#0ea5e9]" },
+            { label: "BOLL", active: showBoll, toggle: () => setShowBoll((v) => !v), color: "bg-accent/70" },
+            { label: "副图指标", active: showOscillators, toggle: () => setShowOscillators((v) => !v), color: "bg-positive" },
           ].map((m) => (
             <button
               key={m.label}
@@ -607,13 +816,45 @@ export function CandlestickChart({
         aria-label="交互式 K 线与成交量图"
       />
 
+      {showOscillators && oscillators ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-subcard border border-line/70 bg-panelAlt/45 px-3 py-1.5 text-nano">
+          <span className="font-medium text-muted">技术指标</span>
+          <span className="num text-inkSoft">
+            RSI(14){" "}
+            <strong className={oscillators.rsi14 >= 70 ? "text-down" : oscillators.rsi14 <= 30 ? "text-up" : "text-ink"}>
+              {fmtNumber(oscillators.rsi14, 1)}
+            </strong>
+          </span>
+          {oscillators.macd !== null && oscillators.signal !== null && oscillators.hist !== null ? (
+            <span className="num text-inkSoft">
+              MACD{" "}
+              <strong className={oscillators.hist >= 0 ? "text-up" : "text-down"}>
+                {oscillators.macd >= 0 ? "+" : ""}
+                {fmtNumber(oscillators.macd, 2)}
+              </strong>
+              <span className="ml-1 text-muted">
+                / DEA {fmtNumber(oscillators.signal, 2)} / 柱 {fmtNumber(oscillators.hist, 2)}
+              </span>
+            </span>
+          ) : null}
+          <span className="num text-inkSoft">
+            KDJ{" "}
+            <strong className="text-ink">
+              {fmtNumber(oscillators.kVal, 0)} / {fmtNumber(oscillators.dVal, 0)} / {fmtNumber(oscillators.jVal, 0)}
+            </strong>
+          </span>
+          <span className="num text-inkSoft">
+            ATR(14) <strong className="text-ink">{fmtMoney(oscillators.atr14, 2, currency)}</strong>
+          </span>
+        </div>
+      ) : null}
+
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-nano text-muted">
         <span>
-          增量渲染 · 活动窗口 {ACTIVE_VIEWPORT_WINDOW} 根（左拖自动懒加载至 {MAX_PAN_HISTORY_WINDOW} 根）·{" "}
-          {marketColorScheme === "cn" ? "红涨绿跌" : "绿涨红跌"}（涨跌均带正负号）
+          支持拖拽平移与滚轮缩放 · {marketColorScheme === "cn" ? "红涨绿跌" : "绿涨红跌"}
         </span>
         <span className="num">
-          当前窗口 {fmtNumber(visibleBars.length, 0)} / 共 {fmtNumber(cleanBars.length, 0)} 根真实 K 线
+          共 {fmtNumber(cleanBars.length, 0)} 根 {intervalLabel} K 线
         </span>
       </div>
     </div>

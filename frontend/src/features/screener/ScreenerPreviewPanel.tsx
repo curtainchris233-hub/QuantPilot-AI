@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { Activity, FileText, Lock, Sparkles, Star, TriangleAlert } from "lucide-react";
+import { Activity, FileText, Sparkles, Star, TriangleAlert } from "lucide-react";
 import { fetchBars, fetchQuote, type Bar, type Quote } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
 import { useMarketSessions } from "@/lib/marketPulse";
@@ -20,9 +20,11 @@ import {
 } from "./screenerHelpers";
 import type { ScreenerData } from "./useScreenerData";
 
-type ChartRange = "day" | "week" | "month";
+type ChartRange = "h1" | "h4" | "day" | "week" | "month";
 
 const RANGES: { id: ChartRange; label: string; period: string; interval: string }[] = [
+  { id: "h1", label: "1小时", period: "1mo", interval: "1h" },
+  { id: "h4", label: "4小时", period: "3mo", interval: "4h" },
   { id: "day", label: "日K", period: "3mo", interval: "1d" },
   { id: "week", label: "周K", period: "1y", interval: "1wk" },
   { id: "month", label: "月K", period: "5y", interval: "1mo" },
@@ -323,15 +325,9 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
           type="button"
           disabled={watchBusySym === key}
           onClick={() => void toggleWatch(item.symbol)}
-          aria-pressed={canAccessPrivate ? inWatch : undefined}
-          aria-label={
-            !canAccessPrivate
-              ? `登录后可将 ${item.symbol} 加入自选`
-              : inWatch
-                ? `从自选移除 ${item.symbol}`
-                : `将 ${item.symbol} 加入自选`
-          }
-          title={!canAccessPrivate ? "登录后可加入自选" : inWatch ? "已加入自选（点击移除）" : "加入自选"}
+          aria-pressed={inWatch}
+          aria-label={inWatch ? `从自选移除 ${item.symbol}` : `将 ${item.symbol} 加入自选`}
+          title={inWatch ? "已加入自选（点击移除）" : canAccessPrivate ? "加入自选" : "加入本地浏览器自选"}
           className={clsx(
             "pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-control border disabled:opacity-45",
             inWatch
@@ -339,11 +335,7 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
               : "border-line bg-panelSolid text-mutedSoft hover:border-accent/45 hover:text-caution",
           )}
         >
-          {!canAccessPrivate ? (
-            <Lock className="h-4 w-4" aria-hidden />
-          ) : (
-            <Star className={clsx("h-4 w-4", inWatch && "fill-current")} aria-hidden />
-          )}
+          <Star className={clsx("h-4 w-4", inWatch && "fill-current")} aria-hidden />
         </button>
       </div>
 
@@ -395,15 +387,20 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
         </div>
       </div>
 
-      <div className="border-t border-line px-4 py-2">
-        <h3 className="flex items-center gap-1 text-label font-semibold text-ink">
-          <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-          分析完整度
-        </h3>
-        <dl className="mt-1 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-micro leading-relaxed">
+      <details className="border-t border-line px-4 py-2">
+        <summary className="flex cursor-pointer items-center justify-between gap-2 text-label font-semibold text-ink">
+          <span className="flex items-center gap-1">
+            <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
+            数据覆盖明细
+          </span>
+          <span className={clsx("text-nano font-medium", analysisComplete ? "text-positive" : "text-caution")}>
+            {analysisStatusLabelZh(item)} · {financialCoverage.summary}
+          </span>
+        </summary>
+        <dl className="mt-2 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-micro leading-relaxed">
           <dt className="text-muted">总体结论</dt>
           <dd className={analysisComplete ? "text-positive" : "text-caution"}>
-            {analysisStatusLabelZh(item)} · {item.analysis_status_reason_zh || "后端未返回具体原因"}
+            {analysisStatusLabelZh(item)} · {item.analysis_status_reason_zh || "按当前已披露数据计算"}
           </dd>
           <dt className="text-muted">财务覆盖</dt>
           <dd className="text-inkSoft">
@@ -440,10 +437,7 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
           <dt className="text-muted">未来财报</dt>
           <dd className="text-inkSoft">{nextEarningsLabelZh(item)}</dd>
         </dl>
-        <p className="mt-1 text-nano leading-relaxed text-muted">
-          财务覆盖率只按适用输入计算；资产类型不适用或亏损造成的非适用项不计入缺失，也不会被算作 100% 完整。
-        </p>
-      </div>
+      </details>
 
       <div className="border-t border-line px-4 py-2">
         <h3 className="flex items-center gap-1 text-label font-semibold text-ink">
@@ -491,18 +485,18 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
         <Button
           variant="primary"
           size="sm"
-          href={`/trend?symbol=${encodeURIComponent(item.symbol)}`}
+          href={`/stock/${encodeURIComponent(item.symbol)}?tab=chart`}
           icon={<Activity className="h-3.5 w-3.5" />}
-          title="打开 K 线趋势页并带上当前标的"
+          title="打开个股走势工作台"
         >
-          查看K线
+          查看走势
         </Button>
         <Button
           variant="secondary"
           size="sm"
-          href={`/predictions?view=report&symbol=${encodeURIComponent(item.symbol)}`}
+          href={`/stock/${encodeURIComponent(item.symbol)}?tab=report`}
           icon={<FileText className="h-3.5 w-3.5" />}
-          title="打开投研分析 AI 研报页并带上当前标的"
+          title="打开个股深度研报"
         >
           深度研报
         </Button>

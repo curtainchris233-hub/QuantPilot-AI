@@ -126,6 +126,8 @@ CRON_ALLOWED_ROUTES = {
 # External webhook routes that enforce their own mandatory constant-time HMAC secret verification.
 WEBHOOK_HMAC_ROUTES = {
     "/api/signals/webhook/tradingview",
+    "/api/webhooks/tradingview",
+    "/api/webhooks/resend",
 }
 
 

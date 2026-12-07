@@ -99,7 +99,7 @@ class ApiKeyPool:
 
 
 def load_finnhub_key_pool() -> ApiKeyPool:
-    """Build an ApiKeyPool from FINNHUB_API_KEYS (comma-separated) and FINNHUB_API_KEY."""
+    """Build an ApiKeyPool from FINNHUB_API_KEYS, FINNHUB_API_KEY, and encrypted vault."""
     from config import settings
 
     raw_multi = os.environ.get("FINNHUB_API_KEYS") or settings.FINNHUB_API_KEYS or ""
@@ -107,6 +107,14 @@ def load_finnhub_key_pool() -> ApiKeyPool:
     parts = [p.strip() for p in raw_multi.split(",") if p.strip()]
     if raw_single.strip():
         parts.append(raw_single.strip())
+    try:
+        from services.service_connections import get_decrypted_provider_credentials
+
+        vault_key = str(get_decrypted_provider_credentials("finnhub").get("api_key") or "").strip()
+        if vault_key and vault_key not in parts:
+            parts.append(vault_key)
+    except Exception:
+        pass
     return ApiKeyPool(parts)
 
 

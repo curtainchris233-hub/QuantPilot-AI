@@ -209,7 +209,7 @@ export function GlobalSymbolSearch({
                 onNavigateAdminLogin?.();
               }
             }}
-            placeholder="搜代码、名称或输入「管理员登录」"
+            placeholder="搜索代码或名称（如 NVDA、0700.HK、BTC）"
             autoComplete="off"
             spellCheck={false}
             className="w-full min-w-0 bg-transparent text-label text-ink placeholder:text-mutedSoft focus:outline-none"

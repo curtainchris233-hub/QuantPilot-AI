@@ -104,16 +104,18 @@ export function StrategyExecutionForm({
           }
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                loading={queuingJob}
-                onClick={handleQueueAsyncJob}
-                icon={<ListTodo className="h-3.5 w-3.5" aria-hidden />}
-              >
-                加入异步队列
-              </Button>
+              {canAccessPrivate ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={queuingJob}
+                  onClick={handleQueueAsyncJob}
+                  icon={<ListTodo className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  加入异步队列
+                </Button>
+              ) : null}
               {tab === "single" ? (
                 <Button
                   type="submit"

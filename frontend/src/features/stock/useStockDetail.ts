@@ -30,6 +30,7 @@ import {
 import { useResource } from "@/hooks/useResource";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useQuoteStream } from "@/lib/useQuoteStream";
+import { useViewer } from "@/lib/viewer";
 import { marketCodeOf, usableNumber, type StockMarketCode } from "./stockHelpers";
 
 /** 后端 `/api/market/fundamentals` 实际还会返回这几项，前端 barrel 类型尚未覆盖，这里补齐而不改共享契约。 */
@@ -100,6 +101,8 @@ export type StockDetail = {
 const CRYPTO_RE = /-USDT$|-USD$|-USDC$/i;
 
 export function useStockDetail(rawSymbol: string): StockDetail {
+  const { accessTier } = useViewer();
+  const isPublicShowcase = accessTier === "PUBLIC_READ_ONLY";
   const symbol = (rawSymbol || "").trim().toUpperCase();
   const marketCode = marketCodeOf(symbol);
   const isCrypto = CRYPTO_RE.test(symbol) || marketCode === "CRYPTO";
@@ -163,11 +166,15 @@ export function useStockDetail(rawSymbol: string): StockDetail {
 
   const { quotes: sseQuoteMap, connected: streamConnected, degraded } = useQuoteStream(
     symbol ? [symbol] : [],
-    { enabled: Boolean(symbol) && !symbol.startsWith("^"), intervalSeconds: 4, maxEvents: 6 },
+    {
+      enabled: Boolean(symbol) && !symbol.startsWith("^") && !isPublicShowcase,
+      intervalSeconds: 4,
+      maxEvents: 6,
+    },
   );
   const { quotes: liveQuoteMap } = useLiveQuotes(symbol ? [symbol] : [], {
     intervalMs: 30_000,
-    enabled: Boolean(symbol) && degraded,
+    enabled: Boolean(symbol) && degraded && !isPublicShowcase,
   });
 
   /**

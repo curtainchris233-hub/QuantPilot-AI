@@ -301,25 +301,40 @@ export function SettingsAppearanceZone({
             );
           })}
 
-          {/* 跟随系统：当前版本不支持，明确标注不可用，不提供可点击假开关 */}
-          <div className="flex w-[116px] shrink-0 flex-col items-center 2xl:w-[148px]">
-            <div className="relative block w-full rounded-[10px] border-2 border-dashed border-line p-1 opacity-75">
+          {/* 跟随系统：真实监听系统 prefers-color-scheme 自动切换深浅主题 */}
+          <label className="group relative flex w-[116px] shrink-0 cursor-pointer flex-col items-center 2xl:w-[148px]">
+            <input
+              type="radio"
+              name="settings-theme"
+              checked={draft.theme === "system"}
+              onChange={() => patch("theme", "system")}
+              className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+            />
+            <span
+              className={clsx(
+                "pointer-events-none relative block w-full rounded-[10px] border-2 p-1 transition-all duration-fast peer-focus-visible:ring-2 peer-focus-visible:ring-focus/45",
+                draft.theme === "system"
+                  ? "border-accent bg-panelSolid shadow-subcard"
+                  : "border-line bg-panelAlt/45 group-hover:border-lineStrong",
+              )}
+            >
               <span
                 aria-hidden
-                className="flex h-[62px] w-full items-center justify-center rounded-[6px] bg-panelAlt/70 text-muted"
+                className="flex h-[62px] w-full flex-col items-center justify-center gap-1 rounded-[6px] bg-gradient-to-r from-[#F3F6FC] via-[#E5EEF9] to-[#0E1B2E] text-ink"
               >
-                <Monitor className="h-5 w-5" aria-hidden />
+                <Monitor className="h-5 w-5 text-accent" aria-hidden />
               </span>
-            </div>
-            <span className="mt-1.5 flex items-center gap-1.5">
-              <span
-                aria-hidden
-                className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 border-line bg-panelSolid"
-              />
-              <span className="text-label text-muted">跟随系统</span>
+              {draft.theme === "system" ? (
+                <span className="absolute right-1.5 top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-accent text-onAccent">
+                  <Check className="h-3 w-3" aria-hidden />
+                </span>
+              ) : null}
             </span>
-            <span className="mt-0.5 text-nano text-muted">当前版本不可用</span>
-          </div>
+            <span className="pointer-events-none mt-1.5 flex items-center gap-1.5">
+              <RadioDot checked={draft.theme === "system"} />
+              <span className="text-label text-ink">跟随系统</span>
+            </span>
+          </label>
         </div>
       </Row>
 
@@ -359,17 +374,6 @@ export function SettingsAppearanceZone({
             </span>
           </span>
         </div>
-      </Row>
-
-      {/* 数据显示密度：参考图有、当前版本无对应能力 */}
-      <Row
-        title="数据显示密度"
-        description="调整列表、表格等数据的行高与间距"
-        aside={<Pill tone="neutral">当前版本不可用</Pill>}
-      >
-        <p className="text-micro leading-relaxed text-muted">
-          表格行高由各页面按自身信息密度决定，当前没有全站统一的行高偏好，因此不提供开关。
-        </p>
       </Row>
 
       {/* 默认币种 */}
@@ -438,17 +442,6 @@ export function SettingsAppearanceZone({
         </div>
         <p className="mt-1 text-nano text-muted">
           快捷键 <code>⌘/Ctrl + Shift + H</code> 可随时切换；截图或演示时建议开启。
-        </p>
-      </Row>
-
-      {/* 自动刷新频率：参考图有、当前版本无全站统一能力 */}
-      <Row
-        title="自动刷新频率"
-        description="行情与策略表现的自动刷新间隔"
-        aside={<Pill tone="neutral">当前版本不可用</Pill>}
-      >
-        <p className="text-micro leading-relaxed text-muted">
-          自动刷新由各页面自行控制：投资工作台顶部可切换「手动 / 60 秒 / 5 分钟」；全站统一刷新间隔尚未提供。
         </p>
       </Row>
 

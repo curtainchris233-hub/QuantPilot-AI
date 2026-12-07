@@ -19,7 +19,7 @@ const AiResearchBriefView = dynamic(
 export function StockResearchTab({ detail }: { detail: StockDetail }) {
   return (
     <div className="min-w-0 space-y-3">
-      <AiResearchBriefView symbol={detail.symbol} />
+      <AiResearchBriefView symbol={detail.symbol} embedded />
     </div>
   );
 }

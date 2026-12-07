@@ -95,6 +95,14 @@ function marketOfSymbol(item: WatchlistQuote): MarketTab {
   return "us";
 }
 
+function marketOfTicker(sym: string): MarketTab {
+  const u = (sym || "").trim().toUpperCase();
+  if (u.endsWith("-USDT") || u.endsWith("-USD") || u.endsWith("USDT")) return "crypto";
+  if (u.endsWith(".HK") || u === "^HSI") return "hk";
+  if (u.endsWith(".SH") || u.endsWith(".SZ") || u.endsWith(".SS") || u.endsWith(".BJ")) return "cn";
+  return "us";
+}
+
 export default function HomeWorkbenchPage() {
   const wb = useWorkbenchState();
   const { canAccessPrivate, policy, pulse, refreshing, refreshAll, allWatchItems } = wb;
@@ -170,60 +178,111 @@ export default function HomeWorkbenchPage() {
     }));
   }, [usIndexRows, cnIndexRows, pulse, benchBars]);
 
-  // Opportunities table (4-5 items): formal signals first, fallback to active trend/market movers
+  // Opportunities table (4-5 items): deduplicated, prioritizing active market & actionable entries/watch items
   const opportunityRows = useMemo(() => {
     const formal = formalSignals.data?.items || [];
     if (formal.length > 0) {
-      return formal.slice(0, 5).map((item) => {
-        const isLong = item.action === "ENTRY" || item.action === "INCREASE";
-        return {
+      const seen = new Set<string>();
+      const positiveCandidates: {
+        symbol: string;
+        name: string;
+        interval: string;
+        reason: string;
+        statusLabel: string;
+        statusTone: "positive" | "negative" | "accent" | "neutral";
+        inActiveMarket: boolean;
+      }[] = [];
+      for (const item of formal) {
+        const symKey = (item.symbol || "").trim().toUpperCase();
+        if (!symKey || seen.has(symKey)) continue;
+        const isLong = item.action === "ENTRY" || item.action === "INCREASE" || item.action === "BUY";
+        // Keep pure risk exits in 风险提醒 instead of crowding 今日机会
+        if (!isLong && item.classification === "FORMAL") continue;
+        seen.add(symKey);
+        positiveCandidates.push({
           symbol: item.symbol,
           name: item.symbol_name || item.strategy_name_zh || item.symbol,
           interval: item.timeframe || "日线",
-          reason: item.reason_zh || (isLong ? "趋势突破并满足策略规则" : "防守/减仓信号触发"),
-          statusLabel: item.classification === "FORMAL" ? (isLong ? "买入信号" : "风险信号") : "关注",
-          statusTone: (item.classification === "FORMAL"
-            ? isLong
-              ? "positive"
-              : "negative"
-            : "accent") as "positive" | "negative" | "accent" | "neutral",
-        };
-      });
+          reason: item.reason_zh || (isLong ? "趋势突破并满足策略规则" : "纳入策略跟踪观察"),
+          statusLabel: item.classification === "FORMAL" ? "买入信号" : "策略观察",
+          statusTone: item.classification === "FORMAL" ? "positive" : "accent",
+          inActiveMarket: marketOfTicker(symKey) === market,
+        });
+      }
+      if (positiveCandidates.length > 0) {
+        positiveCandidates.sort((a, b) => Number(b.inActiveMarket) - Number(a.inActiveMarket));
+        return positiveCandidates.slice(0, 5);
+      }
+    }
+    if (pulse.state === "ready" && (pulse.data.movers || []).length > 0) {
+      const seen = new Set<string>();
+      const moverRows = [];
+      for (const m of pulse.data.movers || []) {
+        const symKey = (m.symbol || "").trim().toUpperCase();
+        if (!symKey || seen.has(symKey)) continue;
+        seen.add(symKey);
+        const pct = typeof m.change_percent === "number" ? m.change_percent : null;
+        moverRows.push({
+          symbol: m.symbol,
+          name: m.name || m.symbol,
+          interval: "日线",
+          reason: m.reason || `最近收盘涨跌 ${pct !== null ? fmtPct(pct) : "—"}，量价异动`,
+          statusLabel: pct !== null && pct >= 0 ? "动量观察" : "回撤关注",
+          statusTone: (pct !== null && pct >= 0 ? "accent" : "neutral") as "positive" | "negative" | "accent" | "neutral",
+          inActiveMarket: marketOfTicker(symKey) === market,
+        });
+      }
+      moverRows.sort((a, b) => Number(b.inActiveMarket) - Number(a.inActiveMarket));
+      return moverRows.slice(0, 5);
     }
     const alerts = trendAlerts.data?.items || [];
     if (alerts.length > 0) {
-      return alerts.slice(0, 5).map((a) => ({
-        symbol: a.symbol,
-        name: a.symbol,
-        interval: "日线",
-        reason: a.summary || a.title || "走势结构变化",
-        statusLabel: a.severity === "HIGH" ? "风险提醒" : "关注",
-        statusTone: (a.severity === "HIGH" ? "negative" : "accent") as "positive" | "negative" | "accent" | "neutral",
-      }));
-    }
-    if (pulse.state === "ready" && (pulse.data.movers || []).length > 0) {
-      return (pulse.data.movers || []).slice(0, 4).map((m) => ({
-        symbol: m.symbol,
-        name: m.name || m.symbol,
-        interval: "日线",
-        reason: m.reason || `当日涨跌 ${typeof m.change_percent === "number" ? fmtPct(m.change_percent) : "—"}，量价异动`,
-        statusLabel: "观察",
-        statusTone: "neutral" as const,
-      }));
+      const seen = new Set<string>();
+      return alerts
+        .filter((a) => {
+          const k = (a.symbol || "").trim().toUpperCase();
+          if (!k || seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        })
+        .slice(0, 5)
+        .map((a) => ({
+          symbol: a.symbol,
+          name: a.symbol,
+          interval: "日线",
+          reason: a.summary || a.title || "走势结构变化",
+          statusLabel: "结构关注",
+          statusTone: "accent" as const,
+          inActiveMarket: marketOfTicker(a.symbol) === market,
+        }));
     }
     return [];
-  }, [formalSignals.data, trendAlerts.data, pulse]);
+  }, [formalSignals.data, trendAlerts.data, pulse, market]);
 
-  const alertRows = useMemo(
-    () =>
-      buildAlertRows(
-        trendAlerts.data?.items,
-        pulse.state === "ready" ? pulse.data.movers || [] : undefined,
-        pulse.state === "ready" ? pulse.data.earnings_radar?.upcoming || [] : undefined,
-        pulse.state === "ready" ? hhmm(pulse.data.as_of) : null,
-      ).slice(0, 4),
-    [trendAlerts.data, pulse],
-  );
+  // Route formal EXIT/RISK_STOP signals into 风险提醒 ahead of generic movers
+  const alertRows = useMemo(() => {
+    const riskSignals = (formalSignals.data?.items || [])
+      .filter((item) => item.classification === "FORMAL" && item.action !== "ENTRY" && item.action !== "INCREASE" && item.action !== "BUY")
+      .slice(0, 3)
+      .map((item, idx) => ({
+        key: `risk-sig-${item.symbol}-${idx}`,
+        href: `/stock/${encodeURIComponent(item.symbol)}?tab=signals`,
+        tag: "风控止损",
+        tagClass: "bg-negativeSoft text-negative",
+        symbol: item.symbol,
+        time: hhmm(item.created_at || item.bar_date) || null,
+        text: item.reason_zh || `${item.strategy_name_zh || "策略"}触发防守减仓/止损规则`,
+      }));
+    const base = buildAlertRows(
+      trendAlerts.data?.items,
+      pulse.state === "ready" ? pulse.data.movers || [] : undefined,
+      pulse.state === "ready" ? pulse.data.earnings_radar?.upcoming || [] : undefined,
+      pulse.state === "ready" ? hhmm(pulse.data.as_of) : null,
+    );
+    const seen = new Set(riskSignals.map((r) => r.symbol.toUpperCase()));
+    const merged = [...riskSignals, ...base.filter((b) => !b.symbol || !seen.has(b.symbol.toUpperCase()))];
+    return merged.slice(0, 4);
+  }, [formalSignals.data, trendAlerts.data, pulse]);
 
   // Watchlist summary (5 rows for active market, fallback to top 5 overall)
   const watchRows = useMemo(() => {
@@ -257,15 +316,25 @@ export default function HomeWorkbenchPage() {
 
   // Paper portfolio summary (real portfolio/autopilot figures; never fabricated)
   const paperSummary = useMemo(() => {
-    const nav = wb.portfolio.state === "ready" ? wb.portfolio.data.total_nav : null;
-    const dayPnl = wb.portfolio.state === "ready" ? wb.portfolio.data.total_unrealized_pnl : null;
+    const ccy = wb.baseCurrency || "CNY";
+    const fxRate = autopilot.data?.usd_cny_rate || 7.2;
+    const autopilotNav =
+      ccy === "CNY"
+        ? autopilot.data?.total_equity_cny ??
+          (typeof autopilot.data?.total_equity === "number" ? autopilot.data.total_equity * fxRate : null)
+        : (autopilot.data?.total_equity ?? null);
+    const nav =
+      wb.portfolio.state === "ready" && wb.portfolio.data.total_nav != null
+        ? wb.portfolio.data.total_nav
+        : autopilotNav;
+    const unrealizedPnl = wb.portfolio.state === "ready" ? wb.portfolio.data.total_unrealized_pnl : null;
+    const deployments = Array.isArray(autopilot.data?.deployments) ? autopilot.data.deployments : [];
+    const fleetCount = autopilot.data?.running_count ?? autopilot.data?.fleet_count ?? deployments.length;
     const totalRet =
       autopilot.data?.total_return_pct ??
       (wb.portfolio.state === "ready" ? wb.portfolio.data.realized_return_pct ?? null : null);
-    const ccy = "USD";
-    const curve: number[] = [];
-    return { nav, dayPnl, totalRet, ccy, curve };
-  }, [wb.portfolio, autopilot.data]);
+    return { nav, unrealizedPnl, totalRet, ccy, fleetCount, fleets: deployments.slice(0, 3) };
+  }, [wb.portfolio, wb.baseCurrency, autopilot.data]);
 
   const dataStatus = useMemo(() => {
     if (pulse.state === "loading") return { label: "数据加载中", tone: "neutral" as const };
@@ -276,14 +345,25 @@ export default function HomeWorkbenchPage() {
       ...(pulse.data.markets?.cn || []),
       ...(pulse.data.crypto_pulse || []),
     ];
+    const asOfMs = pulse.data.as_of ? new Date(pulse.data.as_of).getTime() : NaN;
+    const isStaleAge = Number.isFinite(asOfMs) && Date.now() - asOfMs > 15 * 60 * 1000;
     const quality = new Set(cards.map((c) => c.quality_status).filter(Boolean));
-    if (quality.has("REALTIME")) return { label: "实时/准实时", tone: "positive" as const };
-    if (quality.has("DELAYED")) return { label: "延迟行情", tone: "caution" as const };
-    if (quality.has("EOD")) return { label: "收盘快照 · 非实时行情", tone: "neutral" as const };
-    if (quality.has("STALE")) return { label: "过期缓存 · 非实时行情", tone: "caution" as const };
+    if (quality.has("REALTIME") && !isStaleAge) return { label: "实时/准实时", tone: "positive" as const };
+    if (quality.has("DELAYED") && !isStaleAge) return { label: "延迟行情", tone: "caution" as const };
+    if (quality.has("EOD") || isStaleAge) return { label: "收盘快照 · 非实时行情", tone: "neutral" as const };
+    if (quality.has("STALE")) return { label: "缓存快照 · 非实时行情", tone: "caution" as const };
     if (quality.has("UNAVAILABLE")) return { label: "行情暂不可用", tone: "negative" as const };
     return { label: "收盘快照 · 非实时行情", tone: "neutral" as const };
   }, [pulse]);
+
+  const handleRefreshWorkspace = () => {
+    void refreshAll();
+    void formalSignals.refetch();
+    void latestBrief.refetch();
+    void news.refetch();
+    void sectors.refetch();
+    void autopilot.refetch();
+  };
 
   const updatedAt = formatUpdateTime(pulse.state === "ready" ? pulse.data.as_of : null);
 
@@ -319,7 +399,7 @@ export default function HomeWorkbenchPage() {
         </div>
         <button
           type="button"
-          onClick={() => void refreshAll()}
+          onClick={handleRefreshWorkspace}
           disabled={refreshing}
           aria-label="刷新工作台数据"
           className="pressable inline-flex h-8 items-center gap-1.5 rounded-control border border-line bg-panelSolid px-2.5 text-micro font-medium text-inkSoft hover:border-accent/45 hover:text-accentStrong disabled:opacity-60"
@@ -329,39 +409,46 @@ export default function HomeWorkbenchPage() {
         </button>
       </div>
 
-      {/* Row 1: 4-Market Benchmark KPI Strip (1:1:1:1) */}
+      {/* Row 1: 4-Market Benchmark KPI Strip (2x2 mobile, 4-col desktop) */}
       <section
         data-design-region="市场概览"
-        className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4"
+        className="grid grid-cols-2 gap-3 xl:grid-cols-4"
       >
         {benchmarkCards.map((item) => {
           const active = item.market === market;
           const pct = item.quote?.changePct ?? null;
           const chg = item.quote?.change ?? null;
           const isUp = pct !== null ? pct >= 0 : true;
+          const curveUp =
+            item.series.length >= 2
+              ? item.series[item.series.length - 1] >= item.series[0]
+              : isUp;
           return (
             <button
               key={item.symbol}
               type="button"
               onClick={() => setMarketTab(item.market)}
               className={clsx(
-                "glass-card pressable flex min-w-0 items-center justify-between gap-2 p-4 text-left transition-colors",
+                "glass-card pressable flex min-w-0 items-center justify-between gap-2 p-3 sm:p-4 text-left transition-colors",
                 active && "ring-1 ring-accent/40",
               )}
             >
               <div className="min-w-0">
-                <div className="text-micro font-medium text-muted">{item.title}</div>
-                <div className="num mt-1 truncate text-[22px] font-bold leading-7 tracking-tight text-ink">
+                <div className="truncate text-micro font-medium text-muted">{item.title}</div>
+                <div className="num mt-1 truncate text-[18px] sm:text-[22px] font-bold leading-6 sm:leading-7 tracking-tight text-ink">
                   {item.quote?.price != null ? fmtNumber(item.quote.price, 2) : "—"}
                 </div>
-                <div className={clsx("num mt-1 text-micro font-semibold", pct == null ? "text-muted" : isUp ? "text-up" : "text-down")}>
+                <div className={clsx("num mt-1 truncate text-nano sm:text-micro font-semibold", pct == null ? "text-muted" : isUp ? "text-up" : "text-down")}>
                   {chg != null ? `${chg >= 0 ? "+" : ""}${fmtNumber(chg, 2)}` : "—"}{" "}
                   {pct != null ? fmtPct(pct) : ""}
                 </div>
               </div>
-              <div className="w-[84px] shrink-0">
+              <div className="hidden w-[84px] shrink-0 sm:block">
                 {item.series.length >= 2 ? (
-                  <Sparkline data={item.series} tone={isUp ? "positive" : "negative"} height={42} />
+                  <>
+                    <Sparkline data={item.series} tone={curveUp ? "positive" : "negative"} height={38} />
+                    <div className="mt-0.5 text-right text-[10px] text-mutedSoft">近30日</div>
+                  </>
                 ) : (
                   <div className="h-[42px] rounded bg-panelAlt/60" />
                 )}
@@ -382,43 +469,67 @@ export default function HomeWorkbenchPage() {
               </Link>
             }
           />
-          <div className="min-w-0 flex-1 overflow-x-auto px-4 pb-3">
+          <div className="min-w-0 flex-1 px-4 pb-3">
             {formalSignals.loading && opportunityRows.length === 0 ? (
               <LoadingBlock label="加载今日机会…" rows={4} />
             ) : opportunityRows.length === 0 ? (
               <EmptyBlock title="暂无新的交易机会" description="可在「行情与选股」或「信号与提醒」查看全市场信号。" />
             ) : (
-              <table className="w-full min-w-[460px] text-left text-label">
-                <thead>
-                  <tr className="border-b border-line text-nano text-muted">
-                    <th className="py-2 font-medium">标的</th>
-                    <th className="py-2 font-medium">周期</th>
-                    <th className="py-2 font-medium">机会理由</th>
-                    <th className="py-2 text-right font-medium">信号状态</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line/60">
+              <>
+                <div className="space-y-2 sm:hidden">
                   {opportunityRows.map((row, idx) => (
-                    <tr key={`${row.symbol}-${idx}`} className="transition-colors hover:bg-panelAlt/50">
-                      <td className="py-2.5 pr-2">
-                        <Link href={`/stock/${encodeURIComponent(row.symbol)}`} className="font-semibold text-ink hover:text-accent">
-                          <span className="num">{row.symbol}</span>
+                    <Link
+                      key={`mob-${row.symbol}-${idx}`}
+                      href={`/stock/${encodeURIComponent(row.symbol)}`}
+                      className="block rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5 transition-colors hover:border-accent/40"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 truncate">
+                          <span className="num font-semibold text-ink">{row.symbol}</span>
                           {row.name && row.name !== row.symbol ? (
-                            <span className="ml-1.5 text-micro font-normal text-muted">{row.name}</span>
+                            <span className="ml-1.5 text-micro text-muted">{row.name}</span>
                           ) : null}
-                        </Link>
-                      </td>
-                      <td className="py-2.5 pr-2 text-micro text-muted">{row.interval}</td>
-                      <td className="max-w-[260px] truncate py-2.5 pr-2 text-micro text-inkSoft" title={row.reason}>
-                        {row.reason}
-                      </td>
-                      <td className="py-2.5 text-right">
+                        </div>
                         <Pill tone={row.statusTone}>{row.statusLabel}</Pill>
-                      </td>
-                    </tr>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-micro text-inkSoft">{row.reason}</p>
+                    </Link>
                   ))}
-                </tbody>
-              </table>
+                </div>
+                <div className="hidden overflow-x-auto sm:block">
+                  <table className="w-full min-w-[460px] text-left text-label">
+                    <thead>
+                      <tr className="border-b border-line text-nano text-muted">
+                        <th className="py-2 font-medium">标的</th>
+                        <th className="py-2 font-medium">周期</th>
+                        <th className="py-2 font-medium">机会理由</th>
+                        <th className="py-2 text-right font-medium">信号状态</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line/60">
+                      {opportunityRows.map((row, idx) => (
+                        <tr key={`${row.symbol}-${idx}`} className="transition-colors hover:bg-panelAlt/50">
+                          <td className="py-2.5 pr-2 whitespace-nowrap">
+                            <Link href={`/stock/${encodeURIComponent(row.symbol)}`} className="font-semibold text-ink hover:text-accent">
+                              <span className="num">{row.symbol}</span>
+                              {row.name && row.name !== row.symbol ? (
+                                <span className="ml-1.5 text-micro font-normal text-muted">{row.name}</span>
+                              ) : null}
+                            </Link>
+                          </td>
+                          <td className="py-2.5 pr-2 whitespace-nowrap text-micro text-muted">{row.interval}</td>
+                          <td className="py-2.5 pr-2 text-micro text-inkSoft">
+                            <span className="line-clamp-1" title={row.reason}>{row.reason}</span>
+                          </td>
+                          <td className="py-2.5 text-right whitespace-nowrap">
+                            <Pill tone={row.statusTone}>{row.statusLabel}</Pill>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </Card>
@@ -565,13 +676,26 @@ export default function HomeWorkbenchPage() {
               <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
                 <div className="text-nano text-muted">虚拟权益</div>
                 <div className="num mt-0.5 truncate text-label font-bold text-ink">
-                  {paperSummary.nav != null ? fmtMoney(paperSummary.nav, 0, paperSummary.ccy) : wb.isVisitor ? "公开只读" : "—"}
+                  {paperSummary.nav != null ? fmtMoney(paperSummary.nav, 0, paperSummary.ccy) : "—"}
                 </div>
               </div>
               <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
-                <div className="text-nano text-muted">当日盈亏</div>
-                <div className={clsx("num mt-0.5 truncate text-label font-bold", (paperSummary.dayPnl ?? 0) >= 0 ? "text-up" : "text-down")}>
-                  {paperSummary.dayPnl != null ? fmtMoney(paperSummary.dayPnl, 0, paperSummary.ccy) : "—"}
+                <div className="text-nano text-muted">{canAccessPrivate ? "浮动盈亏" : "运行策略"}</div>
+                <div
+                  className={clsx(
+                    "num mt-0.5 truncate text-label font-bold",
+                    canAccessPrivate
+                      ? (paperSummary.unrealizedPnl ?? 0) >= 0
+                        ? "text-up"
+                        : "text-down"
+                      : "text-inkSoft",
+                  )}
+                >
+                  {canAccessPrivate
+                    ? paperSummary.unrealizedPnl != null
+                      ? fmtMoney(paperSummary.unrealizedPnl, 0, paperSummary.ccy)
+                      : "—"
+                    : `${paperSummary.fleetCount || 0} 组`}
                 </div>
               </div>
               <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
@@ -582,11 +706,25 @@ export default function HomeWorkbenchPage() {
               </div>
             </div>
             <div>
-              {paperSummary.curve.length >= 2 ? (
-                <Sparkline data={paperSummary.curve} tone={(paperSummary.totalRet ?? 0) >= 0 ? "positive" : "negative"} height={64} />
+              {paperSummary.fleets.length > 0 ? (
+                <div className="space-y-1.5 rounded-subcard border border-line/70 bg-panelSolid/60 px-3 py-2">
+                  {paperSummary.fleets.map((f, idx) => (
+                    <div key={String(f.id || idx)} className="flex items-center justify-between gap-2 text-micro">
+                      <span className="truncate text-inkSoft">{f.name_zh || `模拟策略 #${idx + 1}`}</span>
+                      <span
+                        className={clsx(
+                          "num shrink-0 font-semibold",
+                          (f.total_return_pct ?? 0) >= 0 ? "text-up" : "text-down",
+                        )}
+                      >
+                        {typeof f.total_return_pct === "number" ? fmtPct(f.total_return_pct) : "跟踪中"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               ) : (
-                <div className="flex h-[64px] items-center justify-center rounded-subcard border border-dashed border-line text-nano text-muted">
-                  {wb.isVisitor ? "登录后查看私人虚拟资金曲线 · 实盘关闭" : "暂无模拟净值曲线 · 运行策略后自动记录"}
+                <div className="flex h-[56px] items-center justify-center rounded-subcard border border-dashed border-line text-nano text-muted">
+                  {wb.isVisitor ? "实盘通道已关闭 · 可前往模拟交易查看组合风控" : "暂无模拟策略记录 · 在策略页部署后自动跟踪"}
                 </div>
               )}
             </div>

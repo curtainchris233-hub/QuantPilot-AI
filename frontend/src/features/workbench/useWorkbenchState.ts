@@ -38,6 +38,11 @@ import {
 } from "@/lib/api";
 import { useToast } from "@/components/motion";
 import {
+  VISITOR_WATCHLIST_UPDATED_EVENT,
+  readVisitorWatchlist,
+  writeVisitorWatchlist,
+} from "@/lib/byokVault";
+import {
   inferCurrencyFromSymbol,
   normalizeSymbolInput,
   readSavedBaseCurrency,
@@ -292,22 +297,14 @@ export function useWorkbenchState() {
     const saved = readSavedBaseCurrency("CNY");
     baseCurrencyRef.current = saved;
     if (saved !== "CNY") setBaseCurrency(saved);
-    try {
-      const rawLocal = window.localStorage.getItem("qp.localWatchlist.v70");
-      if (rawLocal) {
-        const parsed = JSON.parse(rawLocal);
-        if (Array.isArray(parsed)) {
-          const cleanSyms = Array.from(
-            new Set(parsed.map((x) => String(x || "").trim().toUpperCase()).filter(Boolean)),
-          );
-          setLocalWatchSymbols(cleanSyms);
-        }
-      }
-    } catch {
-      /* ignore localStorage quota/parse issues */
-    }
+    setLocalWatchSymbols(readVisitorWatchlist());
+    const syncVisitorWatchlist = () => setLocalWatchSymbols(readVisitorWatchlist());
+    window.addEventListener(VISITOR_WATCHLIST_UPDATED_EVENT, syncVisitorWatchlist);
     void loadPulse(false);
     loadPublicMacroAndRegime();
+    return () => {
+      window.removeEventListener(VISITOR_WATCHLIST_UPDATED_EVENT, syncVisitorWatchlist);
+    };
   }, [loadPulse, loadPublicMacroAndRegime]);
 
   useEffect(() => {
@@ -439,15 +436,7 @@ export function useWorkbenchState() {
 
     if (!canAccessPrivate) {
       const upper = sym.toUpperCase();
-      setLocalWatchSymbols((prev) => {
-        const next = [upper, ...prev.filter((s) => s !== upper)];
-        try {
-          window.localStorage.setItem("qp.localWatchlist.v70", JSON.stringify(next));
-        } catch {
-          /* ignore */
-        }
-        return next;
-      });
+      setLocalWatchSymbols((prev) => writeVisitorWatchlist([upper, ...prev.filter((s) => s !== upper)]));
       setVisitorWatchTab("local");
       setNewWatchSym("");
       void loadDeferredQuotes([upper], true);
@@ -489,15 +478,7 @@ export function useWorkbenchState() {
   const handleRemoveWatch = async (symbol: string) => {
     if (!canAccessPrivate) {
       const upper = symbol.trim().toUpperCase();
-      setLocalWatchSymbols((prev) => {
-        const next = prev.filter((s) => s !== upper);
-        try {
-          window.localStorage.setItem("qp.localWatchlist.v70", JSON.stringify(next));
-        } catch {
-          /* ignore */
-        }
-        return next;
-      });
+      setLocalWatchSymbols((prev) => writeVisitorWatchlist(prev.filter((s) => s !== upper)));
       toast({ tone: "info", title: `已从本地关注移除 ${upper}`, durationMs: 2400 });
       return;
     }

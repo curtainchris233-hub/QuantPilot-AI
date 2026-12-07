@@ -46,84 +46,50 @@ export function TradingRiskTab({ th }: { th: TradingHubState }) {
 
   return (
     <div className="space-y-3">
-      {/* Three-Tier Execution Safety Mode Selector */}
+      {/* Three-Tier Execution Safety Mode Selector (Live execution hard-locked on web frontend) */}
       <Card>
         <CardHeader
-          title="三档渐进资金安全模式"
-          description="代码层严格执行权限分级：任何模式下的订单均不可绕过硬风控闸门。"
+          title="资金安全模式与风控边界"
+          description="当前网页端固定仅运行模拟交易与风控研究，真实资金下单通道已在系统层面安全锁定。"
         />
         <div className="grid gap-3 p-3 lg:grid-cols-3">
           {(["READ_ONLY_PAPER", "SEMI_AUTO", "LIVE_AUTO"] as const).map((m) => {
             const meta = MODE_META[m];
             const active = policy.execution_mode === m;
+            const liveLocked = m === "LIVE_AUTO";
             return (
               <button
                 key={m}
                 type="button"
-                disabled={savingPolicy}
-                onClick={() => handleModeClick(m)}
+                disabled={savingPolicy || liveLocked}
+                onClick={() => {
+                  if (!liveLocked) handleModeClick(m);
+                }}
                 className={clsx(
-                  "pressable-tile flex flex-col justify-between rounded-control border p-3 text-left transition-colors duration-fast",
-                  active
-                    ? "border-accent bg-accentSoft/35 ring-1 ring-accent"
-                    : "border-line bg-panelSolid hover:border-lineStrong hover:bg-panelAlt",
+                  "pressable-tile flex flex-col justify-between rounded-control border p-3 text-left transition-colors duration-fast disabled:cursor-not-allowed",
+                  liveLocked
+                    ? "border-dashed border-line bg-panelAlt/45 opacity-70"
+                    : active
+                      ? "border-accent bg-accentSoft/35 ring-1 ring-accent"
+                      : "border-line bg-panelSolid hover:border-lineStrong hover:bg-panelAlt",
                 )}
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-body font-semibold text-ink">{meta.label}</span>
-                    {active ? <Pill tone={meta.tone}>当前生效</Pill> : null}
+                    {active ? <Pill tone={meta.tone}>当前生效</Pill> : liveLocked ? <Pill tone="neutral">已锁定</Pill> : null}
                   </div>
                   <p className="mt-1.5 text-micro leading-relaxed text-inkSoft">{meta.desc}</p>
                 </div>
-                {m === "LIVE_AUTO" ? (
-                  <div className="mt-2.5 text-nano font-medium text-negative">
-                    {policy.live_unlocked
-                      ? `已于 ${formatDateTime(policy.live_unlocked_at)} 解锁（切入仍需二次确认）`
-                      : "🔒 未解锁：点击后需输入显式确认短语"}
+                {liveLocked ? (
+                  <div className="mt-2.5 text-nano font-medium text-muted">
+                    当前网页端不提供实盘开启入口，仅限模拟盘与人工风控审核。
                   </div>
                 ) : null}
               </button>
             );
           })}
         </div>
-
-        <Collapsible open={showUnlockBox}>
-          <form
-            onSubmit={handleUnlockLive}
-            className="mx-3 mb-3 space-y-2 rounded-control border border-negative/35 bg-negativeSoft/45 p-3"
-          >
-            <div className="flex items-center gap-1.5 text-label font-semibold text-negative">
-              <ShieldAlert className="h-4 w-4" aria-hidden />
-              显式实盘全自动解锁确认
-            </div>
-            <p className="text-micro text-inkSoft">
-              请确认你已核验硬风控阈值并理解实盘自动交易风险。输入以下短语精确解锁：
-              <code className="mx-1 rounded bg-panelSolid px-1.5 py-0.5 font-mono font-semibold text-negative">
-                ENABLE LIVE AUTO
-              </code>
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                value={unlockPhrase}
-                onChange={(e) => setUnlockPhrase(e.target.value)}
-                placeholder="输入 ENABLE LIVE AUTO"
-                className={clsx(INPUT_CLS, "max-w-xs")}
-              />
-              <Button type="submit" size="sm" variant="danger" loading={unlocking}>
-                确认解锁实盘全自动
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => setShowUnlockBox(false)}
-              >
-                取消
-              </Button>
-            </div>
-          </form>
-        </Collapsible>
       </Card>
 
       <div className="grid gap-3 lg:grid-cols-3">

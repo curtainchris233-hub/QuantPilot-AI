@@ -169,7 +169,7 @@ export function getMarketSessionClock(
       code,
       label,
       phase: "CLOSED",
-      phaseLabel: isWeekend ? "周末休市" : "已休市",
+      phaseLabel: "已休市",
       countdownText: `距开盘 ${fmtMinutesCountdown(minutesUntilNextWeekdayOpen(p.weekday, nowMin, regOpen))}`,
       localTime,
       isOpen: false,
@@ -223,7 +223,7 @@ export function getMarketSessionClock(
       code,
       label,
       phase: "CLOSED",
-      phaseLabel: isWeekend ? "周末休市" : "已休市",
+      phaseLabel: "已休市",
       countdownText: `距开盘 ${fmtMinutesCountdown(minutesUntilNextWeekdayOpen(p.weekday, nowMin, amOpen))}`,
       localTime,
       isOpen: false,
@@ -277,7 +277,7 @@ export function getMarketSessionClock(
     code,
     label,
     phase: "CLOSED",
-    phaseLabel: isWeekend ? "周末休市" : "已休市",
+    phaseLabel: "已休市",
     countdownText: `距开盘 ${fmtMinutesCountdown(minutesUntilNextWeekdayOpen(p.weekday, nowMin, amOpen))}`,
     localTime,
     isOpen: false,
@@ -362,11 +362,18 @@ export function mergeBackendAndClientSessionClocks(
       countdownText = b.session_note_zh || b.local_time || "休市中";
     }
 
+    const normalizedLabel =
+      phase === "CLOSED"
+        ? "已休市"
+        : phase === "HOLIDAY_CLOSED"
+          ? "节假日休市"
+          : b.status_label || fb.phaseLabel;
+
     return {
       code: fb.code,
       label: b.label || fb.label,
       phase,
-      phaseLabel: b.status_label || fb.phaseLabel,
+      phaseLabel: normalizedLabel,
       countdownText,
       localTime: b.local_time || fb.localTime,
       isOpen,

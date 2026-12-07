@@ -126,7 +126,7 @@ export function PaperTradingDashboard({
 
             <span className="num whitespace-nowrap text-nano text-muted">
               数据更新：{updatedAt ? `${updatedAt}（北京）` : "不可用"}
-              {aggregate?.watermarkDate ? ` · 净值水位 ${aggregate.watermarkDate}` : ""}
+              {aggregate?.watermarkDate ? ` · 净值截至 ${aggregate.watermarkDate}` : ""}
             </span>
 
             <button

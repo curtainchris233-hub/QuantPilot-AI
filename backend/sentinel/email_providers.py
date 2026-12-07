@@ -364,6 +364,22 @@ class ResendProvider:
         self.timeout = timeout
 
     def send(self, msg: OutgoingEmail) -> EmailSendResult:
+        try:
+            from services.service_connections import check_provider_quota, record_provider_usage
+
+            allowed, warn_level = check_provider_quota("resend", priority="normal")
+            if not allowed:
+                return EmailSendResult(
+                    ok=False,
+                    status="FAILED",
+                    provider=self.name,
+                    error=f"Resend 今日免费额度已达保护上限（{warn_level}），已自动熔断以防超额扣费。",
+                    retryable=False,
+                    delivery_stage="QUOTA_GUARD",
+                )
+        except Exception:
+            record_provider_usage = None  # type: ignore[assignment]
+
         api_key = _resolve_resend_api_key()
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -413,6 +429,11 @@ class ResendProvider:
         except Exception:
             body = {"raw": resp.text[:300]}
         if resp.status_code < 300 and isinstance(body, dict) and body.get("id"):
+            try:
+                if record_provider_usage is not None:
+                    record_provider_usage("resend", 1)
+            except Exception:
+                pass
             return EmailSendResult(
                 ok=True,
                 status="SENT",

@@ -37,7 +37,17 @@ const Chart = dynamic(() => import("@/components/CandlestickChart").then((m) => 
   ),
 });
 
-type ChartTab = "1h" | "4h" | "day" | "week" | "month";
+export type ChartTab = "1h" | "4h" | "day" | "week" | "month";
+
+export function parseChartTabParam(raw?: string | null): ChartTab | null {
+  const s = (raw || "").trim().toLowerCase();
+  if (s === "1h" || s === "60m") return "1h";
+  if (s === "4h" || s === "240m") return "4h";
+  if (s === "1d" || s === "day") return "day";
+  if (s === "1wk" || s === "1w" || s === "week") return "week";
+  if (s === "1mo" || s === "month") return "month";
+  return null;
+}
 
 const CHART_TABS: { id: ChartTab; label: string; interval: string; fixedPeriod?: string }[] = [
   { id: "1h", label: "1小时", interval: "1h", fixedPeriod: "3mo" },
@@ -107,18 +117,29 @@ export function StockChartCard({
   detail,
   height = 208,
   showRanges = true,
+  controlledTab,
+  onTabChange,
+  initialPeriod,
 }: {
   detail: StockDetail;
   height?: number;
   showRanges?: boolean;
+  controlledTab?: ChartTab;
+  onTabChange?: (next: ChartTab) => void;
+  initialPeriod?: string | null;
 }) {
   const { symbol, marketCode, currency, quote } = detail;
-  const [tab, setTab] = useState<ChartTab>("day");
-  const [range, setRange] = useState<string>("6mo");
+  const [innerTab, setInnerTab] = useState<ChartTab>("day");
+  const tab = controlledTab ?? innerTab;
+  const [range, setRange] = useState<string>(() => {
+    const valid = RANGES.some((r) => r.id === initialPeriod);
+    return valid && initialPeriod ? initialPeriod : "6mo";
+  });
 
   /** 周/月 K 配太短的区间只剩几根柱子，切页签时把区间抬到能看清趋势的默认值。 */
   const changeTab = (next: ChartTab) => {
-    setTab(next);
+    if (onTabChange) onTabChange(next);
+    else setInnerTab(next);
     if (next === "week" && ["1mo", "3mo", "6mo"].includes(range)) setRange("1y");
     if (next === "month" && ["1mo", "3mo", "6mo"].includes(range)) setRange("3y");
   };

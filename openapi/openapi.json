@@ -39006,6 +39006,50 @@
         ]
       }
     },
+    "/api/webhooks/tradingview": {
+      "post": {
+        "description": "Canonical alias for TradingView Pine v6 webhook alerts (mirrors /api/signals/webhook/tradingview).",
+        "operationId": "receive_tradingview_webhook_alias_api_webhooks_tradingview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookIngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive Tradingview Webhook Alias",
+        "tags": [
+          "Cloud Service Connections & Cron"
+        ]
+      }
+    },
     "/api/workbench/bootstrap": {
       "get": {
         "description": "Aggregated public-safe workbench payload designed for low-invocation Cloudflare edge delivery.",

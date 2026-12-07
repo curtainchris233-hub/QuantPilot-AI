@@ -235,7 +235,27 @@ export function NavBar({
     if (typeof window !== "undefined") {
       setCurrentSearchStr(window.location.search || "");
     }
-  }, [pathname]);
+    if (pathname && pathname.startsWith("/stock/")) {
+      const rawSeg = pathname.slice("/stock/".length).split("/")[0] || "";
+      let sym = rawSeg.toUpperCase();
+      try {
+        sym = decodeURIComponent(rawSeg).trim().toUpperCase();
+      } catch {
+        /* ignore malformed uri */
+      }
+      if (sym) {
+        if (sym.endsWith("-USDT") || sym.endsWith("-USD") || sym.endsWith("USDT")) {
+          setMarket("crypto");
+        } else if (sym.endsWith(".HK") || sym === "^HSI") {
+          setMarket("hk");
+        } else if (sym.endsWith(".SH") || sym.endsWith(".SZ") || sym.endsWith(".SS") || sym.endsWith(".BJ")) {
+          setMarket("cn");
+        } else {
+          setMarket("us");
+        }
+      }
+    }
+  }, [pathname, setMarket]);
 
   // Fetch private unread counts & risk policy ONLY when viewer is authorized (zero doomed 403s for visitors)
   useEffect(() => {

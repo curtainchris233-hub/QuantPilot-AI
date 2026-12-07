@@ -189,13 +189,20 @@ function buildResearchMarkdown(brief: ResearchBrief, fundamentals: FundamentalSn
 
 export interface AiResearchBriefViewProps {
   onSelectHubTab?: (id: "quant" | "research" | "ml_5y") => void;
-  /** 受控标的：由 /predictions 页面统一持有，三视图共享同一标的身份。 */
+  /** 受控标的：由 /predictions 或 /stock/[symbol] 统一持有。 */
   symbol?: string;
-  /** 切换标的回调；缺省时组件自行维护并同步到 URL（/research 独立路由场景）。 */
+  /** 切换标的回调；缺省时组件自行维护并同步到 URL。 */
   onSymbolChange?: (symbol: string) => void;
+  /** 嵌入个股详情「研报」页签时隐藏重复的顶栏与标的选择条。 */
+  embedded?: boolean;
 }
 
-function ResearchWorkbenchInner({ onSelectHubTab, symbol, onSymbolChange }: AiResearchBriefViewProps = {}) {
+function ResearchWorkbenchInner({
+  onSelectHubTab,
+  symbol,
+  onSymbolChange,
+  embedded = false,
+}: AiResearchBriefViewProps = {}) {
   const router = useRouter();
   const { toast } = useToast();
   const { canAccessPrivate } = useViewer();
@@ -528,14 +535,16 @@ function ResearchWorkbenchInner({ onSelectHubTab, symbol, onSymbolChange }: AiRe
       >
         反方质询
       </Button>
-      <Button
-        size="sm"
-        variant="secondary"
-        href={`/stock/${encodeURIComponent(activeSym || "NVDA")}`}
-        icon={<ChartCandlestick className="h-3.5 w-3.5" aria-hidden />}
-      >
-        个股详情
-      </Button>
+      {!embedded ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          href={`/stock/${encodeURIComponent(activeSym || "NVDA")}`}
+          icon={<ChartCandlestick className="h-3.5 w-3.5" aria-hidden />}
+        >
+          个股详情
+        </Button>
+      ) : null}
       <Button
         size="sm"
         variant="primary"
@@ -551,16 +560,28 @@ function ResearchWorkbenchInner({ onSelectHubTab, symbol, onSymbolChange }: AiRe
 
   return (
     <div className="space-y-3">
-      <ResearchPageHeader
-        activeTab="research"
-        symbol={activeSym}
-        title="投研分析"
-        badge={dataStatusPill}
-        actions={headerActions}
-        onSelectTab={onSelectHubTab}
-      />
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line/80 bg-panelSolid/80 px-3.5 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-label font-semibold text-ink">{activeSym} 证据链深度研报</span>
+            {dataStatusPill}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">{headerActions}</div>
+        </div>
+      ) : (
+        <>
+          <ResearchPageHeader
+            activeTab="research"
+            symbol={activeSym}
+            title="投研分析"
+            badge={dataStatusPill}
+            actions={headerActions}
+            onSelectTab={onSelectHubTab}
+          />
 
-      <ResearchSymbolBar symbol={activeSym} onSelectSymbol={applySymbol} variant="report" />
+          <ResearchSymbolBar symbol={activeSym} onSelectSymbol={applySymbol} variant="report" />
+        </>
+      )}
 
       <div className={clsx("space-y-3 transition-opacity duration-fast", refreshing && "opacity-80")}>
         {loading && !showingMatchedBrief ? (

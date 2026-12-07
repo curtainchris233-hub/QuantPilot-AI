@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import time
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import database
 from models.monitor import BackgroundJobRun, NotificationDelivery
+from schemas.signals import WebhookIngestResponse
 from security.service_auth import require_admin_service
 from services.service_connections import (
     delete_service_connection,
@@ -237,11 +239,12 @@ def run_internal_cron_tick(
 
         if mode == "morning_brief":
             try:
-                from services.daily_report import generate_and_persist_daily_report
+                from decision.daily_report import generate_daily_report
 
-                rep = generate_and_persist_daily_report(
+                rep = generate_daily_report(
                     universe=core_syms,
                     markets=["US", "HK", "CN", "CRYPTO"],
+                    persist=True,
                 )
                 summary["daily_brief_id"] = rep.get("id") if isinstance(rep, dict) else None
                 summary["steps"].append({"step": "daily_brief", "status": "ok"})
@@ -295,14 +298,14 @@ async def receive_resend_delivery_webhook(
 ):
     """Receive Resend delivery receipt events (delivered / bounced / complained) and update ledger (C05 / E12)."""
     from config import settings
-    from services.service_connections import get_decrypted_provider_credentials
 
     expected_internal = (settings.INTERNAL_SERVICE_SECRET or "").strip()
-    resend_creds = get_decrypted_provider_credentials("resend")
     svix_id = request.headers.get("svix-id", "")
-    if not expected_internal and not resend_creds.get("api_key"):
+    # Fail closed: webhook MUST authenticate with INTERNAL_SERVICE_SECRET (constant-time comparison).
+    if not expected_internal:
         raise HTTPException(status_code=401, detail={"code": "WEBHOOK_UNCONFIGURED"})
-    if expected_internal and x_quantpilot_service_secret and x_quantpilot_service_secret != expected_internal:
+    provided = (x_quantpilot_service_secret or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected_internal):
         raise HTTPException(status_code=401, detail={"code": "INVALID_WEBHOOK_SECRET"})
 
     try:
@@ -351,3 +354,15 @@ async def receive_resend_delivery_webhook(
         "mapped_status": mapped_status,
         "updated_rows": updated,
     }
+
+
+@router.post(
+    "/api/webhooks/tradingview",
+    response_model=WebhookIngestResponse,
+    response_model_exclude_unset=True,
+)
+def receive_tradingview_webhook_alias(payload: Dict[str, Any]):
+    """Canonical alias for TradingView Pine v6 webhook alerts (mirrors /api/signals/webhook/tradingview)."""
+    from api.signals import api_ingest_tradingview_webhook
+
+    return api_ingest_tradingview_webhook(payload)

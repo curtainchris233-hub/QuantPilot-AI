@@ -315,11 +315,9 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
   return (
     <div className="space-y-4">
       {!canAccessPrivate ? (
-        <div data-testid="page-admin-login-banner">
-          <Notice tone="info" title="当前为公开访客体验模式">
-            云端加密密钥库、定时早报推送与 TradingView Webhook 仅对登录后的私人工作台开放。访客在此填写的免费行情/AI 体验密钥仅保存在当前浏览器，不会上传公开服务器。
-          </Notice>
-        </div>
+        <Notice tone="info" title="当前为公开访客体验模式">
+          云端加密密钥库、定时早报推送与 TradingView Webhook 仅对登录后的私人工作台开放。访客在此填写的免费行情/AI 体验密钥仅保存在当前浏览器，不会上传公开服务器。
+        </Notice>
       ) : hasLegacyLocalByok ? (
         <Notice tone="info" title="安全迁移提示：检测到本机浏览器曾保存临时体验密钥">
           为确保关闭电脑与浏览器后云端定时任务仍可正常拉取行情和推送早报，请在下方重新填入并保存到云端加密库（系统不会自动上传本机旧密钥）。
@@ -335,6 +333,8 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
           const pill = statusPillMeta(p.status);
           const isBusy = busyProvider === p.provider;
           const testMsg = testMessages[p.provider];
+          const isGuestAdminOnly = !canAccessPrivate && (p.provider === "resend" || p.provider === "tradingview");
+          const isKeyless = !p.requires_key;
           return (
             <Card key={p.provider} className="flex flex-col justify-between p-4">
               <div>
@@ -377,31 +377,60 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
               </div>
 
               <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={inputs[p.provider] || ""}
-                  onChange={(e) => setInputs((prev) => ({ ...prev, [p.provider]: e.target.value }))}
-                  placeholder={p.masked_hint ? "重新填写以覆盖现有密钥" : p.placeholder}
-                  aria-label={`${p.name} 密钥`}
-                  className="min-w-[140px] flex-1 rounded-control border border-line bg-panelSolid px-3 py-1.5 text-label text-ink outline-none focus:border-accent focus:ring-2 focus:ring-focus/25"
-                />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={isBusy}
-                  onClick={() => void handleSave(p.provider)}
-                >
-                  {isBusy ? "处理中…" : "保存"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={isBusy}
-                  onClick={() => void handleTest(p.provider)}
-                >
-                  测试连接
-                </Button>
+                {isKeyless ? (
+                  <>
+                    <span className="min-w-[140px] flex-1 rounded-control border border-dashed border-line bg-panelAlt/45 px-3 py-1.5 text-micro text-muted">
+                      免密钥公共接口，开箱即用
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={isBusy || !canAccessPrivate}
+                      onClick={() => void handleTest(p.provider)}
+                    >
+                      {canAccessPrivate ? "测试连接" : "已就绪"}
+                    </Button>
+                  </>
+                ) : isGuestAdminOnly ? (
+                  <>
+                    <span className="min-w-[140px] flex-1 rounded-control border border-dashed border-line bg-panelAlt/45 px-3 py-1.5 text-micro text-muted">
+                      管理员登录后可在云端加密配置
+                    </span>
+                    <Button size="sm" variant="secondary" href="/login?next=%2Fsettings">
+                      管理员登录
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={inputs[p.provider] || ""}
+                      onChange={(e) => setInputs((prev) => ({ ...prev, [p.provider]: e.target.value }))}
+                      placeholder={p.masked_hint ? "重新填写以覆盖现有密钥" : p.placeholder}
+                      aria-label={`${p.name} 密钥`}
+                      className="min-w-[140px] flex-1 rounded-control border border-line bg-panelSolid px-3 py-1.5 text-label text-ink outline-none focus:border-accent focus:ring-2 focus:ring-focus/25"
+                    />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={isBusy}
+                      onClick={() => void handleSave(p.provider)}
+                    >
+                      {isBusy ? "处理中…" : canAccessPrivate ? "保存" : "存至本机"}
+                    </Button>
+                    {canAccessPrivate ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={isBusy}
+                        onClick={() => void handleTest(p.provider)}
+                      >
+                        测试连接
+                      </Button>
+                    ) : null}
+                  </>
+                )}
               </div>
             </Card>
           );

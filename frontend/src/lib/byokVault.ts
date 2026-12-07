@@ -198,11 +198,32 @@ export function hasActiveLlmByok(cfg?: ByokVaultConfig): boolean {
 
 /* --------------------------------------------------- Visitor Local Watchlist */
 
+const LEGACY_LOCAL_WATCHLIST_KEY = "qp.localWatchlist.v70";
+
 export function readVisitorWatchlist(): string[] {
   if (typeof window === "undefined") return [...DEFAULT_VISITOR_WATCHLIST];
   try {
     const raw = window.localStorage.getItem(VISITOR_WATCHLIST_KEY);
-    if (!raw) return [...DEFAULT_VISITOR_WATCHLIST];
+    if (!raw) {
+      const legacyRaw = window.localStorage.getItem(LEGACY_LOCAL_WATCHLIST_KEY);
+      if (legacyRaw) {
+        const legacyParsed = JSON.parse(legacyRaw);
+        if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
+          const migrated = Array.from(
+            new Set(
+              legacyParsed
+                .map((x) => normalizeShowcaseSymbol(String(x || "")))
+                .filter(Boolean),
+            ),
+          ).slice(0, 100);
+          if (migrated.length > 0) {
+            window.localStorage.setItem(VISITOR_WATCHLIST_KEY, JSON.stringify(migrated));
+            return migrated;
+          }
+        }
+      }
+      return [...DEFAULT_VISITOR_WATCHLIST];
+    }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [...DEFAULT_VISITOR_WATCHLIST];
     return Array.from(

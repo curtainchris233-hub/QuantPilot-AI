@@ -211,34 +211,44 @@ export function StockHeader({
 
           <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:shrink-0 sm:justify-end">
             <Button
-              variant={watchlist.canManage && watchlist.inWatchlist ? "primary" : "secondary"}
+              variant={watchlist.inWatchlist ? "primary" : "secondary"}
               size="sm"
               onClick={onToggleWatch}
               disabled={watchlist.pending}
-              ariaLabel={watchlist.canManage && watchlist.inWatchlist ? "移出自选" : "加入自选"}
-              title={!watchlist.canManage ? "登录后可管理个人自选池" : undefined}
+              ariaLabel={watchlist.inWatchlist ? "移出自选" : "加入自选"}
+              title={
+                watchlist.inWatchlist
+                  ? "已在自选（点击移出）"
+                  : watchlist.canManage
+                    ? "加入个人自选"
+                    : "加入本地浏览器自选"
+              }
               icon={
-                !watchlist.canManage ? (
-                  <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
-                ) : (
-                  <IconSwap
-                    active={watchlist.inWatchlist}
-                    className="h-3.5 w-3.5"
-                    onIcon={<Star className="h-3.5 w-3.5 fill-current" />}
-                    offIcon={<Star className="h-3.5 w-3.5" />}
-                  />
-                )
+                <IconSwap
+                  active={watchlist.inWatchlist}
+                  className="h-3.5 w-3.5"
+                  onIcon={<Star className="h-3.5 w-3.5 fill-current" />}
+                  offIcon={<Star className="h-3.5 w-3.5" />}
+                />
               }
             >
-              <span className="hidden sm:inline">
-                {watchlist.canManage && watchlist.inWatchlist ? "已在自选" : "加入自选"}
-              </span>
+              <span>{watchlist.inWatchlist ? "已自选" : "自选"}</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              href={`/strategy?symbol=${encodeURIComponent(symbol)}&tab=single`}
+              title={`使用 ${symbol} 进入策略回测`}
+              ariaLabel="策略回测"
+              icon={<TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />}
+            >
+              <span>回测</span>
             </Button>
             <Button
               variant="secondary"
               size="sm"
               onClick={onOpenAlert}
-              title={!watchlist.canManage ? "登录后可创建到价提醒" : "创建到价提醒"}
+              title={!watchlist.canManage ? "管理员登录后可创建到价提醒" : "创建到价提醒"}
               ariaLabel="创建提醒"
               icon={
                 !watchlist.canManage ? (
@@ -248,7 +258,7 @@ export function StockHeader({
                 )
               }
             >
-              <span className="hidden sm:inline">创建提醒</span>
+              <span>提醒</span>
             </Button>
             <Button
               variant="secondary"

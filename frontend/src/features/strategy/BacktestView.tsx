@@ -45,15 +45,16 @@ export function BacktestView({
   deployingShadow: boolean;
 }) {
   const { metrics, benchmark, request, research_verdict: rv } = result;
-  const ccy = inferCurrencyFromSymbol(request.symbol);
-  const selfBuyHoldIntentional = benchmark.source === "SELF_BUY_AND_HOLD";
-  const degraded = benchmark.source === "BUY_AND_HOLD_SELF";
-  const noBenchmark = benchmark.source === "NONE" || !benchmark.available;
-  const dd = metrics.drawdown_detail;
+  const ccy = inferCurrencyFromSymbol(request?.symbol || "");
+  const selfBuyHoldIntentional = benchmark?.source === "SELF_BUY_AND_HOLD";
+  const degraded = benchmark?.source === "BUY_AND_HOLD_SELF";
+  const noBenchmark = !benchmark || benchmark.source === "NONE" || !benchmark.available;
+  const dd = metrics?.drawdown_detail;
+  const trades = Array.isArray(result.trades) ? result.trades : [];
 
   const tradesScrollRef = useRef<HTMLDivElement | null>(null);
   const tradesVirtualizer = useVirtualizer({
-    count: result.trades.length,
+    count: trades.length,
     getScrollElement: () => tradesScrollRef.current,
     estimateSize: () => 40,
     overscan: 8,

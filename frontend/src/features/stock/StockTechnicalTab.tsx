@@ -32,7 +32,13 @@ import { StockChartCard } from "./StockChartCard";
 import { StockReplayScorecardPanel } from "./StockReplayScorecardPanel";
 import { StockScoreBreakdownCard } from "./StockScoreDetail";
 
-export function StockTechnicalTab({ detail }: { detail: StockDetail }) {
+export function StockTechnicalTab({
+  detail,
+  showChart = true,
+}: {
+  detail: StockDetail;
+  showChart?: boolean;
+}) {
   const { symbol, currency, quote } = detail;
   const priceAvailable = Boolean(quote.data && typeof quote.data.price === "number" && quote.data.price > 0);
 
@@ -60,7 +66,7 @@ export function StockTechnicalTab({ detail }: { detail: StockDetail }) {
 
   return (
     <div className="min-w-0 space-y-3">
-      <StockChartCard detail={detail} height={330} showRanges />
+      {showChart ? <StockChartCard detail={detail} height={330} showRanges /> : null}
 
       <div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-2 xl:items-start">
         {score && !detail.score.unavailable ? (

@@ -9465,6 +9465,30 @@ export interface operations {
       };
     };
   };
+  receive_tradingview_webhook_alias_api_webhooks_tradingview_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["WebhookIngestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   remove_engine_subscription_api_engine_subscriptions__sub_id__delete: {
     parameters: {
       path: {
@@ -11453,6 +11477,9 @@ export interface paths {
   };
   "/api/webhooks/resend": {
     post: operations["receive_resend_delivery_webhook_api_webhooks_resend_post"];
+  };
+  "/api/webhooks/tradingview": {
+    post: operations["receive_tradingview_webhook_alias_api_webhooks_tradingview_post"];
   };
   "/api/workbench/bootstrap": {
     get: operations["workbench_bootstrap_api_workbench_bootstrap_get"];

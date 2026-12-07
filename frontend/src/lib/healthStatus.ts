@@ -117,6 +117,20 @@ export function deriveHealthStatus(
     };
   }
   if (!health.database_connected) {
+    const envName = String(health.environment || "").trim().toLowerCase();
+    const dbSubStatus = String(health.subsystems_v2?.database?.status || "")
+      .trim()
+      .toUpperCase();
+    if (envName === "cloud_public_showcase" && dbSubStatus === "NOT_CONNECTED") {
+      const staleNotice = (health as unknown as { stale_notice_zh?: string }).stale_notice_zh;
+      return {
+        state: "restricted",
+        label: "公开快照模式",
+        impact:
+          staleNotice ||
+          "当前为公开只读快照模式，不直连私有数据库；可正常体验行情选股、走势分析与策略回测。",
+      };
+    }
     return {
       state: "degraded",
       label: "数据库连接异常",

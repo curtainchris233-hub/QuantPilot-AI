@@ -145,6 +145,25 @@ def resolve_effective_resend_credentials() -> Dict[str, Any]:
     db_to = str(vault_data.get("alert_email_to") or "").strip()
     db_from = str(vault_data.get("alert_email_from") or "").strip()
 
+    # Unified fallback: honor Resend credentials saved via Cloud Service Connections vault
+    if not env_key and not db_key:
+        try:
+            from services.service_connections import (
+                get_decrypted_provider_credentials,
+                get_provider_public_config,
+            )
+
+            sc_key = str(get_decrypted_provider_credentials("resend").get("api_key") or "").strip()
+            sc_cfg = get_provider_public_config("resend") or {}
+            if sc_key:
+                db_key = sc_key
+            if not db_to and sc_cfg.get("alert_email_to"):
+                db_to = str(sc_cfg.get("alert_email_to") or "").strip()
+            if not db_from and sc_cfg.get("alert_email_from"):
+                db_from = str(sc_cfg.get("alert_email_from") or "").strip()
+        except Exception:
+            pass
+
     eff_key = env_key or db_key
     eff_to_list = _parse_clean_emails(env_to) or _parse_clean_emails(db_to)
     eff_from = env_from or db_from

@@ -247,17 +247,16 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
             />
           </div>
         ) : (
-          <TableWrap minWidth="min-w-[640px]" tableClassName="table-fixed">
+          <TableWrap minWidth="min-w-[680px]" tableClassName="table-fixed">
             <thead>
               <tr>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[13%]">标的</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[6%]">市场</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[14%]">信号级别</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[17%]">触发时间</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[7%]">方向</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[19%]">触发原因（摘要）</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[10%]">来源策略</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[14%]" align="right">
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[15%]">标的</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[13%]">信号级别</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[15%]">触发时间</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[8%]">方向</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[25%]">触发原因</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[13%]">来源策略</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[11%]" align="right">
                   状态
                 </Th>
               </tr>
@@ -293,17 +292,19 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
                     )}
                   >
                     <Td className="!px-2 !py-2">
-                      <span className="num block truncate text-micro font-bold text-ink" title={signal.symbol}>
-                        {signal.symbol}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="num truncate text-micro font-bold text-ink" title={signal.symbol}>
+                          {signal.symbol}
+                        </span>
+                        <span className="shrink-0 rounded bg-panelAlt px-1 py-0.5 text-[10px] text-muted">
+                          {marketLabel(signal.market)}
+                        </span>
+                      </div>
                       {showName ? (
                         <span className="block truncate text-nano text-muted" title={name}>
                           {name}
                         </span>
                       ) : null}
-                    </Td>
-                    <Td className="!px-2 !py-2 whitespace-nowrap text-nano">
-                      {marketLabel(signal.market)}
                     </Td>
                     <Td className="!px-2 !py-2">
                       <Pill tone={cls.tone}>{cls.label}</Pill>
@@ -317,8 +318,8 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
                       <Pill tone={dir.tone}>{dir.label}</Pill>
                     </Td>
                     <Td className="!px-2 !py-2">
-                      <span className="block truncate text-nano text-inkSoft" title={signal.reason_zh}>
-                        {signal.reason_zh || "原因未提供"}
+                      <span className="line-clamp-2 text-nano leading-snug text-inkSoft" title={signal.reason_zh}>
+                        {signal.reason_zh || "满足策略规则触发条件"}
                       </span>
                     </Td>
                     <Td className="!px-2 !py-2">
@@ -326,7 +327,7 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
                         className="block truncate text-nano text-inkSoft"
                         title={signal.strategy_name_zh}
                       >
-                        {signal.strategy_name_zh || "策略未标注"}
+                        {signal.strategy_name_zh || "系统策略"}
                       </span>
                     </Td>
                     <Td className="!px-2 !py-2" align="right">

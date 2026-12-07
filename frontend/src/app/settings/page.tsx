@@ -638,7 +638,7 @@ export default function SettingsPage() {
       {/* 顶部 5 个横向页签（服务接入 | 数据与任务 | 邮件与提醒 | 账户与安全 | 外观偏好） */}
       <SettingsCategoryNav value={category} onChange={setCategory} />
 
-      <div className={clsx("min-w-0 space-y-3", category !== "integrations" && "grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(290px,344px)]")}>
+      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(290px,344px)]">
         {/* 主内容区 */}
         <div className="min-w-0 space-y-3">
 
@@ -902,6 +902,29 @@ export default function SettingsPage() {
       ) : null}
 
       {/* ================================================= 账户与权限 */}
+      {category === "account" || category === "trading_risk" ? (
+        <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-nano">
+          {[
+            { id: "account" as SettingsCategoryKey, label: "身份权限与系统自检" },
+            { id: "trading_risk" as SettingsCategoryKey, label: "评分权重与决策阈值" },
+          ].map((sub) => (
+            <button
+              key={sub.id}
+              type="button"
+              onClick={() => setCategory(sub.id)}
+              className={clsx(
+                "pressable rounded-pill border px-3 py-1 font-medium transition-colors duration-fast",
+                category === sub.id
+                  ? "border-accent bg-accent text-onAccent"
+                  : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+              )}
+            >
+              {sub.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {category === "account" ? (
         <section
           role="tabpanel"
@@ -1040,7 +1063,7 @@ export default function SettingsPage() {
               title={
                 <span className="flex items-center gap-1.5 text-body">
                   <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden />
-                  权限边界（按当前仓库事实）
+                  权限边界与安全说明
                 </span>
               }
             />
@@ -1058,17 +1081,21 @@ export default function SettingsPage() {
       {/* ================================================= 系统状态与脱敏诊断（合并入账户与安全） */}
       {category === "account" || category === "system" ? (
         <section
-          role="tabpanel"
-          id={settingsPanelId("system")}
-          aria-labelledby={settingsTabId("system")}
+          {...(category === "system"
+            ? {
+                role: "tabpanel",
+                id: settingsPanelId("system"),
+                "aria-labelledby": settingsTabId("system"),
+                tabIndex: -1,
+              }
+            : {})}
           aria-label="系统状态"
-          tabIndex={-1}
           className="space-y-3"
         >
           <div className="flex flex-wrap items-center gap-2 px-0.5">
             <span className="glacier-accent-bar" aria-hidden />
             <h2 className="text-body font-semibold text-ink">
-              系统状态（子系统健康 · 连通性自检 · 数据源实测 · 诊断导出）
+              系统状态（服务健康 · 连通性自检 · 数据源实测 · 诊断导出）
             </h2>
             <Pill tone="neutral">{runtimeLabel}</Pill>
           </div>
@@ -1079,7 +1106,7 @@ export default function SettingsPage() {
               title={
                 <span className="flex flex-wrap items-center gap-2 text-body">
                   <Wifi className="h-4 w-4 text-accent" aria-hidden />
-                  <span>三段式服务连通性自检（BFF → API 引擎 → 数据库 → 缓存）</span>
+                  <span>服务连通性自检（网关 · 计算服务 · 数据存储 · 缓存）</span>
                   {reachability.state === "ready" ? (
                     <Pill
                       tone={
@@ -1095,7 +1122,7 @@ export default function SettingsPage() {
                       {reachabilityHealthy
                         ? "全链路通畅"
                         : reachabilityDegraded
-                          ? "部分子阶段降级"
+                          ? "公开快照模式"
                           : reachabilityOffline
                             ? "连接离线"
                             : "连通状态未知"}
@@ -1105,7 +1132,7 @@ export default function SettingsPage() {
                   ) : null}
                 </span>
               }
-              description="无需管理员密钥即可区分「前端网关不可达」「后端量化引擎离线」或「数据库/缓存响应延迟」。"
+              description="快速核验边缘网关、计算引擎、数据存储与缓存响应状态。"
               aside={
                 <Button
                   size="sm"
@@ -1119,11 +1146,11 @@ export default function SettingsPage() {
               }
             />
             {reachability.state === "loading" ? (
-              <LoadingBlock label="正在探测三段式服务连通性…" rows={2} />
+              <LoadingBlock label="正在探测服务连通性…" rows={2} />
             ) : reachability.state === "error" ? (
               <ErrorBlock
-                title="后端量化引擎探针未响应"
-                message={`${reachability.error}${reachability.code ? `（${reachability.code}）` : ""}。前端 Next.js BFF 正常渲染，但无法连接后端 FastAPI 服务。`}
+                title="后台计算服务探针未响应"
+                message={`${reachability.error}${reachability.code ? `（${reachability.code}）` : ""}。网页端正常加载，但暂时无法连接后台计算服务。`}
                 retrying={probingReachability}
                 onRetry={() => void runReachabilityProbe(true)}
               />
@@ -1655,9 +1682,7 @@ export default function SettingsPage() {
       ) : null}
         </div>
 
-        {/* 右：系统状态与账户/管理员入口 */}
-      {/* 右侧状态栏：在非「服务接入」页签展示，避免挤压 2x3 服务接入卡片 */}
-      {category !== "integrations" ? (
+        {/* 右：系统状态与账户/管理员入口（全页签保持统一两栏骨架，避免切换跳动） */}
         <SettingsStatusRail
           services={railServices}
           servicesState={servicesState}
@@ -1671,7 +1696,6 @@ export default function SettingsPage() {
           accessTierLabel={accessTierLabel}
           runtimeLabel={runtimeLabel}
         />
-      ) : null}
       </div>
     </div>
   );

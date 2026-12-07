@@ -413,12 +413,35 @@ def resolve_llm_config() -> dict:
     key_attr = meta["key_attr"]
 
     saved_key = str(saved.get("api_key") or "").strip()
+    vault_llm_key = ""
+    vault_llm_cfg: dict = {}
+    if not saved_key:
+        try:
+            from services.service_connections import (
+                get_decrypted_provider_credentials,
+                get_provider_public_config,
+            )
+
+            vault_llm_key = str(get_decrypted_provider_credentials("llm").get("api_key") or "").strip()
+            vault_llm_cfg = get_provider_public_config("llm") or {}
+        except Exception:
+            vault_llm_key = ""
+            vault_llm_cfg = {}
+
+    if not str(saved.get("provider") or "").strip() and vault_llm_cfg.get("provider"):
+        provider = str(vault_llm_cfg.get("provider") or "").strip().lower() or provider
+        meta = _LLM_PROVIDER_DEFAULTS.get(provider, _LLM_PROVIDER_DEFAULTS["openai_compatible"])
+        key_attr = meta["key_attr"]
+
     env_provider_key = (os.environ.get(key_attr) or getattr(settings, key_attr, "") or "").strip()
     env_generic_key = (os.environ.get("LLM_API_KEY") or settings.LLM_API_KEY or "").strip()
 
     if saved_key:
         api_key = saved_key
         key_source = "saved"
+    elif vault_llm_key:
+        api_key = vault_llm_key
+        key_source = "vault"
     elif env_provider_key or env_generic_key:
         api_key = env_provider_key or env_generic_key
         key_source = "env"
@@ -428,10 +451,12 @@ def resolve_llm_config() -> dict:
 
     base_url = (
         str(saved.get("base_url") or "").strip()
+        or str(vault_llm_cfg.get("base_url") or "").strip()
         or (os.environ.get("LLM_BASE_URL") or settings.LLM_BASE_URL or meta["base_url"]).strip()
     ).rstrip("/")
     model = (
         str(saved.get("model") or "").strip()
+        or str(vault_llm_cfg.get("model") or "").strip()
         or (os.environ.get("LLM_MODEL") or settings.LLM_MODEL or meta["model"]).strip()
     )
 

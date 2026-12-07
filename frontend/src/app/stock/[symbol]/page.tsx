@@ -12,6 +12,11 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ApiError, addWatchlistItem, fetchWatchlist, removeWatchlistItem } from "@/lib/api";
+import {
+  VISITOR_WATCHLIST_UPDATED_EVENT,
+  readVisitorWatchlist,
+  toggleVisitorWatchlistSymbol,
+} from "@/lib/byokVault";
 import { useViewer } from "@/lib/viewer";
 import { useMarketSessions } from "@/lib/marketPulse";
 import { rememberSymbolGlobal as rememberSymbol } from "@/lib/format";
@@ -20,13 +25,33 @@ import { PriceAlertModal } from "@/components/PriceAlertModal";
 import { Card, CardHeader, LoadingBlock, Notice, Pill, fmtMoney, fmtPct } from "@/components/ui";
 import { useToast } from "@/components/motion";
 import { StockHeader, type StockTab } from "@/features/stock/StockHeader";
-import { StockChartCard } from "@/features/stock/StockChartCard";
-import { StockOverviewTab } from "@/features/stock/StockOverviewTab";
+import { StockChartCard, parseChartTabParam, type ChartTab } from "@/features/stock/StockChartCard";
+import { StockScoreCard } from "@/features/stock/StockScoreCard";
+import { StockEarningsRiskRegion } from "@/features/stock/StockRiskCards";
 import { StockFinanceTab } from "@/features/stock/StockFinanceTab";
 import { StockTechnicalTab } from "@/features/stock/StockTechnicalTab";
 import { StockResearchTab } from "@/features/stock/StockResearchTab";
 import { StockStrategyTab } from "@/features/stock/StockStrategyTab";
+import { qualityLabel } from "@/features/stock/stockHelpers";
 import { useStockDetail } from "@/features/stock/useStockDetail";
+
+const KNOWN_ETF_SYMBOLS = new Set([
+  "SOXL", "TQQQ", "SQQQ", "SPY", "QQQ", "DIA", "IWM", "SGOV", "GLD", "TLT", "SHY", "IEF",
+  "XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLU", "XLY", "XLB", "XLC", "XLRE",
+  "2800.HK", "3033.HK", "510300.SH", "512480.SH", "515030.SH", "512880.SH", "512010.SH",
+]);
+
+function humanizeQuoteSource(raw?: string | null): string {
+  const s = (raw || "").trim().toLowerCase();
+  if (!s) return "多源行情网关";
+  if (s.includes("okx") || s.includes("binance") || s.includes("crypto")) return "公共加密交易所行情";
+  if (s.includes("showcase") || s.includes("edge") || s.includes("db")) return "公开收盘快照库";
+  if (s.includes("twelvedata")) return "Twelve Data 实时通道";
+  if (s.includes("finnhub")) return "Finnhub 行情通道";
+  if (s.includes("yahoo") || s.includes("cboe")) return "全球公开行情源";
+  if (s.includes("tencent") || s.includes("akshare") || s.includes("eastmoney")) return "沪深港公共行情源";
+  return "多源行情网关";
+}
 
 function parseInitialTab(raw: string | null): StockTab {
   const s = (raw || "").trim().toLowerCase();
@@ -51,6 +76,8 @@ function StockResearchInner() {
   const { toast } = useToast();
   const { clocks } = useMarketSessions();
   const [tab, setTab] = useState<StockTab>(() => parseInitialTab(sp.get("tab") || sp.get("view")));
+  const [chartTab, setChartTab] = useState<ChartTab>(() => parseChartTabParam(sp.get("interval")) || "day");
+  const initialPeriod = sp.get("period");
   const [alertOpen, setAlertOpen] = useState(false);
   const [inWatchlist, setInWatchlist] = useState(false);
   const [watchPending, setWatchPending] = useState(false);
@@ -63,6 +90,8 @@ function StockResearchInner() {
   useEffect(() => {
     const qTab = sp.get("tab") || sp.get("view");
     if (qTab) setTab(parseInitialTab(qTab));
+    const parsedIv = parseChartTabParam(sp.get("interval"));
+    if (parsedIv) setChartTab(parsedIv);
   }, [sp]);
 
   useEffect(() => {
@@ -74,9 +103,17 @@ function StockResearchInner() {
   }, [activeSymbol]);
 
   useEffect(() => {
-    if (!activeSymbol || !viewerReady || !canAccessPrivate) {
+    if (!activeSymbol || !viewerReady) {
       setInWatchlist(false);
       return;
+    }
+    if (!canAccessPrivate) {
+      const syncLocal = () => {
+        setInWatchlist(readVisitorWatchlist().includes(activeSymbol.toUpperCase()));
+      };
+      syncLocal();
+      window.addEventListener(VISITOR_WATCHLIST_UPDATED_EVENT, syncLocal);
+      return () => window.removeEventListener(VISITOR_WATCHLIST_UPDATED_EVENT, syncLocal);
     }
     let alive = true;
     fetchWatchlist()
@@ -100,7 +137,14 @@ function StockResearchInner() {
   const toggleWatchlist = useCallback(async () => {
     if (!activeSymbol || watchPending) return;
     if (!canAccessPrivate) {
-      router.push(nextLoginUrl);
+      const res = toggleVisitorWatchlistSymbol(activeSymbol);
+      setInWatchlist(res.added);
+      toast({
+        tone: res.added ? "success" : "info",
+        title: res.added ? `已将 ${activeSymbol} 加入本地自选` : `已将 ${activeSymbol} 移出本地自选`,
+        description: "自选清单已同步到首页与行情选股页。",
+        durationMs: 2200,
+      });
       return;
     }
     setWatchPending(true);
@@ -124,7 +168,7 @@ function StockResearchInner() {
     } finally {
       setWatchPending(false);
     }
-  }, [canAccessPrivate, inWatchlist, nextLoginUrl, router, activeSymbol, toast, watchPending]);
+  }, [canAccessPrivate, inWatchlist, activeSymbol, toast, watchPending]);
 
   const handleBack = useCallback(() => {
     if (typeof window !== "undefined" && window.history.length > 1) {
@@ -158,6 +202,11 @@ function StockResearchInner() {
   const haltActive = Boolean(guards?.crash_halt?.halt_active || guards?.crash_halt?.cooldown_active);
   const splitSuspect = Boolean(guards?.split_guard?.split_suspect_unhealed);
   const isCrypto = detail.marketCode === "CRYPTO";
+  const isEtfAsset =
+    !isCrypto &&
+    (detail.fundamentals.data?.fundamentals_applicable === false ||
+      String(detail.fundamentals.data?.asset_class || "").toLowerCase() === "etf" ||
+      KNOWN_ETF_SYMBOLS.has(activeSymbol.toUpperCase()));
   const q = detail.quote.data;
   const score = detail.score.data;
 
@@ -195,7 +244,14 @@ function StockResearchInner() {
           <div className="grid min-w-0 grid-cols-1 gap-3.5 xl:grid-cols-[70fr_30fr] xl:items-start">
             <div className="min-w-0 space-y-3.5">
               <div data-design-region="K线走势">
-                <StockChartCard detail={detail} height={360} showRanges />
+                <StockChartCard
+                  detail={detail}
+                  height={360}
+                  showRanges
+                  controlledTab={chartTab}
+                  onTabChange={setChartTab}
+                  initialPeriod={initialPeriod}
+                />
               </div>
               <Card data-design-region="信号历史">
                 <CardHeader title="信号历史" />
@@ -245,31 +301,48 @@ function StockResearchInner() {
             {/* Right 30% analysis rail matching 03-个股研究.png */}
             <div data-design-region="多周期与风控" className="min-w-0 space-y-3.5">
               <Card>
-                <CardHeader title="多周期分析" />
-                <div className="space-y-2.5 px-4 pb-4 text-micro">
-                  <div className="flex items-center justify-between rounded-subcard border border-line/70 bg-panelSolid/70 px-3 py-2">
-                    <div>
-                      <div className="font-semibold text-ink">日线趋势</div>
-                      <div className="text-nano text-muted">综合评分 {score?.composite_score != null ? Math.round(score.composite_score) : "—"}</div>
-                    </div>
-                    <Pill tone={(score?.timing_score ?? 50) >= 60 ? "positive" : (score?.timing_score ?? 50) <= 40 ? "negative" : "neutral"}>
-                      {(score?.timing_score ?? 50) >= 60 ? "偏多结构" : (score?.timing_score ?? 50) <= 40 ? "偏弱整理" : "区间震荡"}
-                    </Pill>
-                  </div>
-                  <div className="flex items-center justify-between rounded-subcard border border-line/70 bg-panelSolid/70 px-3 py-2">
-                    <div>
-                      <div className="font-semibold text-ink">4小时结构</div>
-                      <div className="text-nano text-muted">在上方主图切 4小时 校验闭合 K 线</div>
-                    </div>
-                    <Pill tone="accent">按需校验</Pill>
-                  </div>
-                  <div className="flex items-center justify-between rounded-subcard border border-line/70 bg-panelSolid/70 px-3 py-2">
-                    <div>
-                      <div className="font-semibold text-ink">1小时动量</div>
-                      <div className="text-nano text-muted">真实小时闭合数据，绝不以日线冒充</div>
-                    </div>
-                    <Pill tone="neutral">严格匹配</Pill>
-                  </div>
+                <CardHeader title="多周期切换" />
+                <div className="space-y-2 px-4 pb-4 text-micro">
+                  {[
+                    {
+                      id: "day" as ChartTab,
+                      title: "日线趋势",
+                      sub: `综合评分 ${score?.composite_score != null ? Math.round(score.composite_score) : "—"}`,
+                      badge: (score?.timing_score ?? 50) >= 60 ? "偏多结构" : (score?.timing_score ?? 50) <= 40 ? "偏弱整理" : "区间震荡",
+                      tone: ((score?.timing_score ?? 50) >= 60 ? "positive" : (score?.timing_score ?? 50) <= 40 ? "negative" : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                    },
+                    {
+                      id: "4h" as ChartTab,
+                      title: "4小时结构",
+                      sub: "点击切换 4 小时闭合 K 线与短波段节奏",
+                      badge: chartTab === "4h" ? "当前查看" : "切换",
+                      tone: (chartTab === "4h" ? "accent" : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                    },
+                    {
+                      id: "1h" as ChartTab,
+                      title: "1小时动量",
+                      sub: "点击切换 1 小时真实闭合 K 线",
+                      badge: chartTab === "1h" ? "当前查看" : "切换",
+                      tone: (chartTab === "1h" ? "accent" : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                    },
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setChartTab(item.id)}
+                      className={`pressable flex w-full items-center justify-between rounded-subcard border px-3 py-2 text-left transition-colors ${
+                        chartTab === item.id
+                          ? "border-accent/55 bg-accentSoft/40"
+                          : "border-line/70 bg-panelSolid/70 hover:border-accent/40"
+                      }`}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="font-semibold text-ink">{item.title}</div>
+                        <div className="truncate text-nano text-muted">{item.sub}</div>
+                      </div>
+                      <Pill tone={item.tone}>{item.badge}</Pill>
+                    </button>
+                  ))}
                 </div>
               </Card>
 
@@ -306,10 +379,10 @@ function StockResearchInner() {
                     风控维度得分：{score?.risk_score != null ? `${Math.round(score.risk_score)} / 100` : "暂不可用"}
                   </li>
                   <li>
-                    数据质量状态：{q?.quality_status || "未标注"}（来源 {q?.source || "未知"}）
+                    行情口径：{qualityLabel(q?.quality_status)} · {humanizeQuoteSource(q?.source)}
                   </li>
                   <li>
-                    历史技术走势与规则信号仅供投研参考，实盘下单通道默认关闭。
+                    历史走势与规则信号仅作研究参考，实盘交易通道默认关闭。
                   </li>
                 </ul>
               </Card>
@@ -319,8 +392,22 @@ function StockResearchInner() {
 
         {tab === "quant" ? (
           <div className="space-y-3.5">
-            <StockOverviewTab detail={detail} onTabChange={setTab} />
-            <StockTechnicalTab detail={detail} />
+            <div className="grid min-w-0 grid-cols-1 gap-3.5 xl:grid-cols-2 xl:items-start">
+              <StockScoreCard
+                score={detail.score.data}
+                loading={detail.score.loading}
+                error={detail.score.error}
+                unavailable={detail.score.unavailable}
+                onOpenDetail={() => setTab("finance")}
+              />
+              <StockEarningsRiskRegion
+                score={detail.score.data}
+                fundamentals={detail.fundamentals.data}
+                guards={detail.guards}
+                currency={detail.currency}
+              />
+            </div>
+            <StockTechnicalTab detail={detail} showChart={false} />
           </div>
         ) : null}
 
@@ -351,9 +438,47 @@ function StockResearchInner() {
                   </div>
                 </div>
                 <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
-                  <div className="text-nano text-muted">数据来源</div>
-                  <div className="mt-1 text-label font-semibold text-inkSoft">{q?.source || "公共加密接口"}</div>
+                  <div className="text-nano text-muted">行情通道</div>
+                  <div className="mt-1 text-label font-semibold text-inkSoft">{humanizeQuoteSource(q?.source)}</div>
                 </div>
+              </div>
+            </Card>
+          ) : isEtfAsset ? (
+            <Card>
+              <CardHeader
+                title={`${activeSymbol} ETF 基金特征与波动指标`}
+                description="ETF / 指数基金无单一公司利润表与资产负债表，系统已自动切换为基金产品波动与风险视角。"
+              />
+              <div className="grid grid-cols-2 gap-3 px-4 pb-4 md:grid-cols-4">
+                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                  <div className="text-nano text-muted">参考价格</div>
+                  <div className="num mt-1 text-lead font-bold text-ink">
+                    {q?.price != null ? fmtMoney(q.price, 2, detail.currency) : "—"}
+                  </div>
+                </div>
+                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                  <div className="text-nano text-muted">交易时机评分</div>
+                  <div className="num mt-1 text-lead font-bold text-ink">
+                    {score?.timing_score != null ? `${Math.round(score.timing_score)} / 100` : "—"}
+                  </div>
+                </div>
+                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                  <div className="text-nano text-muted">波动与回撤风险</div>
+                  <div className="num mt-1 text-lead font-bold text-ink">
+                    {score?.risk_score != null ? `${Math.round(score.risk_score)} / 100` : "—"}
+                  </div>
+                </div>
+                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                  <div className="text-nano text-muted">52周价格区间</div>
+                  <div className="num mt-1 text-label font-semibold text-inkSoft">
+                    {q?.fifty_two_week_low != null && q?.fifty_two_week_high != null
+                      ? `${fmtMoney(q.fifty_two_week_low, 2, detail.currency)} ~ ${fmtMoney(q.fifty_two_week_high, 2, detail.currency)}`
+                      : "暂无披露"}
+                  </div>
+                </div>
+              </div>
+              <div className="border-t border-line/70 px-4 py-3 text-micro text-muted">
+                提示：杠杆类或主题类 ETF 的净值存在日度再平衡损耗，建议重点关注「走势」页签的多周期结构与「量化分析」页签的波动回撤分布，并在「策略与回测」中做多周期历史检验。
               </div>
             </Card>
           ) : (

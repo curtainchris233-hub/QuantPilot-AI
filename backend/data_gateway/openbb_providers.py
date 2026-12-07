@@ -976,6 +976,17 @@ def fetch_finnhub_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str
     if not sym:
         raise RuntimeError(f"Finnhub quote unsupported for {ident['canonical']}")
 
+    try:
+        from services.service_connections import check_provider_quota, record_provider_usage
+
+        allowed, warn_lvl = check_provider_quota("finnhub", priority="normal")
+        if not allowed:
+            raise RuntimeError(f"Finnhub daily quota circuit-breaker active ({warn_lvl})")
+    except RuntimeError:
+        raise
+    except Exception:
+        record_provider_usage = None  # type: ignore[assignment]
+
     attempts = max(1, min(3, pool.key_count()))
     last_err = "no active Finnhub API key"
     for _ in range(attempts):
@@ -988,6 +999,11 @@ def fetch_finnhub_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str
             headers=HTTP_HEADERS,
             timeout=timeout,
         )
+        try:
+            if record_provider_usage is not None:
+                record_provider_usage("finnhub", 1)
+        except Exception:
+            pass
         if resp.status_code == 429:
             pool.mark_rate_limited(api_key)
             last_err = "Finnhub HTTP 429 rate limited"

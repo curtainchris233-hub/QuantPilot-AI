@@ -224,39 +224,45 @@ function StrategyLabInner() {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {accessTier === "PUBLIC_READ_ONLY" ? <ByokTriggerButton /> : null}
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setJobsDrawerOpen(true)}
-            icon={<ListTodo className="h-3.5 w-3.5 text-accent" aria-hidden />}
-          >
-            运行任务
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setSyncModalOpen(true)}
-            icon={<GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />}
-          >
-            云端同步
-          </Button>
+          {canAccessPrivate || canMutateLocalResearch ? (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setJobsDrawerOpen(true)}
+                icon={<ListTodo className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              >
+                运行任务
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSyncModalOpen(true)}
+                icon={<GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />}
+              >
+                云端同步
+              </Button>
+            </>
+          ) : null}
           <Button variant="primary" size="sm" href="/trading" icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}>
-            前往自动影子盘
+            模拟交易
           </Button>
         </div>
       </div>
 
       <section data-design-region="策略入口" aria-label="策略入口" className="glass-card min-w-0 px-3 pt-1">
-        <SegmentedTabs
-          ariaLabel="策略中心功能入口"
-          size="md"
-          variant="underline"
-          underlineSurface
-          className="border-b-0"
-          value={primaryTab}
-          onChange={(nextPrimary) => handleTabChange(nextPrimary)}
-          items={PRIMARY_TABS.map((item) => ({ id: item.id, label: item.label, icon: item.icon }))}
-        />
+        <div className="overflow-x-auto">
+          <SegmentedTabs
+            ariaLabel="策略中心功能入口"
+            size="md"
+            variant="underline"
+            underlineSurface
+            className="min-w-max border-b-0"
+            value={primaryTab}
+            onChange={(nextPrimary) => handleTabChange(nextPrimary)}
+            items={PRIMARY_TABS.map((item) => ({ id: item.id, label: item.label, icon: item.icon }))}
+          />
+        </div>
         {tab === "studio" || tab === "governance" ? (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-1 py-1.5 text-nano">
             <span className="font-medium text-muted">子视图：</span>
@@ -280,31 +286,31 @@ function StrategyLabInner() {
             ))}
           </div>
         ) : null}
+        {isBacktestView ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-1 py-1.5 text-nano">
+            <span className="font-medium text-muted">回测模式：</span>
+            {SINGLE_SUB_TOOLS.map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleTabChange(sub.id)}
+                className={clsx(
+                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                  tab === sub.id
+                    ? "border-accent bg-accent text-onAccent"
+                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                )}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       {tab === "portfolio" ? null : isBacktestView ? (
         <>
           <StrategyValidationFlow steps={singleSteps} />
-          {isSingleDiagnosticGroup ? (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano">
-              <span className="font-medium text-muted">进阶稳健性检验：</span>
-              {SINGLE_SUB_TOOLS.map((sub) => (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => handleTabChange(sub.id)}
-                  className={clsx(
-                    "pressable rounded-pill border px-2.5 py-1 font-medium transition-colors duration-fast",
-                    tab === sub.id
-                      ? "border-accent bg-accent text-onAccent"
-                      : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
-                  )}
-                >
-                  {sub.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
           <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(300px,29%)_minmax(0,1fr)]">
             <div data-design-region="回测配置" aria-label="回测配置" className="min-w-0">
               <StrategyExecutionForm

@@ -106,19 +106,21 @@ export function verdictTone(verdict: string): PillTone {
 }
 
 export function parseLabTab(raw: string): LabTab | null {
+  const s = (raw || "").trim().toLowerCase();
+  if (s === "advanced") return "factors";
   if (
-    raw === "copilot" ||
-    raw === "studio" ||
-    raw === "factors" ||
-    raw === "portfolio" ||
-    raw === "single" ||
-    raw === "cash_parking" ||
-    raw === "robustness" ||
-    raw === "walk_forward" ||
-    raw === "batch" ||
-    raw === "governance"
+    s === "copilot" ||
+    s === "studio" ||
+    s === "factors" ||
+    s === "portfolio" ||
+    s === "single" ||
+    s === "cash_parking" ||
+    s === "robustness" ||
+    s === "walk_forward" ||
+    s === "batch" ||
+    s === "governance"
   ) {
-    return raw;
+    return s;
   }
   return null;
 }

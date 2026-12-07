@@ -53,7 +53,7 @@ export function useStrategyLabState() {
   const isCloudStatic = process.env.NEXT_PUBLIC_RUNTIME_MODE === "cloud";
 
   const [tab, setTab] = useState<LabTab>(() =>
-    isCloudStatic ? "portfolio" : (parseLabTab(queryTab) ?? (querySym ? "single" : "portfolio")),
+    isCloudStatic ? "single" : (parseLabTab(queryTab) ?? "single"),
   );
   const [portfolioPrefill, setPortfolioPrefill] = useState<PortfolioDraftPrefill | null>(null);
   const defaultTabAppliedRef = useRef(false);
@@ -88,7 +88,7 @@ export function useStrategyLabState() {
     }
     if (viewerReady && !defaultTabAppliedRef.current) {
       defaultTabAppliedRef.current = true;
-      setTab(querySym ? "single" : "portfolio");
+      setTab("single");
     }
   }, [queryTab, querySym, viewerReady]);
 
@@ -213,6 +213,13 @@ export function useStrategyLabState() {
           period: activeForm.period,
           ...commonExecPayload(activeForm),
         });
+        if (!data || typeof data !== "object" || !data.request || !data.metrics) {
+          setResult({
+            state: "error",
+            error: "回测接口未返回完整绩效结果，请稍后重试或切换标的参数",
+          });
+          return;
+        }
         setResult({ state: "ready", data });
       } catch (e) {
         const err = e as ApiError;
@@ -417,7 +424,7 @@ export function useStrategyLabState() {
     isSingleDiagnosticGroup || tab === "portfolio"
       ? "single"
       : tab === "governance"
-        ? "factors"
+        ? "studio"
         : tab;
 
   return {

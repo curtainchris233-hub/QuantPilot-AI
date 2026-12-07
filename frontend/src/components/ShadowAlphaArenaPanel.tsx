@@ -475,7 +475,9 @@ function ShadowAlphaArenaPanelImpl({
                             </span>
                           </Td>
                           <Td align="right" className="num text-inkSoft">
-                            {row.win_rate_5d_pct != null ? `${Number(row.win_rate_5d_pct).toFixed(0)}%` : "积累中"}
+                            {row.win_rate_5d_pct != null && Number(row.total_virtual_trades ?? 0) >= 10
+                              ? `${Number(row.win_rate_5d_pct).toFixed(0)}%`
+                              : "样本不足"}
                           </Td>
                           <Td align="right">
                             <span className="num font-bold text-accentStrong">

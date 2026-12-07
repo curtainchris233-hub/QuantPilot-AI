@@ -54,7 +54,11 @@ function ScreenerInner() {
     const raw = (sp.get("tab") || "").toLowerCase();
     if (raw === "watchlist" || raw === "market" || raw === "themes" || raw === "patterns") {
       setViewTab(raw);
+      if (raw === "watchlist" && data.form.pool !== "watchlist:all") {
+        data.selectPool("watchlist:all");
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp]);
 
   const handleTabChange = (next: ScreenerViewTab) => {

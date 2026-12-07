@@ -516,6 +516,17 @@ def fetch_twelvedata_bars(
     if not api_key or not td_sym:
         raise RuntimeError("Twelve Data API key not configured or symbol unsupported")
 
+    try:
+        from services.service_connections import check_provider_quota, record_provider_usage
+
+        allowed, warn_lvl = check_provider_quota("twelvedata", priority="normal")
+        if not allowed:
+            raise RuntimeError(f"Twelve Data daily quota circuit-breaker active ({warn_lvl})")
+    except RuntimeError:
+        raise
+    except Exception:
+        record_provider_usage = None  # type: ignore[assignment]
+
     td_iv = _twelvedata_interval(interval)
     is_intraday = td_iv in ("1h", "4h")
     p = (period or "1y").strip().lower()
@@ -543,6 +554,11 @@ def fetch_twelvedata_bars(
         headers=HTTP_HEADERS,
         timeout=timeout,
     )
+    try:
+        if record_provider_usage is not None:
+            record_provider_usage("twelvedata", 1)
+    except Exception:
+        pass
     if resp.status_code == 429:
         raise RuntimeError("Twelve Data HTTP 429 rate limited")
     if resp.status_code != 200:

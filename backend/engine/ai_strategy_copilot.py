@@ -212,24 +212,17 @@ def list_copilot_presets() -> Dict[str, Any]:
 
 
 def _resolve_llm_credentials() -> Optional[Dict[str, str]]:
-    api_key = (
-        settings.LLM_API_KEY
-        or settings.DEEPSEEK_API_KEY
-        or settings.OPENAI_API_KEY
-        or ""
-    ).strip()
+    from config import resolve_llm_config
+
+    cfg = resolve_llm_config()
+    api_key = str(cfg.get("api_key") or "").strip()
     if not api_key:
         return None
-    base_url = (settings.LLM_BASE_URL or "").strip()
-    model = (settings.LLM_MODEL or "").strip()
-    if not base_url:
-        if settings.DEEPSEEK_API_KEY and not settings.LLM_API_KEY:
-            base_url = "https://api.deepseek.com/v1"
-            model = model or "deepseek-chat"
-        else:
-            base_url = "https://api.openai.com/v1"
-            model = model or "gpt-4o-mini"
-    return {"api_key": api_key, "base_url": base_url.rstrip("/"), "model": model or "deepseek-chat"}
+    return {
+        "api_key": api_key,
+        "base_url": str(cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/"),
+        "model": str(cfg.get("active_model") or cfg.get("model") or "deepseek-chat"),
+    }
 
 
 def _extract_int_near(text: str, patterns: Sequence[str], lo: int, hi: int, default: int) -> int:

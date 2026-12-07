@@ -14,11 +14,6 @@ import {
 } from "lucide-react";
 import { ShadowAutopilotCockpit } from "@/components/ShadowAutopilotCockpit";
 import { ShadowAlphaArenaPanel } from "@/components/ShadowAlphaArenaPanel";
-const FormalSignalsAndVirtualAccountPanel = dynamic(
-  () => import("@/components/FormalSignalsAndVirtualAccountPanel").then((m) => m.FormalSignalsAndVirtualAccountPanel),
-  { ssr: false, loading: () => <LoadingBlock label="正在加载策略虚拟账本与净值曲线…" rows={5} /> },
-);
-import ShadowTradingPanel from "@/components/ShadowTradingPanel";
 const PortfolioRiskRadarPanel = dynamic(() => import("@/components/PortfolioRiskRadarPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载组合风控与相关性压测…" rows={5} /> });
 const OnchainSpotRiskPanel = dynamic(() => import("@/components/OnchainSpotRiskPanel"), { ssr: false, loading: () => <LoadingBlock label="正在加载链上现货风控模拟…" rows={5} /> });
 import { MotionPanel } from "@/components/motion";
@@ -162,14 +157,16 @@ export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTa
 
       <MotionPanel panelKey={vTab}>
         {vTab === "shadow_autopilot" ? (
-          <div className="space-y-4">
-            <ShadowAutopilotCockpit mode="full" onAfterRun={() => setRefreshTick((t) => t + 1)} />
+          <div className="space-y-3.5">
+            <ShadowAutopilotCockpit
+              mode="full"
+              hideEmailCard
+              onAfterRun={() => setRefreshTick((t) => t + 1)}
+            />
             <ShadowAlphaArenaPanel
               refreshKey={refreshTick}
               onAfterPrune={() => setRefreshTick((t) => t + 1)}
             />
-            <FormalSignalsAndVirtualAccountPanel key={refreshTick} />
-            <ShadowTradingPanel refreshSignal={refreshTick} />
           </div>
         ) : null}
         {vTab === "portfolio_risk" ? <PortfolioRiskRadarPanel /> : null}

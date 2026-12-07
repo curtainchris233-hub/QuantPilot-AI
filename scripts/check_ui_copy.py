@@ -44,6 +44,9 @@ BANNED_LITERAL_RULES: list[tuple[str, re.Pattern[str], str]] = [
     ("RESEND_SANDBOX_ADDR", re.compile(r"onboarding@resend\.dev"), "Replace raw 'onboarding@resend.dev' with '默认测试发件地址'"),
     ("SINGLE_STOCK_OLD_COPY", re.compile(r"单标回测"), "Use unified '单股深度回测'"),
     ("FREEZE_OLD_COPY", re.compile(r"冻结当前判断"), "Use unified '记下当前判断'"),
+    ("REPO_FACT_JARGON", re.compile(r"按当前仓库事实"), "Replace internal phrasing '按当前仓库事实' with natural user copy"),
+    ("BFF_API_JARGON", re.compile(r"BFF\s*(?:→|->)\s*API"), "Replace 'BFF → API' engineering jargon with plain Chinese"),
+    ("FAKE_INTRADAY_JARGON", re.compile(r"绝不以日线冒充"), "Replace defensive engineering copy '绝不以日线冒充' with plain Chinese"),
 ]
 
 VISIBLE_ENUM_RULES: list[tuple[str, re.Pattern[str], str]] = [

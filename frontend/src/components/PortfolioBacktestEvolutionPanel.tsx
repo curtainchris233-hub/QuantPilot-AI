@@ -961,39 +961,60 @@ export function PortfolioBacktestEvolutionPanel({
               job={activeJob}
               runningEvolution={runningEvolution}
             />
-            <div className="mt-2.5">
-              <KeyMetricsStrip result={btResult} />
-            </div>
-            <div className="mt-2">
-              <SecondaryMetricsStrip result={btResult} />
-            </div>
-            {!btResult ? (
-              <p className="mt-1 text-[10px] leading-[15px] text-muted">
-                {taskState === "running"
-                  ? "后台任务完成后自动填入指标与曲线；离开本页不会中断任务，回来仍能看到进度。"
-                  : taskState === "failed"
-                    ? "本次回测失败，结果区保持「不可用」，不会用 0 或示例曲线顶替。修正参数后可重新运行。"
-                    : "尚未运行回测。左侧参数已就绪，点「运行回测」即可得到真实历史模拟结果；样例数字一律不预填。"}
-              </p>
-            ) : null}
+            {!btResult && taskState === "idle" ? (
+              <div className="glass-card mt-2.5 flex flex-col items-center justify-center gap-2.5 px-6 py-10 text-center">
+                <p className="text-lead font-semibold text-ink">多股组合回测参数已就绪</p>
+                <p className="max-w-md text-micro text-muted">
+                  系统将严格按历史收盘与次日开盘成交规则，基于真实复权日线测算组合净值曲线、最大回撤、夏普比率与交易成本影响。
+                </p>
+                <Button
+                  variant="primary"
+                  size="md"
+                  loading={runningBacktest}
+                  onClick={() => void handleRunPortfolioBacktest(false)}
+                >
+                  立即运行多股组合回测
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="mt-2.5">
+                  <KeyMetricsStrip result={btResult} />
+                </div>
+                <div className="mt-2">
+                  <SecondaryMetricsStrip result={btResult} />
+                </div>
+                {!btResult ? (
+                  <p className="mt-1 text-[10px] leading-[15px] text-muted">
+                    {taskState === "running"
+                      ? "后台任务完成后自动填入指标与曲线；离开本页不会中断任务，回来仍能看到进度。"
+                      : "本次回测未生成有效结果，请核对股票池与区间参数后重新运行。"}
+                  </p>
+                ) : null}
+              </>
+            )}
           </section>
 
-          <EquityCurveCard result={btResult} evolution={evoResult} running={runningBacktest} />
+          {btResult || runningBacktest ? (
+            <>
+              <EquityCurveCard result={btResult} evolution={evoResult} running={runningBacktest} />
 
-          <div className="grid min-w-0 gap-2.5 xl:grid-cols-[minmax(0,42%)_minmax(0,1fr)]">
-            <DrawdownCard result={btResult} running={runningBacktest} />
-            <TradesAndValidationCard
-              result={btResult}
-              evolution={evoResult}
-              running={runningBacktest}
-              runningEvolution={runningEvolution}
-              onRunEvolution={() => void handleRunEvolution()}
-              onOpenAllTrades={() => {
-                setShowTrades(true);
-                document.getElementById("qp-strategy-backtest-details")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }}
-            />
-          </div>
+              <div className="grid min-w-0 gap-2.5 xl:grid-cols-[minmax(0,42%)_minmax(0,1fr)]">
+                <DrawdownCard result={btResult} running={runningBacktest} />
+                <TradesAndValidationCard
+                  result={btResult}
+                  evolution={evoResult}
+                  running={runningBacktest}
+                  runningEvolution={runningEvolution}
+                  onRunEvolution={() => void handleRunEvolution()}
+                  onOpenAllTrades={() => {
+                    setShowTrades(true);
+                    document.getElementById("qp-strategy-backtest-details")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                />
+              </div>
+            </>
+          ) : null}
         </div>
       </div>
 

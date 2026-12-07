@@ -473,21 +473,21 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
           </div>
         ) : null}
 
-        <div className="rounded-subcard border border-line bg-panelAlt/60 px-2.5 py-1 text-nano leading-[17px] text-muted">
+        <div className="mb-3 rounded-subcard border border-line bg-panelAlt/60 px-2.5 py-1.5 text-nano leading-[17px] text-muted">
           {resolvedRange ? (
             <>
               区间 <span className="num text-inkSoft">{resolvedRange.start}</span> ~{" "}
               <span className="num text-inkSoft">{resolvedRange.end}</span>
             </>
           ) : (
-            <>区间以真实行情为准，运行后显示</>
+            <>区间以真实历史行情为准，运行后自动显示</>
           )}
           {strategyNameZh ? <span className="mt-0.5 block truncate text-inkSoft">策略：{strategyNameZh}</span> : null}
-          {!canMutate ? <span className="block">访客可跑回测；固化版本与部署虚拟盘需登录。</span> : null}
+          {!canMutate ? <span className="block">公开模式可自由回测；固化策略版本与部署模拟盘需登录。</span> : null}
         </div>
       </div>
 
-      <div className="space-y-1.5 border-t border-line bg-panelSolid/95 px-3.5 py-2 backdrop-blur xl:sticky xl:bottom-0">
+      <div className="space-y-1.5 border-t border-line bg-panelSolid/95 px-3.5 py-2.5 backdrop-blur xl:sticky xl:bottom-0">
         {jobRunning ? (
           <div className="flex items-center justify-between gap-2 rounded-control bg-accent/8 px-2 py-1 text-nano text-accentStrong">
             <span className="truncate">

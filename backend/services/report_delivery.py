@@ -420,7 +420,9 @@ def _reconcile_resend_before_retry(
     """Query Resend before retrying an uncertain timeout/stale delivery to avoid duplicate sends (E06 / F20)."""
     if resolve_email_provider() != "resend":
         return None
-    api_key = (settings.RESEND_API_KEY or "").strip()
+    from sentinel.email_providers import _resolve_resend_api_key
+
+    api_key = _resolve_resend_api_key()
     if not api_key or (not idempotency_key and not provider_message_id and not subject):
         return None
     headers = {

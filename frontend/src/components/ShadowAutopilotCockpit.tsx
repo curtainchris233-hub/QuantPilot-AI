@@ -82,9 +82,11 @@ function fmtPriceSimple(price?: number | null, market?: string | null) {
 
 function ShadowAutopilotCockpitImpl({
   mode = "full",
+  hideEmailCard = false,
   onAfterRun,
 }: {
   mode?: CockpitMode;
+  hideEmailCard?: boolean;
   onAfterRun?: () => void;
 }) {
   const { toast } = useToast();
@@ -639,9 +641,12 @@ function ShadowAutopilotCockpitImpl({
               label="5 日跟踪胜率与风控"
               icon={<ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden />}
               value={
+                (status.posterior_stats?.evaluated_5d_count ?? 0) >= 10 &&
                 status.posterior_stats?.win_rate_5d_pct != null
                   ? `${status.posterior_stats.win_rate_5d_pct.toFixed(1)}%`
-                  : "跟踪中"
+                  : status.posterior_stats?.evaluated_5d_count
+                    ? `样本不足 (${status.posterior_stats.evaluated_5d_count} 笔)`
+                    : "跟踪中"
               }
               sub={
                 status.guardian_alert_count > 0
@@ -757,7 +762,7 @@ function ShadowAutopilotCockpitImpl({
                         <div className="flex items-center gap-1.5">
                           <Pill tone={act.tone}>{act.label}</Pill>
                           <Link
-                            href={`/trend?symbol=${encodeURIComponent(sig.symbol)}`}
+                            href={`/stock/${encodeURIComponent(sig.symbol)}`}
                             className="text-body font-bold text-ink hover:text-accentStrong hover:underline"
                           >
                             {sig.symbol}
@@ -804,7 +809,7 @@ function ShadowAutopilotCockpitImpl({
         </div>
       </Card>
 
-      {mode === "full" ? resendCard : null}
+      {mode === "full" && !hideEmailCard ? resendCard : null}
     </div>
   );
 }
