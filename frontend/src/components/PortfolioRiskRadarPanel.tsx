@@ -355,7 +355,7 @@ export default function PortfolioRiskRadarPanel() {
                     ? "实时交叉汇率"
                     : data.fx_quality === "PARTIAL_LIVE"
                       ? "部分实时汇率"
-                      : "离线参考锚点 (STATIC_FALLBACK)"}
+                      : "离线参考汇率"}
                 </span>
               </div>
             </div>

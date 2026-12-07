@@ -63,6 +63,12 @@ export function classifyHealthStatus(raw?: string | null): HealthPresentation {
   if (["UNCONFIGURED", "NOT_CONFIGURED", "OPTIONAL_UNCONFIGURED"].includes(status)) {
     return { kind: "not_configured", labelZh: "未配置", tone: "neutral" };
   }
+  if (["SNAPSHOT_ONLY", "PUBLIC_SNAPSHOT", "NOT_CONNECTED"].includes(status)) {
+    return { kind: "ready", labelZh: "快照只读", tone: "neutral" };
+  }
+  if (["LOCKED"].includes(status)) {
+    return { kind: "disabled", labelZh: "安全锁定", tone: "neutral" };
+  }
   if (["DISABLED", "DISABLED_LOCAL", "SKIPPED", "PAUSED"].includes(status)) {
     return { kind: "disabled", labelZh: "未启用", tone: "neutral" };
   }

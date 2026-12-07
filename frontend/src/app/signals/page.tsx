@@ -234,7 +234,11 @@ function SignalCenterContent() {
       params.set("tab", nextTab);
       const scopeParam = signalScopeToParam(nextScope);
       if (scopeParam) params.set("scope", scopeParam);
-      router.replace(`/signals?${params.toString()}`, { scroll: false });
+      if (typeof window !== "undefined") {
+        window.history.replaceState(window.history.state, "", `/signals?${params.toString()}`);
+      } else {
+        router.replace(`/signals?${params.toString()}`, { scroll: false });
+      }
     },
     [router],
   );

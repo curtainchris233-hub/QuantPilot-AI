@@ -500,10 +500,10 @@ export default function HomeWorkbenchPage() {
                   <table className="w-full min-w-[460px] text-left text-label">
                     <thead>
                       <tr className="border-b border-line text-nano text-muted">
-                        <th className="py-2 font-medium">标的</th>
-                        <th className="py-2 font-medium">周期</th>
-                        <th className="py-2 font-medium">机会理由</th>
-                        <th className="py-2 text-right font-medium">信号状态</th>
+                        <th className="py-2 pr-2 whitespace-nowrap font-medium">标的</th>
+                        <th className="py-2 pr-2 whitespace-nowrap font-medium">周期</th>
+                        <th className="py-2 pr-2 font-medium">机会理由</th>
+                        <th className="py-2 whitespace-nowrap text-right font-medium">信号状态</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line/60">
@@ -577,7 +577,11 @@ export default function HomeWorkbenchPage() {
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12 xl:items-stretch">
         <Card data-design-region="我的自选" className="flex flex-col xl:col-span-4">
           <CardHeader
-            title={`我的自选（${marketLabel(market)}）`}
+            title={
+              watchRows.length > 0 && watchRows.every((w) => marketOfSymbol(w) === market)
+                ? `我的自选（${marketLabel(market)}）`
+                : "我的自选"
+            }
             aside={
               <Link href="/screener?tab=watchlist" className="text-micro font-medium text-accent hover:underline">
                 管理自选

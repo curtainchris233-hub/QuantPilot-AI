@@ -250,11 +250,11 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
           <TableWrap minWidth="min-w-[680px]" tableClassName="table-fixed">
             <thead>
               <tr>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[15%]">标的</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[18%]">标的</Th>
                 <Th className="!px-2 !py-1.5 !text-inkSoft w-[13%]">信号级别</Th>
                 <Th className="!px-2 !py-1.5 !text-inkSoft w-[15%]">触发时间</Th>
                 <Th className="!px-2 !py-1.5 !text-inkSoft w-[8%]">方向</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[25%]">触发原因</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[22%]">触发原因</Th>
                 <Th className="!px-2 !py-1.5 !text-inkSoft w-[13%]">来源策略</Th>
                 <Th className="!px-2 !py-1.5 !text-inkSoft w-[11%]" align="right">
                   状态
@@ -292,19 +292,19 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
                     )}
                   >
                     <Td className="!px-2 !py-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="num truncate text-micro font-bold text-ink" title={signal.symbol}>
-                          {signal.symbol}
-                        </span>
-                        <span className="shrink-0 rounded bg-panelAlt px-1 py-0.5 text-[10px] text-muted">
+                      <div className="num truncate text-micro font-bold text-ink" title={signal.symbol}>
+                        {signal.symbol}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1">
+                        <span className="shrink-0 rounded bg-panelAlt px-1 py-0.5 text-[10px] leading-none text-muted">
                           {marketLabel(signal.market)}
                         </span>
+                        {showName ? (
+                          <span className="min-w-0 truncate text-nano text-muted" title={name}>
+                            {name}
+                          </span>
+                        ) : null}
                       </div>
-                      {showName ? (
-                        <span className="block truncate text-nano text-muted" title={name}>
-                          {name}
-                        </span>
-                      ) : null}
                     </Td>
                     <Td className="!px-2 !py-2">
                       <Pill tone={cls.tone}>{cls.label}</Pill>

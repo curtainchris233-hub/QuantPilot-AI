@@ -80,9 +80,16 @@ export function useStrategyLabState() {
   const [queuingJob, setQueuingJob] = useState(false);
 
   useEffect(() => {
-    const explicit = parseLabTab(queryTab);
-    if (explicit) {
-      setTab(explicit);
+    let resolvedTab = parseLabTab(queryTab);
+    if (!resolvedTab && typeof window !== "undefined") {
+      try {
+        resolvedTab = parseLabTab(new URLSearchParams(window.location.search).get("tab") || "");
+      } catch {
+        /* ignore */
+      }
+    }
+    if (resolvedTab) {
+      setTab(resolvedTab);
       defaultTabAppliedRef.current = true;
       return;
     }
@@ -95,9 +102,17 @@ export function useStrategyLabState() {
   const handleTabChange = useCallback(
     (nextTab: LabTab) => {
       setTab(nextTab);
-      const qs = new URLSearchParams(searchParams.toString());
-      qs.set("tab", nextTab);
-      router.replace(`/strategy?${qs.toString()}`, { scroll: false });
+      defaultTabAppliedRef.current = true;
+      if (typeof window !== "undefined") {
+        const qs = new URLSearchParams(window.location.search);
+        qs.set("tab", nextTab);
+        const nextUrl = `/strategy?${qs.toString()}`;
+        window.history.replaceState(window.history.state, "", nextUrl);
+      } else {
+        const qs = new URLSearchParams(searchParams.toString());
+        qs.set("tab", nextTab);
+        router.replace(`/strategy?${qs.toString()}`, { scroll: false });
+      }
     },
     [router, searchParams],
   );

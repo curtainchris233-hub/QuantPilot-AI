@@ -2215,25 +2215,25 @@ export function computeEdgeSrAnchors(entry, rawBars, quote = null) {
   const lo60 = Math.min(...win60.map((b) => b.low));
   const hi60 = Math.max(...win60.map((b) => b.high));
 
-  const s1 = r4(Math.min(lo20, Math.max(0.0001, refClose - atr14 * 1.1)));
-  const s2 = r4(Math.min(lo60, Math.max(0.0001, s1 - atr14 * 1.2)));
-  const r1 = r4(Math.max(hi20, refClose + atr14 * 1.1));
-  const r2 = r4(Math.max(hi60, r1 + atr14 * 1.2));
+  const sup1 = r4(Math.min(lo20, Math.max(0.0001, refClose - atr14 * 1.1)));
+  const sup2 = r4(Math.min(lo60, Math.max(0.0001, sup1 - atr14 * 1.2)));
+  const res1 = r4(Math.max(hi20, refClose + atr14 * 1.1));
+  const res2 = r4(Math.max(hi60, res1 + atr14 * 1.2));
 
   let flipState = "INTACT";
   let stateLabel = "运行在支撑与阻力区间内";
   let tone = "neutral";
-  let actionHint = `关注 ${s1} 一线支撑与 ${r1} 压力位的量价反应。`;
-  if (spot >= r1) {
+  let actionHint = `关注 ${sup1} 一线支撑与 ${res1} 压力位的量价反应。`;
+  if (spot >= res1) {
     flipState = "R1_BROKEN";
     stateLabel = "站上第一阻力位";
     tone = "positive";
-    actionHint = `价格突破 ${r1}，可观察回踩确认是否转化为有效支撑。`;
-  } else if (spot <= s1) {
+    actionHint = `价格突破 ${res1}，可观察回踩确认是否转化为有效支撑。`;
+  } else if (spot <= sup1) {
     flipState = "S1_BREACHED";
     stateLabel = "跌破第一支撑位";
     tone = "caution";
-    actionHint = `价格失守 ${s1}，下方关注 ${s2} 强支撑，审慎控制仓位。`;
+    actionHint = `价格失守 ${sup1}，下方关注 ${sup2} 强支撑，审慎控制仓位。`;
   }
 
   const mkLevel = (price, label, src) => ({
@@ -2256,25 +2256,25 @@ export function computeEdgeSrAnchors(entry, rawBars, quote = null) {
     atr_14: r4(atr14),
     atr_pct_14: r2(atrPct),
     static_locked: true,
-    s1,
-    s2,
-    r1,
-    r2,
+    s1: sup1,
+    s2: sup2,
+    r1: res1,
+    r2: res2,
     flip_state: flipState,
     state_label_zh: stateLabel,
     tone,
-    flipped_resistance: spot <= s1 ? s1 : null,
-    flipped_support: spot >= r1 ? r1 : null,
-    near_support_zone: spot > 0 && Math.abs((spot - s1) / spot) <= 0.03,
-    support_rebound_watch: spot >= s1 && spot <= s1 * 1.035,
-    bottom_signal_suppressed: spot < s2,
-    suppression_reason_zh: spot < s2 ? "价格位于 60 日关键支撑下方，暂不提示左侧抄底。" : null,
+    flipped_resistance: spot <= sup1 ? sup1 : null,
+    flipped_support: spot >= res1 ? res1 : null,
+    near_support_zone: spot > 0 && Math.abs((spot - sup1) / spot) <= 0.03,
+    support_rebound_watch: spot >= sup1 && spot <= sup1 * 1.035,
+    bottom_signal_suppressed: spot < sup2,
+    suppression_reason_zh: spot < sup2 ? "价格位于 60 日关键支撑下方，暂不提示左侧抄底。" : null,
     action_hint_zh: actionHint,
     levels: {
-      R2: mkLevel(r2, "60日高点压力", "REAL_CHIPS"),
-      R1: mkLevel(r1, "20日高点压力", "REAL_CHIPS"),
-      S1: mkLevel(s1, "20日低点支撑", "REAL_CHIPS"),
-      S2: mkLevel(s2, "60日低点支撑", "REAL_CHIPS"),
+      R2: mkLevel(res2, "60日高点压力", "REAL_CHIPS"),
+      R1: mkLevel(res1, "20日高点压力", "REAL_CHIPS"),
+      S1: mkLevel(sup1, "20日低点支撑", "REAL_CHIPS"),
+      S2: mkLevel(sup2, "60日低点支撑", "REAL_CHIPS"),
     },
     locked_at: meta.updated_at || nowIso,
   };
@@ -2573,7 +2573,8 @@ export function computeEdgePortfolioDiagnostics(barsPack, body = null, baseCurre
             symbol_b: basket[j].symbol,
             correlation: corrGrid[i][j],
             combined_weight_pct: r2(basket[i].weight_pct + basket[j].weight_pct),
-            severity: corrGrid[i][j] >= 0.85 ? "HIGH" : "WARN",
+            severity: corrGrid[i][j] >= 0.85 ? "HIGH_CROWDING" : "MODERATE_CROWDING",
+            label_zh: corrGrid[i][j] >= 0.85 ? "高度同向拥挤" : "中高相关性提示",
             note_zh: `${basket[i].symbol} 与 ${basket[j].symbol} 近 ${n} 日相关性 ${corrGrid[i][j]}，同向波动风险较高。`,
           });
         }
@@ -2644,11 +2645,14 @@ export function computeEdgePortfolioDiagnostics(barsPack, body = null, baseCurre
     const mfx = {};
     for (const [k, rate] of Object.entries(fxPerUsd)) {
       const eq = notionalUsd * rate;
+      const lossAmt = r2((eq * portShock) / 100);
       mfx[k] = {
         currency: k,
-        portfolio_loss_pct: Math.abs(portShock),
-        portfolio_loss_amount: r2((eq * Math.abs(portShock)) / 100),
-        post_shock_equity: r2(eq * (1 + portShock / 100)),
+        shock_pct: portShock,
+        total_shock_pnl: lossAmt,
+        asset_shock_pnl: lossAmt,
+        fx_shock_pnl: 0,
+        post_stress_nav: r2(eq + lossAmt),
       };
     }
     return {
@@ -2660,6 +2664,14 @@ export function computeEdgePortfolioDiagnostics(barsPack, body = null, baseCurre
       multi_fx: mfx,
     };
   };
+
+  // Inverse-volatility target weights & individual risk contributions
+  const invVols = basket.map((_, i) => 1 / Math.max(0.005, stds[i]));
+  const invVolSum = invVols.reduce((a, b) => a + b, 0) || 1;
+  const invVar = basket.map((_, i) => 1 / Math.max(0.000025, stds[i] * stds[i]));
+  const invVarSum = invVar.reduce((a, b) => a + b, 0) || 1;
+  const rawRiskContrib = basket.map((b, i) => b.weight * Math.max(0.001, stds[i]));
+  const rawRiskSum = rawRiskContrib.reduce((a, b) => a + b, 0) || 1;
 
   return {
     available: true,
@@ -2697,20 +2709,39 @@ export function computeEdgePortfolioDiagnostics(barsPack, body = null, baseCurre
     correlation_grid: corrGrid,
     correlation_matrix: corrMatrix,
     crowding_pairs: crowdingPairs,
-    positions: basket.map((b, i) => ({
-      symbol: b.symbol,
-      name: b.entry.name || b.symbol,
-      market: b.entry.market || inferMarket(b.symbol),
-      currency: b.entry.currency || inferCurrency(b.symbol),
-      weight_pct: b.weight_pct,
-      annualized_vol_pct: r2(stds[i] * Math.sqrt(252) * 100),
-      risk_contribution_pct: r2(b.weight_pct),
-      last_close: r4(b.bars[b.bars.length - 1]?.close || 0),
-    })),
+    positions: basket.map((b, i) => {
+      const hrpTarget = r2((invVols[i] / invVolSum) * 100);
+      const minCvarTarget = r2((invVar[i] / invVarSum) * 100);
+      const deltaHrp = r2(hrpTarget - b.weight_pct);
+      const action = deltaHrp <= -4 ? "TRIM" : deltaHrp >= 4 ? "ADD" : "HOLD";
+      const actionLabel = action === "TRIM" ? "适度减重" : action === "ADD" ? "可补仓分散" : "均衡持有";
+      const posUsd = notionalUsd * b.weight;
+      const valueByFx = {};
+      for (const [k, rate] of Object.entries(fxPerUsd)) valueByFx[k] = r2(posUsd * rate);
+      return {
+        symbol: b.symbol,
+        name: b.entry.name || b.symbol,
+        market: b.entry.market || inferMarket(b.symbol),
+        currency: b.entry.currency || inferCurrency(b.symbol),
+        current_weight_pct: b.weight_pct,
+        weight_pct: b.weight_pct,
+        value_by_fx: valueByFx,
+        annualized_vol_pct: r2(stds[i] * Math.sqrt(252) * 100),
+        risk_contribution_pct: r2((rawRiskContrib[i] / rawRiskSum) * 100),
+        hrp_target_weight_pct: hrpTarget,
+        min_cvar_target_weight_pct: minCvarTarget,
+        delta_hrp_pct: deltaHrp,
+        beta_spy: r2(betaSpy * Math.max(0.5, Math.min(1.6, stds[i] / Math.max(0.008, portStd)))),
+        action,
+        action_label_zh: actionLabel,
+        last_close: r4(b.bars[b.bars.length - 1]?.close || 0),
+      };
+    }),
     stress_scenarios: [
       mkScenario("tech_drawdown", "美股成长股回撤", "假设成长板块单周回调 -10%", -10, basket[0].symbol),
       mkScenario("liquidity_shock", "全球流动性收紧", "假设美元走强叠加跨市场风险偏好回落 -8%", -8, basket[0].symbol),
       mkScenario("tail_event", "极端尾部冲击", "参考历史高波动日组合承压情景 -15%", -15, basket[0].symbol),
+      mkScenario("crypto_vol_spike", "高波资产同步去杠杆", "假设跨市场高弹性资产同步回撤 -12%", -12, basket[basket.length - 1].symbol),
     ],
     hedge_candidates: [
       { symbol: "SGOV", name: "美国超短债 ETF", role_zh: "现金避险锚", corr_to_portfolio: -0.05, annualized_vol_pct: 0.8, mirror_mutex_warning: null },

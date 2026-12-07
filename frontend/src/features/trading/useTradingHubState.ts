@@ -154,7 +154,13 @@ export function useTradingHubState() {
     (next: TradingTab) => {
       lastPushedTabRef.current = next;
       setTabState(next);
-      router.replace(`/trading?tab=${encodeURIComponent(next)}`, { scroll: false });
+      if (typeof window !== "undefined") {
+        const qs = new URLSearchParams(window.location.search);
+        qs.set("tab", next);
+        window.history.replaceState(window.history.state, "", `/trading?${qs.toString()}`);
+      } else {
+        router.replace(`/trading?tab=${encodeURIComponent(next)}`, { scroll: false });
+      }
     },
     [router],
   );

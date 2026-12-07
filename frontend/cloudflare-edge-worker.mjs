@@ -1554,6 +1554,127 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
       edgeHeaders(apPack?.source || "edge-showcase-compute"),
     );
   }
+  if (pathStr === "engine/shadow-arena/audit-log") {
+    return jsonResp(
+      {
+        count: 0,
+        counts_by_type: {},
+        guardrails: {
+          scope: "public_readonly",
+          scope_label_zh: "公开只读展示模式",
+          cooldown_days: 7,
+          min_per_market_floor: 1,
+          max_active_cap: 12,
+          max_corr_threshold: 0.75,
+          require_pass_verdict: true,
+          require_2x_cost_survival: true,
+        },
+        items: [],
+      },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr.startsWith("intelligence/company-events/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("intelligence/company-events/".length));
+    const sym = normalizeShowcaseSymbol(rawSym) || rawSym.toUpperCase();
+    const market = inferSymbolMeta(sym).market;
+    const officialLinks =
+      market === "US"
+        ? [{ label_zh: "SEC EDGAR 官方公告库", url: `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(sym)}`, source_tier: "OFFICIAL" }]
+        : market === "HK"
+          ? [{ label_zh: "港交所披露易", url: "https://www.hkexnews.hk/index_c.htm", source_tier: "OFFICIAL" }]
+          : market === "CN"
+            ? [{ label_zh: "巨潮资讯官方公告", url: "https://www.cninfo.com.cn/", source_tier: "OFFICIAL" }]
+            : [];
+    return jsonResp(
+      {
+        as_of: new Date().toISOString(),
+        symbol: sym,
+        market,
+        cik: null,
+        quality_status: "PUBLIC_SNAPSHOT",
+        source_tier: "OFFICIAL_PORTAL",
+        plain_summary_zh: `${sym} 在公开只读模式下暂不直连交易所公告抓取接口，可通过右侧官方入口查阅原文；管理员登录后将同步完整公告与高管交易流水。`,
+        themes: [],
+        official_links: officialLinks,
+        filings: [],
+        insider_transactions: [],
+        insider_reading_guide_zh:
+          "区分高管公开市场自掏腰包买入（Form 4 Code P）与常规期权/RSU 归属减持（10b5-1 预设减持计划），前者更具基本面参考价值。",
+        analyst_consensus: {
+          status: "UNAVAILABLE_IN_PUBLIC_MODE",
+          consensus_eps: null,
+          target_price_mean: null,
+          analyst_count: null,
+          plain_note_zh: "公开研究模式不提供第三方付费一致预期目标价，避免使用过期或失真估算替代真实财报。",
+        },
+      },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr.startsWith("intelligence/short-otc/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("intelligence/short-otc/".length));
+    const sym = normalizeShowcaseSymbol(rawSym) || rawSym.toUpperCase();
+    const market = inferSymbolMeta(sym).market;
+    return jsonResp(
+      {
+        as_of: new Date().toISOString(),
+        symbol: sym,
+        market,
+        applicable: false,
+        quality_status: "PUBLIC_SNAPSHOT",
+        plain_summary_zh: `${sym} 的半月做空持仓与场外交易周报需连接云端实时抓取服务，公开只读模式暂不展示估算数值。`,
+        short_interest: {
+          available: false,
+          title_zh: "做空总仓位（半月公布）",
+          short_percent_of_float: null,
+          days_to_cover: null,
+          settlement_date: null,
+          plain_definition_zh: "交易所每半月披露一次的空头净持仓占流通股比例。",
+        },
+        short_sale_volume: {
+          available: false,
+          title_zh: "当日卖空成交占比",
+          short_volume_ratio_pct: null,
+          trade_date: null,
+          is_net_short_opening: false,
+          plain_definition_zh: "包含做市商常规流动性对冲成交，不能直接等同于新增净空单。",
+        },
+        weekly_ats: {
+          available: false,
+          title_zh: "场外交易周报（延迟 2–4 周）",
+          is_realtime_dark_pool: false,
+          official_lag_weeks: 2,
+          ats_volume_share_pct: null,
+          week_ending: null,
+          plain_definition_zh: "FINRA ATS 周报存在官方延迟，并非实时暗池大单追踪。",
+        },
+        anti_misleading_warning_zh:
+          "公开渠道不存在“实时机构暗池净流入”数据，任何以当日卖空成交比直接推演主力做空的结论均不可靠。",
+      },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "intelligence/industry-kpis") {
+    const rawSym = sp.get("symbol") || "";
+    const sym = normalizeShowcaseSymbol(rawSym) || rawSym.toUpperCase();
+    return jsonResp(
+      {
+        as_of: new Date().toISOString(),
+        version: "edge-public-v1",
+        count: 0,
+        plain_summary_zh: sym
+          ? `公开只读模式暂未挂载 ${sym} 的实时行业高频景气追踪库，完整行业 KPI 与官方出处可在登录后查阅。`
+          : "公开只读模式暂未挂载实时行业高频景气追踪库，完整行业 KPI 与官方出处可在登录后查阅。",
+        items: [],
+      },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
   if (pathStr === "trading/portfolio/diagnostics") {
     const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
     let body = null;

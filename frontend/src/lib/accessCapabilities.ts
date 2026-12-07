@@ -34,6 +34,7 @@ export type AccessCapabilityOptions = {
 };
 
 export const LIVE_RESTRICTION_LABELS_ZH: Record<string, string> = {
+  CLOUD_PUBLIC_READONLY: "公开只读模式，实盘通道固定关闭",
   NOT_AUTHENTICATED: "未登录，不具备实盘能力",
   LIVE_CHANNEL_NOT_CONFIGURED: "未配置实盘通道",
   LOCAL_RESEARCH_LIVE_ISOLATED: "本地研究模式与实盘通道隔离",
