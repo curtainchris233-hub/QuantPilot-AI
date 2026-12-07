@@ -1,16 +1,17 @@
 "use client";
 
 import clsx from "clsx";
-import { Activity, Database, Mail, Monitor, ShieldCheck, Users } from "lucide-react";
+import { Database, Mail, Monitor, Plug, ShieldCheck } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 
-/** 系统设置左侧「设置分类」导航：与 pages.json 08 的必需区域「设置分类」一一对应。 */
+/** 07 系统设置 5 个顶部横向页签（07-系统设置.png）：服务接入 | 数据与任务 | 邮件与提醒 | 账户与安全 | 外观偏好。 */
 export type SettingsCategoryKey =
-  | "appearance"
+  | "integrations"
   | "data"
   | "notifications"
-  | "trading_risk"
   | "account"
+  | "appearance"
+  | "trading_risk"
   | "system";
 
 type CategoryMeta = {
@@ -22,40 +23,34 @@ type CategoryMeta = {
 
 export const SETTINGS_CATEGORIES: CategoryMeta[] = [
   {
-    id: "appearance",
-    label: "外观与显示",
-    hint: "界面主题、涨跌配色、默认币种与金额隐私遮罩",
-    icon: <Monitor className="h-4 w-4" aria-hidden />,
+    id: "integrations",
+    label: "服务接入",
+    hint: "行情源、AI 模型、Resend 邮件与 TradingView Webhook 云端密钥接入与免费额度",
+    icon: <Plug className="h-4 w-4" aria-hidden />,
   },
   {
     id: "data",
-    label: "数据与行情",
-    hint: "行情数据来源说明、本地数据集导入导出",
+    label: "数据与任务",
+    hint: "行情源健康探针、云端后台任务记录与本地数据集导入导出",
     icon: <Database className="h-4 w-4" aria-hidden />,
   },
   {
     id: "notifications",
-    label: "消息与邮件",
-    hint: "交易机会邮件提醒、每日早报、外部推送",
+    label: "邮件与提醒",
+    hint: "每日 08:00 早报、正式信号提醒与投递回执配置",
     icon: <Mail className="h-4 w-4" aria-hidden />,
   },
   {
-    id: "trading_risk",
-    label: "模拟交易与风控",
-    hint: "三维评分权重、L1/L2 决策阈值与资金安全模式",
+    id: "account",
+    label: "账户与安全",
+    hint: "当前身份权限、实盘关闭安全锁、评分权重与风控参数",
     icon: <ShieldCheck className="h-4 w-4" aria-hidden />,
   },
   {
-    id: "account",
-    label: "账户与权限",
-    hint: "当前身份、访问级别与管理员入口",
-    icon: <Users className="h-4 w-4" aria-hidden />,
-  },
-  {
-    id: "system",
-    label: "系统状态",
-    hint: "子系统健康、连通性自检、数据源实测与诊断导出",
-    icon: <Activity className="h-4 w-4" aria-hidden />,
+    id: "appearance",
+    label: "外观偏好",
+    hint: "深浅主题、涨跌配色、默认币种与金额隐私遮罩",
+    icon: <Monitor className="h-4 w-4" aria-hidden />,
   },
 ];
 
@@ -100,46 +95,38 @@ export function SettingsCategoryNav({
   };
 
   return (
-    <nav
-      data-design-region="设置分类"
+    <div
+      role="tablist"
       aria-label="设置分类"
-      className="glass-card min-w-0 p-1.5 xl:h-full"
+      data-design-region="设置分类"
+      onKeyDown={handleKeyDown}
+      className="flex flex-wrap items-center gap-1 border-b border-line pb-1"
     >
-      <div
-        role="tablist"
-        aria-label="设置分类导航"
-        aria-orientation="vertical"
-        onKeyDown={handleKeyDown}
-        className="-mx-0.5 flex gap-1 overflow-x-auto px-0.5 pb-0.5 xl:mx-0 xl:block xl:overflow-visible xl:pb-0"
-      >
-        {SETTINGS_CATEGORIES.map((item) => {
-          const active = item.id === value;
-          return (
-            <button
-              key={item.id}
-              id={settingsTabId(item.id)}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-controls={settingsPanelId(item.id)}
-              tabIndex={active ? 0 : -1}
-              title={item.hint}
-              onClick={() => onChange(item.id)}
-              className={clsx(
-                "pressable flex shrink-0 items-center gap-2 rounded-control px-2.5 py-3.5 text-left text-label transition-colors duration-fast",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/35",
-                "xl:w-full",
-                active
-                  ? "bg-accentSoft font-semibold text-accentStrong"
-                  : "text-inkSoft hover:bg-accent/8 hover:text-ink",
-              )}
-            >
-              <span className={active ? "text-accent" : "text-muted"}>{item.icon}</span>
-              <span className="whitespace-nowrap">{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
-    </nav>
+      {SETTINGS_CATEGORIES.map((item) => {
+        const active = value === item.id || (item.id === "data" && value === "system") || (item.id === "account" && value === "trading_risk");
+        return (
+          <button
+            key={item.id}
+            id={settingsTabId(item.id)}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-controls={settingsPanelId(item.id)}
+            tabIndex={active ? 0 : -1}
+            title={item.hint}
+            onClick={() => onChange(item.id)}
+            className={clsx(
+              "pressable inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-label font-medium transition-colors",
+              active
+                ? "border-[#1664FF] font-semibold text-[#1664FF] dark:border-accent dark:text-accent"
+                : "border-transparent text-inkSoft hover:text-ink",
+            )}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

@@ -29,6 +29,7 @@ import { OptionsWallCard } from "@/components/OptionsWallCard";
 import { SrAnchorLadderCard } from "@/components/SrAnchorLadderCard";
 import type { StockDetail } from "./useStockDetail";
 import { StockChartCard } from "./StockChartCard";
+import { StockReplayScorecardPanel } from "./StockReplayScorecardPanel";
 import { StockScoreBreakdownCard } from "./StockScoreDetail";
 
 export function StockTechnicalTab({ detail }: { detail: StockDetail }) {
@@ -107,10 +108,10 @@ export function StockTechnicalTab({ detail }: { detail: StockDetail }) {
             }
             aside={
               <Link
-                href={`/predictions?symbol=${encodeURIComponent(symbol)}`}
+                href={`/stock/${encodeURIComponent(symbol)}?tab=research`}
                 className="text-micro font-medium text-accentStrong hover:underline"
               >
-                打开 AI 预测工作台 →
+                查看 AI 深度研报 →
               </Link>
             }
           />
@@ -142,6 +143,7 @@ export function StockTechnicalTab({ detail }: { detail: StockDetail }) {
           </div>
         </Card>
       ) : null}
+      {priceAvailable ? <StockReplayScorecardPanel symbol={symbol} /> : null}
     </div>
   );
 }

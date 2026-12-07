@@ -36,14 +36,14 @@ import {
   type StockMarketCode,
 } from "./stockHelpers";
 
-export type StockTab = "overview" | "finance" | "technical" | "research" | "strategy";
+export type StockTab = "chart" | "quant" | "finance" | "research" | "signals";
 
 export const STOCK_TABS: { id: StockTab; label: string }[] = [
-  { id: "overview", label: "概览" },
-  { id: "finance", label: "财务数据" },
-  { id: "technical", label: "技术分析" },
-  { id: "research", label: "研报与资讯" },
-  { id: "strategy", label: "策略记录" },
+  { id: "chart", label: "走势" },
+  { id: "quant", label: "量化分析" },
+  { id: "finance", label: "财务" },
+  { id: "research", label: "研报" },
+  { id: "signals", label: "历史信号" },
 ];
 
 const US_EXCHANGE_LABEL: Record<string, string> = {
@@ -116,13 +116,13 @@ export function StockHeader({
           <span aria-hidden className="hidden sm:inline">
             /
           </span>
-          <Link href="/" className="hidden truncate hover:text-ink sm:inline">
-            投资工作台
+          <Link href="/screener" className="hidden truncate hover:text-ink sm:inline">
+            行情与选股
           </Link>
           <span aria-hidden className="hidden sm:inline">
             /
           </span>
-          <span className="truncate font-medium text-inkSoft">个股详情 {symbol}</span>
+          <span className="truncate font-medium text-inkSoft">个股研究 {symbol}</span>
         </div>
         <SymbolTabStrip activeSymbol={symbol} mode="stock" className="hidden max-w-[52%] lg:flex" />
       </div>
@@ -237,28 +237,9 @@ export function StockHeader({
             <Button
               variant="secondary"
               size="sm"
-              href={`/trend?symbol=${encodeURIComponent(symbol)}`}
-              ariaLabel="K线趋势"
-              icon={<TrendingUp className="h-3.5 w-3.5 text-accent" aria-hidden />}
-            >
-              <span className="hidden sm:inline">K线趋势</span>
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              href={`/predictions?view=report&symbol=${encodeURIComponent(symbol)}`}
-              ariaLabel="AI研报"
-              icon={<BookOpenText className="h-3.5 w-3.5 text-accent" aria-hidden />}
-            >
-              <span className="hidden sm:inline">AI研报</span>
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
               onClick={onOpenAlert}
               title={!watchlist.canManage ? "登录后可创建到价提醒" : "创建到价提醒"}
-              ariaLabel="创建到价预警"
-              className="!px-2.5"
+              ariaLabel="创建提醒"
               icon={
                 !watchlist.canManage ? (
                   <Lock className="h-3.5 w-3.5 text-muted" aria-hidden />
@@ -267,7 +248,7 @@ export function StockHeader({
                 )
               }
             >
-              <span className="sr-only">创建到价预警</span>
+              <span className="hidden sm:inline">创建提醒</span>
             </Button>
             <Button
               variant="secondary"
@@ -286,7 +267,7 @@ export function StockHeader({
 
         <div className="mt-3 px-2">
           <SegmentedTabs
-            ariaLabel="个股详情页签"
+            ariaLabel="个股研究页签"
             size="md"
             variant="underline"
             value={tab}

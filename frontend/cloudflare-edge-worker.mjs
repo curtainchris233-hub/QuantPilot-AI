@@ -20,8 +20,10 @@
 
 import {
   buildFallbackScoreAndResearch,
+  canonicalizeInterval,
   computeShowcaseTrendAnalysis,
   inferSymbolMeta,
+  isIntradayInterval,
   normalizeShowcaseSymbol,
   runShowcaseBacktest,
   runShowcaseBatchValidate,
@@ -54,6 +56,7 @@ const SNAPSHOT_MAP = {
 
 const SHOWCASE_KEYS = {
   bars: "snapshots/showcase/bars_1d_pack.json",
+  barsIntraday: "snapshots/showcase/bars_intraday_pack.json",
   quotes: "snapshots/showcase/quotes_pack.json",
   screener: "snapshots/showcase/screener_pack.json",
   research: "snapshots/showcase/research_pack.json",
@@ -76,6 +79,7 @@ const PRIVATE_PREFIXES = [
   "trading/",
   "trading",
   "settings/credentials",
+  "settings/connections",
   "settings/llm",
   "settings/config",
   "settings/adapters",
@@ -84,6 +88,7 @@ const PRIVATE_PREFIXES = [
   "account/",
   "admin/",
   "portfolio/",
+  "internal/",
 ];
 
 const jwksCache = { url: "", expiresAt: 0, keys: [] };
@@ -367,32 +372,107 @@ async function serveOfflineSnapshot(request, env, pathStr, searchParams) {
   );
 }
 
-function degradedHealthResponse() {
-  const caps = cloudPublicCapabilities();
-  const nowIso = new Date().toISOString();
+function escapeHtmlText(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function intervalUnavailableResp(symbol, requestedInterval, reasonZh) {
   return jsonResp(
     {
-      status: "DEGRADED",
+      detail: {
+        code: "INTERVAL_UNAVAILABLE",
+        symbol,
+        requested_interval: requestedInterval,
+        actual_interval: null,
+        message:
+          reasonZh ||
+          `${symbol} 当前无真实可用的 ${requestedInterval} 闭合 K 线数据（绝不以日线冒充分钟/小时周期）。`,
+      },
+    },
+    422,
+    { "cache-control": "no-store", "x-quantpilot-edge-fallback": "interval-unavailable" },
+  );
+}
+
+async function buildPublicHealthResponse(request, env, isPrivateBackendDown = false) {
+  const caps = cloudPublicCapabilities();
+  const t0 = Date.now();
+  const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+  const kvMs = Math.max(0, Date.now() - t0);
+  const snapshotAt = barsPack?.data?.snapshot_generated_at || barsPack?.data?.as_of || null;
+  const packOk = Boolean(barsPack?.data?.symbols);
+  return jsonResp(
+    {
+      status: isPrivateBackendDown ? "UNAVAILABLE" : "DEGRADED",
       app_name: "QuantPilot AI",
       version: APP_VERSION,
       app_version: APP_VERSION,
-      environment: "cloud_public_showcase",
+      environment: isPrivateBackendDown ? "cloud_private_degraded" : "cloud_public_showcase",
       runtime_mode: "cloud",
-      checked_at: nowIso,
+      checked_at: snapshotAt,
+      snapshot_generated_at: snapshotAt,
       offline_snapshot: true,
-      quality_status: "STALE",
-      database_connected: true,
-      stale_notice_zh: "公开体验版运行在零成本边缘预置行情库（EOD 快照）模式，支持自带密钥 (BYOK) 直连扩展。",
+      quality_status: packOk ? "STALE" : "UNAVAILABLE",
+      database_connected: false,
+      stale_notice_zh: isPrivateBackendDown
+        ? "云端后端计算引擎当前不可达，已降级为只读快照状态（未连接数据库）。"
+        : "公开只读快照模式（非实时行情，未连接私有数据库）；个人密钥与云端自动执行需在私人工作台登录配置。",
       subsystems_v2: {
-        auth: { status: "HEALTHY", label_zh: "公开只读 + BYOK", message: "零隐私泄露隔离已生效" },
-        local_engine: { status: "HEALTHY", label_zh: "边缘因果引擎就绪", message: "选股/K线/回测由边缘算力直接响应" },
-        data_feeds: { status: "DEGRADED", label_zh: "预置日线库 (EOD)", message: "每日盘后自动同步，支持 BYOK 实时扩展" },
-        cloud_api: { status: "HEALTHY", label_zh: "边缘静态加速", message: "Cloudflare Workers + KV 在线" },
-        background_scan: { status: "HEALTHY", label_zh: "定时管道在线", message: "每日定时刷新公开脱敏快照" },
-        daily_report_scheduler: { status: "HEALTHY", label_zh: "站内快照同步", message: "每日投研早报自动更新" },
-        notification_channels: { status: "NOT_CONFIGURED", label_zh: "公开模式关闭", message: "邮件外发仅限站长私有工作台" },
-        broker_execution: { status: "LOCKED", label_zh: "实盘已锁定", message: "虚拟模拟研究专用，禁止真实下单" },
-        database: { status: "HEALTHY", label_zh: "边缘预置库在线", message: "覆盖美/港/A/加密核心标的日线与因子" },
+        auth: {
+          status: "HEALTHY",
+          label_zh: isPrivateBackendDown ? "私人工作台鉴权正常" : "公开只读边界",
+          message: "零隐私泄露隔离已生效",
+        },
+        local_engine: {
+          status: isPrivateBackendDown ? "DOWN" : packOk ? "DEGRADED" : "DOWN",
+          label_zh: isPrivateBackendDown ? "云端引擎暂不可达" : "边缘只读快照计算",
+          message: isPrivateBackendDown
+            ? "后端服务正在唤醒或异常，请稍后重试"
+            : packOk
+              ? `快照时间 ${snapshotAt || "未知"} · KV 实测耗时 ${kvMs}ms`
+              : "未检测到公开快照包",
+        },
+        data_feeds: {
+          status: packOk ? "DEGRADED" : "DOWN",
+          label_zh: "公开收盘快照 (EOD)",
+          message: snapshotAt ? `最近快照时间：${snapshotAt}` : "尚未同步公开快照",
+        },
+        cloud_api: {
+          status: isPrivateBackendDown ? "DOWN" : "HEALTHY",
+          label_zh: "边缘网关 (Cloudflare)",
+          message: isPrivateBackendDown ? "后端上游连接失败" : "Cloudflare Workers 静态与只读快照在线",
+        },
+        background_scan: {
+          status: snapshotAt ? "HEALTHY" : "DEGRADED",
+          label_zh: "云端定时管道",
+          message: snapshotAt ? `最近快照生成于 ${snapshotAt}` : "等待首次云端管道运行",
+        },
+        daily_report_scheduler: {
+          status: snapshotAt ? "HEALTHY" : "DEGRADED",
+          label_zh: "每日 08:00 BJT 早报",
+          message: "由云端 Cron 调度，无需本机常驻",
+        },
+        notification_channels: {
+          status: "NOT_CONFIGURED",
+          label_zh: "公开模式关闭",
+          message: "邮件外发与回执仅限登录后的私有工作台",
+        },
+        broker_execution: {
+          status: "LOCKED",
+          label_zh: "实盘已关闭",
+          message: "虚拟模拟研究专用，禁止真实下单",
+        },
+        database: {
+          status: "NOT_CONNECTED",
+          label_zh: isPrivateBackendDown ? "数据库未连接" : "公开模式不直连私有库",
+          message: isPrivateBackendDown
+            ? "后端暂不可达，无法访问 PostgreSQL"
+            : "公开只读页面仅读取脱敏静态/KV快照",
+        },
       },
       capabilities: caps,
       auth_context: {
@@ -402,26 +482,51 @@ function degradedHealthResponse() {
         capabilities: caps,
       },
     },
-    200,
+    isPrivateBackendDown ? 503 : 200,
     {
       "cache-control": "no-store",
-      "x-quantpilot-edge-fallback": "edge-showcase-health",
+      "x-quantpilot-edge-fallback": isPrivateBackendDown ? "private-backend-down" : "edge-showcase-health",
       "x-quantpilot-data-stale": "true",
     },
   );
 }
 
-function publicReachabilityResponse() {
-  const nowIso = new Date().toISOString();
+async function buildPublicReachabilityResponse(request, env) {
+  const t0 = Date.now();
+  const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+  const kvMs = Math.max(0, Date.now() - t0);
+  const snapshotAt = barsPack?.data?.snapshot_generated_at || barsPack?.data?.as_of || null;
+  const packOk = Boolean(barsPack?.data?.symbols);
   return jsonResp(
     {
-      status: "HEALTHY",
-      checked_at: nowIso,
-      total_latency_ms: 8,
+      status: packOk ? "DEGRADED" : "UNAVAILABLE",
+      checked_at: snapshotAt,
+      snapshot_generated_at: snapshotAt,
+      total_latency_ms: kvMs,
       stages: [
-        { name: "edge_gateway", label_zh: "边缘网关 (Cloudflare)", status: "HEALTHY", latency_ms: 2, detail: "公开体验模式在线" },
-        { name: "showcase_kv", label_zh: "预置行情数据库 (KV/Assets)", status: "HEALTHY", latency_ms: 4, detail: "多市场日线与选股池已加载" },
-        { name: "client_byok", label_zh: "浏览器自带密钥 (BYOK)", status: "HEALTHY", latency_ms: 2, detail: "本地密钥零上传直连" },
+        {
+          name: "edge_gateway",
+          label_zh: "边缘网关 (Cloudflare)",
+          status: "HEALTHY",
+          latency_ms: 0,
+          detail: "公开只读边缘网关已响应",
+        },
+        {
+          name: "showcase_kv",
+          label_zh: "公开快照库 (KV/Assets)",
+          status: packOk ? "HEALTHY" : "DOWN",
+          latency_ms: kvMs,
+          detail: packOk
+            ? `已加载公开快照（来源 ${barsPack.source}，数据时间 ${snapshotAt || "未知"}）`
+            : "公开快照暂不可用",
+        },
+        {
+          name: "cloud_backend",
+          label_zh: "云端私人计算后端",
+          status: "AUTH_REQUIRED",
+          latency_ms: null,
+          detail: "公开域名不直连私有计算库与个人密钥",
+        },
       ],
     },
     200,
@@ -494,6 +599,90 @@ function notPreloadedSymbolResp(symbol) {
   );
 }
 
+async function fetchEdgeLiveCryptoIntraday(norm, interval, fetchImpl = fetch) {
+  if (!/^[A-Z0-9]{2,15}-USDT$/.test(norm)) return null;
+  const iv = canonicalizeInterval(interval);
+  if (iv !== "1h" && iv !== "4h") return null;
+  const pair = norm.replace(/-/g, "");
+  const sig = () =>
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(6000)
+      : undefined;
+  const nowMs = Date.now();
+  const durMs = iv === "4h" ? 4 * 3600 * 1000 : 3600 * 1000;
+
+  // 1. Binance Public Vision (1h / 4h, closed bars only: closeTime <= now)
+  try {
+    const r1 = await fetchImpl(
+      `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=${iv}&limit=240`,
+      { signal: sig() },
+    );
+    if (r1.ok) {
+      const rows = await r1.json();
+      if (Array.isArray(rows)) {
+        const bars = [];
+        for (const r of rows) {
+          const openMs = Number(r[0]);
+          const closeMs = Number(r[6] || openMs + durMs);
+          if (closeMs > nowMs) continue; // strictly closed bars only
+          const c = Number(r[4]);
+          if (Number.isFinite(openMs) && Number.isFinite(c) && c > 0) {
+            bars.push([new Date(openMs).toISOString().slice(0, 19) + "Z", Number(r[1]), Number(r[2]), Number(r[3]), c, Number(r[5] ?? 0)]);
+          }
+        }
+        if (bars.length >= 10) return { bars, source: "binance_public_intraday", interval: iv };
+      }
+    }
+  } catch {}
+
+  // 2. OKX Public Candles (1H / 4H, confirm === "1" closed bars only)
+  try {
+    const okxBar = iv === "4h" ? "4H" : "1H";
+    const r2 = await fetchImpl(
+      `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(norm)}&bar=${okxBar}&limit=200`,
+      { signal: sig() },
+    );
+    if (r2.ok) {
+      const payload = await r2.json();
+      if (Array.isArray(payload?.data)) {
+        const bars = [];
+        for (const r of payload.data) {
+          if (String(r[8] || "1") !== "1") continue;
+          const openMs = Number(r[0]);
+          const c = Number(r[4]);
+          if (Number.isFinite(openMs) && Number.isFinite(c) && c > 0) {
+            bars.push([new Date(openMs).toISOString().slice(0, 19) + "Z", Number(r[1]), Number(r[2]), Number(r[3]), c, Number(r[5] ?? 0)]);
+          }
+        }
+        bars.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+        if (bars.length >= 10) return { bars, source: "okx_public_intraday", interval: iv };
+      }
+    }
+  } catch {}
+
+  return null;
+}
+
+async function resolveShowcaseIntradayBars(request, env, norm, interval, fetchImpl = fetch) {
+  const iv = canonicalizeInterval(interval);
+  if (!isIntradayInterval(iv)) return null;
+  if (/^[A-Z0-9]{2,15}-USDT$/.test(norm)) {
+    const live = await fetchEdgeLiveCryptoIntraday(norm, iv, fetchImpl);
+    if (live?.bars?.length) return live;
+  }
+  const intraPack = await loadJsonPack(request, env, SHOWCASE_KEYS.barsIntraday);
+  const symEntry = intraPack?.data?.symbols?.[norm]?.[iv];
+  if (symEntry?.bars?.length) {
+    return {
+      bars: symEntry.bars,
+      source: symEntry.source || intraPack.source || "showcase_intraday_db",
+      interval: iv,
+      updated_at: symEntry.updated_at || intraPack?.data?.snapshot_generated_at || null,
+    };
+  }
+  return null;
+}
+
 async function ensureEdgeLiveCryptoInPack(request, env, pathStr, method, fetchImpl = fetch) {
   let rawSym = "";
   for (const prefix of [
@@ -550,7 +739,7 @@ async function ensureEdgeLiveCryptoInPack(request, env, pathStr, method, fetchIm
 
   try {
     const r1 = await fetchImpl(
-      `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=1d&limit=365`,
+      `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=1d&limit=750`,
       { signal: sig() },
     );
     if (r1.ok) {
@@ -652,30 +841,109 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
     "x-quantpilot-data-stale": "true",
   });
 
-  // 1. Settings health / reachability / data source catalog
-  if (pathStr === "settings/health") return degradedHealthResponse();
-  if (pathStr === "settings/reachability") return publicReachabilityResponse();
+  // 1. Settings health / reachability / data source catalog (QPR-005: strictly real timestamps & measured latency)
+  if (pathStr === "settings/health") return buildPublicHealthResponse(request, env, false);
+  if (pathStr === "settings/reachability") return buildPublicReachabilityResponse(request, env);
   if (pathStr === "market/status") {
+    const t0 = Date.now();
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const kvMs = Math.max(0, Date.now() - t0);
+    const snapAt = barsPack?.data?.snapshot_generated_at || barsPack?.data?.as_of || null;
+    const ok = Boolean(barsPack?.data?.symbols);
     return jsonResp(
       [
-        { source: "showcase_eod_db", status: "HEALTHY", latency_ms: 4, error_count: 0, last_sync: new Date().toISOString(), current_state: "HEALTHY", message_zh: "公开预置多市场日线库在线" },
-        { source: "byok_browser_direct", status: "READY", latency_ms: null, error_count: 0, last_sync: null, current_state: "READY", message_zh: "支持用户在浏览器自带免费行情/AI Key 直连" },
+        {
+          source: "showcase_eod_db",
+          status: ok ? "HEALTHY" : "DOWN",
+          latency_ms: kvMs,
+          error_count: ok ? 0 : 1,
+          last_sync: snapAt,
+          current_state: ok ? "HEALTHY" : "DOWN",
+          message_zh: ok ? `公开收盘快照在线（数据时间 ${snapAt || "未知"}）` : "公开收盘快照暂不可用",
+        },
+        {
+          source: "binance_okx_public",
+          status: "READY",
+          latency_ms: null,
+          error_count: 0,
+          last_sync: null,
+          current_state: "READY",
+          message_zh: "加密 1h/4h/日线支持免密钥公共行情",
+        },
       ],
       200,
       edgeHeaders("edge-showcase-health"),
     );
   }
   if (pathStr === "market/providers") {
+    const t0 = Date.now();
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const kvMs = Math.max(0, Date.now() - t0);
+    const snapAt = barsPack?.data?.snapshot_generated_at || barsPack?.data?.as_of || null;
+    const ok = Boolean(barsPack?.data?.symbols);
     return jsonResp(
       {
         providers: [
-          { id: "showcase_eod_db", name: "公开预置多市场日线库 (EOD)", tier: "ZERO_KEY", configured: true, markets: ["US", "HK", "CN", "CRYPTO"], capabilities: ["日/周/月线", "选股因子", "因果回测"], origin: "Cloudflare Edge KV", description: "每日盘后自动刷新，免登录零成本秒级响应。", runtime_status: "HEALTHY", latency_ms: 4, error_count: 0, last_sync: new Date().toISOString(), in_cooldown: false, cooldown_remaining_s: 0, cooldown_reason: null },
-          { id: "binance_public_cors", name: "Binance 公共现货接口 (免 Key)", tier: "ZERO_KEY", configured: true, markets: ["CRYPTO"], capabilities: ["7x24 实时K线", "浏览器直连"], origin: "Binance Public Vision", description: "任意 *-USDT 币对可在浏览器免密钥直连拉取。", runtime_status: "READY", latency_ms: null, error_count: 0, last_sync: null, in_cooldown: false, cooldown_remaining_s: 0, cooldown_reason: null },
-          { id: "byok_twelvedata", name: "Twelve Data (BYOK 自带密钥)", tier: "OPTIONAL_KEY", configured: false, markets: ["US", "HK", "CN", "CRYPTO"], capabilities: ["全球任意标的", "实时/历史K线"], origin: "用户浏览器直连", description: "密钥仅存本机浏览器 localStorage，不上传服务器。", runtime_status: "OPTIONAL_UNCONFIGURED", latency_ms: null, error_count: 0, last_sync: null, in_cooldown: false, cooldown_remaining_s: 0, cooldown_reason: null },
+          {
+            id: "showcase_eod_db",
+            name: "公开收盘快照库 (EOD)",
+            tier: "ZERO_KEY",
+            configured: ok,
+            markets: ["US", "HK", "CN", "CRYPTO"],
+            capabilities: ["日/周/月线", "选股因子", "因果回测"],
+            origin: "Cloudflare Edge KV",
+            description: "由云端管道定时刷新，公开访问免登录。",
+            runtime_status: ok ? "HEALTHY" : "DOWN",
+            latency_ms: kvMs,
+            error_count: ok ? 0 : 1,
+            last_sync: snapAt,
+            in_cooldown: false,
+            cooldown_remaining_s: 0,
+            cooldown_reason: null,
+          },
+          {
+            id: "binance_public_cors",
+            name: "Binance / OKX 公共加密行情 (免 Key)",
+            tier: "ZERO_KEY",
+            configured: true,
+            markets: ["CRYPTO"],
+            capabilities: ["1h/4h/日线 闭合K线"],
+            origin: "Binance / OKX Public",
+            description: "加密币对支持真实 1 小时、4 小时与日线拉取。",
+            runtime_status: "READY",
+            latency_ms: null,
+            error_count: 0,
+            last_sync: null,
+            in_cooldown: false,
+            cooldown_remaining_s: 0,
+            cooldown_reason: null,
+          },
+          {
+            id: "twelvedata",
+            name: "Twelve Data (支持在设置页配置免费 Key)",
+            tier: "OPTIONAL_KEY",
+            configured: false,
+            markets: ["US", "HK", "CN", "CRYPTO"],
+            capabilities: ["1h/4h/日线", "全球多市场"],
+            origin: "服务端加密库 / 访客会话",
+            description: "登录后可加密保存在云端供定时任务使用。",
+            runtime_status: "OPTIONAL_UNCONFIGURED",
+            latency_ms: null,
+            error_count: 0,
+            last_sync: null,
+            in_cooldown: false,
+            cooldown_remaining_s: 0,
+            cooldown_reason: null,
+          },
         ],
-        fallback_chains: { US: ["showcase_eod_db", "byok_twelvedata"], HK: ["showcase_eod_db", "byok_twelvedata"], CN: ["showcase_eod_db", "byok_twelvedata"], CRYPTO: ["showcase_eod_db", "binance_public_cors"] },
+        fallback_chains: {
+          US: ["showcase_eod_db", "twelvedata"],
+          HK: ["showcase_eod_db", "twelvedata"],
+          CN: ["showcase_eod_db", "twelvedata"],
+          CRYPTO: ["binance_public_cors", "showcase_eod_db"],
+        },
         resilience: { coalesced_hits: 0, cooldown_skips: 0, swr_refreshes: 0, inflight_keys: 0, failure_threshold: 3, cooldown_seconds: 60, providers: {} },
-        as_of: new Date().toISOString(),
+        as_of: snapAt,
       },
       200,
       edgeHeaders("edge-showcase-health"),
@@ -747,33 +1015,58 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
   if (pathStr.startsWith("market/bars/")) {
     const rawSym = decodeURIComponent(pathStr.slice("market/bars/".length));
     const norm = normalizeShowcaseSymbol(rawSym);
+    const reqInt = canonicalizeInterval(sp.get("interval") || "1d");
+    const period = sp.get("period") || "1y";
+    if (isIntradayInterval(reqInt)) {
+      const intra = await resolveShowcaseIntradayBars(request, env, norm, reqInt, fetchImpl);
+      if (intra?.bars?.length) {
+        const unpacked = unpackBars(intra.bars, period, reqInt, { sourceInterval: reqInt });
+        if (unpacked.length) {
+          return jsonResp(unpacked, 200, edgeHeaders(intra.source || "edge-intraday"));
+        }
+      }
+      return intervalUnavailableResp(norm || rawSym, reqInt);
+    }
     const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
     const entry = pack?.data?.symbols?.[rawSym.toUpperCase()] || pack?.data?.symbols?.[norm];
     if (entry?.bars) {
-      const bars = unpackBars(entry.bars, sp.get("period") || "1y", sp.get("interval") || "1d");
+      const bars = unpackBars(entry.bars, period, reqInt, { sourceInterval: "1d" });
       return jsonResp(bars, 200, edgeHeaders(pack.source));
     }
     return notPreloadedSymbolResp(norm || rawSym);
   }
 
-  // 4. K-Line Trend Analysis, Radar & Alerts
+  // 4. K-Line Trend Analysis, Radar & Alerts (strict multi-timeframe: QPR-002)
   if (pathStr.startsWith("trend/analyze/")) {
     const rawSym = decodeURIComponent(pathStr.slice("trend/analyze/".length));
     const norm = normalizeShowcaseSymbol(rawSym);
+    const reqInt = canonicalizeInterval(sp.get("interval") || "1d");
     const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
     const entry = pack?.data?.symbols?.[rawSym.toUpperCase()] || pack?.data?.symbols?.[norm];
-    if (entry?.bars) {
-      const res = computeShowcaseTrendAnalysis(entry, entry.bars, {
-        interval: sp.get("interval") || "1d",
-        period: sp.get("period") || "1y",
+    let intradayRes = null;
+    if (isIntradayInterval(reqInt)) {
+      intradayRes = await resolveShowcaseIntradayBars(request, env, norm, reqInt, fetchImpl);
+      if (!intradayRes?.bars?.length) {
+        return intervalUnavailableResp(norm || rawSym, reqInt);
+      }
+    }
+    if (entry?.bars || intradayRes?.bars?.length) {
+      const baseEntry = entry || inferSymbolMeta(norm);
+      const res = computeShowcaseTrendAnalysis(baseEntry, entry?.bars || [], {
+        interval: reqInt,
+        period: sp.get("period") || (isIntradayInterval(reqInt) ? "3mo" : "1y"),
         preset: sp.get("preset") || "practical",
         ma_trend_filter: sp.get("ma_trend_filter") === "true",
         allow_short: sp.get("allow_short") === "true",
         cutoff_index: sp.get("cutoff_index"),
         reveal_outcome: sp.get("reveal_outcome") === "true",
-        live_byok: Boolean(entry.live_edge_crypto),
-        source_override: entry.live_edge_crypto ? entry.source : undefined,
+        live_byok: Boolean(entry?.live_edge_crypto || intradayRes?.source?.includes("public_intraday")),
+        source_override: intradayRes?.source || (entry?.live_edge_crypto ? entry.source : undefined),
+        intraday_bars: intradayRes?.bars || null,
       });
+      if (res?.available === false && res?.error_code === "INTERVAL_UNAVAILABLE") {
+        return intervalUnavailableResp(norm || rawSym, reqInt, res.reason_zh);
+      }
       return jsonResp(res, 200, edgeHeaders("edge-showcase-compute"));
     }
     return notPreloadedSymbolResp(norm || rawSym);
@@ -943,6 +1236,51 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
     return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
   }
 
+  // 6b. Quality-gated 5Y Probability endpoints (QPR-012: never 503-crash, never emit unvalidated probabilities)
+  if (pathStr === "predictions/radar" || pathStr === "predictions/ablation" || pathStr.startsWith("predictions/")) {
+    const sym = pathStr.startsWith("predictions/") && !["predictions/radar", "predictions/ablation"].includes(pathStr)
+      ? normalizeShowcaseSymbol(decodeURIComponent(pathStr.slice("predictions/".length)))
+      : "NVDA";
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const snapAt = barsPack?.data?.snapshot_generated_at || barsPack?.data?.generated_at || barsPack?.data?.as_of || null;
+    const gate = {
+      status: "INSUFFICIENT_OOS",
+      passed: false,
+      label_zh: "未通过样本外门槛 · 已隐藏方向概率",
+      reason_zh: "公开只读边缘环境未运行完整 5 年滚动训练与校准，按质量门槛要求不输出方向概率外推。",
+      allow_point_extrapolation: false,
+    };
+    if (pathStr === "predictions/radar") {
+      return jsonResp(
+        { available: false, items: [], quality_gate: gate, generated_at: snapAt, formal_signal_eligible: false },
+        200,
+        edgeHeaders("edge-showcase-compute"),
+      );
+    }
+    if (pathStr === "predictions/ablation") {
+      return jsonResp(
+        { available: false, decisions: [], quality_gate: gate, generated_at: snapAt },
+        200,
+        edgeHeaders("edge-showcase-compute"),
+      );
+    }
+    return jsonResp(
+      {
+        available: false,
+        symbol: sym,
+        quality_gate: gate,
+        formal_signal_eligible: false,
+        prediction: null,
+        spacetime_15d: null,
+        oos_scorecard: null,
+        feature_importance: [],
+        reason: gate.reason_zh,
+      },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+
   // 7. Theme Rotation, News, Macro & Anomaly Radar
   if (pathStr === "intelligence/themes/rotation") {
     const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
@@ -1034,8 +1372,8 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
       { "cache-control": "no-store", "x-quantpilot-edge-fallback": "unavailable" },
     );
   }
-  if (pathStr === "settings/reachability") return publicReachabilityResponse();
-  if (pathStr === "settings/health") return degradedHealthResponse();
+  if (pathStr === "settings/reachability") return buildPublicReachabilityResponse(request, env);
+  if (pathStr === "settings/health") return buildPublicHealthResponse(request, env, true);
   return serveOfflineSnapshot(request, env, pathStr, url.searchParams);
 }
 
@@ -1082,12 +1420,62 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     Boolean(env.PRIVATE_HOSTNAME) &&
     url.hostname.toLowerCase() === String(env.PRIVATE_HOSTNAME).trim().toLowerCase();
 
+  // Context-preserving 308 redirects for consolidated legacy research/trend URLs (B01 / E03)
   if (url.pathname === "/research" || url.pathname === "/research/") {
-    const dest = new URL("/predictions?view=report", url.origin);
+    const sym = (url.searchParams.get("symbol") || "NVDA").trim().toUpperCase();
+    const dest = new URL(`/stock/${encodeURIComponent(sym)}`, url.origin);
+    dest.searchParams.set("tab", "report");
     for (const [k, v] of url.searchParams.entries()) {
-      if (k !== "view") dest.searchParams.set(k, v);
+      if (k !== "symbol" && k !== "view" && k !== "tab") dest.searchParams.set(k, v);
     }
     return Response.redirect(dest.toString(), 308);
+  }
+  if (url.pathname === "/trend" || url.pathname === "/trend/") {
+    const sym = (url.searchParams.get("symbol") || "NVDA").trim().toUpperCase();
+    const dest = new URL(`/stock/${encodeURIComponent(sym)}`, url.origin);
+    dest.searchParams.set("tab", "chart");
+    for (const [k, v] of url.searchParams.entries()) {
+      if (k !== "symbol" && k !== "tab") dest.searchParams.set(k, v);
+    }
+    return Response.redirect(dest.toString(), 308);
+  }
+  if (url.pathname === "/predictions" || url.pathname === "/predictions/") {
+    const rawSym = (url.searchParams.get("symbol") || "").trim().toUpperCase();
+    const view = (url.searchParams.get("view") || "").trim().toLowerCase();
+    const tabParam = (url.searchParams.get("tab") || "").trim().toLowerCase();
+    if (tabParam === "ml_5y" && !rawSym) {
+      return Response.redirect(new URL("/strategy?tab=advanced", url.origin).toString(), 308);
+    }
+    const sym = rawSym || "NVDA";
+    const dest = new URL(`/stock/${encodeURIComponent(sym)}`, url.origin);
+    dest.searchParams.set("tab", view === "report" || tabParam === "ml_5y" ? "report" : "quant");
+    if (tabParam === "ml_5y") dest.searchParams.set("section", "prob5y");
+    return Response.redirect(dest.toString(), 308);
+  }
+
+  // Webhook relay (TradingView / Resend delivery receipts -> Railway backend, authenticated by provider secret)
+  if (url.pathname.startsWith("/api/webhooks/")) {
+    const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
+    if (!isLoopbackUrl(backendUrl)) {
+      const target = `${backendUrl}${url.pathname}${url.search}`;
+      const fwdHeaders = new Headers(request.headers);
+      if (env.INTERNAL_SERVICE_SECRET) {
+        fwdHeaders.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
+      }
+      const bodyBuf = method !== "GET" && method !== "HEAD" ? await request.arrayBuffer() : undefined;
+      try {
+        const upstream = await fetchImpl(target, {
+          method,
+          headers: fwdHeaders,
+          body: bodyBuf,
+          signal: AbortSignal.timeout(20_000),
+        });
+        return new Response(upstream.body, { status: upstream.status, headers: upstream.headers });
+      } catch {
+        return jsonResp({ detail: { code: "WEBHOOK_UPSTREAM_UNAVAILABLE" } }, 503, { "cache-control": "no-store" });
+      }
+    }
+    return jsonResp({ detail: { code: "WEBHOOK_BACKEND_UNCONFIGURED" } }, 503, { "cache-control": "no-store" });
   }
 
   if (url.pathname === "/api/internal/snapshots") {
@@ -1135,7 +1523,16 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
   }
 
   let resp = await env.ASSETS.fetch(request);
+  let rewrittenStockSymbol = null;
   if (resp.status === 404 && url.pathname.startsWith("/stock/")) {
+    const m = url.pathname.match(/^\/stock\/([^/?#]+)/i);
+    if (m && m[1]) {
+      try {
+        rewrittenStockSymbol = decodeURIComponent(m[1]).trim().toUpperCase();
+      } catch {
+        rewrittenStockSymbol = m[1].trim().toUpperCase();
+      }
+    }
     const fallbackUrl = new URL("/stock/NVDA/", request.url);
     resp = await env.ASSETS.fetch(new Request(fallbackUrl.toString(), { method: "GET", headers: request.headers }));
   }
@@ -1147,6 +1544,17 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     hdrs.set("Referrer-Policy", "strict-origin-when-cross-origin");
     hdrs.set("X-Frame-Options", "DENY");
     hdrs.set("X-QuantPilot-Runtime", isPrivateHost ? "cloudflare-workers-private" : "cloudflare-workers-public");
+    hdrs.set("X-QuantPilot-Version", APP_VERSION);
+    if (rewrittenStockSymbol && rewrittenStockSymbol !== "NVDA") {
+      // QPR-001: rewrite static shell title & canonical so /stock/SOXL never exposes NVDA metadata
+      const safeSym = escapeHtmlText(rewrittenStockSymbol);
+      const encSym = encodeURIComponent(rewrittenStockSymbol);
+      let html = await resp.text();
+      html = html.replace(/<title>[^<]*<\/title>/i, `<title>${safeSym} 个股研究 · QuantPilot AI</title>`);
+      html = html.replace(/\/stock\/NVDA(?=["'/?#])/gi, `/stock/${encSym}`);
+      hdrs.delete("content-length");
+      return new Response(html, { status: 200, headers: hdrs });
+    }
     return new Response(resp.body, { status: resp.status, headers: hdrs });
   }
   return resp;
@@ -1155,6 +1563,30 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
 const worker = {
   async fetch(request, env) {
     return handleFetch(request, env);
+  },
+  async scheduled(controller, env) {
+    // Authoritative zero-Mac-mini cloud cron trigger (C01 / Section 10)
+    const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
+    const secret = typeof env.INTERNAL_SERVICE_SECRET === "string" ? env.INTERNAL_SERVICE_SECRET.trim() : "";
+    if (!backendUrl || isLoopbackUrl(backendUrl) || !secret) return;
+    const cron = String(controller?.cron || "");
+    const mode = cron === "0 0 * * *" ? "morning_brief" : cron.includes("*/4") ? "intraday_4h" : "market_tick";
+    try {
+      await fetch(`${backendUrl}/api/internal/cron/tick`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-QuantPilot-Service-Secret": secret,
+          "X-QuantPilot-User-Role": "admin",
+        },
+        body: JSON.stringify({
+          mode,
+          cron,
+          scheduled_time: controller?.scheduledTime ? new Date(controller.scheduledTime).toISOString() : new Date().toISOString(),
+        }),
+        signal: AbortSignal.timeout(28_000),
+      });
+    } catch {}
   },
 };
 

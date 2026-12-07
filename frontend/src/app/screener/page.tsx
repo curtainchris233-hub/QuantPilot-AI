@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
+import { SegmentedTabs, LoadingBlock } from "@/components/ui";
 import { useScreenerData } from "@/features/screener/useScreenerData";
 import { ScreenerHeader, ScreenerToolbar } from "@/features/screener/ScreenerToolbar";
-import { ScreenerFilterPanel } from "@/features/screener/ScreenerFilterPanel";
 import { ScreenerResultsPanel } from "@/features/screener/ScreenerResultsPanel";
 import { ScreenerPreviewPanel } from "@/features/screener/ScreenerPreviewPanel";
 import { ScreenerCoverageCard } from "@/features/screener/ScreenerCoverageCard";
@@ -22,32 +23,91 @@ const AnomalyRadarCard = dynamic(
   { loading: () => <div className="glass-card min-h-[200px] p-4" /> },
 );
 
+type ScreenerViewTab = "watchlist" | "market" | "themes" | "patterns";
+
+const SCREENER_VIEW_TABS: { id: ScreenerViewTab; label: string }[] = [
+  { id: "watchlist", label: "我的自选" },
+  { id: "market", label: "市场选股" },
+  { id: "themes", label: "行业主题" },
+  { id: "patterns", label: "形态扫描" },
+];
+
 /**
- * 01 选股雷达 /screener
- * 首屏严格按已批准设计：左筛选（18%）｜中结果表（55%）｜右标的预览（27%）。
- * 原有形态雷达、主题轮动、异动雷达与跨市场覆盖说明保留在首屏之下，能力不减。
+ * 02 行情与选股 `/screener` (B03 — 02-行情与选股.png)
+ *
+ * 4 个子视图（我的自选 | 市场选股 | 行业主题 | 形态扫描）+ 单一顶部横向筛选栏 + 68:32 列表与预览分栏。
+ * 移除重复的左侧筛选栏，消除同一页双筛选器混乱。
  */
-export default function ScreenerPage() {
+function ScreenerInner() {
+  const sp = useSearchParams();
   const data = useScreenerData();
   const [coverageOpen, setCoverageOpen] = useState(false);
+
+  const initialTab = ((): ScreenerViewTab => {
+    const raw = (sp.get("tab") || "market").toLowerCase();
+    if (raw === "watchlist" || raw === "themes" || raw === "patterns") return raw;
+    return "market";
+  })();
+  const [viewTab, setViewTab] = useState<ScreenerViewTab>(initialTab);
+
+  useEffect(() => {
+    const raw = (sp.get("tab") || "").toLowerCase();
+    if (raw === "watchlist" || raw === "market" || raw === "themes" || raw === "patterns") {
+      setViewTab(raw);
+    }
+  }, [sp]);
+
+  const handleTabChange = (next: ScreenerViewTab) => {
+    setViewTab(next);
+    if (next === "watchlist") {
+      data.selectPool("watchlist:all");
+    } else if (next === "market" && (data.form.pool === "watchlist:all" || data.form.pool.startsWith("group:"))) {
+      data.selectMarket("us");
+    }
+  };
 
   return (
     <div className="min-w-0 space-y-3">
       <ScreenerHeader data={data} />
-      <ScreenerToolbar data={data} />
 
-      <div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-[18fr_55fr_27fr] xl:items-start">
-        <ScreenerFilterPanel data={data} className="min-w-0" />
-        <ScreenerResultsPanel data={data} className="min-w-0" />
-        <ScreenerPreviewPanel data={data} className="hidden min-w-0 md:flex" />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-1">
+        <SegmentedTabs
+          ariaLabel="行情与选股视图"
+          value={viewTab}
+          onChange={handleTabChange}
+          items={SCREENER_VIEW_TABS}
+          variant="underline"
+        />
       </div>
 
-      <PatternRadarPanel
-        watchlistGroups={data.watchlistGroups}
-        watchlistTotal={data.universe?.watchlist_total ?? null}
-      />
-      <ThemeRotationCard />
-      <AnomalyRadarCard limit={8} />
+      {viewTab === "watchlist" || viewTab === "market" ? (
+        <>
+          <div data-design-region="筛选栏" className="glass-card p-3">
+            <ScreenerToolbar data={data} />
+          </div>
+
+          <div className="grid min-w-0 grid-cols-1 gap-3.5 xl:grid-cols-[68fr_32fr] xl:items-start">
+            <ScreenerResultsPanel data={data} className="min-w-0" />
+            <ScreenerPreviewPanel data={data} className="hidden min-w-0 md:flex" />
+          </div>
+        </>
+      ) : null}
+
+      {viewTab === "themes" ? (
+        <div data-design-region="行业主题">
+          <ThemeRotationCard />
+        </div>
+      ) : null}
+
+      {viewTab === "patterns" ? (
+        <div data-design-region="形态扫描" className="space-y-3.5">
+          <PatternRadarPanel
+            watchlistGroups={data.watchlistGroups}
+            watchlistTotal={data.universe?.watchlist_total ?? null}
+          />
+          <AnomalyRadarCard />
+        </div>
+      ) : null}
 
       <ScreenerCoverageCard
         capabilities={data.capabilities}
@@ -56,5 +116,13 @@ export default function ScreenerPage() {
         loading={data.universeLoading}
       />
     </div>
+  );
+}
+
+export default function ScreenerPage() {
+  return (
+    <Suspense fallback={<LoadingBlock label="正在加载行情与选股…" rows={5} />}>
+      <ScreenerInner />
+    </Suspense>
   );
 }

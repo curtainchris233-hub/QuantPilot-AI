@@ -452,3 +452,209 @@ def fetch_alpha_vantage_fundamentals(ident: Dict[str, str], timeout: float = 8.0
     if not any(v is not None for k, v in out.items() if k != "name"):
         raise RuntimeError(f"Alpha Vantage overview produced no numeric fundamentals for {sym}")
     return out
+
+
+# ---------------------------------------------------------------------------
+# 4. Twelve Data Connector (Global Multi-Timeframe 1h/4h/1d/1wk/1mo — Env or Vault)
+# ---------------------------------------------------------------------------
+def _vault_provider_secret(provider: str, field: str = "api_key") -> str:
+    try:
+        from services.service_connections import get_decrypted_provider_credentials
+
+        creds = get_decrypted_provider_credentials(provider)
+        return str(creds.get(field) or "").strip()
+    except Exception:
+        return ""
+
+
+def twelvedata_api_key() -> str:
+    return _env_key("TWELVEDATA_API_KEY", "TWELVEDATA_API_KEY") or _vault_provider_secret("twelvedata", "api_key")
+
+
+def _to_twelvedata_symbol(ident: Dict[str, str]) -> Optional[str]:
+    canon = (ident.get("canonical") or "").strip().upper()
+    if not canon or canon.startswith("^"):
+        return None
+    market = ident.get("market") or ""
+    if market == "crypto" or canon.endswith("-USDT") or canon.endswith("-USD"):
+        base = canon.replace("-USDT", "").replace("-USD", "")
+        return f"{base}/USD"
+    if canon.endswith(".HK"):
+        return f"{canon[:-3].lstrip('0') or '0'}:HKEX"
+    if canon.endswith(".SH") or canon.endswith(".SS"):
+        return f"{canon.split('.')[0]}:SSE"
+    if canon.endswith(".SZ"):
+        return f"{canon.split('.')[0]}:SZSE"
+    return canon
+
+
+def supports_twelvedata(ident: Dict[str, str]) -> bool:
+    return bool(twelvedata_api_key()) and _to_twelvedata_symbol(ident) is not None
+
+
+def _twelvedata_interval(interval: str) -> str:
+    iv = (interval or "1d").strip().lower()
+    if iv in ("1h", "60m"):
+        return "1h"
+    if iv in ("4h", "240m"):
+        return "4h"
+    if iv in ("1wk", "1w", "week"):
+        return "1week"
+    if iv in ("1mo", "month"):
+        return "1month"
+    return "1day"
+
+
+def fetch_twelvedata_bars(
+    ident: Dict[str, str],
+    period: str = "1y",
+    interval: str = "1d",
+    timeout: float = 10.0,
+) -> BarFetchResult:
+    api_key = twelvedata_api_key()
+    td_sym = _to_twelvedata_symbol(ident)
+    if not api_key or not td_sym:
+        raise RuntimeError("Twelve Data API key not configured or symbol unsupported")
+
+    td_iv = _twelvedata_interval(interval)
+    is_intraday = td_iv in ("1h", "4h")
+    p = (period or "1y").strip().lower()
+    if is_intraday:
+        outputsize = 320 if td_iv == "1h" else 260
+    elif p == "10y":
+        outputsize = 2600
+    elif p in ("5y", "3y"):
+        outputsize = 1300
+    elif p == "2y":
+        outputsize = 750
+    elif p == "6mo":
+        outputsize = 180
+    else:
+        outputsize = 380
+
+    resp = requests.get(
+        "https://api.twelvedata.com/time_series",
+        params={
+            "symbol": td_sym,
+            "interval": td_iv,
+            "outputsize": str(outputsize),
+            "apikey": api_key,
+        },
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code == 429:
+        raise RuntimeError("Twelve Data HTTP 429 rate limited")
+    if resp.status_code != 200:
+        raise RuntimeError(f"Twelve Data HTTP {resp.status_code}")
+
+    payload = resp.json()
+    if not isinstance(payload, dict):
+        raise RuntimeError("Twelve Data malformed response")
+    if payload.get("status") == "error":
+        code = payload.get("code")
+        msg = str(payload.get("message") or "Twelve Data API error")
+        if code == 429 or "credit" in msg.lower() or "limit" in msg.lower():
+            raise RuntimeError(f"Twelve Data rate limit: {msg}")
+        raise RuntimeError(f"Twelve Data error: {msg}")
+
+    values = payload.get("values")
+    if not isinstance(values, list) or not values:
+        raise RuntimeError(f"Twelve Data returned empty values for {td_sym} ({td_iv})")
+
+    bars: List[Dict[str, Any]] = []
+    for row in reversed(values):
+        if not isinstance(row, dict):
+            continue
+        dt_raw = str(row.get("datetime") or "").strip()
+        if not dt_raw:
+            continue
+        o = safe_float(row.get("open"))
+        h = safe_float(row.get("high"))
+        l = safe_float(row.get("low"))
+        c = safe_float(row.get("close"))
+        v = safe_float(row.get("volume")) or 0.0
+        if c is None or c <= 0:
+            continue
+        if is_intraday:
+            iso_dt = dt_raw.replace(" ", "T")
+            if len(iso_dt) == 16:
+                iso_dt += ":00"
+            bar = sanitize_intraday_bar(iso_dt, o or c, h or c, l or c, c, v)
+        else:
+            bar = sanitize_ohlcv_bar(dt_raw[:10], o or c, h or c, l or c, c, v)
+        if bar is not None:
+            bars.append(bar)
+
+    if not bars:
+        raise RuntimeError(f"Twelve Data produced 0 valid bars for {td_sym} ({td_iv})")
+    return BarFetchResult(
+        bars=bars,
+        source="twelvedata",
+        adjustment_mode="adjusted" if not is_intraday else "raw",
+        meta={"interval": td_iv},
+    )
+
+
+def test_twelvedata_connection(api_key: str, timeout: float = 8.0) -> Dict[str, Any]:
+    key = (api_key or "").strip()
+    if not key:
+        return {"ok": False, "status": "UNCONFIGURED", "message": "未提供 Twelve Data API Key"}
+    resp = requests.get(
+        "https://api.twelvedata.com/time_series",
+        params={"symbol": "AAPL", "interval": "1day", "outputsize": "2", "apikey": key},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code == 429:
+        return {"ok": False, "status": "RATE_LIMITED", "message": "Twelve Data 免费额度已触发限流 (HTTP 429)"}
+    if resp.status_code in (401, 403):
+        return {"ok": False, "status": "INVALID_KEY", "message": f"Twelve Data 密钥鉴权失败 (HTTP {resp.status_code})"}
+    if resp.status_code != 200:
+        return {"ok": False, "status": "ERROR", "message": f"Twelve Data 返回 HTTP {resp.status_code}"}
+    data = resp.json() if resp.content else {}
+    if isinstance(data, dict) and data.get("status") == "error":
+        msg = str(data.get("message") or "鉴权失败")
+        low = msg.lower()
+        st = "RATE_LIMITED" if ("limit" in low or "credit" in low) else "INVALID_KEY" if ("api key" in low or "invalid" in low) else "ERROR"
+        return {"ok": False, "status": st, "message": msg[:180]}
+    values = data.get("values") if isinstance(data, dict) else None
+    if isinstance(values, list) and values:
+        return {"ok": True, "status": "VERIFIED", "message": f"连接正常 · 已拉取 AAPL 最新日线 ({values[0].get('datetime', '')})"}
+    return {"ok": False, "status": "ERROR", "message": "Twelve Data 未返回有效行情样本"}
+
+
+def test_finnhub_connection(api_key: str, timeout: float = 8.0) -> Dict[str, Any]:
+    key = (api_key or "").strip()
+    if not key:
+        return {"ok": False, "status": "UNCONFIGURED", "message": "未提供 Finnhub API Key"}
+    resp = requests.get(
+        "https://finnhub.io/api/v1/quote",
+        params={"symbol": "AAPL", "token": key},
+        headers=HTTP_HEADERS,
+        timeout=timeout,
+    )
+    if resp.status_code == 429:
+        return {"ok": False, "status": "RATE_LIMITED", "message": "Finnhub 已触发频率限制 (HTTP 429)"}
+    if resp.status_code in (401, 403):
+        return {"ok": False, "status": "INVALID_KEY", "message": f"Finnhub 密钥无效或无权限 (HTTP {resp.status_code})"}
+    if resp.status_code != 200:
+        return {"ok": False, "status": "ERROR", "message": f"Finnhub 返回 HTTP {resp.status_code}"}
+    data = resp.json() if resp.content else {}
+    if isinstance(data, dict) and safe_float(data.get("c")) is not None and float(data["c"]) > 0:
+        return {"ok": True, "status": "VERIFIED", "message": f"连接正常 · AAPL 报价 {data['c']} USD"}
+    return {"ok": False, "status": "ERROR", "message": "Finnhub 返回空报价，请检查密钥权限"}
+
+
+def test_crypto_public_connection(timeout: float = 8.0) -> Dict[str, Any]:
+    for name, url, params in (
+        ("OKX", "https://www.okx.com/api/v5/market/candles", {"instId": "BTC-USDT", "bar": "1H", "limit": "2"}),
+        ("Binance", "https://api.binance.com/api/v3/klines", {"symbol": "BTCUSDT", "interval": "1h", "limit": "2"}),
+    ):
+        try:
+            resp = requests.get(url, params=params, headers=HTTP_HEADERS, timeout=timeout)
+            if resp.status_code == 200:
+                return {"ok": True, "status": "VERIFIED", "message": f"{name} 公共加密 1h/4h/日线接口连接正常（免密钥）"}
+        except Exception:
+            continue
+    return {"ok": False, "status": "ERROR", "message": "OKX / Binance 公共加密接口当前不可达"}

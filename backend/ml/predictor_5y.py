@@ -1211,8 +1211,8 @@ def get_symbol_prediction_and_projection(
             "disclaimer": snap.get("disclaimer"),
         }
 
-    # On-demand single-symbol path: fetch closed 2y bars and compute causal 15D projection + lightweight model
-    bars = gateway.get_historical_bars(canonical, period="2y", interval="1d", closed_only=True) or []
+    # On-demand single-symbol path: fetch closed 5y bars so OOS calibration gate has full history (QPR-012)
+    bars = gateway.get_historical_bars(canonical, period="5y", interval="1d", closed_only=True) or []
     if len(bars) < 55:
         q_gate = evaluate_model_quality_gate(None, single_symbol_mode=True)
         m_card = build_standardized_model_card(

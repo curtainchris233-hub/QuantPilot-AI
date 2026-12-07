@@ -24,10 +24,10 @@ export type Tone = "positive" | "negative" | "caution" | "accent" | "neutral";
 export const RISK_STOP_ACTION = "RISK_STOP";
 
 export const SIGNAL_TABS: { id: PrimarySignalTab; label: string }[] = [
-  { id: "opportunities", label: "今日买卖机会" },
-  { id: "brief", label: "实战早晚报" },
-  { id: "monitor", label: "盘中异动与扫描" },
-  { id: "ledger", label: "历史胜率账本" },
+  { id: "opportunities", label: "交易机会" },
+  { id: "monitor", label: "风险预警" },
+  { id: "brief", label: "每日早报" },
+  { id: "ledger", label: "历史验证" },
 ];
 
 export const SIGNAL_SCOPE_OPTIONS: { id: SignalScope; label: string }[] = [
@@ -70,9 +70,11 @@ export const SIGNAL_PAGE_SIZES = [10, 20, 50] as const;
  * 未提供 1 小时/30 分钟，是因为行情接口的分钟线返回的是未闭合盘中数据，无法与「收盘价触发」的信号口径对齐。
  */
 export const SIGNAL_DETAIL_INTERVALS = [
-  { id: "1d", label: "日K", period: "6mo" },
-  { id: "1wk", label: "周K", period: "2y" },
-  { id: "1mo", label: "月K", period: "5y" },
+  { id: "1h", label: "1小时", period: "3mo" },
+  { id: "4h", label: "4小时", period: "3mo" },
+  { id: "1d", label: "日线", period: "6mo" },
+  { id: "1wk", label: "周线", period: "2y" },
+  { id: "1mo", label: "月线", period: "5y" },
 ] as const;
 
 export type SignalDetailInterval = (typeof SIGNAL_DETAIL_INTERVALS)[number]["id"];

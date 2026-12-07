@@ -978,7 +978,7 @@ def execute_factor_study_request(
 
     universe_ref_in = str(payload.get("universe_ref") or payload.get("universe") or "group:00｜核心投资池").strip()
     period = str(payload.get("period") or "2y").strip().lower()
-    if period not in ("6mo", "1y", "2y", "3y", "5y"):
+    if period not in ("6mo", "1y", "2y", "3y", "5y", "10y"):
         period = "2y"
     max_syms = max(3, min(int(payload.get("max_symbols") or max_symbols_cap), max_symbols_cap))
     custom_syms = payload.get("custom_symbols") or payload.get("symbols")

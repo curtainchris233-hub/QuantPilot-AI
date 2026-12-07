@@ -9872,6 +9872,126 @@
         "title": "IntelligenceCandidateFactorsResponse",
         "type": "object"
       },
+      "InternalCronTickOut": {
+        "additionalProperties": true,
+        "properties": {
+          "business_key": {
+            "title": "Business Key",
+            "type": "string"
+          },
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "errors_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors Count"
+          },
+          "job_run_id": {
+            "title": "Job Run Id",
+            "type": "integer"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "scanned_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned Count"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "ok",
+          "deduplicated",
+          "job_run_id",
+          "business_key",
+          "status"
+        ],
+        "title": "InternalCronTickOut",
+        "type": "object"
+      },
+      "InternalCronTickRequest": {
+        "properties": {
+          "cron": {
+            "default": "",
+            "description": "Triggering cron expression",
+            "title": "Cron",
+            "type": "string"
+          },
+          "mode": {
+            "default": "market_tick",
+            "description": "market_tick | intraday_4h | morning_brief",
+            "title": "Mode",
+            "type": "string"
+          },
+          "scheduled_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO UTC scheduled wall-clock timestamp",
+            "title": "Scheduled Time"
+          }
+        },
+        "title": "InternalCronTickRequest",
+        "type": "object"
+      },
       "JobCancelResponse": {
         "additionalProperties": true,
         "properties": {
@@ -13693,6 +13813,92 @@
         "title": "ProviderCatalogResponse",
         "type": "object"
       },
+      "ProviderUsageOut": {
+        "properties": {
+          "quota_limit": {
+            "title": "Quota Limit",
+            "type": "integer"
+          },
+          "used_count": {
+            "title": "Used Count",
+            "type": "integer"
+          },
+          "warn_level": {
+            "title": "Warn Level",
+            "type": "string"
+          },
+          "window_key": {
+            "title": "Window Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_key",
+          "used_count",
+          "quota_limit",
+          "warn_level"
+        ],
+        "title": "ProviderUsageOut",
+        "type": "object"
+      },
+      "QuotaMeterOut": {
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          },
+          "warn_level": {
+            "title": "Warn Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "connected",
+          "used",
+          "limit",
+          "warn_level"
+        ],
+        "title": "QuotaMeterOut",
+        "type": "object"
+      },
+      "QuotaSummaryOut": {
+        "properties": {
+          "compute_jobs": {
+            "$ref": "#/components/schemas/QuotaMeterOut"
+          },
+          "email_deliveries": {
+            "$ref": "#/components/schemas/QuotaMeterOut"
+          },
+          "market_requests": {
+            "$ref": "#/components/schemas/QuotaMeterOut"
+          },
+          "window_key": {
+            "title": "Window Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_key",
+          "market_requests",
+          "email_deliveries",
+          "compute_jobs"
+        ],
+        "title": "QuotaSummaryOut",
+        "type": "object"
+      },
       "QuoteResponse": {
         "additionalProperties": true,
         "properties": {
@@ -14712,6 +14918,56 @@
           "generation_mode"
         ],
         "title": "ResearchBriefResponse",
+        "type": "object"
+      },
+      "ResendWebhookOut": {
+        "properties": {
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "mapped_status": {
+            "title": "Mapped Status",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Message Id"
+          },
+          "svix_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Svix Id"
+          },
+          "updated_rows": {
+            "title": "Updated Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "event_type",
+          "mapped_status",
+          "updated_rows"
+        ],
+        "title": "ResendWebhookOut",
         "type": "object"
       },
       "RiskPolicyMutationResponse": {
@@ -17852,6 +18108,234 @@
           "duration_ms"
         ],
         "title": "SecuritySearchResponse",
+        "type": "object"
+      },
+      "ServiceConnectionItemOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "description_zh": {
+            "title": "Description Zh",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "last_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Verified At"
+          },
+          "masked_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masked Hint"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "requires_key": {
+            "title": "Requires Key",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ProviderUsageOut"
+          }
+        },
+        "required": [
+          "provider",
+          "name",
+          "subtitle",
+          "category",
+          "requires_key",
+          "configured",
+          "source",
+          "status",
+          "placeholder",
+          "description_zh",
+          "usage"
+        ],
+        "title": "ServiceConnectionItemOut",
+        "type": "object"
+      },
+      "ServiceConnectionSaveRequest": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Write-only API key / secret encrypted at rest",
+            "title": "Api Key"
+          },
+          "config": {
+            "additionalProperties": true,
+            "description": "Non-secret provider configuration",
+            "title": "Config",
+            "type": "object"
+          }
+        },
+        "title": "ServiceConnectionSaveRequest",
+        "type": "object"
+      },
+      "ServiceConnectionTestOut": {
+        "properties": {
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "provider",
+          "ok",
+          "checked_at"
+        ],
+        "title": "ServiceConnectionTestOut",
+        "type": "object"
+      },
+      "ServiceConnectionTestRequest": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional unsaved key to test without persisting",
+            "title": "Api Key"
+          }
+        },
+        "title": "ServiceConnectionTestRequest",
+        "type": "object"
+      },
+      "ServiceConnectionsListOut": {
+        "properties": {
+          "encryption_active": {
+            "title": "Encryption Active",
+            "type": "boolean"
+          },
+          "owner_scope": {
+            "title": "Owner Scope",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceConnectionItemOut"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "quota_summary": {
+            "$ref": "#/components/schemas/QuotaSummaryOut"
+          }
+        },
+        "required": [
+          "owner_scope",
+          "encryption_active",
+          "providers",
+          "quota_summary"
+        ],
+        "title": "ServiceConnectionsListOut",
         "type": "object"
       },
       "SettingItemSchema": {
@@ -28312,6 +28796,82 @@
         ]
       }
     },
+    "/api/internal/cron/tick": {
+      "post": {
+        "description": "Authoritative zero-Mac-mini cloud cron entrypoint (idempotent via business_key: C01 / E08).",
+        "operationId": "run_internal_cron_tick_api_internal_cron_tick_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-QuantPilot-Service-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-Service-Secret"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-User-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-User-Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalCronTickRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalCronTickOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Internal Cron Tick",
+        "tags": [
+          "Cloud Service Connections & Cron"
+        ]
+      }
+    },
     "/api/jobs": {
       "get": {
         "description": "List local research jobs ordered newest-first.",
@@ -28767,7 +29327,7 @@
     },
     "/api/market/bars/{symbol}": {
       "get": {
-        "description": "Get historical OHLCV bars for candlestick charts and quantitative calculation.\nPreserves bare Bar[] response shape (H3).",
+        "description": "Get historical OHLCV bars for candlestick charts and quantitative calculation.\nEnforces strict multi-timeframe integrity: intraday requests (1h/60m/4h/240m) route\nthrough the intraday pipeline and never silently return daily bars (QPR-002).",
         "operationId": "get_bars_api_market_bars__symbol__get",
         "parameters": [
           {
@@ -28780,13 +29340,13 @@
             }
           },
           {
-            "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y",
+            "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y",
             "in": "query",
             "name": "period",
             "required": false,
             "schema": {
               "default": "1y",
-              "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y",
+              "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y",
               "title": "Period",
               "type": "string"
             }
@@ -29260,13 +29820,13 @@
             }
           },
           {
-            "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y",
+            "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y",
             "in": "query",
             "name": "period",
             "required": false,
             "schema": {
               "default": "1y",
-              "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y",
+              "description": "5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y",
               "title": "Period",
               "type": "string"
             }
@@ -32710,6 +33270,315 @@
         ]
       }
     },
+    "/api/settings/connections": {
+      "get": {
+        "description": "Return desensitized statuses & free-tier quota counters for all 6 cloud service providers.",
+        "operationId": "get_service_connections_api_settings_connections_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-QuantPilot-Service-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-Service-Secret"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-User-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-User-Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceConnectionsListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Service Connections",
+        "tags": [
+          "Cloud Service Connections & Cron"
+        ]
+      }
+    },
+    "/api/settings/connections/{provider}": {
+      "delete": {
+        "description": "Clear stored encrypted secret for a provider.",
+        "operationId": "clear_service_connection_api_settings_connections__provider__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-Service-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-Service-Secret"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-User-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-User-Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceConnectionItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Service Connection",
+        "tags": [
+          "Cloud Service Connections & Cron"
+        ]
+      },
+      "put": {
+        "description": "Encrypt and persist a provider API key or non-secret configuration (write-only).",
+        "operationId": "put_service_connection_api_settings_connections__provider__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-Service-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-Service-Secret"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-User-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-User-Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceConnectionSaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceConnectionItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Service Connection",
+        "tags": [
+          "Cloud Service Connections & Cron"
+        ]
+      }
+    },
+    "/api/settings/connections/{provider}/test": {
+      "post": {
+        "description": "Execute a real connectivity check against the provider and persist status.",
+        "operationId": "run_service_connection_test_api_settings_connections__provider__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-Service-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-Service-Secret"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-User-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-User-Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceConnectionTestRequest",
+                "default": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceConnectionTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Service Connection Test",
+        "tags": [
+          "Cloud Service Connections & Cron"
+        ]
+      }
+    },
     "/api/settings/diagnostics/export": {
       "get": {
         "description": "Export a secret-redacted diagnostics & 7-domain OTel telemetry bundle (zero secrets/tokens/cookies/tracebacks).",
@@ -32859,6 +33728,72 @@
         "summary": "Test Llm Connection",
         "tags": [
           "System Settings"
+        ]
+      }
+    },
+    "/api/settings/quota": {
+      "get": {
+        "description": "Return the 3-meter free-tier quota & compute usage summary.",
+        "operationId": "get_service_quota_api_settings_quota_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-QuantPilot-Service-Secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-Service-Secret"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-QuantPilot-User-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-User-Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Service Quota",
+        "tags": [
+          "Cloud Service Connections & Cron"
         ]
       }
     },
@@ -37343,13 +38278,13 @@
             }
           },
           {
-            "description": "1mo | 1wk | 1d | 60m",
+            "description": "1mo | 1wk | 1d | 4h | 1h | 60m",
             "in": "query",
             "name": "interval",
             "required": false,
             "schema": {
               "default": "1d",
-              "description": "1mo | 1wk | 1d | 60m",
+              "description": "1mo | 1wk | 1d | 4h | 1h | 60m",
               "title": "Interval",
               "type": "string"
             }
@@ -37819,13 +38754,13 @@
             }
           },
           {
-            "description": "1mo | 1wk | 1d | 60m",
+            "description": "1mo | 1wk | 1d | 4h | 1h | 60m",
             "in": "query",
             "name": "interval",
             "required": false,
             "schema": {
               "default": "1d",
-              "description": "1mo | 1wk | 1d | 60m",
+              "description": "1mo | 1wk | 1d | 4h | 1h | 60m",
               "title": "Interval",
               "type": "string"
             }
@@ -38018,6 +38953,56 @@
         "summary": "Get Symbol Pine Script",
         "tags": [
           "K-Line Trend Workbench"
+        ]
+      }
+    },
+    "/api/webhooks/resend": {
+      "post": {
+        "description": "Receive Resend delivery receipt events (delivered / bounced / complained) and update ledger (C05 / E12).",
+        "operationId": "receive_resend_delivery_webhook_api_webhooks_resend_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-quantpilot-service-secret",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Quantpilot-Service-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResendWebhookOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive Resend Delivery Webhook",
+        "tags": [
+          "Cloud Service Connections & Cron"
         ]
       }
     },

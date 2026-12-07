@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request, Response, status
@@ -23,6 +24,7 @@ from security.local_auth import (
     is_valid_loopback_origin,
 )
 from security.service_auth import gateway_auth_enabled, require_gateway_access
+from api.settings_connections import router as settings_connections_router
 from api import (
     market_router,
     scoring_router,
@@ -230,6 +232,7 @@ app.include_router(signals_router)
 app.include_router(backtest_router)
 app.include_router(screener_router)
 app.include_router(settings_router)
+app.include_router(settings_connections_router)
 app.include_router(research_router)
 app.include_router(intelligence_router)
 app.include_router(trend_router)
@@ -246,29 +249,55 @@ app.include_router(engine_router)
 app.include_router(securities_router)
 
 
+_HEALTHZ_DB_CACHE: dict[str, object] = {"checked_mono": 0.0, "ok": False, "ms": None}
+
+
 @app.get("/healthz", include_in_schema=False)
-def healthz(response: Response):
+def healthz(response: Response, deep: bool = False):
+    import time as _time
+
     db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    git_sha = os.environ.get("GIT_COMMIT_SHA", "local").strip() or "local"
     table_count = 0
     data_version = None
-    try:
-        with database.engine.connect() as connection:
-            connection.exec_driver_sql("SELECT 1")
-            if db_dialect == "sqlite":
-                row = connection.exec_driver_sql("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()
-                table_count = int(row[0]) if row else 0
-                dv_row = connection.exec_driver_sql("PRAGMA data_version").fetchone()
-                data_version = int(dv_row[0]) if dv_row else None
-    except SQLAlchemyError:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return {"status": "DEGRADED", "version": settings.APP_VERSION}
+    now_mono = _time.monotonic()
+    # In cloud PostgreSQL (Neon Serverless), cache the SELECT 1 ping for 600s unless ?deep=true
+    # so 30s container healthchecks never keep Neon compute awake 24/7 (C01 / C06).
+    skip_pg_ping = (
+        not deep
+        and db_dialect != "sqlite"
+        and _HEALTHZ_DB_CACHE["ok"]
+        and (now_mono - float(_HEALTHZ_DB_CACHE["checked_mono"])) < 600.0
+    )
+    db_latency_ms = _HEALTHZ_DB_CACHE["ms"]
+    if not skip_pg_ping:
+        t0 = _time.monotonic()
+        try:
+            with database.engine.connect() as connection:
+                connection.exec_driver_sql("SELECT 1")
+                if db_dialect == "sqlite":
+                    row = connection.exec_driver_sql(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+                    ).fetchone()
+                    table_count = int(row[0]) if row else 0
+                    dv_row = connection.exec_driver_sql("PRAGMA data_version").fetchone()
+                    data_version = int(dv_row[0]) if dv_row else None
+            db_latency_ms = round((_time.monotonic() - t0) * 1000.0, 1)
+            _HEALTHZ_DB_CACHE.update({"checked_mono": now_mono, "ok": True, "ms": db_latency_ms})
+        except SQLAlchemyError:
+            _HEALTHZ_DB_CACHE.update({"checked_mono": now_mono, "ok": False, "ms": None})
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"status": "DEGRADED", "version": settings.APP_VERSION, "git_sha": git_sha}
     return {
         "status": "HEALTHY",
         "version": settings.APP_VERSION,
         "app_version": settings.APP_VERSION,
+        "git_sha": git_sha,
         "db_dialect": db_dialect,
+        "db_latency_ms": db_latency_ms,
         "db_schema_version": f"{settings.APP_VERSION}#{table_count}",
         "data_version": data_version,
+        "live_trading_enabled": False,
     }
 
 

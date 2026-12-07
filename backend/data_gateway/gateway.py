@@ -225,6 +225,7 @@ PERIOD_SPECS: Dict[str, Dict[str, Any]] = {
     # Yahoo v8 does not reliably accept range="3y"; fetch 5y and slice cleanly to 3y.
     "3y": {"days": 1096, "months": 0, "years": 3, "yahoo_range": "5y", "tencent_count": 820},
     "5y": {"days": 1826, "months": 0, "years": 5, "yahoo_range": "5y", "tencent_count": 1320},
+    "10y": {"days": 3653, "months": 0, "years": 10, "yahoo_range": "10y", "tencent_count": 2640},
 }
 
 INTERVAL_MAP: Dict[str, str] = {
@@ -502,8 +503,10 @@ def _plan_bar_sync(
         yahoo_range, tencent_count = "1y", 280
     elif gap_days <= 700:
         yahoo_range, tencent_count = "2y", 550
-    else:
+    elif gap_days <= 1800:
         yahoo_range, tencent_count = "5y", 1320
+    else:
+        yahoo_range, tencent_count = "10y", 2640
 
     return {
         "action": "fetch_incremental",
@@ -2003,6 +2006,25 @@ class MarketDataGateway:
                 return "60m" if target_iv == "4h" else target_iv
 
             provider_interval = "60m" if target_iv == "4h" else target_iv
+            try:
+                from data_gateway.commercial_providers import (
+                    fetch_twelvedata_bars,
+                    supports_twelvedata,
+                )
+
+                if supports_twelvedata(ident):
+                    intraday_candidates.append(
+                        (
+                            "twelvedata",
+                            lambda: fetch_twelvedata_bars(
+                                ident,
+                                period=range_str,
+                                interval=target_iv,
+                            ),
+                        )
+                    )
+            except Exception:
+                pass
             if ident["market"] == "crypto":
                 intraday_candidates.extend(
                     [
@@ -3375,18 +3397,22 @@ class MarketDataGateway:
         market_tz: Optional[str] = None,
         currency: Optional[str] = None,
         replace_incompatible: bool = False,
+        interval: str = "1d",
     ) -> int:
         if not bars:
             return 0
 
+        norm_iv = (interval or "1d").strip().lower()
+        is_intraday = norm_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m")
         # Deduplicate in-memory by date (last wins) to prevent Postgres CardinalityViolation.
         deduped: Dict[str, Dict[str, Any]] = {}
         now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
         for b in bars:
             if not isinstance(b, dict):
                 continue
-            d_str = _parse_iso_bar_date(b.get("date"))
-            if d_str is None:
+            raw_dt = str(b.get("date") or b.get("time") or "").strip()
+            d_str = raw_dt.replace(" ", "T") if (is_intraday and len(raw_dt) >= 10) else _parse_iso_bar_date(raw_dt)
+            if not d_str:
                 continue
             o = safe_float(b.get("open"))
             h = safe_float(b.get("high"))
@@ -3416,7 +3442,10 @@ class MarketDataGateway:
             tr_r = round(raw_tr, 6) if (raw_tr is not None and math.isfinite(raw_tr) and raw_tr >= 0.0) else None
             deduped[d_str] = {
                 "symbol": canonical_symbol,
+                "interval": norm_iv,
                 "date": d_str,
+                "bar_end": b.get("bar_end"),
+                "is_closed": bool(b.get("is_closed", True)),
                 "open": o_r,
                 "high": h_r,
                 "low": l_r,
@@ -3442,6 +3471,7 @@ class MarketDataGateway:
             if replace_incompatible:
                 db.query(HistoricalBar).filter(
                     HistoricalBar.symbol == canonical_symbol,
+                    HistoricalBar.interval == norm_iv,
                     or_(
                         HistoricalBar.adjustment_mode.is_(None),
                         HistoricalBar.adjustment_mode != adjustment_mode,
@@ -3455,8 +3485,10 @@ class MarketDataGateway:
                     chunk = rows[i : i + UPSERT_CHUNK_SIZE]
                     stmt = dialect_insert(table).values(chunk)
                     stmt = stmt.on_conflict_do_update(
-                        index_elements=["symbol", "date"],
+                        index_elements=["symbol", "interval", "date"],
                         set_={
+                            "bar_end": stmt.excluded.bar_end,
+                            "is_closed": stmt.excluded.is_closed,
                             "open": stmt.excluded.open,
                             "high": stmt.excluded.high,
                             "low": stmt.excluded.low,
@@ -3477,7 +3509,7 @@ class MarketDataGateway:
                 existing_map = {
                     r.date: r
                     for r in db.query(HistoricalBar)
-                    .filter_by(symbol=canonical_symbol)
+                    .filter_by(symbol=canonical_symbol, interval=norm_iv)
                     .all()
                 }
                 for row in rows:
@@ -3498,14 +3530,16 @@ class MarketDataGateway:
             db.close()
 
     def _load_bars_from_db(
-        self, canonical_symbol: str
+        self, canonical_symbol: str, interval: str = "1d"
     ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         ensure_market_tables()
+        norm_iv = (interval or "1d").strip().lower()
+        is_intraday = norm_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m")
         db = SessionLocal()
         try:
             rows = (
                 db.query(HistoricalBar)
-                .filter_by(symbol=canonical_symbol)
+                .filter_by(symbol=canonical_symbol, interval=norm_iv)
                 .order_by(HistoricalBar.date.asc())
                 .all()
             )
@@ -3520,8 +3554,8 @@ class MarketDataGateway:
             last_ccy: Optional[str] = None
 
             for r in rows:
-                d_str = _parse_iso_bar_date(r.date)
-                if d_str is None:
+                d_str = str(r.date).strip() if (is_intraday and r.date) else _parse_iso_bar_date(r.date)
+                if not d_str:
                     continue
                 o = safe_float(r.open)
                 h = safe_float(r.high)

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import clsx from "clsx";
 import {
   Activity,
   CheckCircle2,
@@ -50,6 +51,7 @@ import {
   type SettingsAppearanceValues,
 } from "@/features/settings/SettingsAppearanceZone";
 import { SettingsStatusRail } from "@/features/settings/SettingsStatusRail";
+import { CloudConnectionsPanel } from "@/features/settings/CloudConnectionsPanel";
 import { SystemReliabilityCard } from "@/components/SystemReliabilityCard";
 import { WebhookSettingsCard } from "@/components/WebhookSettingsCard";
 import {
@@ -212,11 +214,19 @@ export default function SettingsPage() {
     setMarketColorScheme,
   } = usePreferences();
 
-  const [category, setCategory] = useState<SettingsCategoryKey>("appearance");
+  const [category, setCategory] = useState<SettingsCategoryKey>("integrations");
   useEffect(() => {
     try {
       const tab = new URLSearchParams(window.location.search).get("tab");
-      if (tab === "data" || tab === "notifications" || tab === "trading_risk" || tab === "account" || tab === "system" || tab === "appearance") {
+      if (
+        tab === "integrations" ||
+        tab === "data" ||
+        tab === "notifications" ||
+        tab === "trading_risk" ||
+        tab === "account" ||
+        tab === "system" ||
+        tab === "appearance"
+      ) {
         setCategory(tab);
       }
     } catch {
@@ -612,22 +622,39 @@ export default function SettingsPage() {
 
   return (
     <div className={`min-w-0 space-y-3 ${DENSE_TABLE}`}>
-      {/* 标题行：标题 + 真实运行模式（参考图此处为「演示数据」徽标；本页不展示演示数据） */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {/* 标题行（07-系统设置.png）：系统设置 + 云端运行副标题 */}
+      <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
+        <div>
           <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">系统设置</h1>
-          <Pill tone="neutral" title="运行模式与当前身份来自后端会话，不是装饰文案">
-            {runtimeLabel} · {roleLabel}
-          </Pill>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-micro text-muted">
+            <span>云端运行 · 无需本机常驻</span>
+            <Pill tone="neutral" title="运行模式与当前身份来自后端会话，不是装饰文案">
+              {runtimeLabel} · {roleLabel}
+            </Pill>
+          </div>
         </div>
       </div>
 
-      <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[204px_minmax(0,1fr)_minmax(290px,344px)]">
-        {/* 左：设置分类导航 */}
-        <SettingsCategoryNav value={category} onChange={setCategory} />
+      {/* 顶部 5 个横向页签（服务接入 | 数据与任务 | 邮件与提醒 | 账户与安全 | 外观偏好） */}
+      <SettingsCategoryNav value={category} onChange={setCategory} />
 
-        {/* 中：当前分类的参数表单 */}
+      <div className={clsx("min-w-0 space-y-3", category !== "integrations" && "grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(290px,344px)]")}>
+        {/* 主内容区 */}
         <div className="min-w-0 space-y-3">
+
+      {/* ================================================= 服务接入（默认） */}
+      {category === "integrations" ? (
+        <section
+          role="tabpanel"
+          id={settingsPanelId("integrations")}
+          aria-labelledby={settingsTabId("integrations")}
+          aria-label="服务接入"
+          tabIndex={-1}
+          className="space-y-3"
+        >
+          <CloudConnectionsPanel canAccessPrivate={canAccessPrivate} />
+        </section>
+      ) : null}
 
       {/* ================================================= 外观与显示 */}
       {category === "appearance" ? (
@@ -1028,8 +1055,8 @@ export default function SettingsPage() {
         </section>
       ) : null}
 
-      {/* ================================================= 系统状态 */}
-      {category === "system" ? (
+      {/* ================================================= 系统状态与脱敏诊断（合并入账户与安全） */}
+      {category === "account" || category === "system" ? (
         <section
           role="tabpanel"
           id={settingsPanelId("system")}
@@ -1629,6 +1656,8 @@ export default function SettingsPage() {
         </div>
 
         {/* 右：系统状态与账户/管理员入口 */}
+      {/* 右侧状态栏：在非「服务接入」页签展示，避免挤压 2x3 服务接入卡片 */}
+      {category !== "integrations" ? (
         <SettingsStatusRail
           services={railServices}
           servicesState={servicesState}
@@ -1642,6 +1671,7 @@ export default function SettingsPage() {
           accessTierLabel={accessTierLabel}
           runtimeLabel={runtimeLabel}
         />
+      ) : null}
       </div>
     </div>
   );

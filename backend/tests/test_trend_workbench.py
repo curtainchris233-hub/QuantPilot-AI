@@ -268,12 +268,19 @@ def test_dual_mode_bearish_plan_and_ashare_60m_honest_fallback(monkeypatch):
 
     monkeypatch.setattr(gateway, "get_trend_bars", fake_trend_bars)
 
-    # 1. Requesting 60m on A-Share degrades honestly to 1d with explicit note; default allow_short=False avoids buying!
-    res_long_only = client.get("/api/trend/analyze/600519.SH?interval=60m&allow_short=false")
+    # 1. Requesting 60m when intraday bars are unavailable MUST return 422 INTERVAL_UNAVAILABLE (never fake 1d bars: QPR-002)
+    res_60m = client.get("/api/trend/analyze/600519.SH?interval=60m&allow_short=false")
+    assert res_60m.status_code == 422
+    detail_60m = res_60m.json()["detail"]
+    assert detail_60m["code"] == "INTERVAL_UNAVAILABLE"
+    assert detail_60m["requested_interval"] == "60m"
+    assert detail_60m["actual_interval"] is None
+
+    # 1b. On 1d with default allow_short=False, bearish trend avoids buying!
+    res_long_only = client.get("/api/trend/analyze/600519.SH?interval=1d&allow_short=false")
     assert res_long_only.status_code == 200
     d_lo = res_long_only.json()
     assert d_lo["effective_interval"] == "1d"
-    assert d_lo["degraded_interval_note"] is not None
     assert d_lo["plan"]["action"] == "AVOID_OR_REDUCE"
     assert d_lo["plan"]["entry_zone"] is None
 

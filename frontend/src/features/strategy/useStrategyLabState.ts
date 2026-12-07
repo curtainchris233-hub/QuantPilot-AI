@@ -414,7 +414,11 @@ export function useStrategyLabState() {
     tab === "cash_parking" ||
     tab === "batch";
   const primaryTab: "copilot" | "portfolio" | "single" | "factors" | "studio" | "governance" =
-    isSingleDiagnosticGroup ? "single" : tab;
+    isSingleDiagnosticGroup || tab === "portfolio"
+      ? "single"
+      : tab === "governance"
+        ? "factors"
+        : tab;
 
   return {
     router,

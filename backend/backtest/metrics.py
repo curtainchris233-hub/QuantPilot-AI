@@ -439,11 +439,16 @@ class BacktestMetricsCalculator:
         winning_trades = [t for t in closed if float(t.get("pnl") or 0.0) > 0]
         losing_trades = [t for t in closed if float(t.get("pnl") or 0.0) < 0]
 
-        win_rate = (len(winning_trades) / trade_count * 100.0) if trade_count > 0 else None
+        win_rate_sample_sufficient = trade_count >= 10
+        win_rate = (len(winning_trades) / trade_count * 100.0) if win_rate_sample_sufficient else None
 
         gross_profit = sum(float(t.get("pnl") or 0.0) for t in winning_trades)
         gross_loss = abs(sum(float(t.get("pnl") or 0.0) for t in losing_trades))
-        profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 1e-9 else None
+        profit_factor = (
+            round(gross_profit / gross_loss, 2)
+            if (win_rate_sample_sufficient and gross_loss > 1e-9)
+            else None
+        )
 
         avg_win = float(np.mean([float(t["pnl"]) for t in winning_trades])) if winning_trades else None
         avg_loss = float(np.mean([float(t["pnl"]) for t in losing_trades])) if losing_trades else None
@@ -624,6 +629,9 @@ class BacktestMetricsCalculator:
             "return_t_stat": return_t_stat,
             "return_p_value": return_p_value,
             "win_rate_pct": round(win_rate, 2) if win_rate is not None else None,
+            "win_rate_sample_sufficient": win_rate_sample_sufficient,
+            "closed_trade_count": trade_count,
+            "min_trades_for_win_rate": 10,
             "profit_factor": profit_factor,
             "payoff_ratio": payoff_ratio,
             "expectancy_amount": expectancy_amount,

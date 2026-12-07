@@ -34,8 +34,8 @@ const PAGES: PageCase[] = [
     id: "home",
     route: "/",
     endpoint: "/api/intelligence/news",
-    errorState: /要闻暂不可用|暂无可展示且可追溯来源的要闻/,
-    emptyState: /暂无可展示且可追溯来源的要闻|要闻暂不可用/,
+    errorState: /要闻暂不可用|暂无市场要闻|暂无可展示且可追溯来源的要闻/,
+    emptyState: /暂无最新早报或市场要闻|暂无市场要闻|暂无可展示且可追溯来源的要闻|要闻暂不可用/,
   },
   {
     id: "screener",
@@ -45,17 +45,17 @@ const PAGES: PageCase[] = [
     emptyState: /没有标的满足当前筛选门槛|筛选失败/,
   },
   {
-    id: "trend",
-    route: "/trend",
-    endpoint: "/api/trend/analyze/NVDA",
-    errorState: /趋势结构计算失败/,
-    emptyState: /趋势结构计算失败|暂无结构分析数据|不可用/,
+    id: "stock_chart",
+    route: "/stock/NVDA",
+    endpoint: "/api/market/bars/NVDA",
+    errorState: /K 线加载失败|暂不可用|不可用|失败/,
+    emptyState: /暂无|不可用|失败/,
   },
   {
-    id: "predictions",
-    route: "/predictions?view=report&symbol=NVDA",
+    id: "stock_research",
+    route: "/stock/NVDA?tab=research",
     endpoint: "/api/research/NVDA",
-    errorState: /无法生成 NVDA 研报/,
+    errorState: /无法生成 NVDA 研报|研报加载失败|暂不可用/,
     emptyState: /数据不可用|数据暂缺|暂无财报明细快照|无法生成 NVDA 研报/,
   },
   {
@@ -81,10 +81,10 @@ const PAGES: PageCase[] = [
   },
   {
     id: "settings",
-    route: "/settings",
+    route: "/settings?tab=account",
     endpoint: "/api/settings/health",
-    errorState: /健康检查失败|功能状态读取失败|检测失败|无法读取服务状态/,
-    emptyState: /状态未知|不可用|读取失败|健康检查失败/,
+    errorState: /健康检查失败|功能状态读取失败|检测失败|无法读取服务状态|公开只读 · 诊断受限/,
+    emptyState: /状态未知|不可用|读取失败|健康检查失败|公开只读 · 诊断受限/,
   },
 ];
 

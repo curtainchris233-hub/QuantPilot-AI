@@ -452,21 +452,39 @@ async function fetchZeroKeyCryptoBars(sym: string): Promise<{ bars: Bar[]; sourc
   throw new Error(`公共加密行情源均不可用 (${errors.join("; ")})`);
 }
 
-async function fetchTwelveDataBars(sym: string, apiKey: string, period = "1y", signal?: AbortSignal): Promise<Bar[]> {
-  const outputsize = period === "2y" || period === "5y" ? 500 : period === "6mo" ? 140 : 260;
+async function fetchTwelveDataBars(
+  sym: string,
+  apiKey: string,
+  period = "1y",
+  signal?: AbortSignal,
+  interval = "1d",
+): Promise<Bar[]> {
+  const normIv = String(interval || "1d").trim().toLowerCase();
+  const tdIv =
+    normIv === "1h" || normIv === "60m"
+      ? "1h"
+      : normIv === "4h" || normIv === "240m"
+        ? "4h"
+        : normIv === "1wk" || normIv === "1w"
+          ? "1week"
+          : normIv === "1mo"
+            ? "1month"
+            : "1day";
+  const isIntraday = tdIv === "1h" || tdIv === "4h";
+  const outputsize = isIntraday ? 320 : period === "10y" ? 2600 : period === "2y" || period === "3y" || period === "5y" ? 1300 : period === "6mo" ? 180 : 300;
   const tdSym = toTwelveDataSymbol(sym);
   const resp = await fetch(
-    `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(tdSym)}&interval=1day&outputsize=${outputsize}&apikey=${encodeURIComponent(apiKey)}`,
+    `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(tdSym)}&interval=${encodeURIComponent(tdIv)}&outputsize=${outputsize}&apikey=${encodeURIComponent(apiKey)}`,
     { signal },
   );
   if (!resp.ok) throw new Error(`Twelve Data 返回 HTTP ${resp.status}`);
   const data = (await resp.json()) as { status?: string; message?: string; values?: Record<string, string>[] };
   if (data.status === "error" || !Array.isArray(data.values)) {
-    throw new Error(data.message || "Twelve Data 未返回有效日线");
+    throw new Error(data.message || "Twelve Data 未返回有效 K 线");
   }
   return data.values
     .map((v) => ({
-      date: String(v.datetime || "").slice(0, 10),
+      date: isIntraday ? String(v.datetime || "").replace(" ", "T") : String(v.datetime || "").slice(0, 10),
       open: Number(v.open),
       high: Number(v.high),
       low: Number(v.low),
@@ -486,7 +504,7 @@ async function fetchFmpBars(sym: string, apiKey: string, signal?: AbortSignal): 
   const rows = (await resp.json()) as Record<string, unknown>[];
   if (!Array.isArray(rows) || !rows.length) throw new Error("FMP 未返回有效日线");
   return rows
-    .slice(0, 360)
+    .slice(0, 750)
     .map((v) => ({
       date: String(v.date || "").slice(0, 10),
       open: Number(v.open),
@@ -526,21 +544,25 @@ export async function fetchByokBars(
   rawSymbol: string,
   period = "1y",
   signal?: AbortSignal,
+  interval = "1d",
 ): Promise<{ bars: Bar[]; source: string } | null> {
   const sym = normalizeShowcaseSymbol(rawSymbol);
   if (!sym) return null;
-  const hit = BYOK_BARS_CACHE.get(sym);
+  const normIv = String(interval || "1d").trim().toLowerCase();
+  const isIntraday = normIv === "1h" || normIv === "60m" || normIv === "4h" || normIv === "240m";
+  const cacheKey = `${sym}::${normIv}`;
+  const hit = BYOK_BARS_CACHE.get(cacheKey);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
-    return { bars: sliceBarsByPeriod(hit.bars, period), source: hit.source };
+    return { bars: isIntraday ? hit.bars : sliceBarsByPeriod(hit.bars, period), source: hit.source };
   }
 
-  let pending = BYOK_INFLIGHT.get(sym);
+  let pending = BYOK_INFLIGHT.get(cacheKey);
   if (!pending) {
     pending = (async (): Promise<{ bars: Bar[]; source: string } | null> => {
-      // Zero-key multi-provider public CORS for any *-USDT crypto pair
-      if (sym.endsWith("-USDT")) {
+      // Zero-key multi-provider public CORS for any *-USDT crypto pair (daily only here; intraday handled at edge)
+      if (sym.endsWith("-USDT") && !isIntraday) {
         const res = await fetchZeroKeyCryptoBars(sym);
-        BYOK_BARS_CACHE.set(sym, { bars: res.bars, ts: Date.now(), source: res.source });
+        BYOK_BARS_CACHE.set(cacheKey, { bars: res.bars, ts: Date.now(), source: res.source });
         return res;
       }
 
@@ -550,27 +572,29 @@ export async function fetchByokBars(
 
       let bars: Bar[];
       if (cfg.marketProvider === "twelvedata") {
-        bars = await fetchTwelveDataBars(sym, key, "2y");
+        bars = await fetchTwelveDataBars(sym, key, isIntraday ? "3mo" : "2y", undefined, normIv);
       } else if (cfg.marketProvider === "fmp") {
+        if (isIntraday) return null; // FMP EOD endpoint cannot supply 1h/4h bars
         bars = await fetchFmpBars(sym, key);
       } else if (cfg.marketProvider === "finnhub") {
+        if (isIntraday) return null;
         bars = await fetchFinnhubBars(sym, key, "2y");
       } else {
         return null;
       }
 
       const source = `byok_${cfg.marketProvider}`;
-      BYOK_BARS_CACHE.set(sym, { bars, ts: Date.now(), source });
+      BYOK_BARS_CACHE.set(cacheKey, { bars, ts: Date.now(), source });
       return { bars, source };
     })().finally(() => {
-      BYOK_INFLIGHT.delete(sym);
+      BYOK_INFLIGHT.delete(cacheKey);
     });
-    BYOK_INFLIGHT.set(sym, pending);
+    BYOK_INFLIGHT.set(cacheKey, pending);
   }
 
   const res = await pending;
   if (signal?.aborted || !res) return null;
-  return { bars: sliceBarsByPeriod(res.bars, period), source: res.source };
+  return { bars: isIntraday ? res.bars : sliceBarsByPeriod(res.bars, period), source: res.source };
 }
 
 export function quoteFromBars(sym: string, bars: Bar[], source: string): Quote {
@@ -699,24 +723,27 @@ export async function tryResolveByokAfterNotPreloaded<T>(
 
   if (clean.startsWith("market/bars/")) {
     const sym = decodeURIComponent(clean.slice("market/bars/".length));
-    const fetched = await fetchByokBars(sym, u.searchParams.get("period") || "1y", init?.signal);
+    const iv = u.searchParams.get("interval") || "1d";
+    const fetched = await fetchByokBars(sym, u.searchParams.get("period") || "1y", init?.signal, iv);
     return fetched ? (fetched.bars as unknown as T) : null;
   }
 
   if (clean.startsWith("market/quote/")) {
     const sym = decodeURIComponent(clean.slice("market/quote/".length));
-    const fetched = await fetchByokBars(sym, "1mo", init?.signal);
+    const fetched = await fetchByokBars(sym, "1mo", init?.signal, "1d");
     return fetched ? (quoteFromBars(sym, fetched.bars, fetched.source) as unknown as T) : null;
   }
 
   if (clean.startsWith("trend/analyze/")) {
     const sym = decodeURIComponent(clean.slice("trend/analyze/".length));
     const period = u.searchParams.get("period") || "1y";
-    const fetched = await fetchByokBars(sym, period, init?.signal);
+    const iv = u.searchParams.get("interval") || "1d";
+    const isIntra = ["1h", "60m", "4h", "240m"].includes(iv.toLowerCase());
+    const fetched = await fetchByokBars(sym, period, init?.signal, iv);
     if (!fetched) return null;
     const meta = inferSymbolMeta(sym);
-    return computeShowcaseTrendAnalysis(meta, fetched.bars, {
-      interval: u.searchParams.get("interval") || "1d",
+    return computeShowcaseTrendAnalysis(meta, isIntra ? [] : fetched.bars, {
+      interval: iv,
       period,
       preset: u.searchParams.get("preset") || "practical",
       ma_trend_filter: u.searchParams.get("ma_trend_filter") === "true",
@@ -724,6 +751,7 @@ export async function tryResolveByokAfterNotPreloaded<T>(
       reveal_outcome: u.searchParams.get("reveal_outcome") === "true",
       live_byok: true,
       source_override: fetched.source,
+      intraday_bars: isIntra ? fetched.bars : undefined,
     }) as unknown as T;
   }
 

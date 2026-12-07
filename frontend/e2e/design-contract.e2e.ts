@@ -203,8 +203,8 @@ test.describe("③ 桌面骨架尺寸（data-design-shell 标记，合同 56–6
   }
 });
 
-test.describe("④ 导航一致性：恰好八项 + 当前路由选中态正确", () => {
-  test("侧栏恰好八项且文案与合同一致", async ({ page }) => {
+test.describe("④ 导航一致性：5+1 共六项 + 当前路由选中态正确", () => {
+  test("侧栏恰好六项且文案与合同一致", async ({ page }) => {
     await openPage(page, "/");
     const snapshot = await readSidebarNav(page);
     const labels = snapshot.items.map((item) => item.label);
@@ -416,36 +416,31 @@ test.describe("⑥ 自检：检测器被抓到违规时必须报错（防止「�
 
   test("导航比对：少一项、改名、顺序错必须各报各的", () => {
     const missingOne = compareNavLabels([
-      "投资工作台",
-      "选股雷达",
-      "K线趋势",
-      "投研分析",
-      "策略中心",
-      "信号中心",
+      "首页",
+      "行情与选股",
+      "策略与回测",
+      "信号与提醒",
       "自动影子盘",
+      "系统设置",
     ]);
     expect(missingOne.missing, "少「模拟交易」必须被报出来").toContain("模拟交易");
     expect(missingOne.extra, "多出「自动影子盘」必须被报出来").toContain("自动影子盘");
 
     const wrongOrder = compareNavLabels([
-      "选股雷达",
-      "投资工作台",
-      "K线趋势",
-      "投研分析",
-      "策略中心",
-      "信号中心",
+      "行情与选股",
+      "首页",
+      "策略与回测",
+      "信号与提醒",
       "模拟交易",
       "系统设置",
     ]);
     expect(wrongOrder.orderMismatch, "顺序错必须被报出来").toBe(true);
 
     const spaced = compareNavLabels([
-      "投资工作台",
-      "选股雷达",
-      "K 线趋势",
-      "投研分析",
-      "策略中心",
-      "信号中心",
+      "首 页",
+      "行情 与选股",
+      "策略 与回测",
+      "信号 与提醒",
       "模拟交易",
       "系统 设置",
     ]);
@@ -453,12 +448,10 @@ test.describe("⑥ 自检：检测器被抓到违规时必须报错（防止「�
     expect(spaced.orderMismatch).toBe(false);
 
     const withBadge = compareNavLabels([
-      "投资工作台",
-      "选股雷达",
-      "K线趋势1",
-      "投研分析",
-      "策略中心",
-      "信号中心2",
+      "首页",
+      "行情与选股",
+      "策略与回测",
+      "信号与提醒2",
       "模拟交易",
       "系统设置",
     ]);

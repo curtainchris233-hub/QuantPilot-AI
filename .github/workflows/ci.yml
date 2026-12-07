@@ -164,8 +164,12 @@ jobs:
         run: |
           if [[ -n "$CLOUDFLARE_API_TOKEN" && -n "$CLOUDFLARE_ACCOUNT_ID" ]]; then
             echo 'configured=true' >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo '::error::Explicit deploy requested, but CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are not configured (QPR-006: never report silent green deploy).'
+            exit 1
           else
-            echo '::notice::Cloudflare Workers deployment skipped (configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to enable automatic deploy).'
+            echo '::warning::Cloudflare automatic deploy skipped in CI because CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are unset — run manual release or configure secrets.'
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         if: steps.cf_credentials.outputs.configured == 'true'

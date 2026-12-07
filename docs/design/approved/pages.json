@@ -1,139 +1,99 @@
 {
   "project": "QuantPilot AI",
-  "purpose": "设计合同和验收映射，不是生产数据配置",
+  "purpose": "全云端与减负重构 7 页设计合同与验收映射，不是生产数据配置",
   "references_immutable": true,
   "pages": [
     {
-      "id": "00",
-      "name": "投资工作台",
-      "reference": "reference/00-home.webp",
+      "id": "01",
+      "name": "首页",
+      "reference": "reference_v2/01-home.png",
       "route_entry": "/",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1536,
-        864
-      ],
-      "sha256": "eb0d9731a8ca518035994c65487c81c00ccf6ead0679c7e30a982caaf2755185",
+      "route_note": "5+1 架构日常入口 1；行动优先四行布局",
+      "size": [1536, 864],
+      "sha256": "c60b5360653ae704f14e3854d3990b311ee05ed5e9d47670ab154480ba2bbe12",
       "required_regions": [
         "市场概览",
-        "今日要闻与智能预警",
-        "自选股",
-        "行业表现",
-        "策略表现",
-        "风险概览"
+        "今日机会",
+        "风险提醒",
+        "我的自选",
+        "热门行业",
+        "模拟盘摘要",
+        "市场要闻与今日早报"
       ],
-      "desktop_structure": "桌面：上区 8:4，下区 3:3:3:3；保持首屏核心模块"
-    },
-    {
-      "id": "01",
-      "name": "选股雷达",
-      "reference": "reference/01-screener.png",
-      "route_entry": "/screener",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "2ab38ca9867ffff863cf06d424df75ef851394ef32100dfcebbd611463e853ab",
-      "required_regions": [
-        "筛选条件",
-        "筛选结果",
-        "标的预览"
-      ],
-      "desktop_structure": "左筛选、中结果表、右预览；筛选区可折叠"
+      "desktop_structure": "四行流：4等宽基准卡 -> 8:4 今日机会与风险提醒 -> 4:4:4 自选/行业/模拟盘 -> 100% 要闻早报"
     },
     {
       "id": "02",
-      "name": "K线趋势",
-      "reference": "reference/02-trend.png",
-      "route_entry": "/trend",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "e6bfe82f0e49c4c838982638ad8555550c1c397d60586888055a38c325e60b46",
+      "name": "行情与选股",
+      "reference": "reference_v2/02-screener.png",
+      "route_entry": "/screener",
+      "route_note": "5+1 架构日常入口 2；横向单行筛选栏 + 68:32 结果表与右侧预览",
+      "size": [1536, 864],
+      "sha256": "05beae9c8681a7236d1214ea4fe7ac6832748520e7a9ee18d1a8efe27e4cdfe3",
       "required_regions": [
-        "自选股",
-        "K线图与成交量",
-        "趋势与动量",
-        "交易信号"
+        "筛选栏",
+        "筛选结果",
+        "标的预览"
       ],
-      "desktop_structure": "左自选、中主图、右分析；下方交易信号、指标详情、历史复盘"
+      "desktop_structure": "顶部四页签 + 单行筛选栏，下方左 68% 结果表、右 32% 标的预览"
     },
     {
       "id": "03",
-      "name": "投研分析",
-      "reference": "reference/03-research.png",
-      "route_entry": "/predictions?view=report&symbol=NVDA",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "acc5c6888c582bd285b76555ef471aeafbfaafb5479b54bca702033a2b67a3f4",
+      "name": "个股研究",
+      "reference": "reference_v2/03-stock-research.png",
+      "route_entry": "/stock/NVDA",
+      "route_note": "合并原 /trend /predictions /research /stock/[symbol]，动态解析真实路径标的",
+      "size": [1536, 864],
+      "sha256": "489a680da172cda24903af4ab079371143e4d815c8da6b7fb18b4b449c7ddc94",
       "required_regions": [
-        "核心结论",
-        "投资论证",
-        "五维量化体检",
-        "证据与来源",
-        "情景分析"
+        "标的行情",
+        "K线走势",
+        "信号历史",
+        "多周期与风控"
       ],
-      "desktop_structure": "顶部标的与三视图；结论优先，左证据链、右评分与基本面"
+      "desktop_structure": "顶部标的摘要与五页签，左 70% K线主图与信号历史，右 30% 多周期分析/支撑压力/风险观察"
     },
     {
       "id": "04",
-      "name": "策略中心",
-      "reference": "reference/04-strategy.png",
+      "name": "策略与回测",
+      "reference": "reference_v2/04-strategy.png",
       "route_entry": "/strategy",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "1e169565908f150684b249d53ff11d7d142beecacd409ca91c1d5add2d12d9b1",
+      "route_note": "5+1 架构日常入口 3；四页签统一策略与回测验证工作流",
+      "size": [1536, 864],
+      "sha256": "66bca150bba292b112de17b5518beeb161b56675c45cbba1a3ada51226c16a4b",
       "required_regions": [
         "策略入口",
         "回测配置",
-        "回测结果",
-        "净值曲线",
-        "回撤走势",
-        "成交记录"
+        "回测结果"
       ],
-      "desktop_structure": "顶部页签与验证流程、左配置、右结果，底部验证与交易明细"
+      "desktop_structure": "顶部四页签，左配置、右结果及验证明细"
     },
     {
       "id": "05",
-      "name": "信号中心",
-      "reference": "reference/05-signals.png",
+      "name": "信号与提醒",
+      "reference": "reference_v2/05-signals.png",
       "route_entry": "/signals",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "ebd82759c55335f58289039b71bfe1b116913843e4facbed278b8352e2fa8c10",
+      "route_note": "5+1 架构日常入口 4；交易机会/风险预警/每日早报/历史验证",
+      "size": [1536, 864],
+      "sha256": "d4f05ff0247b3119575f0de7ca109be5ab43f6859ac6d8887b1f607184bf1834",
       "required_regions": [
         "正式交易信号",
         "研究观察",
         "风险提醒",
-        "模拟成交",
+        "通知状态",
         "信号列表",
         "信号详情"
       ],
-      "desktop_structure": "顶部分类计数、中左筛选表、中右信号详情及通知状态"
+      "desktop_structure": "顶部四分类统计卡（含通知状态），下方左筛选列表、右信号详情"
     },
     {
       "id": "06",
       "name": "模拟交易",
-      "reference": "reference/06-paper-trading.png",
+      "reference": "reference_v2/06-trading.png",
       "route_entry": "/trading",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "c4ca6c2d3dc68f66ac866b614044021707d120488f61b4e9408d9a0947db7c14",
+      "route_note": "5+1 架构日常入口 5；虚拟资金模拟交易，实盘通道严格关闭",
+      "size": [1536, 864],
+      "sha256": "25a43b784fae6e451e8d8aaa9049ce125c5cd5be29e334976be51bae65d7594f",
       "required_regions": [
         "模拟账户",
         "组合净值",
@@ -143,47 +103,22 @@
         "模拟持仓",
         "模拟成交"
       ],
-      "desktop_structure": "上部净值与风险、中部策略和预警、底部持仓与成交"
+      "desktop_structure": "上部虚拟资金净值与风险、中部运行策略、底部模拟持仓与成交明细"
     },
     {
       "id": "07",
-      "name": "个股详情",
-      "reference": "reference/07-stock-detail.png",
-      "route_entry": "/stock/NVDA",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "216a46e4f39427f25c499d31c53eb5c877f355e5952726d25ed9a0a7e6c70b2d",
-      "required_regions": [
-        "标的行情",
-        "K线行情",
-        "关键基本面",
-        "综合评分",
-        "近期策略信号",
-        "财报与风险"
-      ],
-      "desktop_structure": "顶部标的摘要和页签，左行情财务，右评分信号风险"
-    },
-    {
-      "id": "08",
       "name": "系统设置",
-      "reference": "reference/08-settings.png",
+      "reference": "reference_v2/07-settings.png",
       "route_entry": "/settings",
-      "route_note": "以当前仓库实际可用路由和视图参数为准；不得仅为匹配图片新增假页面或改变已有外部链接",
-      "size": [
-        1672,
-        941
-      ],
-      "sha256": "afc2c507447bc534aaf77362ad26a0f12053b5d1a1ace8d8351e6428cf5cd947",
+      "route_note": "侧栏底部固定入口；默认服务接入 2x3 卡片网格与免费额度护栏",
+      "size": [1536, 864],
+      "sha256": "81549464f82960f2bbc6e2bf1fffde32cb9547d3ebac65e93f27fae4bd5aa1b4",
       "required_regions": [
         "设置分类",
-        "外观与显示",
-        "数据服务状态",
-        "账户与权限"
+        "服务接入卡片",
+        "免费额度与用量"
       ],
-      "desktop_structure": "左设置分类，中参数表单，右状态与管理员入口"
+      "desktop_structure": "顶部五横向页签，默认展示服务接入 2x3 网格与底部三列免费额度进度条"
     }
   ]
 }

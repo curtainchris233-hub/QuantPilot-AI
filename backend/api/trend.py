@@ -25,7 +25,11 @@ from trend.direction_scorecard import (
     get_direction_scorecard,
 )
 from trend.monitor import list_trend_alerts, mark_trend_alerts_read, scan_watchlist_trends
-from trend.service import TrendDataUnavailableError, analyze_symbol_trend
+from trend.service import (
+    TrendDataUnavailableError,
+    TrendIntervalUnavailableError,
+    analyze_symbol_trend,
+)
 
 router = APIRouter(prefix="/api/trend", tags=["K-Line Trend Workbench"])
 
@@ -37,7 +41,7 @@ router = APIRouter(prefix="/api/trend", tags=["K-Line Trend Workbench"])
 )
 def get_symbol_trend_analysis(
     symbol: str,
-    interval: str = Query("1d", description="1mo | 1wk | 1d | 60m"),
+    interval: str = Query("1d", description="1mo | 1wk | 1d | 4h | 1h | 60m"),
     period: Optional[str] = Query(None, description="Optional window override (e.g. 6mo, 1y, 2y, 3y)"),
     cutoff_index: Optional[int] = Query(None, ge=0, description="Anti-lookahead replay cutoff bar index"),
     allow_short: bool = Query(False, description="Enable bidirectional short setups in addition to long"),
@@ -68,6 +72,17 @@ def get_symbol_trend_analysis(
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_PARAMETER", "message": str(exc)},
+        )
+    except TrendIntervalUnavailableError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INTERVAL_UNAVAILABLE",
+                "symbol": exc.symbol,
+                "requested_interval": exc.requested_interval,
+                "actual_interval": None,
+                "message": exc.reason_zh,
+            },
         )
     except TrendDataUnavailableError as exc:
         raise HTTPException(
@@ -201,7 +216,7 @@ def get_scorecard_judgment_detail(judgment_id: str):
 )
 def get_symbol_pine_script(
     symbol: str,
-    interval: str = Query("1d", description="1mo | 1wk | 1d | 60m"),
+    interval: str = Query("1d", description="1mo | 1wk | 1d | 4h | 1h | 60m"),
     allow_short: bool = Query(False, description="Enable bidirectional short setups"),
     preset: str = Query("practical", description="Chanlun preset: practical | strict | loose"),
     entry: Optional[float] = Query(None, description="Optional custom entry price override"),
@@ -240,6 +255,17 @@ def get_symbol_pine_script(
         raise HTTPException(
             status_code=400,
             detail={"code": "INVALID_PARAMETER", "message": str(exc)},
+        )
+    except TrendIntervalUnavailableError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INTERVAL_UNAVAILABLE",
+                "symbol": exc.symbol,
+                "requested_interval": exc.requested_interval,
+                "actual_interval": None,
+                "message": exc.reason_zh,
+            },
         )
     except TrendDataUnavailableError as exc:
         raise HTTPException(

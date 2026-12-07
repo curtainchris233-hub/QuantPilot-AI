@@ -163,7 +163,9 @@ SUBSYSTEMS_V2_KEYS: Tuple[str, ...] = (
 # Deterministic OHLCV, Intraday, Coinflip & Fundamentals Builders
 # ---------------------------------------------------------------------------
 def latest_weekday(anchor: Optional[date] = None) -> date:
-    d = anchor or datetime.now(timezone.utc).date()
+    from zoneinfo import ZoneInfo
+
+    d = anchor or datetime.now(ZoneInfo("America/New_York")).date()
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     return d

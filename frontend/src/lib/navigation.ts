@@ -27,65 +27,52 @@ export interface PrimaryNavItem {
 }
 
 /**
- * Flat eight-item investor navigation (approved design contract §1):
- * no group captions, workflow order fixed, `/settings` is the eighth item.
+ * Consolidated 5+1 investor navigation (Full-Cloud & Complexity-Reduction Refactor §6 / 01–07 mockups):
+ * 5 daily workflow items + 1 pinned bottom 系统设置 item.
+ * `/stock/[symbol]` is the unified secondary research workspace highlighted under `行情与选股`.
  */
 export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   {
     href: "/",
-    label: "投资工作台",
-    shortLabel: "工作台",
-    desc: "市场概览 · 要闻预警 · 自选与风险",
+    label: "首页",
+    shortLabel: "首页",
+    desc: "市场概览 · 今日机会 · 自选与风险",
     iconKey: "home",
   },
   {
     href: "/screener",
-    label: "选股雷达",
+    label: "行情与选股",
     shortLabel: "选股",
-    desc: "跨市场筛选 · 热点与形态",
+    desc: "我的自选 · 市场选股 · 行业与形态",
     iconKey: "screener",
-  },
-  {
-    href: "/trend",
-    label: "K线趋势",
-    shortLabel: "K线",
-    desc: "走势结构 · 指标 · 历史复盘",
-    iconKey: "trend",
-  },
-  {
-    href: "/predictions",
-    label: "投研分析",
-    shortLabel: "投研",
-    desc: "量化体检 · AI 研报 · 概率情景",
-    iconKey: "quant",
-    matchPrefixes: ["/predictions", "/research"],
+    matchPrefixes: ["/screener", "/stock", "/trend", "/predictions", "/research"],
   },
   {
     href: "/strategy",
-    label: "策略中心",
+    label: "策略与回测",
     shortLabel: "策略",
-    desc: "写策略 · 回测 · 成本检验",
+    desc: "我的策略 · 创建规则 · 回测验证",
     iconKey: "strategy",
   },
   {
     href: "/signals",
-    label: "信号中心",
+    label: "信号与提醒",
     shortLabel: "信号",
-    desc: "买卖机会 · 早晚报 · 胜率账本",
+    desc: "交易机会 · 风险预警 · 每日早报",
     iconKey: "signals",
   },
   {
     href: "/trading",
     label: "模拟交易",
     shortLabel: "模拟",
-    desc: "模拟跟单 · 组合风控 · 实盘锁",
+    desc: "虚拟资金 · 策略运行 · 组合风控",
     iconKey: "trading",
   },
   {
     href: "/settings",
     label: "系统设置",
     shortLabel: "设置",
-    desc: "外观配色 · 邮件提醒 · 状态诊断",
+    desc: "服务接入 · 任务健康 · 邮件与外观",
     iconKey: "settings",
   },
 ] as const;
@@ -148,16 +135,29 @@ export function resolvePageContext(pathname: string): {
   title: string;
   desc: string;
 } {
+  if (pathname.startsWith("/stock/")) {
+    const sym = decodeURIComponent(pathname.replace("/stock/", "").split("/")[0] || "");
+    return {
+      title: sym ? `个股研究 · ${sym.toUpperCase()}` : "个股研究",
+      desc: "多周期走势 · 量化分析 · 财务与研报信号",
+    };
+  }
   if (isNavHrefActive(pathname, "/research")) {
     return {
-      title: "投研分析 · AI 研报",
+      title: "个股研究 · 研报",
       desc: "核心结论 · 风险提示 · 可追溯证据来源",
     };
   }
   if (isNavHrefActive(pathname, "/predictions")) {
     return {
-      title: "投研分析 · 量化体检",
-      desc: "五维体检 · 历史胜率 · 走势情景",
+      title: "个股研究 · 量化分析",
+      desc: "多维因子 · 历史校准 · 情景验证",
+    };
+  }
+  if (isNavHrefActive(pathname, "/trend")) {
+    return {
+      title: "个股研究 · 走势",
+      desc: "多周期 K 线 · 技术指标 · 历史回放",
     };
   }
   if (isNavHrefActive(pathname, SETTINGS_NAV_ITEM.href)) {
@@ -169,13 +169,6 @@ export function resolvePageContext(pathname: string): {
   const nav = PRIMARY_NAV_ITEMS.find((t) => isNavItemActive(pathname, t));
   if (nav) {
     return { title: nav.label, desc: nav.desc };
-  }
-  if (pathname.startsWith("/stock/")) {
-    const sym = decodeURIComponent(pathname.replace("/stock/", "").split("/")[0] || "");
-    return {
-      title: sym ? `个股详情 · ${sym.toUpperCase()}` : "个股详情",
-      desc: "综合评分 · K 线 · 资金流与交易计划",
-    };
   }
   if (pathname.startsWith("/login")) {
     return {

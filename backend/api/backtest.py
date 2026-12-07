@@ -29,7 +29,7 @@ from backtest.runtime_health import (
 
 router = APIRouter(prefix="/api/backtest", tags=["Strategy & Backtest"])
 
-MAX_PERIOD = "5y"
+MAX_PERIOD = "10y"
 
 
 def _backtest_workflow(result_id: str, data_as_of: Optional[str], *, next_stage: str = "OUT_OF_SAMPLE_VALIDATION") -> Dict[str, Any]:
@@ -123,15 +123,18 @@ def build_backtest_research_verdict(
     norm_period = str(period or "").strip().lower()
 
     if trades < 10:
-        if norm_period in ("5y", "max"):
-            summary_zh = f"当前 5 年区间内闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议切换多股组合回测或适当放宽入场条件以增加样本量。"
+        if norm_period in ("10y", "max"):
+            summary_zh = f"当前 10 年区间内闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议切换多股组合回测或适当放宽入场条件以增加样本量。"
             next_step_zh = "切换至多股组合回测扩展标的样本，或执行未来行情滚动复验"
+        elif norm_period == "5y":
+            summary_zh = f"当前 5 年区间内闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议延长回测区间至 10 年，或改用多股组合回测扩展样本。"
+            next_step_zh = "延长区间至 10 年，或切换多股组合回测扩展标的样本"
         elif norm_period == "2y":
-            summary_zh = f"当前 2 年区间内闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议延长回测区间至 5 年，或改用多股组合回测扩展样本。"
-            next_step_zh = "延长区间至 5 年，或执行未来行情滚动复验"
+            summary_zh = f"当前 2 年区间内闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议延长回测区间至 5 年或 10 年，或改用多股组合回测扩展样本。"
+            next_step_zh = "延长区间至 5 年 / 10 年，或执行未来行情滚动复验"
         else:
-            summary_zh = f"当前区间闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议延长回测区间至 2 年或 5 年，或扩展多股组合检验。"
-            next_step_zh = "延长区间至 2 年 / 5 年，或执行未来行情滚动复验"
+            summary_zh = f"当前区间闭环成交仅 {trades} 笔（建议 ≥15 笔），统计显著性偏弱，建议延长回测区间至 2 年 / 5 年 / 10 年，或扩展多股组合检验。"
+            next_step_zh = "延长区间至 2 年 / 5 年 / 10 年，或执行未来行情滚动复验"
         return {
             "code": "INSUFFICIENT_EVIDENCE",
             "label_zh": "样本证据不足",
@@ -582,7 +585,7 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
     closed_bars_only = bool(payload.get("closed_bars_only", False))
 
-    parking_fetch_period = "5y" if period in ("2y", "3y", "5y") else "2y"
+    parking_fetch_period = "10y" if period == "10y" else ("5y" if period in ("2y", "3y", "5y") else "2y")
 
     if mode == "rotation":
         raw_sats = payload.get("satellite_symbols") or []

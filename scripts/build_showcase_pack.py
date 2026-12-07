@@ -43,6 +43,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Build QuantPilot AI Public Showcase Pack")
     parser.add_argument("--refresh", action="store_true", help="Force live quote refresh")
     parser.add_argument("--skip-briefs", action="store_true", help="Skip 10-dimension research briefs")
+    parser.add_argument(
+        "--fast-bars",
+        action="store_true",
+        help="Fast DB-first refresh of bars_1d_pack, bars_intraday_pack, and quotes_pack (preserves existing screener/research/catalog packs)",
+    )
     args = parser.parse_args()
 
     local_env = _load_local_env()
@@ -57,7 +62,8 @@ def main() -> int:
 
     artifacts = build_public_showcase_pack(
         refresh=args.refresh,
-        include_research_briefs=not args.skip_briefs,
+        include_research_briefs=not args.skip_briefs and not args.fast_bars,
+        fast_bars_only=args.fast_bars,
     )
 
     total_bytes = 0

@@ -1778,7 +1778,7 @@ export function synthesizeCopilotStrategy(payload: {
   universe_ref?: string;
   use_llm?: boolean;
   verify_now?: boolean;
-  period?: "6mo" | "1y" | "2y" | "3y";
+  period?: "6mo" | "1y" | "2y" | "3y" | "5y" | "10y";
   initial_capital?: number;
 }): Promise<EngineCopilotSynthesizeResponse> {
   return request<EngineCopilotSynthesizeResponse>("/api/engine/copilot/synthesize", {

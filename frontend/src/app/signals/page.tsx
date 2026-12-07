@@ -393,7 +393,7 @@ function SignalCenterContent() {
       {/* 标题行：标题 + 真实数据状态 + 更新时间 + 刷新（不造演示数据徽标） */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">信号中心</h1>
+          <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">信号与提醒</h1>
           <Pill tone={dataStatus.tone}>{dataStatus.label}</Pill>
           <span className="text-nano text-muted">
             正式信号与研究观察分账登记 · 邮件状态按真实回执显示
@@ -782,7 +782,7 @@ export default function SignalCenterPage() {
       fallback={
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">信号中心</h1>
+            <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">信号与提醒</h1>
           </div>
           <LoadingBlock label="正在加载信号与交易机会中心…" rows={4} />
         </div>

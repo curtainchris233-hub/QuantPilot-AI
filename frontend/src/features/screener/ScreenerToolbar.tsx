@@ -47,7 +47,7 @@ export function ScreenerHeader({ data }: { data: ScreenerData }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">选股雷达</h1>
+        <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">行情与选股</h1>
         <Pill tone={status.tone}>{status.label}</Pill>
         <span className="text-micro text-muted">
           基于后端真实三维评分筛选，当前标的池「

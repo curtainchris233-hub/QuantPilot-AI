@@ -170,19 +170,15 @@ export function isValidNavigableSymbol(raw: string): {
 }
 
 /** Preserve current research/trend/predictions context when clicking recent symbols (P1-09). */
-export function contextualSymbolHref(symbol: string, pathname: string): string {
+export function contextualSymbolHref(symbol: string, pathname?: string): string {
   const enc = encodeURIComponent(symbol.trim().toUpperCase());
-  if (pathname.startsWith("/research")) return `/predictions?view=report&symbol=${enc}`;
-  if (pathname.startsWith("/trend")) return `/trend?symbol=${enc}`;
-  if (pathname.startsWith("/predictions")) return `/predictions?symbol=${enc}`;
+  if (pathname?.startsWith("/research")) return `/stock/${enc}?tab=report`;
+  if (pathname?.startsWith("/predictions")) return `/stock/${enc}?tab=quant`;
   return `/stock/${enc}`;
 }
 
-export function contextualSymbolModuleLabel(pathname: string): string {
-  if (pathname.startsWith("/research")) return "AI 研报";
-  if (pathname.startsWith("/trend")) return "K 线趋势";
-  if (pathname.startsWith("/predictions")) return "量化分析";
-  return "个股详情";
+export function contextualSymbolModuleLabel(_pathname?: string): string {
+  return "个股研究";
 }
 
 /** Collapse accidental double Chinese/ASCII periods (P2-02). */

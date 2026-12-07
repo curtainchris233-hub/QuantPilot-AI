@@ -4,7 +4,7 @@ import { type RefObject } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { KeyRound, LogOut, PanelLeftClose, PanelLeftOpen, ShieldCheck } from "lucide-react";
-import { PRIMARY_NAV_ITEMS, isNavItemActive } from "@/lib/navigation";
+import { SETTINGS_NAV_ITEM, WORKSPACE_NAV_ITEMS, isNavItemActive } from "@/lib/navigation";
 import { NAV_ICON_MAP } from "@/components/shell/navIcons";
 import { HealthPopover, type ShellSubsystemRow } from "@/components/shell/HealthPopover";
 
@@ -76,14 +76,14 @@ export function DesktopSidebar({
         collapsed ? "w-[64px]" : "w-[168px]",
       )}
     >
-      {/* Primary Navigation — flat eight items, no group captions */}
-      <nav aria-label="主导航" className="min-h-0 w-full flex-1 overflow-y-auto px-2 py-3">
+      {/* Primary Navigation — 5 daily items on top, 系统设置 pinned above footer divider (01–07 mockups) */}
+      <nav aria-label="主导航" className="flex min-h-0 w-full flex-1 flex-col justify-between overflow-y-auto px-2 py-3">
         <ul className="flex flex-col gap-1">
-          {PRIMARY_NAV_ITEMS.map((item) => {
+          {WORKSPACE_NAV_ITEMS.map((item) => {
             const active = isNavItemActive(pathname, item);
             const Icon = NAV_ICON_MAP[item.iconKey];
             const badge =
-              item.href === "/trend" ? trendUnread : item.href === "/trading" ? pendingOrders : 0;
+              item.href === "/signals" ? trendUnread : item.href === "/trading" ? pendingOrders : 0;
             return (
               <li key={item.href}>
                 <Link
@@ -94,7 +94,7 @@ export function DesktopSidebar({
                     "pressable relative flex w-full rounded-subcard",
                     collapsed ? "flex-col items-center gap-1 px-1 py-2" : "items-center gap-2.5 px-2.5 py-[9px]",
                     active
-                      ? "bg-accent text-onAccent shadow-[0_4px_12px_rgba(49,92,245,0.22)]"
+                      ? "bg-[#DDE9FE] font-semibold text-[#0F4CD6] dark:bg-accent/20 dark:text-accent"
                       : "text-inkSoft hover:bg-panelAlt hover:text-ink",
                   )}
                 >
@@ -102,27 +102,24 @@ export function DesktopSidebar({
                     className={clsx(
                       "shrink-0",
                       collapsed ? "h-[18px] w-[18px]" : "h-[17px] w-[17px]",
-                      active ? "text-onAccent" : "text-muted",
+                      active ? "text-[#0F4CD6] dark:text-accent" : "text-muted",
                     )}
                     aria-hidden
                   />
                   {collapsed ? (
-                    <>
-                      <span className="whitespace-nowrap text-nano font-medium leading-none tracking-tight">
-                        {item.shortLabel}
-                      </span>
-
-                    </>
+                    <span className="whitespace-nowrap text-nano font-medium leading-none tracking-tight">
+                      {item.shortLabel}
+                    </span>
                   ) : (
                     <>
-                      <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium leading-tight">
+                      <span className="min-w-0 flex-1 truncate text-[13.5px] leading-tight">
                         {item.label}
                       </span>
                       {badge > 0 ? (
                         <span
                           className={clsx(
                             "num rounded-full px-1.5 py-0.5 text-nano font-semibold leading-none",
-                            active ? "bg-white/25 text-onSolid" : "bg-negative text-onSolid",
+                            active ? "bg-[#1664FF] text-white" : "bg-negative text-onSolid",
                           )}
                         >
                           {badge}
@@ -134,6 +131,48 @@ export function DesktopSidebar({
               </li>
             );
           })}
+        </ul>
+
+        <ul className="mt-3 border-t border-line/70 pt-2">
+          {(() => {
+            const item = SETTINGS_NAV_ITEM;
+            const active = isNavItemActive(pathname, item);
+            const Icon = NAV_ICON_MAP[item.iconKey];
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  title={`${item.label} · ${item.desc}`}
+                  className={clsx(
+                    "pressable relative flex w-full rounded-subcard",
+                    collapsed ? "flex-col items-center gap-1 px-1 py-2" : "items-center gap-2.5 px-2.5 py-[9px]",
+                    active
+                      ? "bg-[#DDE9FE] font-semibold text-[#0F4CD6] dark:bg-accent/20 dark:text-accent"
+                      : "text-inkSoft hover:bg-panelAlt hover:text-ink",
+                  )}
+                >
+                  <Icon
+                    className={clsx(
+                      "shrink-0",
+                      collapsed ? "h-[18px] w-[18px]" : "h-[17px] w-[17px]",
+                      active ? "text-[#0F4CD6] dark:text-accent" : "text-muted",
+                    )}
+                    aria-hidden
+                  />
+                  {collapsed ? (
+                    <span className="whitespace-nowrap text-nano font-medium leading-none tracking-tight">
+                      {item.shortLabel}
+                    </span>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate text-[13.5px] leading-tight">
+                      {item.label}
+                    </span>
+                  )}
+                </Link>
+              </li>
+            );
+          })()}
         </ul>
       </nav>
 
@@ -185,7 +224,7 @@ export function DesktopSidebar({
           type="button"
           onClick={onToggleHealthPopover}
           aria-expanded={healthPopoverOpen}
-          aria-label={`系统状态：${healthStatusLabelZh}`}
+          aria-label={collapsed ? `系统状态：${healthStatusLabelZh}` : undefined}
           title="查看各子系统运行状态与最近检查时间"
           className={clsx(
             "pressable flex items-center rounded-subcard border border-line bg-panelSolid text-left",
@@ -210,9 +249,10 @@ export function DesktopSidebar({
             aria-hidden
           />
           {collapsed ? null : (
-            <span className="min-w-0 flex-1 truncate text-nano font-medium text-inkSoft">
-              {healthStatusLabelZh}
-            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-nano font-medium text-ink">{healthStatusLabelZh}</div>
+              <div className="truncate text-[10px] text-muted">模拟交易 · 实盘关闭</div>
+            </div>
           )}
         </button>
 

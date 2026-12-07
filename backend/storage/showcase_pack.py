@@ -29,11 +29,25 @@ logger = logging.getLogger(__name__)
 
 SHOWCASE_SNAPSHOT_KEYS: Dict[str, str] = {
     "showcase/bars_1d": "snapshots/showcase/bars_1d_pack.json",
+    "showcase/bars_intraday": "snapshots/showcase/bars_intraday_pack.json",
     "showcase/quotes": "snapshots/showcase/quotes_pack.json",
     "showcase/screener": "snapshots/showcase/screener_pack.json",
     "showcase/research": "snapshots/showcase/research_pack.json",
     "showcase/catalog": "snapshots/showcase/catalog_pack.json",
 }
+
+INTRADAY_CORE_SYMBOLS: List[str] = [
+    "NVDA",
+    "AAPL",
+    "MSFT",
+    "TSLA",
+    "SOXL",
+    "SPY",
+    "0700.HK",
+    "600519.SH",
+    "BTC-USDT",
+    "ETH-USDT",
+]
 
 BENCHMARK_SYMBOLS: List[str] = [
     "^IXIC",
@@ -58,6 +72,9 @@ FLAGSHIP_RESEARCH_SYMBOLS: List[str] = [
     "META",
     "SPY",
     "QQQ",
+    "DIA",
+    "SOXL",
+    "TQQQ",
     "0700.HK",
     "9988.HK",
     "600519.SH",
@@ -81,14 +98,20 @@ def _curated_public_symbols() -> List[str]:
         spec = THEME_POOLS.get(tid) or {}
         ordered.extend((spec.get("symbols") or [])[:8])
     ordered.extend(BENCHMARK_SYMBOLS)
+    ordered.extend(["SOXL", "TQQQ", "DIA", "IWM", "TLT", "GLD"])
     return list(dict.fromkeys(str(s).strip().upper() for s in ordered if str(s).strip()))
 
 
-def _pack_bars(bars: Sequence[Dict[str, Any]], max_bars: int = 360) -> List[List[Any]]:
+def _pack_bars(
+    bars: Sequence[Dict[str, Any]],
+    max_bars: int = 540,
+    preserve_time: bool = False,
+) -> List[List[Any]]:
     out: List[List[Any]] = []
     sliced = list(bars)[-max_bars:]
     for b in sliced:
-        dt = str(b.get("date") or b.get("time") or "").strip()[:10]
+        raw_dt = str(b.get("date") or b.get("time") or "").strip()
+        dt = raw_dt.replace(" ", "T") if preserve_time else raw_dt[:10]
         if not dt:
             continue
         try:
@@ -189,30 +212,104 @@ def _quote_from_bars(
 def build_public_showcase_pack(
     *,
     refresh: bool = False,
-    max_bars: int = 360,
+    max_bars: int = 2550,
     include_research_briefs: bool = True,
+    fast_bars_only: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    """Build all 5 sanitized public showcase packs from real market data."""
+    """Build all sanitized public showcase packs from real market data (up to 10y daily + intraday)."""
     from api.backtest import list_strategies
     from api.engine import get_engine_copilot_presets, get_engine_library
     from api.screener import MARKET_POOLS, get_universe, scan_stocks
+    from database import SessionLocal
     from data_gateway.gateway import gateway
     from data_gateway.symbols import resolve_symbol_identity
     from intelligence.news_service import get_market_news
     from intelligence.sector_rotation import get_theme_rotation
+    from models.market import HistoricalBar, StockQuote
     from research.service import generate_research_brief
     from scoring.fusion import ScoreFusionEngine
 
     generated_at = datetime.now(timezone.utc).isoformat()
     symbols = _curated_public_symbols()
-    logger.info("Building public showcase pack for %d curated public symbols...", len(symbols))
+    logger.info("Building public showcase pack for %d curated public symbols (max_bars=%d)...", len(symbols), max_bars)
 
-    # 1. Bars & quotes pack
+    # 1. Bars & quotes pack — DB-first bulk read avoids live upstream saturation and Neon NullPool churn
     bars_map: Dict[str, Dict[str, Any]] = {}
     quotes_map: Dict[str, Dict[str, Any]] = {}
 
-    # Per-symbol quote fallback (avoid non-existent batch method)
-    raw_quotes_by_sym: Dict[str, Dict[str, Any]] = {}
+    db_bars_by_canon: Dict[str, List[Dict[str, Any]]] = {}
+    db_quotes_by_canon: Dict[str, Dict[str, Any]] = {}
+    if not refresh:
+        canon_targets: set[str] = set()
+        for sym in symbols:
+            canon_targets.add(sym)
+            try:
+                canon_targets.add(resolve_symbol_identity(sym)["canonical"])
+            except Exception:
+                pass
+        cutoff_10y = f"{datetime.now(timezone.utc).year - 10}-01-01"
+        target_list = sorted(canon_targets)
+        db = SessionLocal()
+        try:
+            q_rows = db.query(StockQuote).filter(StockQuote.symbol.in_(target_list)).all()
+            for qr in q_rows:
+                db_quotes_by_canon[str(qr.symbol).upper()] = {
+                    "symbol": qr.symbol,
+                    "name": qr.name,
+                    "price": qr.price,
+                    "change": qr.change,
+                    "change_percent": qr.change_percent,
+                    "open": qr.open,
+                    "high": qr.high,
+                    "low": qr.low,
+                    "previous_close": qr.previous_close,
+                    "volume": qr.volume,
+                    "market_cap": qr.market_cap,
+                    "pe_ratio": qr.pe_ratio,
+                    "pb_ratio": qr.pb_ratio,
+                    "dividend_yield": qr.dividend_yield,
+                    "source": qr.source,
+                    "updated_at": qr.updated_at.replace(tzinfo=timezone.utc).isoformat() if qr.updated_at else generated_at,
+                }
+            # Chunked 20-symbol reads avoid large single-response proxy stalls over WAN Postgres
+            for i in range(0, len(target_list), 20):
+                batch_syms = target_list[i : i + 20]
+                b_rows = (
+                    db.query(
+                        HistoricalBar.symbol,
+                        HistoricalBar.date,
+                        HistoricalBar.open,
+                        HistoricalBar.high,
+                        HistoricalBar.low,
+                        HistoricalBar.close,
+                        HistoricalBar.volume,
+                        HistoricalBar.source,
+                    )
+                    .filter(
+                        HistoricalBar.interval == "1d",
+                        HistoricalBar.symbol.in_(batch_syms),
+                        HistoricalBar.date >= cutoff_10y,
+                    )
+                    .order_by(HistoricalBar.symbol.asc(), HistoricalBar.date.asc())
+                    .all()
+                )
+                for sym_v, d_v, o_v, h_v, l_v, c_v, vol_v, src_v in b_rows:
+                    k = str(sym_v).upper()
+                    db_bars_by_canon.setdefault(k, []).append(
+                        {
+                            "date": str(d_v)[:10],
+                            "open": o_v,
+                            "high": h_v,
+                            "low": l_v,
+                            "close": c_v,
+                            "volume": vol_v,
+                            "source": src_v,
+                        }
+                    )
+        except Exception as exc:
+            logger.warning("Showcase bulk DB load failed, falling back to gateway: %s", exc)
+        finally:
+            db.close()
 
     for sym in symbols:
         try:
@@ -221,7 +318,7 @@ def build_public_showcase_pack(
             meta = {
                 "symbol": sym,
                 "canonical_symbol": canon,
-                "name": ident.get("name") or raw_quotes_by_sym.get(sym, {}).get("name") or canon,
+                "name": ident.get("name") or db_quotes_by_canon.get(canon.upper(), {}).get("name") or canon,
                 "market": ident.get("market") or "us_equity",
                 "currency": ident.get("currency") or "USD",
                 "market_timezone": ident.get("market_timezone") or "America/New_York",
@@ -233,7 +330,7 @@ def build_public_showcase_pack(
             meta = {
                 "symbol": sym,
                 "canonical_symbol": sym,
-                "name": raw_quotes_by_sym.get(sym, {}).get("name") or sym,
+                "name": db_quotes_by_canon.get(sym.upper(), {}).get("name") or sym,
                 "market": "us_equity",
                 "currency": "USD",
                 "market_timezone": "America/New_York",
@@ -242,15 +339,50 @@ def build_public_showcase_pack(
             }
 
         packed: List[List[Any]] = []
-        try:
-            bars = gateway.get_bars(sym, period="2y", interval="1d")
-            if isinstance(bars, list) and bars:
-                packed = _pack_bars(bars, max_bars=max_bars)
-        except Exception as exc:
-            logger.debug("Showcase bars unavailable for %s: %s", sym, exc)
+        raw_bars = db_bars_by_canon.get(canon.upper()) or db_bars_by_canon.get(sym.upper()) or []
+        if refresh or (len(raw_bars) < 20 and not fast_bars_only) or (fast_bars_only and canon.upper() in ("SOXL", "TQQQ", "DIA", "IWM", "TLT", "GLD", "^DJI") and len(raw_bars) < 20):
+            try:
+                live_bars = gateway.get_bars(sym, period="10y", interval="1d")
+                if isinstance(live_bars, list) and live_bars:
+                    raw_bars = live_bars
+            except Exception as exc:
+                logger.debug("Showcase live bars unavailable for %s: %s", sym, exc)
 
-        raw_q = raw_quotes_by_sym.get(sym) or raw_quotes_by_sym.get(canon)
-        if raw_q is None:
+        # QPR-013: guard against legacy unscaled CBOE _DJX (<2000) bars for ^DJI
+        if canon.upper() == "^DJI" and raw_bars:
+            fixed_dji = []
+            for row in raw_bars:
+                c_val = row.get("close")
+                if isinstance(c_val, (int, float)) and 0 < c_val < 2000:
+                    fixed_dji.append(
+                        {
+                            **row,
+                            "open": round(float(row["open"]) * 100.0, 4),
+                            "high": round(float(row["high"]) * 100.0, 4),
+                            "low": round(float(row["low"]) * 100.0, 4),
+                            "close": round(float(c_val) * 100.0, 4),
+                        }
+                    )
+                else:
+                    fixed_dji.append(row)
+            raw_bars = fixed_dji
+
+        if raw_bars:
+            eff_limit = max(max_bars, 2550)
+            packed = _pack_bars(raw_bars, max_bars=eff_limit)
+
+        raw_q = db_quotes_by_canon.get(canon.upper()) or db_quotes_by_canon.get(sym.upper())
+        if canon.upper() == "^DJI" and isinstance(raw_q, dict) and isinstance(raw_q.get("price"), (int, float)) and 0 < raw_q["price"] < 2000:
+            raw_q = {
+                **raw_q,
+                "price": round(float(raw_q["price"]) * 100.0, 2),
+                "change": round(float(raw_q["change"]) * 100.0, 2) if isinstance(raw_q.get("change"), (int, float)) else None,
+                "open": round(float(raw_q["open"]) * 100.0, 2) if isinstance(raw_q.get("open"), (int, float)) else None,
+                "high": round(float(raw_q["high"]) * 100.0, 2) if isinstance(raw_q.get("high"), (int, float)) else None,
+                "low": round(float(raw_q["low"]) * 100.0, 2) if isinstance(raw_q.get("low"), (int, float)) else None,
+                "previous_close": round(float(raw_q["previous_close"]) * 100.0, 2) if isinstance(raw_q.get("previous_close"), (int, float)) else None,
+            }
+        if raw_q is None and not fast_bars_only and (refresh or not packed):
             try:
                 raw_q = gateway.get_quote(sym)
             except Exception:
@@ -273,6 +405,45 @@ def build_public_showcase_pack(
         quotes_map["000001.SS"] = dict(quotes_map["000001.SH"], symbol="000001.SS")
     if "000001.SH" in bars_map and "000001.SS" not in bars_map:
         bars_map["000001.SS"] = dict(bars_map["000001.SH"], symbol="000001.SS")
+
+    if fast_bars_only:
+        intraday_map: Dict[str, Dict[str, Any]] = {}
+        for sym in ("BTC-USDT", "ETH-USDT", "SOL-USDT"):
+            entry: Dict[str, Any] = {}
+            for iv_key, gw_iv, limit_n in (("1h", "60m", 180), ("4h", "4h", 140)):
+                try:
+                    iv_bars, iv_prov = gateway.get_trend_bars(sym, interval=gw_iv, period="3mo")
+                    if isinstance(iv_bars, list) and len(iv_bars) >= 15:
+                        packed_iv = _pack_bars(iv_bars, max_bars=limit_n, preserve_time=True)
+                        if packed_iv:
+                            entry[iv_key] = {
+                                "interval": iv_key,
+                                "source": (iv_prov or {}).get("source") or "crypto_public",
+                                "updated_at": generated_at,
+                                "bar_count": len(packed_iv),
+                                "first_bar_at": packed_iv[0][0],
+                                "last_bar_at": packed_iv[-1][0],
+                                "is_closed_only": True,
+                                "bars": packed_iv,
+                            }
+                except Exception as exc:
+                    logger.debug("Showcase %s intraday unavailable for %s: %s", iv_key, sym, exc)
+            if entry:
+                intraday_map[sym] = entry
+        return {
+            SHOWCASE_SNAPSHOT_KEYS["showcase/bars_1d"]: _mark_showcase(
+                {"as_of": generated_at, "symbol_count": len(bars_map), "symbols": bars_map},
+                generated_at,
+            ),
+            SHOWCASE_SNAPSHOT_KEYS["showcase/bars_intraday"]: _mark_showcase(
+                {"as_of": generated_at, "symbol_count": len(intraday_map), "symbols": intraday_map},
+                generated_at,
+            ),
+            SHOWCASE_SNAPSHOT_KEYS["showcase/quotes"]: _mark_showcase(
+                {"as_of": generated_at, "symbol_count": len(quotes_map), "quotes": quotes_map},
+                generated_at,
+            ),
+        }
 
     # 2. Screener pack (strictly public pools, zero private watchlist groups)
     universe_payload: Dict[str, Any] = {}
@@ -430,9 +601,42 @@ def build_public_showcase_pack(
     except Exception as exc:
         logger.warning("Showcase news failed: %s", exc)
 
+    # 1b. Representative closed 1h & 4h intraday slices (never fabricated from daily bars: QPR-002)
+    # Use DB-cached intraday rows plus fast zero-key public crypto klines to avoid upstream queue saturation.
+    intraday_map: Dict[str, Dict[str, Any]] = {}
+    for sym in INTRADAY_CORE_SYMBOLS:
+        is_crypto = sym.endswith("-USDT")
+        entry: Dict[str, Any] = {}
+        for iv_key, gw_iv, limit_n in (("1h", "60m", 180), ("4h", "4h", 140)):
+            if not is_crypto and not refresh:
+                continue
+            try:
+                iv_bars, iv_prov = gateway.get_trend_bars(sym, interval=gw_iv, period="3mo")
+                if isinstance(iv_bars, list) and len(iv_bars) >= 15:
+                    packed_iv = _pack_bars(iv_bars, max_bars=limit_n, preserve_time=True)
+                    if packed_iv:
+                        entry[iv_key] = {
+                            "interval": iv_key,
+                            "source": (iv_prov or {}).get("source") or "gateway_intraday",
+                            "updated_at": generated_at,
+                            "bar_count": len(packed_iv),
+                            "first_bar_at": packed_iv[0][0],
+                            "last_bar_at": packed_iv[-1][0],
+                            "is_closed_only": True,
+                            "bars": packed_iv,
+                        }
+            except Exception as exc:
+                logger.debug("Showcase %s intraday unavailable for %s: %s", iv_key, sym, exc)
+        if entry:
+            intraday_map[sym] = entry
+
     artifacts: Dict[str, Dict[str, Any]] = {
         SHOWCASE_SNAPSHOT_KEYS["showcase/bars_1d"]: _mark_showcase(
             {"as_of": generated_at, "symbol_count": len(bars_map), "symbols": bars_map},
+            generated_at,
+        ),
+        SHOWCASE_SNAPSHOT_KEYS["showcase/bars_intraday"]: _mark_showcase(
+            {"as_of": generated_at, "symbol_count": len(intraday_map), "symbols": intraday_map},
             generated_at,
         ),
         SHOWCASE_SNAPSHOT_KEYS["showcase/quotes"]: _mark_showcase(

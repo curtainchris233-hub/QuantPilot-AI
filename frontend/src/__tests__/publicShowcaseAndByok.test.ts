@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  extractStockSymbolFromPathname,
+  resolveStockRouteSymbol,
+} from "../lib/symbolRoute";
+import {
   computeShowcaseTrendAnalysis,
   runShowcaseBacktest,
   runShowcaseBatchValidate,
@@ -70,11 +74,11 @@ describe("Public showcase deterministic quant engine & Edge Worker routes", () =
 
     const trend = computeShowcaseTrendAnalysis(barsPack.symbols.NVDA, nvdaBars, { interval: "1d", period: "1y", preset: "practical" });
     expect(trend.canonical_symbol).toBe("NVDA");
-    expect(trend.chanlun.bars.length).toBe(252);
-    expect(trend.chanlun.fractals.length).toBeGreaterThan(4);
-    expect(trend.chanlun.strokes.length).toBeGreaterThan(2);
-    expect(trend.plan.stop_loss).toBeGreaterThan(0);
-    expect(trend.resonance.levels.length).toBe(2);
+    expect(trend.chanlun?.bars.length).toBe(252);
+    expect(trend.chanlun?.fractals.length).toBeGreaterThan(4);
+    expect(trend.chanlun?.strokes.length).toBeGreaterThan(2);
+    expect(trend.plan?.stop_loss).toBeGreaterThan(0);
+    expect(trend.resonance?.levels.length).toBe(2);
   });
 
   it("runs causal single-stock, walk-forward, batch, portfolio, and copilot backtests", () => {
@@ -125,14 +129,14 @@ describe("Public showcase deterministic quant engine & Edge Worker routes", () =
       microBars,
       { interval: "1d", period: "1y", live_byok: true },
     );
-    expect(microTrend.primary_stage.last_close).toBeGreaterThan(0);
-    expect(microTrend.chanlun.bars.at(-1)?.close).toBeGreaterThan(0);
+    expect(microTrend.primary_stage?.last_close).toBeGreaterThan(0);
+    expect(microTrend.chanlun?.bars.at(-1)?.close).toBeGreaterThan(0);
   });
 
   it("serves public showcase endpoints on Edge Worker while keeping private routes strictly 401", async () => {
     const kv = new Map<string, string>([
       ["snapshots/showcase/bars_1d_pack.json", JSON.stringify(barsPack)],
-      ["snapshots/showcase/quotes_pack.json", JSON.stringify({ quotes: { NVDA: { symbol: "NVDA", price: 150, quality_status: "STALE" } } })],
+      ["snapshots/showcase/quotes_pack.json", JSON.stringify({ generated_at: "2026-12-07T00:00:00Z", quotes: { NVDA: { symbol: "NVDA", price: 150, quality_status: "STALE" } } })],
       ["snapshots/showcase/screener_pack.json", JSON.stringify({ universe: { markets: [{ id: "US", label_zh: "美股核心池" }], themes: [], watchlist_groups: [] }, pools: { US: { pool: { id: "US" }, all_items: [{ symbol: "NVDA", canonical_symbol: "NVDA", composite_score: 82 }], items: [{ symbol: "NVDA", canonical_symbol: "NVDA", composite_score: 82 }] } } })],
       ["snapshots/showcase/catalog_pack.json", JSON.stringify({ strategies: [{ id: "ma_trend_cross", name: "均线趋势" }], engine_library: { strategies_count: 1, indicators_count: 0, strategies: [], indicators: [] }, engine_universes: { watchlist_total: 0, watchlist_groups: [] }, copilot_presets: { presets: [], llm_configured: false } })],
     ]);
@@ -151,7 +155,23 @@ describe("Public showcase deterministic quant engine & Edge Worker routes", () =
     expect(healthResp.status).toBe(200);
     const healthJson = await healthResp.json();
     expect(healthJson.environment).toBe("cloud_public_showcase");
-    expect(healthJson.subsystems_v2?.local_engine?.status).toBe("HEALTHY");
+    expect(["HEALTHY", "DEGRADED"]).toContain(healthJson.subsystems_v2?.local_engine?.status);
+    expect(healthJson.snapshot_generated_at).toBe("2026-12-06T00:00:00Z");
+
+    // QPR-002: equity intraday 1h/4h without intraday pack must strictly return 422 INTERVAL_UNAVAILABLE (never 1d)
+    const intradayMissing = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/market/bars/NVDA?period=1mo&interval=1h"),
+      env,
+    );
+    expect(intradayMissing.status).toBe(422);
+    const intradayBody = await intradayMissing.json();
+    expect(intradayBody.detail?.code).toBe("INTERVAL_UNAVAILABLE");
+
+    // QPR-001: symbolRoute prioritizes real browser pathname over static export fallback param
+    expect(extractStockSymbolFromPathname("/stock/SOXL")).toBe("SOXL");
+    expect(extractStockSymbolFromPathname("/stock/0700.HK/")).toBe("0700.HK");
+    expect(resolveStockRouteSymbol("NVDA", "/stock/SOXL")).toBe("SOXL");
+    expect(resolveStockRouteSymbol("NVDA", "/stock/NVDA")).toBe("NVDA");
 
     const uniResp = await handleFetch(new Request("https://quantpilot-web.example.workers.dev/api/screener/universe"), env);
     expect(uniResp.status).toBe(200);

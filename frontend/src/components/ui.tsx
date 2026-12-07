@@ -29,19 +29,24 @@ export function Card({
   className,
   variant = "glass",
   as: As = "section",
+  ...rest
 }: {
   children: ReactNode;
   className?: string;
   variant?: "glass" | "dense" | "subtle";
   as?: ElementType;
-}) {
+} & Record<string, unknown>) {
   const surface =
     variant === "dense"
       ? "glass-card-dense"
       : variant === "subtle"
         ? "glass-subcard"
         : "glass-card";
-  return <As className={clsx("min-w-0 max-w-full", surface, className)}>{children}</As>;
+  return (
+    <As className={clsx("min-w-0 max-w-full", surface, className)} {...rest}>
+      {children}
+    </As>
+  );
 }
 
 /** Alias for explicit Glacier Glass semantics across pages. */

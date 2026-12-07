@@ -2,20 +2,8 @@ name: QuantPilot Scheduled Worker
 
 on:
   schedule:
-    # 08:00 BJT (UTC+8) Daily Brief — every day at 00:00 UTC
-    - cron: "0 0 * * *"
-    # A-Share CST (UTC+8) 09:30 open & morning session (09:30-11:30 CST = 01:30-03:30 UTC)
-    - cron: "30 1 * * 1-5"
-    - cron: "0,30 2,3 * * 1-5"
-    # A-Share CST (UTC+8) afternoon session (13:00-15:00 CST = 05:00-07:00 UTC)
-    - cron: "0,30 5,6 * * 1-5"
-    - cron: "0 7 * * 1-5"
-    # US Market sessions covering EDT (13:30-20:00 UTC) & EST (14:30-21:00 UTC)
-    - cron: "30 13 * * 1-5"
-    - cron: "0,30 14-20 * * 1-5"
-    - cron: "0 21 * * 1-5"
-    # US Market post-close 5Y Parquet & Calibrated LightGBM training (21:15 UTC Mon-Fri)
-    - cron: "15 21 * * 1-5"
+    # Weekly post-close 5Y Parquet & Calibrated LightGBM refresh (21:15 UTC Friday)
+    - cron: "15 21 * * 5"
     # Saturday 09:00 BJT (01:00 UTC) Weekly Executive Attribution Digest & Push
     - cron: "0 1 * * 6"
   workflow_dispatch:
@@ -68,10 +56,10 @@ jobs:
           ENVIRONMENT: production
           RUNTIME_MODE: cloud
           ENABLE_SCHEDULER: "false"
-          HAS_SHARED_DB: ${{ secrets.DATABASE_URL != '' && 'true' || 'false' }}
+          HAS_SHARED_DB: ${{ (secrets.DATABASE_URL != '' || secrets.NEON_DATABASE_URL != '') && 'true' || 'false' }}
           HAS_EMAIL_CONFIG: ${{ (secrets.RESEND_API_KEY != '' || secrets.SMTP_HOST != '') && 'true' || 'false' }}
           HAS_R2_CONFIG: ${{ (secrets.R2_ENDPOINT != '' && secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '') && 'true' || 'false' }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL || 'sqlite:///./backend/data/quantpilot.db' }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL || secrets.NEON_DATABASE_URL || 'sqlite:///./backend/data/quantpilot.db' }}
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
           UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
           UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}

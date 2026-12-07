@@ -1548,6 +1548,24 @@ export interface components {
       plain_summary_zh: string;
       [key: string]: unknown;
     };
+    InternalCronTickOut: {
+      business_key: string;
+      deduplicated: boolean;
+      duration_ms?: number | null;
+      errors_count?: number | null;
+      job_run_id: number;
+      mode?: string | null;
+      ok: boolean;
+      scanned_count?: number | null;
+      status: string;
+      summary?: Record<string, unknown> | null;
+      [key: string]: unknown;
+    };
+    InternalCronTickRequest: {
+      cron?: string;
+      mode?: string;
+      scheduled_time?: string | null;
+    };
     JobCancelResponse: {
       cancelled_at_utc: string;
       job_id: string;
@@ -2104,6 +2122,25 @@ export interface components {
       resilience?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    ProviderUsageOut: {
+      quota_limit: number;
+      used_count: number;
+      warn_level: string;
+      window_key: string;
+    };
+    QuotaMeterOut: {
+      connected: boolean;
+      label: string;
+      limit: number;
+      used: number;
+      warn_level: string;
+    };
+    QuotaSummaryOut: {
+      compute_jobs: components["schemas"]["QuotaMeterOut"];
+      email_deliveries: components["schemas"]["QuotaMeterOut"];
+      market_requests: components["schemas"]["QuotaMeterOut"];
+      window_key: string;
+    };
     QuoteResponse: {
       amount?: number | null;
       canonical_symbol?: string | null;
@@ -2237,6 +2274,14 @@ export interface components {
       symbol: string;
       ten_dimensions?: Array<Record<string, unknown>> | null;
       [key: string]: unknown;
+    };
+    ResendWebhookOut: {
+      event_type: string;
+      mapped_status: string;
+      ok: boolean;
+      provider_message_id?: string | null;
+      svix_id?: string | null;
+      updated_rows: number;
     };
     RiskPolicyMutationResponse: {
       policy: components["schemas"]["RiskPolicyResponse"];
@@ -2664,6 +2709,44 @@ export interface components {
       total_matches: number;
       warnings?: Array<string>;
       [key: string]: unknown;
+    };
+    ServiceConnectionItemOut: {
+      category: string;
+      config?: Record<string, unknown>;
+      configured: boolean;
+      description_zh: string;
+      last_error?: string | null;
+      last_used_at?: string | null;
+      last_verified_at?: string | null;
+      masked_hint?: string | null;
+      name: string;
+      placeholder: string;
+      provider: string;
+      requires_key: boolean;
+      source: string;
+      status: string;
+      subtitle: string;
+      usage: components["schemas"]["ProviderUsageOut"];
+    };
+    ServiceConnectionSaveRequest: {
+      api_key?: string | null;
+      config?: Record<string, unknown>;
+    };
+    ServiceConnectionTestOut: {
+      checked_at: string;
+      message?: string | null;
+      ok: boolean;
+      provider: string;
+      status?: string | null;
+    };
+    ServiceConnectionTestRequest: {
+      api_key?: string | null;
+    };
+    ServiceConnectionsListOut: {
+      encryption_active: boolean;
+      owner_scope: string;
+      providers: Array<components["schemas"]["ServiceConnectionItemOut"]>;
+      quota_summary: components["schemas"]["QuotaSummaryOut"];
     };
     SettingItemSchema: {
       key: string;
@@ -3722,6 +3805,8 @@ export type GlobalCentralBankRatesResponse = components["schemas"]["GlobalCentra
 export type HTTPValidationError = components["schemas"]["HTTPValidationError"];
 export type IndustryKpiResponse = components["schemas"]["IndustryKpiResponse"];
 export type IntelligenceCandidateFactorsResponse = components["schemas"]["IntelligenceCandidateFactorsResponse"];
+export type InternalCronTickOut = components["schemas"]["InternalCronTickOut"];
+export type InternalCronTickRequest = components["schemas"]["InternalCronTickRequest"];
 export type JobCancelResponse = components["schemas"]["JobCancelResponse"];
 export type JobCreateRequest = components["schemas"]["JobCreateRequest"];
 export type JobListResponse = components["schemas"]["JobListResponse"];
@@ -3772,6 +3857,9 @@ export type PriceAlertsListResponse = components["schemas"]["PriceAlertsListResp
 export type PromoteShadowResponse = components["schemas"]["PromoteShadowResponse"];
 export type ProtectionsStatusResponse = components["schemas"]["ProtectionsStatusResponse"];
 export type ProviderCatalogResponse = components["schemas"]["ProviderCatalogResponse"];
+export type ProviderUsageOut = components["schemas"]["ProviderUsageOut"];
+export type QuotaMeterOut = components["schemas"]["QuotaMeterOut"];
+export type QuotaSummaryOut = components["schemas"]["QuotaSummaryOut"];
 export type QuoteResponse = components["schemas"]["QuoteResponse"];
 export type RdDiscoveryRunResponse = components["schemas"]["RdDiscoveryRunResponse"];
 export type RdOverviewResponse = components["schemas"]["RdOverviewResponse"];
@@ -3784,6 +3872,7 @@ export type ReachabilityStagesSchema = components["schemas"]["ReachabilityStages
 export type ReportSettingsPublicResponse = components["schemas"]["ReportSettingsPublicResponse"];
 export type ReportSettingsUpdateResponse = components["schemas"]["ReportSettingsUpdateResponse"];
 export type ResearchBriefResponse = components["schemas"]["ResearchBriefResponse"];
+export type ResendWebhookOut = components["schemas"]["ResendWebhookOut"];
 export type RiskPolicyMutationResponse = components["schemas"]["RiskPolicyMutationResponse"];
 export type RiskPolicyResponse = components["schemas"]["RiskPolicyResponse"];
 export type RootStatusResponse = components["schemas"]["RootStatusResponse"];
@@ -3807,6 +3896,11 @@ export type SectorHeatmapResponse = components["schemas"]["SectorHeatmapResponse
 export type SecurityCoverageResponse = components["schemas"]["SecurityCoverageResponse"];
 export type SecuritySearchItem = components["schemas"]["SecuritySearchItem"];
 export type SecuritySearchResponse = components["schemas"]["SecuritySearchResponse"];
+export type ServiceConnectionItemOut = components["schemas"]["ServiceConnectionItemOut"];
+export type ServiceConnectionSaveRequest = components["schemas"]["ServiceConnectionSaveRequest"];
+export type ServiceConnectionTestOut = components["schemas"]["ServiceConnectionTestOut"];
+export type ServiceConnectionTestRequest = components["schemas"]["ServiceConnectionTestRequest"];
+export type ServiceConnectionsListOut = components["schemas"]["ServiceConnectionsListOut"];
 export type SettingItemSchema = components["schemas"]["SettingItemSchema"];
 export type SettingMutationResponse = components["schemas"]["SettingMutationResponse"];
 export type SettingsListResponse = components["schemas"]["SettingsListResponse"];
@@ -6191,6 +6285,31 @@ export interface operations {
       };
     };
   };
+  clear_service_connection_api_settings_connections__provider__delete: {
+    parameters: {
+      path: {
+        provider: string;
+      };
+      query?: never;
+      header?: {
+        "X-QuantPilot-Service-Secret"?: string | null;
+        "X-QuantPilot-User-Role"?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ServiceConnectionItemOut"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   compile_engine_source_api_engine_compile_post: {
     parameters: {
       path?: never;
@@ -7846,6 +7965,52 @@ export interface operations {
       };
     };
   };
+  get_service_connections_api_settings_connections_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: {
+        "X-QuantPilot-Service-Secret"?: string | null;
+        "X-QuantPilot-User-Role"?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ServiceConnectionsListOut"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_service_quota_api_settings_quota_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: {
+        "X-QuantPilot-Service-Secret"?: string | null;
+        "X-QuantPilot-User-Role"?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["QuotaSummaryOut"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_symbol_data_quality_api_market_data_quality__symbol__get: {
     parameters: {
       path: {
@@ -9249,6 +9414,57 @@ export interface operations {
       };
     };
   };
+  put_service_connection_api_settings_connections__provider__put: {
+    parameters: {
+      path: {
+        provider: string;
+      };
+      query?: never;
+      header?: {
+        "X-QuantPilot-Service-Secret"?: string | null;
+        "X-QuantPilot-User-Role"?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ServiceConnectionSaveRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ServiceConnectionItemOut"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  receive_resend_delivery_webhook_api_webhooks_resend_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: {
+        "x-quantpilot-service-secret"?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ResendWebhookOut"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   remove_engine_subscription_api_engine_subscriptions__sub_id__delete: {
     parameters: {
       path: {
@@ -9393,6 +9609,62 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineEvolutionRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_internal_cron_tick_api_internal_cron_tick_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: {
+        "X-QuantPilot-Service-Secret"?: string | null;
+        "X-QuantPilot-User-Role"?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InternalCronTickRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["InternalCronTickOut"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_service_connection_test_api_settings_connections__provider__test_post: {
+    parameters: {
+      path: {
+        provider: string;
+      };
+      query?: never;
+      header?: {
+        "X-QuantPilot-Service-Secret"?: string | null;
+        "X-QuantPilot-User-Role"?: string | null;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["ServiceConnectionTestRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ServiceConnectionTestOut"];
         };
       };
       "422": {
@@ -10652,6 +10924,9 @@ export interface paths {
   "/api/intelligence/themes": {
     get: operations["intelligence_themes_api_intelligence_themes_get"];
   };
+  "/api/internal/cron/tick": {
+    post: operations["run_internal_cron_tick_api_internal_cron_tick_post"];
+  };
   "/api/jobs": {
     get: operations["list_local_research_jobs_api_jobs_get"];
     post: operations["submit_local_research_job_api_jobs_post"];
@@ -10868,6 +11143,16 @@ export interface paths {
     get: operations["get_app_config_api_settings_config_get"];
     post: operations["update_app_config_api_settings_config_post"];
   };
+  "/api/settings/connections": {
+    get: operations["get_service_connections_api_settings_connections_get"];
+  };
+  "/api/settings/connections/{provider}": {
+    put: operations["put_service_connection_api_settings_connections__provider__put"];
+    delete: operations["clear_service_connection_api_settings_connections__provider__delete"];
+  };
+  "/api/settings/connections/{provider}/test": {
+    post: operations["run_service_connection_test_api_settings_connections__provider__test_post"];
+  };
   "/api/settings/diagnostics/export": {
     get: operations["export_redacted_diagnostics_api_settings_diagnostics_export_get"];
   };
@@ -10880,6 +11165,9 @@ export interface paths {
   };
   "/api/settings/llm/test": {
     post: operations["test_llm_connection_api_settings_llm_test_post"];
+  };
+  "/api/settings/quota": {
+    get: operations["get_service_quota_api_settings_quota_get"];
   };
   "/api/settings/reachability": {
     get: operations["get_reachability_probe_api_settings_reachability_get"];
@@ -11162,6 +11450,9 @@ export interface paths {
   };
   "/api/trend/{symbol}/pine": {
     get: operations["get_symbol_pine_script_api_trend__symbol__pine_get"];
+  };
+  "/api/webhooks/resend": {
+    post: operations["receive_resend_delivery_webhook_api_webhooks_resend_post"];
   };
   "/api/workbench/bootstrap": {
     get: operations["workbench_bootstrap_api_workbench_bootstrap_get"];

@@ -654,7 +654,7 @@ def test_t2_f07_01_ec03_delayed_nvda_response_never_overwrites_subsequent_btc_us
     assert r_btc.json()["market"] == "crypto"
     assert r_nvda.json()["canonical_symbol"] == "NVDA"
 
-    for route_entry in ("src/app/trend/page.tsx", "src/app/research/page.tsx", "src/app/predictions/page.tsx"):
+    for route_entry in ("src/app/stock/[symbol]/page.tsx", "src/app/screener/page.tsx", "src/app/strategy/page.tsx"):
         cl = v45_helpers.inspect_ts_closure("frontend", route_entry)
         assert "AbortController" in cl["identifiers"] or "useQuery" in cl["calls"], (
             f"{route_entry} must use AbortController or TanStack Query cancellation on symbol switch"

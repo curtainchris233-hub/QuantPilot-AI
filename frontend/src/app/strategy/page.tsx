@@ -71,22 +71,21 @@ const FactorResearchLabPanel = dynamic(
   { ssr: false, loading: () => <LoadingBlock label="正在加载因子研究实验室…" rows={5} /> },
 );
 
-/** 五个功能入口；文案与 04-strategy.png 顶部页签一致，能力与改造前一一对应。 */
+/** 四个统一视图（04-策略与回测.png）：我的策略 | 创建策略 | 回测验证 | 高级研究。 */
 const PRIMARY_TABS: { id: LabTab; label: string; icon: React.ReactNode }[] = [
-  { id: "copilot", label: "AI写策略", icon: <Bot className="h-3.5 w-3.5" aria-hidden /> },
-  { id: "portfolio", label: "多标组合回测", icon: <Layers className="h-3.5 w-3.5" aria-hidden /> },
-  { id: "single", label: "单股回测", icon: <LineChart className="h-3.5 w-3.5" aria-hidden /> },
-  { id: "factors", label: "因子实验室", icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden /> },
-  { id: "studio", label: "策略工坊", icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "studio", label: "我的策略", icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "copilot", label: "创建策略", icon: <Bot className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "single", label: "回测验证", icon: <LineChart className="h-3.5 w-3.5" aria-hidden /> },
+  { id: "factors", label: "高级研究", icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden /> },
 ];
 
-/** 单股回测与进阶稳健性检验（原有能力，仍从「单股回测」页签下方直达）。 */
+/** 回测验证子模式：单股回测、多股组合回测、样本外滚动检验与成本压测。 */
 const SINGLE_SUB_TOOLS: { id: LabTab; label: string }[] = [
-  { id: "single", label: "单股深度回测" },
-  { id: "walk_forward", label: "未来行情滚动检验" },
-  { id: "robustness", label: "参数稳健与随机压测" },
-  { id: "cash_parking", label: "大盘均线避险轮动" },
-  { id: "batch", label: "多股对比与分散配仓" },
+  { id: "single", label: "单股回测" },
+  { id: "portfolio", label: "多股组合回测" },
+  { id: "walk_forward", label: "样本外检验" },
+  { id: "robustness", label: "成本压力测试" },
+  { id: "batch", label: "多股对比" },
 ];
 
 function taskStateOf(state: "idle" | "loading" | "ready" | "error"): BacktestTaskState {
@@ -217,7 +216,7 @@ function StrategyLabInner() {
       {/* 标题行：标题 + 真实运行模式 + 口径声明（与 00 工作台同一写法，原图同行为徽标） */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">策略中心</h1>
+          <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">策略与回测</h1>
           <Pill tone="neutral" title="运行模式来自后端会话，不是装饰文案">
             {runtimeLabel}
           </Pill>
@@ -254,7 +253,7 @@ function StrategyLabInner() {
           variant="underline"
           underlineSurface
           className="border-b-0"
-          value={primaryTab === "governance" ? "studio" : primaryTab}
+          value={primaryTab}
           onChange={(nextPrimary) => handleTabChange(nextPrimary)}
           items={PRIMARY_TABS.map((item) => ({ id: item.id, label: item.label, icon: item.icon }))}
         />

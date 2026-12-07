@@ -445,7 +445,7 @@ export function Ml5YearWorkbenchPanel({
                 <span className="inline-flex flex-wrap items-center gap-1.5">
                   <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
                   <span>历史模拟验证成绩单与透明度披露</span>
-                  <InfoTip text="训练集与历史考核集之间强制留出 11 个交易日缓冲隔离带，防止未来信息泄漏；仅当历史区分度高于 0.52 且概率偏差达标时，才会放行进入信号参考。" />
+                  <InfoTip text="训练集与历史考核集之间强制留出 11 个交易日缓冲隔离带，防止未来信息泄漏；仅当样本外区分度 ROC-AUC ≥ 0.55、95%置信下界 > 0.50 且概率校准技能分 BSS > 0 时，才会展示方向概率。" />
                   {activeQualityGate ? (
                     <Pill tone={qualityGateTone(activeQualityGate.status, activeQualityGate.passed)}>
                       {activeQualityGate.label_zh || gateMeta.label}
@@ -480,12 +480,12 @@ export function Ml5YearWorkbenchPanel({
                 }
                 sub={
                   finiteNum(activeScorecard?.long_brier_score) !== null
-                    ? `校准误差 ${safeFixed(activeScorecard?.long_brier_score, 4)}（需 >0.520）`
+                    ? `Brier 校准误差 ${safeFixed(activeScorecard?.long_brier_score, 4)}（区分度需 ≥0.550）`
                     : "待生成全池快照"
                 }
                 tone={
                   finiteNum(activeScorecard?.long_roc_auc) !== null
-                    ? (activeScorecard?.long_roc_auc as number) > 0.52
+                    ? (activeScorecard?.long_roc_auc as number) >= 0.55
                       ? "positive"
                       : "negative"
                     : "neutral"
@@ -691,8 +691,18 @@ export function Ml5YearWorkbenchPanel({
                   )
                 ) : (
                   <div className="space-y-3 border-t border-line px-4 py-3.5">
-                    {/* Bidirectional Calibrated Probabilities */}
-                    {activePred ? (
+                    {/* Bidirectional Calibrated Probabilities — strictly gated by quality_gate (QPR-012) */}
+                    {activePred && activeQualityGate?.passed === false ? (
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3.5 py-3 text-micro text-inkSoft">
+                        <div className="font-semibold text-ink">
+                          样本外校准质量未达标，已隐藏方向概率结论
+                        </div>
+                        <p className="mt-1 text-nano text-muted">
+                          {activeQualityGate.reason_zh ||
+                            "当前标的或模型未通过 ROC-AUC ≥ 0.55 / BSS > 0 / 样本量门槛校验，避免以低区分度模型误导方向判断。"}
+                        </p>
+                      </div>
+                    ) : activePred ? (
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                         <div className="glass-subcard p-3">
                           <div className="flex items-center justify-between text-micro">

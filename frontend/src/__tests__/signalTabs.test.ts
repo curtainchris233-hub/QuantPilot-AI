@@ -35,10 +35,10 @@ import {
 describe("信号中心 · 深链与页签映射", () => {
   it("四个既有页签连同文案固定，顺序与设计稿一致", () => {
     expect(SIGNAL_TABS.map((tab) => tab.label)).toEqual([
-      "今日买卖机会",
-      "实战早晚报",
-      "盘中异动与扫描",
-      "历史胜率账本",
+      "交易机会",
+      "风险预警",
+      "每日早报",
+      "历史验证",
     ]);
   });
 
@@ -276,6 +276,6 @@ describe("信号中心 · 通知状态与统计口径真实性", () => {
     expect(clampPage(0, 10, 80)).toBe(1);
     expect(clampPage(Number.NaN, 10, 80)).toBe(1);
     expect(SIGNAL_PAGE_SIZES).toEqual([10, 20, 50]);
-    expect(SIGNAL_DETAIL_INTERVALS.map((item) => item.id)).toEqual(["1d", "1wk", "1mo"]);
+    expect(SIGNAL_DETAIL_INTERVALS.map((item) => item.id)).toEqual(["1h", "4h", "1d", "1wk", "1mo"]);
   });
 });

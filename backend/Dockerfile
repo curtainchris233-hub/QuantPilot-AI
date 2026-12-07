@@ -30,10 +30,13 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
 COPY --chown=quantpilot:quantpilot . .
 RUN mkdir -p /app/data && chown -R quantpilot:quantpilot /app/data
 
+ARG GIT_COMMIT_SHA=unknown
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ENVIRONMENT=production \
     DEBUG=false \
+    GIT_COMMIT_SHA=${GIT_COMMIT_SHA} \
     MPLCONFIGDIR=/tmp/matplotlib
 
 USER quantpilot

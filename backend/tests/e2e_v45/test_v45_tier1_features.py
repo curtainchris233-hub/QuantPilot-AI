@@ -1566,9 +1566,9 @@ def test_t1_f15_02_linked_1d_4h_1h_multi_timeframe_resonance_and_completed_bar_a
         r = local_research_client.get(f"/api/trend/analyze/NVDA?interval={iv}")
         assert r.status_code == 200, f"Trend analyze failed for {iv}: {r.text}"
 
-    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/trend/page.tsx")
+    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/stock/[symbol]/page.tsx")
     assert "4h" in trend_closure["strings"] or "240m" in trend_closure["strings"], (
-        "trend/page.tsx must expose 4h timeframe alongside 1d and 1h/60m"
+        "stock/[symbol]/page.tsx must expose 4h timeframe alongside 1d and 1h/60m"
     )
     assert "subscribeCrosshairMove" in trend_closure["calls"] or "crosshair" in "\n".join(trend_closure["identifiers"]).lower()
 
@@ -1632,7 +1632,7 @@ def test_t1_f15_04_directional_stop_sign_percentage_base_and_sr_orderflow_proven
 def test_t1_f15_05_replay_mode_activates_banner_and_locks_live_order_actions(
     cloud_admin_client, v45_helpers
 ):
-    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/trend/page.tsx", skip_lib_api=True)
+    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/stock/[symbol]/page.tsx", skip_lib_api=True)
     submit_files = []
     guarded = False
     for rel_f in trend_closure["files"]:
@@ -1646,9 +1646,9 @@ def test_t1_f15_05_replay_mode_activates_banner_and_locks_live_order_actions(
                 for tok in ("isReplayActive", "is_replay", "replayLocked", "replay_locked", "replayMode", "cutoffIndex")
             ):
                 guarded = True
-    assert submit_files, "trend/page.tsx closure must wire order-intent submission handler"
+    assert submit_files, "stock/[symbol]/page.tsx closure must wire order-intent submission handler"
     assert guarded, (
-        f"Order-intent handler in trend/page.tsx closure ({submit_files}) must block submission during Replay mode"
+        f"Order-intent handler in stock/[symbol]/page.tsx closure ({submit_files}) must block submission during Replay mode"
     )
 
 
@@ -1811,9 +1811,9 @@ def test_t1_f16_05_scorecard_bidirectional_replay_cutoff_utc_chart_deeplink(
     rec = frz.json().get("judgment") or frz.json().get("entry") or frz.json()
     assert rec.get("replay_cutoff_utc")
 
-    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/trend/page.tsx")
+    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/stock/[symbol]/page.tsx")
     joined = "\n".join(trend_closure["strings"])
-    assert "scorecard" in joined.lower(), "trend/page.tsx closure must wire /api/trend/scorecard UI & chart jump"
+    assert "scorecard" in joined.lower(), "stock/[symbol]/page.tsx closure must wire /api/trend/scorecard UI & chart jump"
 
 
 # ===========================================================================

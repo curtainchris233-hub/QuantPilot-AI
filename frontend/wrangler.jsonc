@@ -7,8 +7,15 @@
   "assets": {
     "directory": "cf-assets",
     "binding": "ASSETS",
-    "run_worker_first": true,
+    "run_worker_first": ["/api/*", "/stock/*", "/research*", "/trend*", "/predictions*"],
     "html_handling": "auto-trailing-slash"
+  },
+  "triggers": {
+    "crons": [
+      "0 0 * * *",
+      "5 2,7,9,14,18,21 * * 1-5",
+      "10 */4 * * *"
+    ]
   },
   "observability": {
     "enabled": true

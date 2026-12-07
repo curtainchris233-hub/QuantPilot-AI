@@ -105,8 +105,10 @@ ACTIVE_BACKEND_PREFIXES = (
 # Deterministic OHLCV & fundamentals generators
 # ---------------------------------------------------------------------------
 def latest_weekday(anchor: Optional[date] = None) -> date:
-    """Return the most recent Monday–Friday date on or before `anchor` (UTC today)."""
-    d = anchor or datetime.now(timezone.utc).date()
+    """Return the most recent Monday–Friday date on or before `anchor` (US Eastern today so daily bars are never FUTURE_BAR)."""
+    from zoneinfo import ZoneInfo
+
+    d = anchor or datetime.now(ZoneInfo("America/New_York")).date()
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     return d

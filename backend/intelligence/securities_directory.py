@@ -1024,6 +1024,7 @@ def _history_source_rows(
             )
             .filter(
                 HistoricalBar.symbol.in_(chunk),
+                HistoricalBar.interval == "1d",
                 HistoricalBar.close > 0,
                 HistoricalBar.date != "",
             )
@@ -1038,6 +1039,7 @@ def _history_source_rows(
             )
             .filter(
                 HistoricalBar.symbol.in_(chunk),
+                HistoricalBar.interval == "1d",
                 HistoricalBar.close > 0,
                 HistoricalBar.date != "",
             )

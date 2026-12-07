@@ -860,13 +860,13 @@ def test_migrate_columns_legacy_dedup_and_postgres_ddl_md10(tmp_path):
 
         insp = inspect(tmp_eng)
         hb_cols = {c["name"] for c in insp.get_columns("historical_bars")}
-        assert {"adjustment_mode", "market_tz", "currency", "updated_at"}.issubset(hb_cols)
+        assert {"adjustment_mode", "market_tz", "currency", "updated_at", "interval", "bar_end", "is_closed"}.issubset(hb_cols)
         ph_cols = {c["name"] for c in insp.get_columns("portfolio_holdings")}
         assert "price_updated_at" in ph_cols
 
         unique_indexes = [
             idx for idx in insp.get_indexes("historical_bars")
-            if idx.get("unique") and tuple(idx.get("column_names") or ()) == ("symbol", "date")
+            if idx.get("unique") and tuple(idx.get("column_names") or ()) == ("symbol", "interval", "date")
         ]
         assert len(unique_indexes) >= 1
 

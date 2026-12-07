@@ -313,7 +313,7 @@ describe("Cloudflare edge snapshot helpers and quote turnover formatting", () =>
     );
     expect(researchRedirect.status).toBe(308);
     expect(researchRedirect.headers.get("location")).toBe(
-      "https://quantpilot-web.example.workers.dev/predictions?view=report",
+      "https://quantpilot-web.example.workers.dev/stock/NVDA?tab=report",
     );
   });
 });

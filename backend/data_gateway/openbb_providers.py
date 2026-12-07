@@ -208,25 +208,36 @@ def fetch_cboe_quote(ident: Dict[str, str], timeout: float = 6.0) -> Dict[str, A
     if price is None or price <= 0:
         raise RuntimeError(f"CBOE quote returned no positive price ({cboe_sym})")
 
+    # QPR-013: CBOE _DJX is the 1/100th Dow Jones Industrial Average options index (~507 vs ~50,700).
+    djx_scale = 100.0 if (cboe_sym == "_DJX" and price < 2000.0) else 1.0
+    price = price * djx_scale
+
     prev_close = safe_float(data.get("prev_day_close"))
-    if prev_close is None or prev_close <= 0:
-        prev_close = price
+    prev_close = (prev_close * djx_scale) if (prev_close is not None and prev_close > 0) else price
     open_p = safe_float(data.get("open"))
-    if open_p is None or open_p <= 0:
-        open_p = price
+    open_p = (open_p * djx_scale) if (open_p is not None and open_p > 0) else price
     high_p = safe_float(data.get("high"))
-    high_p = max(high_p, open_p, price) if (high_p is not None and high_p > 0) else max(open_p, price)
+    high_p = max(high_p * djx_scale, open_p, price) if (high_p is not None and high_p > 0) else max(open_p, price)
     low_p = safe_float(data.get("low"))
-    low_p = min(low_p, open_p, price) if (low_p is not None and low_p > 0) else min(open_p, price)
+    low_p = min(low_p * djx_scale, open_p, price) if (low_p is not None and low_p > 0) else min(open_p, price)
     vol = safe_float(data.get("volume"))
     volume = max(0.0, vol) if vol is not None else 0.0
 
     change = safe_float(data.get("price_change"))
     if change is None:
         change = price - prev_close
+    else:
+        change = change * djx_scale
     change_pct = safe_float(data.get("price_change_percent"))
     if change_pct is None:
         change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
+
+    hi_52 = safe_float(data.get("52_week_high"))
+    lo_52 = safe_float(data.get("52_week_low"))
+    if hi_52 is not None and hi_52 > 0:
+        hi_52 = round(hi_52 * djx_scale, 4)
+    if lo_52 is not None and lo_52 > 0:
+        lo_52 = round(lo_52 * djx_scale, 4)
 
     parsed_ts = _parse_cboe_timestamp(data.get("last_trade_time") or payload.get("timestamp"))
     updated_at = parsed_ts or datetime.now(timezone.utc).isoformat()
@@ -249,8 +260,8 @@ def fetch_cboe_quote(ident: Dict[str, str], timeout: float = 6.0) -> Dict[str, A
         "pe_ratio": None,
         "pb_ratio": None,
         "dividend_yield": None,
-        "fifty_two_week_high": safe_float(data.get("52_week_high")),
-        "fifty_two_week_low": safe_float(data.get("52_week_low")),
+        "fifty_two_week_high": hi_52,
+        "fifty_two_week_low": lo_52,
         "source": "cboe_cdn",
         "quality_status": q_status,
         "updated_at": updated_at,
@@ -276,12 +287,18 @@ def fetch_cboe_bars(ident: Dict[str, str], timeout: float = 7.0) -> BarFetchResu
     for row in rows:
         if not isinstance(row, dict):
             continue
+        raw_c = safe_float(row.get("close"))
+        djx_scale = 100.0 if (cboe_sym == "_DJX" and raw_c is not None and 0 < raw_c < 2000.0) else 1.0
+        def _sc(val: Any) -> Optional[float]:
+            num = safe_float(val)
+            return (num * djx_scale) if num is not None else None
+
         bar = sanitize_ohlcv_bar(
             row.get("date"),
-            row.get("open"),
-            row.get("high"),
-            row.get("low"),
-            row.get("close"),
+            _sc(row.get("open")),
+            _sc(row.get("high")),
+            _sc(row.get("low")),
+            _sc(row.get("close")),
             row.get("stock_volume") if row.get("stock_volume") is not None else row.get("volume"),
         )
         if bar is not None:

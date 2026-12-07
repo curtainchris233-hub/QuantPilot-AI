@@ -97,7 +97,8 @@ export function PaperTradingDashboard({
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h1 className="text-h1 font-bold tracking-tight text-ink">模拟交易</h1>
-            <Pill tone="accent">模拟账户</Pill>
+            <Pill tone="accent">虚拟资金</Pill>
+            <Pill tone="negative">实盘关闭</Pill>
             <LockBanner lock={lock} />
           </div>
 

@@ -32,6 +32,8 @@ export const PERIODS = [
   { value: "1y", label: "1 年" },
   { value: "2y", label: "2 年" },
   { value: "3y", label: "3 年" },
+  { value: "5y", label: "5 年" },
+  { value: "10y", label: "10 年" },
 ];
 
 export type StrategyForm = {

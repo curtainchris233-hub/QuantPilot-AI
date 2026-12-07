@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, Float, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, UniqueConstraint
 from database import Base
 
 
@@ -37,12 +37,15 @@ class StockQuote(Base):
 class HistoricalBar(Base):
     __tablename__ = "historical_bars"
     __table_args__ = (
-        UniqueConstraint("symbol", "date", name="uq_historical_bars_symbol_date"),
+        UniqueConstraint("symbol", "interval", "date", name="uq_historical_bars_symbol_interval_date"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     symbol = Column(String(32), index=True, nullable=False)        # canonical symbol
-    date = Column(String(32), index=True, nullable=False)          # YYYY-MM-DD in market timezone
+    interval = Column(String(16), index=True, nullable=False, default="1d")  # 1d | 4h | 1h | 1wk | 1mo
+    date = Column(String(32), index=True, nullable=False)          # YYYY-MM-DD (daily) or ISO bar_start (intraday)
+    bar_end = Column(String(32), nullable=True)                    # ISO bar close timestamp
+    is_closed = Column(Boolean, nullable=False, default=True)      # only closed bars drive signals/backtests
     open = Column(Float, nullable=False)
     high = Column(Float, nullable=False)
     low = Column(Float, nullable=False)

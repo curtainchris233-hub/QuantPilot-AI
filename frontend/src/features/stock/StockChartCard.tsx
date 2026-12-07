@@ -37,13 +37,14 @@ const Chart = dynamic(() => import("@/components/CandlestickChart").then((m) => 
   ),
 });
 
-type ChartTab = "5d" | "day" | "week" | "month";
+type ChartTab = "1h" | "4h" | "day" | "week" | "month";
 
 const CHART_TABS: { id: ChartTab; label: string; interval: string; fixedPeriod?: string }[] = [
-  { id: "5d", label: "5日", interval: "1d", fixedPeriod: "5d" },
-  { id: "day", label: "日K", interval: "1d" },
-  { id: "week", label: "周K", interval: "1wk" },
-  { id: "month", label: "月K", interval: "1mo" },
+  { id: "1h", label: "1小时", interval: "1h", fixedPeriod: "3mo" },
+  { id: "4h", label: "4小时", interval: "4h", fixedPeriod: "3mo" },
+  { id: "day", label: "日线", interval: "1d" },
+  { id: "week", label: "周线", interval: "1wk" },
+  { id: "month", label: "月线", interval: "1mo" },
 ];
 
 const RANGES = [
@@ -54,9 +55,12 @@ const RANGES = [
   { id: "2y", label: "近 2 年" },
   { id: "3y", label: "近 3 年" },
   { id: "5y", label: "近 5 年" },
+  { id: "10y", label: "近 10 年" },
 ] as const;
 
 const INTERVAL_LABEL: Record<string, string> = {
+  "1h": "1小时",
+  "4h": "4小时",
   "1d": "日线",
   "1wk": "周线",
   "1mo": "月线",

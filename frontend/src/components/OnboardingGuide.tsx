@@ -20,10 +20,10 @@ const ONBOARDING_STEPS = [
   },
   {
     step: 2,
-    title: "K 线趋势、五维体检与 AI 研报",
-    summary: "用多周期 K 线和防泄密历史复盘验证走势结构，再结合五维量化体检与可追溯证据研报，快速判断值不值得关注。",
-    href: "/trend?symbol=NVDA",
-    cta: "打开 K 线趋势",
+    title: "K 线趋势、量化分析与 AI 研报",
+    summary: "在统一个股研究页切换多周期真实 K 线、五维量化体检与可追溯证据研报，快速判断值不值得关注。",
+    href: "/stock/NVDA",
+    cta: "打开个股研究",
     icon: TrendingUp,
   },
   {

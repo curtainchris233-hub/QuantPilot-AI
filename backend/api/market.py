@@ -152,15 +152,34 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
 )
 def get_bars(
     symbol: str,
-    period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y"),
+    period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y"),
     interval: str = Query("1d", description="1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo"),
 ):
     """
     Get historical OHLCV bars for candlestick charts and quantitative calculation.
-    Preserves bare Bar[] response shape (H3).
+    Enforces strict multi-timeframe integrity: intraday requests (1h/60m/4h/240m) route
+    through the intraday pipeline and never silently return daily bars (QPR-002).
     """
+    raw_iv = (interval or "").strip()
+    if not raw_iv:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PARAMETER", "message": "interval parameter cannot be empty"},
+        )
+    if raw_iv == "1M":
+        norm_iv = "1mo"
+    elif raw_iv in ("1W", "1wk", "1w"):
+        norm_iv = "1wk"
+    elif raw_iv in ("1D", "1d"):
+        norm_iv = "1d"
+    else:
+        norm_iv = raw_iv.lower()
+    is_intraday = norm_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m")
     try:
-        bars = gateway.get_historical_bars(symbol, period=period, interval=interval)
+        if is_intraday:
+            bars = gateway.get_bars(symbol, period=period, interval=norm_iv)
+        else:
+            bars = gateway.get_historical_bars(symbol, period=period, interval=norm_iv)
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
     except ValueError as exc:
@@ -170,6 +189,17 @@ def get_bars(
         )
 
     if not bars:
+        if is_intraday:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "INTERVAL_UNAVAILABLE",
+                    "symbol": symbol.strip().upper(),
+                    "requested_interval": norm_iv,
+                    "actual_interval": None,
+                    "message": f"{symbol} 当前无真实可用的 {norm_iv} 闭合 K 线数据（不会以日线冒充分钟/小时周期）。",
+                },
+            )
         raise HTTPException(
             status_code=404,
             detail={
@@ -1068,7 +1098,7 @@ def export_market_dataset(
 )
 def get_symbol_data_quality(
     symbol: str,
-    period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y"),
+    period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y"),
     interval: str = Query("1d", description="1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo"),
 ):
     """Run unified OHLCV structural, outlier, gap, freshness, and fundamental coverage audit (V2.0 Phase 1)."""

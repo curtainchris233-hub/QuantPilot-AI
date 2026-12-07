@@ -24,34 +24,28 @@ import {
 } from "../lib/copy";
 import { RESOURCE_STALE_MS } from "../hooks/useResource";
 
-describe("Flat 8-Item IA Navigation & Unified Research Hub", () => {
-  it("exposes exactly 8 flat primary nav items in the approved order (no group captions)", () => {
-    expect(PRIMARY_NAV_ITEMS).toHaveLength(8);
+describe("Flat 5+1 IA Navigation & Unified Stock Research", () => {
+  it("exposes exactly 5 daily workspace items + 1 pinned Settings item in approved order", () => {
+    expect(PRIMARY_NAV_ITEMS).toHaveLength(6);
     expect(PRIMARY_NAV_ITEMS.map((item) => item.label)).toEqual([
-      "投资工作台",
-      "选股雷达",
-      "K线趋势",
-      "投研分析",
-      "策略中心",
-      "信号中心",
+      "首页",
+      "行情与选股",
+      "策略与回测",
+      "信号与提醒",
       "模拟交易",
       "系统设置",
     ]);
     expect(PRIMARY_NAV_ITEMS.map((item) => item.href)).toEqual([
       "/",
       "/screener",
-      "/trend",
-      "/predictions",
       "/strategy",
       "/signals",
       "/trading",
       "/settings",
     ]);
-    // 系统设置 is the eighth item and stays available as the named export.
-    expect(WORKSPACE_NAV_ITEMS).toHaveLength(7);
+    expect(WORKSPACE_NAV_ITEMS).toHaveLength(5);
     expect(SETTINGS_NAV_ITEM.href).toBe("/settings");
     expect(SETTINGS_NAV_ITEM.label).toBe("系统设置");
-    // 「自动影子盘」 was renamed to 「模拟交易」; the route and matchPrefixes are unchanged.
     const trading = PRIMARY_NAV_ITEMS.find((item) => item.href === "/trading");
     expect(trading?.label).toBe("模拟交易");
     expect(isNavItemActive("/trading", trading!)).toBe(true);
@@ -63,7 +57,6 @@ describe("Flat 8-Item IA Navigation & Unified Research Hub", () => {
       expect(MARKET_INDEX_SPECS[tab]).toHaveLength(6);
       expect(marketIndexSymbols(tab)).toHaveLength(6);
     }
-    // Default 美股 state must render exactly the six indices of the approved reference.
     expect(MARKET_INDEX_SPECS.us.map((s) => s.symbol)).toEqual([
       "^IXIC",
       "^GSPC",
@@ -74,24 +67,26 @@ describe("Flat 8-Item IA Navigation & Unified Research Hub", () => {
     ]);
   });
 
-  it("highlights 投研分析 on both /predictions and /research without broken links", () => {
-    const hub = PRIMARY_NAV_ITEMS.find((item) => item.href === "/predictions");
-    expect(hub).toBeDefined();
-    expect(hub?.label).toBe("投研分析");
-    expect(isNavItemActive("/predictions", hub!)).toBe(true);
-    expect(isNavItemActive("/research", hub!)).toBe(true);
-    expect(isNavItemActive("/trend", hub!)).toBe(false);
+  it("highlights 行情与选股 on /screener, /stock/*, and legacy /trend, /predictions, /research routes", () => {
+    const marketNav = PRIMARY_NAV_ITEMS.find((item) => item.href === "/screener");
+    expect(marketNav).toBeDefined();
+    expect(marketNav?.label).toBe("行情与选股");
+    expect(isNavItemActive("/screener", marketNav!)).toBe(true);
+    expect(isNavItemActive("/stock/SOXL", marketNav!)).toBe(true);
+    expect(isNavItemActive("/predictions", marketNav!)).toBe(true);
+    expect(isNavItemActive("/research", marketNav!)).toBe(true);
+    expect(isNavItemActive("/trend", marketNav!)).toBe(true);
     expect(RESEARCH_HUB_TABS.map((t) => t.id)).toEqual(["quant", "research", "ml_5y"]);
-    expect(RESEARCH_HUB_TABS[0]?.label).toContain("五维");
-    expect(RESEARCH_HUB_TABS[1]?.href).toBe("/predictions?view=report");
   });
 
   it("resolves accurate page contexts across all routes including /stock/[symbol]", () => {
-    expect(resolvePageContext("/").title).toBe("投资工作台");
-    expect(resolvePageContext("/predictions").title).toBe("投研分析 · 量化体检");
-    expect(resolvePageContext("/research").title).toBe("投研分析 · AI 研报");
+    expect(resolvePageContext("/").title).toBe("首页");
+    expect(resolvePageContext("/screener").title).toBe("行情与选股");
+    expect(resolvePageContext("/strategy").title).toBe("策略与回测");
+    expect(resolvePageContext("/signals").title).toBe("信号与提醒");
+    expect(resolvePageContext("/trading").title).toBe("模拟交易");
     expect(resolvePageContext("/settings").title).toBe("系统设置");
-    expect(resolvePageContext("/stock/0700.hk").title).toBe("个股详情 · 0700.HK");
+    expect(resolvePageContext("/stock/0700.hk").title).toBe("个股研究 · 0700.HK");
     expect(INVESTOR_GLOSSARY.length).toBeGreaterThanOrEqual(6);
   });
 });

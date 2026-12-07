@@ -286,7 +286,7 @@ def _resolve_and_prepare_data(
     cancel_check: Optional[Callable[[], bool]] = None,
 ):
     period = str(payload.get("period") or "2y").strip().lower()
-    if period not in ("6mo", "1y", "2y", "3y", "5y"):
+    if period not in ("6mo", "1y", "2y", "3y", "5y", "10y"):
         period = "2y"
 
     custom_symbols = payload.get("custom_symbols") or payload.get("symbols")

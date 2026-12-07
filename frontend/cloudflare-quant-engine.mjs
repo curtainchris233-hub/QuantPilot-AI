@@ -18,6 +18,8 @@ const PERIOD_BARS = {
   "1y": 252,
   "2y": 504,
   "5y": 1260,
+  "10y": 2520,
+  max: 2600,
   max: 2500,
 };
 
@@ -98,12 +100,20 @@ function isoWeekKey(dateStr) {
   return `${tmp.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
 }
 
-export function normalizeRawBars(input) {
+export function normalizeRawBars(input, preserveTime = false) {
   if (!Array.isArray(input)) return [];
   const out = [];
+  const fmtTs = (raw) => {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    if (preserveTime || (s.length > 10 && (s.includes("T") || s.includes(" ")))) {
+      return s.replace(" ", "T");
+    }
+    return s.slice(0, 10);
+  };
   for (const row of input) {
     if (Array.isArray(row) && row.length >= 5) {
-      const date = String(row[0] || "").slice(0, 10);
+      const date = fmtTs(row[0]);
       const open = Number(row[1]);
       const high = Number(row[2]);
       const low = Number(row[3]);
@@ -113,7 +123,7 @@ export function normalizeRawBars(input) {
         out.push({ date, open: open || close, high: high || close, low: low || close, close, volume: volume || 0 });
       }
     } else if (row && typeof row === "object") {
-      const date = String(row.date || row.time || "").slice(0, 10);
+      const date = fmtTs(row.date || row.time || "");
       const open = Number(row.open);
       const high = Number(row.high);
       const low = Number(row.low);
@@ -128,13 +138,31 @@ export function normalizeRawBars(input) {
   return out;
 }
 
+export function isIntradayInterval(interval = "1d") {
+  const norm = String(interval || "1d").trim().toLowerCase();
+  return norm === "1h" || norm === "60m" || norm === "4h" || norm === "240m" || norm === "30m" || norm === "15m" || norm === "5m" || norm === "1m";
+}
+
+export function canonicalizeInterval(interval = "1d") {
+  const norm = String(interval || "1d").trim().toLowerCase();
+  if (norm === "60m" || norm === "1h") return "1h";
+  if (norm === "240m" || norm === "4h") return "4h";
+  if (norm === "1w" || norm === "week" || norm === "1wk") return "1wk";
+  if (norm === "month" || norm === "1mo") return "1mo";
+  return norm || "1d";
+}
+
 export function resampleBars(dailyBars, interval = "1d") {
   const norm = String(interval || "1d").toLowerCase();
-  if (norm !== "1wk" && norm !== "1w" && norm !== "week" && norm !== "1mo" && norm !== "1m") {
+  if (isIntradayInterval(norm)) {
+    // QPR-002 strict contract: NEVER fabricate 1h/4h bars from daily bars.
+    return [];
+  }
+  if (norm !== "1wk" && norm !== "1w" && norm !== "week" && norm !== "1mo" && norm !== "month") {
     return dailyBars;
   }
   const byBucket = new Map();
-  const useMonth = norm === "1mo" || norm === "1m";
+  const useMonth = norm === "1mo" || norm === "month";
   for (const b of dailyBars) {
     const key = useMonth ? b.date.slice(0, 7) : isoWeekKey(b.date);
     const cur = byBucket.get(key);
@@ -151,15 +179,25 @@ export function resampleBars(dailyBars, interval = "1d") {
   return Array.from(byBucket.values());
 }
 
-export function unpackBars(input, period = "1y", interval = "1d") {
-  const daily = normalizeRawBars(input);
+export function unpackBars(input, period = "1y", interval = "1d", opts = {}) {
+  const normInt = canonicalizeInterval(interval);
+  const srcInt = canonicalizeInterval(opts.sourceInterval || "1d");
+  if (isIntradayInterval(normInt)) {
+    if (srcInt !== normInt) {
+      // Strictly refuse returning daily bars when intraday bars are requested.
+      return [];
+    }
+    const intraday = normalizeRawBars(input, true);
+    const maxCount = normInt === "1h" ? 360 : 260;
+    return intraday.slice(-maxCount);
+  }
+  const daily = normalizeRawBars(input, false);
   if (!daily.length) return [];
   const pKey = String(period || "1y").toLowerCase();
   const limitDaily = PERIOD_BARS[pKey] ?? 252;
-  const normInt = String(interval || "1d").toLowerCase();
-  if (normInt === "1wk" || normInt === "1w" || normInt === "week" || normInt === "1mo" || normInt === "1m") {
+  if (normInt === "1wk" || normInt === "1mo") {
     const resampled = resampleBars(daily, normInt);
-    const limit = normInt.startsWith("1mo") ? Math.max(12, Math.ceil(limitDaily / 21)) : Math.max(20, Math.ceil(limitDaily / 5));
+    const limit = normInt === "1mo" ? Math.max(12, Math.ceil(limitDaily / 21)) : Math.max(20, Math.ceil(limitDaily / 5));
     return resampled.slice(-limit);
   }
   return daily.slice(-limitDaily);
@@ -709,15 +747,40 @@ function summarizeStage(interval, label, chanlun) {
 
 export function computeShowcaseTrendAnalysis(symMetaRaw, dailyBarsRaw, opts = {}) {
   const meta = inferSymbolMeta(symMetaRaw?.canonical_symbol || symMetaRaw?.symbol || "NVDA", symMetaRaw);
-  const reqInt = String(opts.interval || "1d").toLowerCase();
-  const isIntraday = reqInt === "60m" || reqInt === "1h" || reqInt === "4h" || reqInt === "240m" || reqInt === "15m";
-  const effInt = isIntraday ? "1d" : reqInt === "1w" || reqInt === "week" ? "1wk" : reqInt === "1m" ? "1mo" : reqInt;
-  const intLabel = effInt === "1wk" ? "周线" : effInt === "1mo" ? "月线" : "日线";
-  const period = String(opts.period || (effInt === "1wk" ? "2y" : "1y")).toLowerCase();
+  const reqIntRaw = String(opts.interval || "1d").toLowerCase();
+  const reqInt = canonicalizeInterval(reqIntRaw);
+  const isIntraday = isIntradayInterval(reqInt);
+  const effInt = reqInt;
+  const intLabel =
+    effInt === "1h" ? "1小时" : effInt === "4h" ? "4小时" : effInt === "1wk" ? "周线" : effInt === "1mo" ? "月线" : "日线";
+  const period = String(opts.period || (effInt === "1wk" ? "2y" : isIntraday ? "3mo" : "1y")).toLowerCase();
   const preset = ["strict", "loose", "practical"].includes(String(opts.preset || "")) ? String(opts.preset) : "practical";
   const maFilter = Boolean(opts.ma_trend_filter);
 
-  const allBars = unpackBars(dailyBarsRaw, period, effInt);
+  const intradaySourceBars = Array.isArray(opts.intraday_bars) && opts.intraday_bars.length ? opts.intraday_bars : null;
+  if (isIntraday && !intradaySourceBars) {
+    return {
+      available: false,
+      status: "INTERVAL_UNAVAILABLE",
+      error_code: "INTERVAL_UNAVAILABLE",
+      symbol: meta.symbol,
+      canonical_symbol: meta.canonical_symbol,
+      name: meta.name,
+      market: meta.market,
+      currency: meta.currency,
+      requested_interval: reqInt,
+      actual_interval: null,
+      effective_interval: null,
+      interval_label: intLabel,
+      bar_count: 0,
+      bars: [],
+      reason_zh: `${meta.canonical_symbol} 当前无真实可用的 ${intLabel} 闭合 K 线数据（绝不以日线冒充 ${intLabel}）。请在「系统设置 → 服务接入」配置行情源，或切换到已缓存的日线/周线查看。`,
+    };
+  }
+
+  const allBars = isIntraday
+    ? unpackBars(intradaySourceBars, period, effInt, { sourceInterval: effInt })
+    : unpackBars(dailyBarsRaw, period, effInt, { sourceInterval: "1d" });
   const totalBars = allBars.length;
   let cutoffIdx = totalBars - 1;
   const rawCutoff = opts.cutoff_index;
@@ -829,14 +892,17 @@ export function computeShowcaseTrendAnalysis(symMetaRaw, dailyBarsRaw, opts = {}
     currency: meta.currency,
     market_timezone: meta.market_timezone,
     requested_interval: reqInt,
+    actual_interval: effInt,
     effective_interval: effInt,
     interval_label: intLabel,
+    bar_count: totalBars,
+    first_bar_at: allBars[0]?.date || null,
+    last_bar_at: allBars[allBars.length - 1]?.date || null,
+    is_closed_only: true,
     preset,
     ma_trend_filter: maFilter,
-    degraded_interval_note: isIntraday
-      ? "公开预置库提供日/周/月线复权行情；分钟级实时 K 线可在「自带密钥 (BYOK)」中接入个人行情 Key。"
-      : null,
-    generated_at: new Date().toISOString(),
+    degraded_interval_note: null,
+    generated_at: meta.updated_at || (lastBar ? `${lastBar.date}${lastBar.date.includes("T") ? "" : "T00:00:00Z"}` : null),
     data_quality: {
       quality_status: opts.live_byok ? "REALTIME" : "STALE",
       source: opts.source_override || meta.source || "showcase_eod_db",
@@ -1015,13 +1081,17 @@ function buildMonthlyMatrix(equityCurve) {
 
 export function runShowcaseBacktest(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw, req = {}, strategiesCatalog = []) {
   const meta = inferSymbolMeta(req.symbol || symMetaRaw?.canonical_symbol || "NVDA", symMetaRaw);
-  const period = String(req.period || "1y").toLowerCase();
-  const bars = unpackBars(dailyBarsRaw, period, "1d");
-  const strategyId = String(req.strategy_id || "tsmom_vol_target");
+  const period = String(req.period || req.range || "1y").toLowerCase();
+  const reqInt = canonicalizeInterval(req.interval || "1d");
+  const isIntraday = isIntradayInterval(reqInt);
+  const bars = isIntraday
+    ? unpackBars(req.intraday_bars || [], period, reqInt, { sourceInterval: reqInt })
+    : unpackBars(dailyBarsRaw, period, reqInt, { sourceInterval: "1d" });
+  const strategyId = String(req.strategy_id || req.strategy || "tsmom_vol_target");
   const stratMeta = strategiesCatalog.find((s) => s.id === strategyId) || {
     id: strategyId,
     name: strategyId,
-    description: "公开预置库因果日线回测（收盘判定、次日开盘成交）",
+    description: "公开预置库因果历史回测（收盘判定、下一周期开盘成交）",
   };
   const initialCapital = Math.max(1000, Number(req.initial_capital || 100000));
   const commission = Math.max(0, Number(req.commission ?? 1));
@@ -1216,10 +1286,11 @@ export function runShowcaseBacktest(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw,
 
   const wins = closedPnls.filter((x) => x > 0);
   const losses = closedPnls.filter((x) => x <= 0);
-  const winRate = closedPnls.length ? (wins.length / closedPnls.length) * 100 : null;
+  const winRateSampleSufficient = closedPnls.length >= 10;
+  const winRate = winRateSampleSufficient ? (wins.length / closedPnls.length) * 100 : null;
   const grossWin = wins.reduce((a, b) => a + b, 0);
   const grossLoss = Math.abs(losses.reduce((a, b) => a + b, 0));
-  const profitFactor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? 3.0 : null;
+  const profitFactor = winRateSampleSufficient && grossLoss > 0 ? grossWin / grossLoss : null;
   const avgWin = wins.length ? grossWin / wins.length : 0;
   const avgLoss = losses.length ? grossLoss / losses.length : 0;
   const payoff = avgLoss > 0 ? avgWin / avgLoss : null;
@@ -1227,9 +1298,11 @@ export function runShowcaseBacktest(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw,
   const benchEnd = equityCurve[equityCurve.length - 1].benchmark ?? initialCapital;
   const benchRetPct = ((benchEnd - initialCapital) / initialCapital) * 100;
   const costDragPct = (totalFees / initialCapital) * 100;
+  const expectedBars = isIntraday ? 120 : (PERIOD_BARS[period] ?? 252);
+  const coverageComplete = bars.length >= Math.floor(expectedBars * 0.9);
 
   const verdictCode =
-    closedPnls.length < 2
+    closedPnls.length < 10
       ? "INSUFFICIENT_EVIDENCE"
       : sharpe >= 0.8 && maxDd <= 22 && totalRetPct > 0
         ? "READY_FOR_NEXT_STAGE_SIM"
@@ -1247,7 +1320,7 @@ export function runShowcaseBacktest(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw,
           : verdictCode === "CONTINUE_RESEARCH"
             ? "具备研究价值 · 建议优化风控参数"
             : verdictCode === "INSUFFICIENT_EVIDENCE"
-              ? "成交样本偏少 · 建议拉长回测周期"
+              ? `已平仓样本不足（${closedPnls.length}/10 笔）· 暂不展示统计胜率`
               : "扣费后收益未达门槛 · 暂不建议启用",
       tone:
         verdictCode === "READY_FOR_NEXT_STAGE_SIM"
@@ -1257,10 +1330,9 @@ export function runShowcaseBacktest(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw,
             : verdictCode === "INSUFFICIENT_EVIDENCE"
               ? "warning"
               : "danger",
-      summary_zh: `基于真实历史日线（${bars.length} 根，收盘判定、次日开盘含滑点手续费成交）完成因果回测：总收益 ${r2(totalRetPct)}%，最大回撤 -${r2(maxDd)}%，夏普 ${r2(sharpe)}。`,
-      next_step_zh: "可在「未来行情滚动检验」或「多标组合回测」继续做样本外验证与成本压测。",
+      summary_zh: `基于真实闭合历史数据（${bars.length} 根，区间 ${bars[0].date} 至 ${bars[bars.length - 1].date}，收盘判定、下一周期开盘含滑点手续费成交）完成因果回测：总收益 ${r2(totalRetPct)}%，最大回撤 -${r2(maxDd)}%，夏普 ${r2(sharpe)}。`,
+      next_step_zh: "可在「样本外检验」或「成本压力测试」继续验证稳定性。",
       can_send_to_shadow_sandbox: true,
-      requires_12_stage_for_formal: true,
     },
     strategy: {
       id: stratMeta.id,
@@ -1280,6 +1352,11 @@ export function runShowcaseBacktest(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw,
       start: bars[0].date,
       end: bars[bars.length - 1].date,
       bars: bars.length,
+      requested_range: period,
+      requested_interval: reqInt,
+      actual_interval: reqInt,
+      expected_bars: expectedBars,
+      coverage_complete: coverageComplete,
     },
     request: {
       symbol: meta.canonical_symbol,
@@ -1312,6 +1389,9 @@ export function runShowcaseBacktest(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw,
       sortino_ratio: r2(sortino),
       calmar_ratio: r2(calmar),
       win_rate_pct: winRate != null ? r2(winRate) : null,
+      win_rate_sample_sufficient: winRateSampleSufficient,
+      closed_trade_count: closedPnls.length,
+      min_trades_for_win_rate: 10,
       profit_factor: profitFactor != null ? r2(profitFactor) : null,
       payoff_ratio: payoff != null ? r2(payoff) : null,
       trade_count: closedPnls.length,

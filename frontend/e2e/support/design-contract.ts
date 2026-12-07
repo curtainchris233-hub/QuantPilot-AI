@@ -71,28 +71,24 @@ export const VIEWPORTS = [
 export const THEMES = ["light", "dark"] as const;
 export type ThemeName = (typeof THEMES)[number];
 
-/** 布局合同 1. 公共骨架：侧栏恰好八项，顺序即合同顺序。 */
+/** 布局合同 1. 公共骨架：侧栏恰好 5+1（6 项），顺序即合同顺序。 */
 export const EXPECTED_NAV_ITEMS = [
-  "投资工作台",
-  "选股雷达",
-  "K线趋势",
-  "投研分析",
-  "策略中心",
-  "信号中心",
+  "首页",
+  "行情与选股",
+  "策略与回测",
+  "信号与提醒",
   "模拟交易",
   "系统设置",
 ] as const;
 
-/** 每条路由应选中的导航项；`null` 表示该路由不归属于任何侧栏项（只要求最多一项选中）。 */
+/** 每条路由应选中的导航项。 */
 export const NAV_ROUTE_EXPECTATIONS: { route: string; expectedLabel: string | null }[] = [
-  { route: "/", expectedLabel: "投资工作台" },
-  { route: "/screener", expectedLabel: "选股雷达" },
-  { route: "/trend", expectedLabel: "K线趋势" },
-  { route: "/predictions?view=report&symbol=NVDA", expectedLabel: "投研分析" },
-  { route: "/strategy", expectedLabel: "策略中心" },
-  { route: "/signals", expectedLabel: "信号中心" },
+  { route: "/", expectedLabel: "首页" },
+  { route: "/screener", expectedLabel: "行情与选股" },
+  { route: "/stock/NVDA", expectedLabel: "行情与选股" },
+  { route: "/strategy", expectedLabel: "策略与回测" },
+  { route: "/signals", expectedLabel: "信号与提醒" },
   { route: "/trading", expectedLabel: "模拟交易" },
-  { route: "/stock/NVDA", expectedLabel: null },
   { route: "/settings", expectedLabel: "系统设置" },
 ];
 

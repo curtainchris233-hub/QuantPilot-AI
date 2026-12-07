@@ -235,25 +235,41 @@ export function BacktestView({
           />
           <Metric
             label="胜率"
-            value={metrics.win_rate_pct == null ? "—" : fmtRate(metrics.win_rate_pct)}
+            value={
+              (metrics.trade_count ?? 0) < 10 || metrics.win_rate_pct == null
+                ? "样本不足"
+                : fmtRate(metrics.win_rate_pct)
+            }
             sub={
-              <span className="num">
-                {metrics.winning_trades} 胜 / {metrics.losing_trades} 负
-              </span>
+              (metrics.trade_count ?? 0) < 10 ? (
+                <span className="num">
+                  已平仓 {metrics.trade_count ?? 0}/10 笔，不展示统计胜率
+                </span>
+              ) : (
+                <span className="num">
+                  {metrics.winning_trades} 胜 / {metrics.losing_trades} 负
+                </span>
+              )
             }
           />
           <Metric
             label={
               <span className="inline-flex items-center gap-1">
                 <span>总盈亏比</span>
-                <InfoTip text="总盈亏比（Profit Factor）= 总盈利金额 ÷ 总亏损金额，>1.5 通常具备正向优势；下方「单笔均盈/均亏」为平均每笔盈利与亏损之比。" />
+                <InfoTip text="总盈亏比（Profit Factor）= 总盈利金额 ÷ 总亏损金额，需至少 10 笔已平仓交易才具备统计参考意义。" />
               </span>
             }
-            value={metrics.profit_factor == null ? "—" : fmtNumber(metrics.profit_factor, 2)}
+            value={
+              (metrics.trade_count ?? 0) < 10 || metrics.profit_factor == null
+                ? "—"
+                : fmtNumber(metrics.profit_factor, 2)
+            }
             sub={
-              metrics.payoff_ratio == null
-                ? undefined
-                : `单笔均盈/均亏 ${fmtNumber(metrics.payoff_ratio, 2)}`
+              (metrics.trade_count ?? 0) < 10
+                ? "已平仓不足 10 笔"
+                : metrics.payoff_ratio == null
+                  ? undefined
+                  : `单笔均盈/均亏 ${fmtNumber(metrics.payoff_ratio, 2)}`
             }
           />
           <Metric

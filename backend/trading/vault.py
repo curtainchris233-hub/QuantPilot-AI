@@ -17,12 +17,16 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import stat
 import threading
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 _DEFAULT_KEY_PATH = Path(__file__).resolve().parent.parent / "data" / "vault.key"
 _key_lock = threading.Lock()
@@ -53,10 +57,28 @@ def _coerce_fernet_key(raw: str) -> bytes:
         return base64.urlsafe_b64encode(digest)
 
 
+def _derive_hkdf_32bytes(seed: str, info: bytes = b"quantpilot-vault-aes256gcm-v1") -> bytes:
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"quantpilot-vault-salt-v2",
+        info=info,
+    )
+    return hkdf.derive(seed.encode("utf-8"))
+
+
 def _resolve_master_key(key_path: Optional[Path] = None) -> bytes:
     env_key = os.environ.get("QUANTPILOT_MASTER_KEY", "").strip()
     if env_key:
         return _coerce_fernet_key(env_key)
+
+    if key_path is None:
+        from config import settings
+
+        svc_secret = (os.environ.get("INTERNAL_SERVICE_SECRET") or settings.INTERNAL_SERVICE_SECRET or "").strip()
+        runtime_mode = (os.environ.get("RUNTIME_MODE") or settings.RUNTIME_MODE or "").strip().lower()
+        if svc_secret and (runtime_mode == "cloud" or os.environ.get("ENVIRONMENT", "").lower() == "production"):
+            return base64.urlsafe_b64encode(_derive_hkdf_32bytes(svc_secret, b"quantpilot-fernet-v2"))
 
     env_path = os.environ.get("QUANTPILOT_VAULT_KEY_PATH", "").strip()
     if key_path is not None:
@@ -104,6 +126,20 @@ class CredentialVault:
         key = self._explicit_key or _resolve_master_key(self._key_path)
         return Fernet(key)
 
+    def _aesgcm_key(self) -> bytes:
+        raw_fernet_b64 = self._explicit_key or _resolve_master_key(self._key_path)
+        return hashlib.sha256(b"aesgcm:v1:" + raw_fernet_b64).digest()
+
+    def encrypt_aesgcm_dict(self, data: Dict[str, Any]) -> str:
+        """Encrypt a credentials mapping using authenticated AES-256-GCM."""
+        clean = {str(k): "" if v is None else str(v).strip() for k, v in (data or {}).items()}
+        raw = json.dumps(clean, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        nonce = secrets.token_bytes(12)
+        ct = AESGCM(self._aesgcm_key()).encrypt(nonce, raw, b"quantpilot-service-connection-v1")
+        nonce_b64 = base64.urlsafe_b64encode(nonce).decode("ascii")
+        ct_b64 = base64.urlsafe_b64encode(ct).decode("ascii")
+        return f"aesgcm:v1:{nonce_b64}:{ct_b64}"
+
     def encrypt_dict(self, data: Dict[str, Any]) -> str:
         """Encrypt a credentials mapping into a prefixed Fernet token string."""
         clean = {str(k): "" if v is None else str(v).strip() for k, v in (data or {}).items()}
@@ -112,12 +148,24 @@ class CredentialVault:
         return f"fernet:v1:{token}"
 
     def decrypt_dict(self, ciphertext: Optional[str]) -> Dict[str, str]:
-        """Decrypt a stored Fernet token string back into a dict of strings."""
+        """Decrypt an AES-256-GCM (`aesgcm:v1:`) or legacy Fernet (`fernet:v1:`) token string."""
         if not ciphertext:
             return {}
         raw_str = str(ciphertext).strip()
         if not raw_str:
             return {}
+        if raw_str.startswith("aesgcm:v1:"):
+            parts = raw_str.split(":", 3)
+            if len(parts) != 4:
+                raise ValueError("Stored AES-GCM credential payload is malformed")
+            try:
+                nonce = base64.urlsafe_b64decode(parts[2].encode("ascii"))
+                ct = base64.urlsafe_b64decode(parts[3].encode("ascii"))
+                plain = AESGCM(self._aesgcm_key()).decrypt(nonce, ct, b"quantpilot-service-connection-v1")
+                parsed = json.loads(plain.decode("utf-8"))
+                return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
+            except Exception as exc:
+                raise ValueError("Unable to decrypt stored AES-GCM credentials with current master key") from exc
         if raw_str.startswith("fernet:v1:"):
             token = raw_str[len("fernet:v1:") :].encode("ascii")
         else:

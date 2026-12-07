@@ -27,6 +27,16 @@ class TrendDataUnavailableError(RuntimeError):
     """Raised when no valid historical K-line series is available for trend analysis."""
 
 
+class TrendIntervalUnavailableError(TrendDataUnavailableError):
+    """Raised when a requested intraday interval (1h/60m/4h) has no real closed bars."""
+
+    def __init__(self, symbol: str, requested_interval: str, reason_zh: str):
+        self.symbol = symbol
+        self.requested_interval = requested_interval
+        self.reason_zh = reason_zh
+        super().__init__(reason_zh)
+
+
 def _slice_bars_up_to_date(bars: List[Dict[str, Any]], cutoff_date_prefix: str) -> List[Dict[str, Any]]:
     """Filter daily/weekly/monthly bars to `date <= cutoff_date_prefix` to prevent cross-TF lookahead."""
     if not cutoff_date_prefix or len(cutoff_date_prefix) < 10:
@@ -136,19 +146,11 @@ def analyze_symbol_trend(
         force_refresh=force_refresh,
     )
 
-    # Honest fallback when 60m/4h is requested on a market/symbol without free intraday coverage (e.g. A-Shares)
+    # Strict multi-timeframe contract (QPR-002 / A03): NEVER silently substitute 1d bars for 60m/4h.
     if not full_bars and effective_iv in ("60m", "4h"):
-        iv_zh = "4小时线" if effective_iv == "4h" else "60分钟线"
-        reason = bar_prov.get("unavailable_reason") or f"{iv_zh}暂不可用"
-        effective_iv = "1d"
-        full_bars, bar_prov = gateway.get_trend_bars(
-            canonical,
-            interval="1d",
-            period=period or "1y",
-            force_refresh=force_refresh,
-        )
-        if full_bars:
-            degraded_interval_note = f"{reason}，主图已自动回退展示日线结构。"
+        iv_zh = "4小时线" if effective_iv == "4h" else "1小时线"
+        reason = bar_prov.get("unavailable_reason") or f"{canonical} 当前无真实可用的{iv_zh}闭合历史数据（绝不以日线冒充）"
+        raise TrendIntervalUnavailableError(canonical, req_iv, reason)
 
     if not full_bars:
         raise TrendDataUnavailableError(f"未取得 {canonical} 的有效历史 K 线，无法执行缠论趋势分析。")

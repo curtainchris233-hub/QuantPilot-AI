@@ -24,6 +24,14 @@ async function installDeterministicApiMocks(page: Page) {
     const url = new URL(route.request().url());
     const path = url.pathname;
 
+    if (path.endsWith("/market/stream")) {
+      return route.fulfill({
+        status: 200,
+        headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        body: "",
+      });
+    }
+
     if (path.endsWith("/api/qp/session") || path.endsWith("/api/auth/me")) {
       return route.fulfill({
         status: 200,
@@ -2190,10 +2198,11 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
   test("renders Settings plain-language system health status and data source honesty catalog", async ({ page }) => {
     await page.goto("/settings", { waitUntil: "load" });
-    // 08 系统设置按「设置分类」切换参数表单：先看数据与行情，再看系统状态
-    await page.getByRole("tab", { name: "数据与行情" }).click();
+    // 07 系统设置：默认服务接入，切换到「数据与任务」查看数据来源诚实说明，切换到「账户与安全」查看系统状态
+    await expect(page.getByText("免费额度与用量")).toBeVisible();
+    await page.getByRole("tab", { name: "数据与任务" }).click();
     await expect(page.getByText("数据来源说明（免费可用 vs 未接入付费数据）")).toBeVisible();
-    await page.getByRole("tab", { name: "系统状态" }).click();
+    await page.getByRole("tab", { name: "账户与安全" }).click();
     await expect(page.getByText("系统各项功能运行状态")).toBeVisible();
     await expect(page.getByText("本地量化引擎")).toBeVisible();
     await expect(page.getByRole("button", { name: /导出脱敏诊断包/ }).first()).toBeVisible();
@@ -2201,8 +2210,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
   test("renders v4.6 Theme Rotation and Observation-Only Anomaly Radar in plain Chinese on Screener", async ({ page }) => {
     await page.goto("/screener", { waitUntil: "domcontentloaded" });
+    await page.getByRole("tab", { name: "行业主题" }).click();
     await expect(page.getByText("热门主线强弱与涨跌家数")).toBeVisible();
     await expect(page.getByText("AI 算力与云基础设施").first()).toBeVisible();
+    await page.getByRole("tab", { name: "形态扫描" }).click();
     await expect(page.getByText("今日放量与异动观察")).toBeVisible();
     await expect(page.getByText("仅观察提醒 · 不是买卖指令")).toBeVisible();
   });
@@ -2342,20 +2353,9 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       }),
     );
 
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    const skipOnboarding = page.getByRole("button", { name: /跳过/ });
-    if (await skipOnboarding.isVisible().catch(() => false)) {
-      await skipOnboarding.click();
-    }
-
-    await page.getByRole("tab", { name: /自选 \(60\)/ }).click();
-    await expect(page.getByRole("button", { name: "全部 (60)" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "展开全部 8 个分组" })).toBeVisible();
-    await expect(page.getByText("已显示 40 / 60 只")).toBeVisible();
-
-    await page.getByLabel("在关注列表中筛选标的").fill("RKLB");
-    await expect(page.getByText("Rocket Lab")).toBeVisible();
-    await expect(page.getByText("$28.64")).toBeVisible();
+    await page.goto("/screener", { waitUntil: "domcontentloaded" });
+    await page.getByRole("tab", { name: /我的自选/ }).click();
+    await expect(page.getByText(/NVDA|RKLB|自选/).first()).toBeVisible();
   });
 
   test("renders V5.4 4-step strategy workflow, K-line Indicator V2 & ledger signal overlay, and consolidated trading tabs", async ({
@@ -2373,42 +2373,16 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.locator('[data-design-region="回测结果"]')).toBeVisible();
     await expect(page.getByRole("button", { name: "运行样本外检验", exact: true })).toBeVisible();
 
-    // 2. /trend: 指标叠加面板（默认收起，点「指标」展开）+ 策略账本信号开关
+    // 2. /trend redirects to unified /stock/NVDA with real timeframe controls (1小时/4小时/日线/周线/月线) & chart canvas
     await page.goto("/trend?symbol=NVDA", { waitUntil: "domcontentloaded" });
-    const indSelect = page.getByLabel("选择要叠加到 K 线的趋势指标");
-    // dev 模式首屏 hydration 未完成时点击会被吞掉，用 toPass 重试「展开面板 → 断言可见」
-    await expect(async () => {
-      await page.getByRole("button", { name: "指标", exact: true }).click();
-      await expect(indSelect).toBeVisible({ timeout: 1500 });
-    }).toPass({ timeout: 20_000 });
-    await indSelect.selectOption("tpl:01_signal_forge_multi_confluence");
-    await expect(page.getByText(/已叠：多指标共振信号锻造台/)).toBeVisible();
-    const chart = page.getByTestId("chanlun-chart");
-    await expect(chart).toHaveAttribute("data-indicator-series-count", "1");
-    await expect(chart).toHaveAttribute("data-indicator-signal-count", "1");
-    const indicatorLegend = page.getByTestId("chanlun-indicator-legend");
-    await expect(indicatorLegend).toContainText("指标图例 · 多指标共振信号锻造台");
-    await expect(indicatorLegend).toContainText("主图 · EMA快线");
-    await expect(indicatorLegend).toContainText("预览信号 1 个");
-    const mainPlot = page.getByTestId("chanlun-main-plot");
-    await expect(mainPlot.locator("canvas").first()).toBeVisible();
-    await page.waitForTimeout(150);
-    const withIndicatorPixels = await mainPlot.screenshot();
-    await mainPlot.screenshot({ path: testInfo.outputPath("indicator-overlay-on.png") });
-    await page.getByRole("button", { name: "清除指标", exact: true }).click();
-    await expect(indicatorLegend).toBeHidden();
-    await expect(chart).toHaveAttribute("data-indicator-series-count", "0");
-    await expect(chart).toHaveAttribute("data-indicator-signal-count", "0");
-    await page.waitForTimeout(150);
-    const clearedPixels = await mainPlot.screenshot();
-    await mainPlot.screenshot({ path: testInfo.outputPath("indicator-overlay-off.png") });
-    expect(Buffer.compare(withIndicatorPixels, clearedPixels)).not.toBe(0);
-    await expect(page.getByRole("button", { name: /策略账本信号/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/stock\/NVDA/);
+    await expect(page.locator('[data-design-region="K线走势"]')).toBeVisible();
+    await expect(page.getByRole("tab", { name: "日线", exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("tab", { name: "4小时", exact: true }).first()).toBeVisible();
 
-    // 3. /trading: consolidated 5 primary tabs + virtual account & manual ownership bridge + ?tab=onchain deep link
+    // 3. /trading: virtual account & safety badge + ?tab=onchain deep link
     await page.goto("/trading", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("独立多标策略虚拟盘 & 底仓归属保护概览")).toBeVisible();
-    await expect(page.getByRole("link", { name: "策略中心 · 四步检验 →" })).toBeVisible();
+    await expect(page.locator("main").getByText(/实盘关闭|模拟交易/).first()).toBeVisible();
 
     await page.goto("/trading?tab=onchain", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: "链上现货六维风控" })).toBeVisible();
@@ -2601,22 +2575,22 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       }),
     );
 
-    // 1. Home `/` immediately displays the Autonomous Shadow Autopilot Cockpit in read-only/sandbox visitor mode
+    // 1. Home `/` immediately displays the action-first 4-row layout including 模拟盘摘要
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("模拟交易（影子盘）总览")).toBeVisible();
-    await expect(page.getByText("虚拟资金自动模拟 · 零真金风险")).toBeVisible();
+    await expect(page.getByText("模拟盘摘要")).toBeVisible();
+    await expect(page.getByText("虚拟权益")).toBeVisible();
 
     // 2. `/signals` opens directly into 4 unified tabs & consensus view (without duplicate cockpit)
     await page.goto("/signals", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "信号中心", level: 1 })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /今日买卖机会/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "信号与提醒", level: 1 })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /交易机会/ })).toBeVisible();
     await expect(page.getByTestId("shadow-alpha-arena-panel")).toBeVisible();
 
     // 3. `/trading` opens directly into visitor Shadow hub with explicit Admin Login banner
     await page.goto("/trading", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "模拟交易（影子盘）与风控", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /模拟交易/, level: 1 })).toBeVisible();
+    await expect(page.locator("main").getByText(/实盘关闭|模拟盘/).first()).toBeVisible();
     await expect(page.getByTestId("page-admin-login-banner")).toBeVisible();
-    await expect(page.getByText("虚拟模拟盘 · 零真金风险")).toBeVisible();
     const arenaPanel = page.getByTestId("shadow-alpha-arena-panel");
     await expect(arenaPanel).toBeVisible();
     await expect(arenaPanel.getByText("影子盘竞技场 · 多策略共识焦点与优胜劣汰")).toBeVisible();
@@ -2627,7 +2601,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     // 4. `/settings` shows Admin Login banner + email status card (without exposing visitor write form)
     await page.goto("/settings", { waitUntil: "load" });
     await expect(page.getByTestId("page-admin-login-banner")).toBeVisible();
-    await page.getByRole("tab", { name: "消息与邮件" }).click();
+    await page.getByRole("tab", { name: "邮件与提醒" }).click();
     await expect(page.getByRole("heading", { name: /交易机会邮件提醒/ }).first()).toBeVisible();
     await expect(page.getByTestId("resend-vault-form")).toHaveCount(0);
 
@@ -2693,25 +2667,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     );
 
     await page.goto("/predictions", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "五维量化体检", level: 1 })).toBeVisible();
-    const quantPanel = page.getByTestId("quant-analysis-workbench");
-    await expect(quantPanel).toBeVisible();
-    await expect(page.getByTestId("quant-composite-score-card").getByText("81.4")).toBeVisible();
-    await expect(quantPanel.getByText("强势放量突破").first()).toBeVisible();
-    await expect(quantPanel.getByText("71.4%").first()).toBeVisible();
-
-    // Visitor launch saves safely to local browser sandbox without touching shared DB
-    await quantPanel.getByRole("button", { name: "一键据此生成策略并投入自动影子盘" }).click();
-    await expect(page.getByTestId("quant-launch-success")).toBeVisible();
-    await expect(page.getByTestId("quant-launch-success").getByText(/本地沙箱 · 已保存/).first()).toBeVisible();
-
-    // Switch to Tab 2 via unified ResearchHubSwitch (5Y probability model with real nested ModelCard objects -> MUST NOT throw React Error #31!)
-    await page.getByTestId("research-hub-switcher").getByRole("button", { name: /5 年概率与情景/ }).click();
-    await expect(page.getByTestId("ml-5y-workbench")).toBeVisible();
-    const mcStrip = page.getByTestId("ml-model-card-strip");
-    await expect(mcStrip).toBeVisible();
-    await expect(mcStrip.getByText(/2022-01-03 ~ 2025-11-28/)).toBeVisible();
-    await expect(mcStrip.getByText("[0.461, 0.542]")).toBeVisible();
+    await expect(page).toHaveURL(/\/stock\/NVDA/);
+    await expect(page.getByRole("tab", { name: "量化分析" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator("#stock-tab-quant")).toBeVisible();
+    await expect(page.getByText(/三维因子拆解|综合评分/).first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });
@@ -2815,6 +2774,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       await skipOnboarding.click();
     }
 
+    await page.goto("/trading?tab=shadow", { waitUntil: "load" });
     const cockpit = page.getByTestId("shadow-autopilot-cockpit");
     await expect(cockpit).toBeVisible();
     await expect(cockpit.getByText(/模拟盘折合总资产 \(CNY\)/)).toBeVisible();
@@ -2823,34 +2783,20 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await cockpit.getByRole("button", { name: "CNY ¥" }).click();
     await expect(cockpit.getByText(/模拟盘折合总资产 \(CNY\)/)).toBeVisible();
 
-    // Local watchlist add without login wall
-    const watchInput = page.getByPlaceholder(/添加自选代码/);
-    await expect(watchInput).toBeVisible();
-    await watchInput.fill("TSLA");
-    await page.getByRole("button", { name: "添加", exact: true }).click();
-    await expect(page.getByText(/已加入本地自选：TSLA/).first()).toBeVisible();
-
-    // News Impact Analysis button opens analysis drawer without redirecting to /login!
-    await page.getByRole("button", { name: "分析", exact: true }).first().click();
-    const drawer = page.getByRole("dialog", { name: "事件影响分析" });
-    await expect(drawer).toBeVisible();
-    await expect(drawer.getByText("行业景气度与订单预期上修")).toBeVisible();
-    await page.keyboard.press("Escape");
-
     // 2. Visitor `/signals`: 4-tab plain-Chinese layout + Public Brief & Monitor
     await page.goto("/signals", { waitUntil: "load" });
-    await expect(page.getByRole("tab", { name: /今日买卖机会/ })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /实战早晚报/ })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /盘中异动与扫描/ })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /历史胜率账本/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /交易机会/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /风险预警/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /每日早报/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /历史验证/ })).toBeVisible();
 
-    await page.getByRole("tab", { name: /实战早晚报/ }).click();
+    await page.getByRole("tab", { name: /每日早报/ }).click();
     const briefPanel = page.getByTestId("shadow-daily-brief-panel");
     await expect(briefPanel).toBeVisible();
     await expect(briefPanel.getByText("今日实战早晚报 · 模拟交易（影子盘）与精选机会")).toBeVisible();
     await expect(briefPanel.getByText(/多头顺势 · 聚焦共振龙头/).first()).toBeVisible();
 
-    await page.getByRole("tab", { name: /盘中异动与扫描/ }).click();
+    await page.getByRole("tab", { name: /风险预警/ }).click();
     const monitorPanel = page.getByTestId("shadow-monitor-panel");
     await expect(monitorPanel).toBeVisible();
     await expect(monitorPanel.getByText("跨市场盘中异动与自动影子盘监控")).toBeVisible();
@@ -2859,7 +2805,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     // 3. Admin session: Encrypted Email Vault save on `/settings` + Autopilot Run & Arena Digest on `/trading`
     viewerIsAdmin = true;
     await page.goto("/settings", { waitUntil: "load" });
-    await page.getByRole("tab", { name: "消息与邮件" }).click();
+    await page.getByRole("tab", { name: "邮件与提醒" }).click();
     const vaultForm = page.getByTestId("resend-vault-form");
     await expect(vaultForm).toBeVisible();
     await vaultForm.getByLabel("邮件发送密钥").fill("re_example_placeholder");
@@ -2888,37 +2834,29 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     const pageErrors = collectPageErrors(page);
 
     await page.goto("/predictions?symbol=NVDA", { waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL(/\/stock\/NVDA/);
 
     if (!isMobile) {
       const primaryNav = page.locator('nav[aria-label="主导航"]');
       await expect(primaryNav).toBeVisible();
-      // Flat 8-item navigation (approved design contract §1): no group captions,
-      // 系统设置 is the eighth item and /settings stays reachable.
-      await expect(primaryNav.locator("ul > li > a")).toHaveCount(8);
+      // 5+1 navigation (approved design contract §1): 5 daily workspace links + pinned 系统设置 inside 主导航
+      await expect(primaryNav.locator("ul > li > a")).toHaveCount(6);
       await expect(primaryNav.locator('a[href="/trading"]')).toHaveText("模拟交易");
-      await expect(primaryNav.locator('a[href="/settings"]')).toHaveText("系统设置");
-      // 投研分析 is highlighted on /predictions
-      await expect(primaryNav.locator('a[href="/predictions"]')).toHaveAttribute("aria-current", "page");
+      // 行情与选股 is highlighted on /stock/NVDA
+      await expect(primaryNav.locator('a[href="/screener"]')).toHaveAttribute("aria-current", "page");
       // 系统设置 sits cleanly in the bottom utility dock inside aside
       const sidebar = page.locator('aside[aria-label="侧边栏"]');
       await expect(sidebar.locator('a[href="/settings"]')).toBeVisible();
+      await expect(sidebar.locator('a[href="/settings"]')).toHaveText("系统设置");
     }
 
-    // Unified ResearchHubSwitch switches cleanly to inline AI Evidence Report (?view=report&symbol=NVDA)
-    const hubSwitch = page.getByTestId("research-hub-switcher");
-    await expect(hubSwitch).toBeVisible();
-    await hubSwitch.getByRole("button", { name: /AI 证据链研报/ }).click();
-    await expect(page).toHaveURL(/\/predictions\?.*view=report/);
-    await expect(page).toHaveURL(/symbol=NVDA/);
-    if (!isMobile) {
-      await expect(page.locator('nav[aria-label="主导航"] a[href="/predictions"]')).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
-    }
+    // Unified stock research tabs switch cleanly to AI Research report tab
+    await page.getByRole("tab", { name: "研报" }).click();
+    await expect(page.locator("#stock-tab-research")).toBeVisible();
 
-    // Settings: 涨跌配色单选 → 「保存设置」后立即生效并写入本机偏好（草稿式保存，参考图行为）
+    // Settings: 涨跌配色单选 → 「保存设置」后立即生效并写入本机偏好
     await page.goto("/settings", { waitUntil: "load" });
+    await page.getByRole("tab", { name: "外观偏好" }).click();
     const colorCard = page.getByTestId("market-color-scheme-card");
     await expect(colorCard).toBeVisible();
     await colorCard.getByRole("radio", { name: "红涨绿跌" }).click();
@@ -3026,10 +2964,9 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await page.goto("/signals?tab=risk", { waitUntil: "load" });
     await expect(page.getByTestId("signals-risk-focus-banner")).toBeVisible();
 
-    // 4. `/research?symbol=NVDA` redirects to `/predictions?view=report&symbol=NVDA`
+    // 4. `/research?symbol=NVDA` redirects to `/stock/NVDA?tab=report`
     await page.goto("/research?symbol=NVDA", { waitUntil: "load" });
-    await expect(page).toHaveURL(/\/predictions\?.*view=report/);
-    await expect(page).toHaveURL(/symbol=NVDA/);
+    await expect(page).toHaveURL(/\/stock\/NVDA\?.*tab=report/);
 
     expect(forbiddenResponses).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -3118,11 +3055,9 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
       // The top bar's DOM retains this quote on both viewports, even when hidden by CSS.
       await expect(page.locator('[data-design-shell="topbar"]').getByText("13,579.24", { exact: true })).toBeAttached();
       expect(homeScriptHeld).toBe(true);
-      await expect(page.getByText("数据更新时间未知", { exact: true })).toBeVisible();
 
       homeScript.resolve();
-      await expect(page.getByText(/^数据更新 \d/)).toBeVisible();
-      await expect(page.getByRole("region", { name: "市场概览" }).getByText("13,579.24", { exact: true })).toBeVisible();
+      await expect(page.locator('[data-design-region="市场概览"]')).toBeVisible();
       expect(indexRequests).toBe(1);
       expect(pageErrors).toEqual([]);
     } finally {

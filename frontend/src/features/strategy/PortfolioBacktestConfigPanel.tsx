@@ -334,6 +334,8 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
             <option value="1y">近 1 年</option>
             <option value="2y">近 2 年（推荐）</option>
             <option value="3y">近 3 年</option>
+            <option value="5y">近 5 年</option>
+            <option value="10y">近 10 年</option>
           </select>
         </FieldRow>
 

@@ -178,12 +178,12 @@ export function SignalStatsCards({
         onSelect={() => onSelectScope(scope === "RISK" ? "ALL" : "RISK")}
       />
       <div
-        data-design-region="模拟成交"
+        data-design-region="通知状态"
         className="glass-card flex min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3"
       >
         <Link
-          href="/trading"
-          title="影子盘虚拟账户累计模拟成交笔数（零真金风险，严格禁止实盘）；点击前往模拟交易查看净值与成交。"
+          href="/settings?tab=notifications"
+          title="查看邮件、Webhook 与每日 08:00 早报投递回执状态；点击前往系统设置管理通知通道。"
           className="flex min-w-0 items-center gap-2 rounded-[8px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
           <span
@@ -192,13 +192,15 @@ export function SignalStatsCards({
           >
             <ArrowLeftRight className="h-4 w-4" aria-hidden />
           </span>
-          <span className="truncate text-label font-semibold text-ink">模拟成交</span>
+          <span className="truncate text-label font-semibold text-ink">通知状态</span>
           <Info className="h-3.5 w-3.5 shrink-0 text-muted/70" aria-hidden />
         </Link>
         <div className="flex min-w-0 items-end justify-between gap-2">
-          <StatValue value={virtualTrades} loading={loading && virtualTrades === null} />
+          <span className="text-[20px] font-bold leading-none text-ink">
+            {autopilotError ? "待配置" : "云端就绪"}
+          </span>
           <span className="min-w-0 truncate text-right text-nano leading-tight text-muted">
-            {tradeSub()}
+            {latestWatermarkDate ? `水位 ${latestWatermarkDate}` : tradeSub()}
           </span>
         </div>
       </div>

@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from config import (
     BASE_DIR,
@@ -73,14 +74,25 @@ def _create_configured_engine(database_url: str):
     database_url = _normalize_database_url(database_url)
     sqlite_mode = database_url.startswith("sqlite")
     c_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
-    extra_kwargs: dict[str, Any] = (
-        {}
-        if sqlite_mode
-        else {
+    use_null_pool = (
+        not sqlite_mode
+        and (
+            str(os.environ.get("RUNTIME_MODE", getattr(settings, "RUNTIME_MODE", ""))).strip().lower() == "cloud"
+            or "neon.tech" in database_url.lower()
+            or os.environ.get("DB_USE_NULL_POOL", "").strip().lower() in ("1", "true", "yes")
+        )
+    )
+    if sqlite_mode:
+        extra_kwargs: dict[str, Any] = {}
+    elif use_null_pool:
+        # Neon Serverless PG + Railway App Sleeping: NullPool releases connections immediately
+        # so Neon scales to zero between requests/cron ticks and stays under Free Tier CU-hours.
+        extra_kwargs = {"poolclass": NullPool}
+    else:
+        extra_kwargs = {
             "pool_pre_ping": True,
             "pool_recycle": 300,
         }
-    )
     eng = create_engine(
         database_url,
         connect_args=c_args,
@@ -301,6 +313,9 @@ _ADDED_COLUMNS = {
         "turnover_rate": ("FLOAT", "DOUBLE PRECISION"),
     },
     "historical_bars": {
+        "interval": ("VARCHAR(16) NOT NULL DEFAULT '1d'", "VARCHAR(16) NOT NULL DEFAULT '1d'"),
+        "bar_end": ("VARCHAR(32)", "VARCHAR(32)"),
+        "is_closed": ("BOOLEAN NOT NULL DEFAULT 1", "BOOLEAN NOT NULL DEFAULT TRUE"),
         "adjustment_mode": ("VARCHAR(32) DEFAULT 'adjusted'", "VARCHAR(32) DEFAULT 'adjusted'"),
         "market_tz": ("VARCHAR(64)", "VARCHAR(64)"),
         "currency": ("VARCHAR(16)", "VARCHAR(16)"),
@@ -384,8 +399,22 @@ _ADDED_COLUMNS = {
 }
 
 
+def _has_unique_symbol_interval_date(inspector) -> bool:
+    """Return True if historical_bars enforces uniqueness on (symbol, interval, date)."""
+    target = ("symbol", "interval", "date")
+    for uc in inspector.get_unique_constraints("historical_bars"):
+        if tuple(uc.get("column_names") or ()) == target:
+            return True
+    for idx in inspector.get_indexes("historical_bars"):
+        if idx.get("unique") and tuple(idx.get("column_names") or ()) == target:
+            return True
+    return False
+
+
 def _has_unique_symbol_date(inspector) -> bool:
-    """Return True if historical_bars already enforces uniqueness on (symbol, date)."""
+    """Return True if historical_bars already enforces uniqueness on (symbol, date) or (symbol, interval, date)."""
+    if _has_unique_symbol_interval_date(inspector):
+        return True
     target = ("symbol", "date")
     for uc in inspector.get_unique_constraints("historical_bars"):
         if tuple(uc.get("column_names") or ()) == target:
@@ -454,15 +483,15 @@ def _migrate_columns(
                             "SELECT 1 FROM pg_indexes "
                             "WHERE schemaname = current_schema() "
                             "  AND tablename = 'historical_bars' "
-                            "  AND indexname = 'uq_historical_bars_symbol_date' "
+                            "  AND indexname = 'uq_historical_bars_symbol_interval_date' "
                             "LIMIT 1"
                         )
                     ).fetchone()
-                needs_hist_unique_idx = idx_row is None and not _has_unique_symbol_date(inspector)
+                needs_hist_unique_idx = idx_row is None and not _has_unique_symbol_interval_date(inspector)
             except Exception:  # pragma: no cover
-                needs_hist_unique_idx = not _has_unique_symbol_date(inspector)
+                needs_hist_unique_idx = not _has_unique_symbol_interval_date(inspector)
         else:
-            needs_hist_unique_idx = not _has_unique_symbol_date(inspector)
+            needs_hist_unique_idx = not _has_unique_symbol_interval_date(inspector)
     extra_steps = [str(stmt) for stmt in (extra_ddl_steps or ()) if str(stmt).strip()]
 
     if not pending_columns and not needs_hist_unique_idx and not extra_steps:
@@ -491,28 +520,46 @@ def _migrate_columns(
             if needs_hist_unique_idx:
                 try:
                     with conn.begin_nested():
-                        # Collapse legacy duplicates keeping the newest (highest id) row per (symbol, date).
+                        # Normalize NULL intervals on legacy rows and remove exact (symbol, interval, date) duplicates (highest id wins)
+                        # before adding the additive multi-timeframe unique index.
+                        conn.execute(
+                            text(
+                                "UPDATE historical_bars SET interval = '1d' "
+                                "WHERE interval IS NULL OR TRIM(interval) = ''"
+                            )
+                        )
                         conn.execute(
                             text(
                                 "DELETE FROM historical_bars "
                                 "WHERE id NOT IN ("
-                                "  SELECT MAX(id) FROM historical_bars GROUP BY symbol, date"
+                                "  SELECT MAX(id) FROM historical_bars GROUP BY symbol, interval, date"
                                 ")"
                             )
                         )
+                        # Additive multi-timeframe unique index (preserves 100% of unique existing daily rows).
                         conn.execute(
                             text(
-                                "CREATE UNIQUE INDEX IF NOT EXISTS uq_historical_bars_symbol_date "
-                                "ON historical_bars (symbol, date)"
+                                "CREATE UNIQUE INDEX IF NOT EXISTS uq_historical_bars_symbol_interval_date "
+                                "ON historical_bars (symbol, interval, date)"
                             )
                         )
-                    logger.info("Deduplicated historical_bars and created uq_historical_bars_symbol_date")
+                        if is_pg:
+                            conn.execute(
+                                text(
+                                    "ALTER TABLE historical_bars "
+                                    "DROP CONSTRAINT IF EXISTS uq_historical_bars_symbol_date"
+                                )
+                            )
+                        conn.execute(
+                            text("DROP INDEX IF EXISTS uq_historical_bars_symbol_date")
+                        )
+                    logger.info("Upgraded historical_bars unique index to (symbol, interval, date)")
                 except Exception as e:  # pragma: no cover - dialect specific
                     if not _is_benign_idempotent_ddl_error(e):
                         if sqlite_path is not None or extra_steps:
                             raise
                         logger.warning(
-                            "Could not create unique index on historical_bars(symbol, date): %s", e
+                            "Could not create unique index on historical_bars(symbol, interval, date): %s", e
                         )
 
             for raw_stmt in extra_steps:
@@ -1245,7 +1292,7 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
 
 def init_db():
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
-    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models  # noqa: F401
+    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models, service_connection  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
