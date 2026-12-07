@@ -28,6 +28,8 @@ import { METRIC_GRID, verdictTone, type LabTab, type LoadState } from "./strateg
 interface StrategyDiagnosticsTabsProps {
   tab: "single" | "walk_forward" | "batch";
   symbol: string;
+  period?: string;
+  costSummary?: string;
   result: LoadState<BacktestResult>;
   filledDefaults: string[];
   wfState: LoadState<WalkForwardResponse>;
@@ -44,6 +46,8 @@ interface StrategyDiagnosticsTabsProps {
 export function StrategyDiagnosticsTabs({
   tab,
   symbol,
+  period,
+  costSummary,
   result,
   filledDefaults,
   wfState,
@@ -154,6 +158,30 @@ export function StrategyDiagnosticsTabs({
                   <Pill tone={verdictTone(wfState.data.verdict)}>{wfState.data.verdict_label}</Pill>
                 </span>
               }
+              description={
+                <span className="text-micro text-muted">
+                  数据区间：
+                  <span className="num text-inkSoft">
+                    {wfState.data.folds[0]?.is_range?.split("~")[0]?.trim() || period || "默认区间"}
+                  </span>{" "}
+                  ~{" "}
+                  <span className="num text-inkSoft">
+                    {wfState.data.folds[wfState.data.folds.length - 1]?.oos_range?.split("~")[1]?.trim() || "最新"}
+                  </span>
+                  {costSummary ? (
+                    <>
+                      {" "}
+                      · 成本假设：<span className="num text-inkSoft">{costSummary}</span>
+                    </>
+                  ) : null}
+                  {wfState.data.summary ? (
+                    <>
+                      {" "}
+                      · 样本外总交易 <span className="num text-inkSoft">{wfState.data.summary.total_oos_trades}</span> 笔
+                    </>
+                  ) : null}
+                </span>
+              }
               aside={
                 <Button
                   size="sm"
@@ -166,6 +194,16 @@ export function StrategyDiagnosticsTabs({
                 </Button>
               }
             />
+
+            {wfState.data.summary && wfState.data.summary.total_oos_trades < 10 ? (
+              <div className="border-t border-line px-3.5 py-2">
+                <Notice tone="warn" title="样本量提示：统计置信度有限">
+                  <span className="text-micro">
+                    样本外累计成交 <strong className="num">{wfState.data.summary.total_oos_trades}</strong> 笔（少于 10 笔），胜率与收益留存指标的统计显著性有限，建议拉长回测区间或结合多股对比验证。
+                  </span>
+                </Notice>
+              </div>
+            ) : null}
 
             {wfState.data.summary ? (
               <div className={METRIC_GRID}>
@@ -284,7 +322,19 @@ export function StrategyDiagnosticsTabs({
           <Card>
             <CardHeader
               title={`多标的策略表现排行榜（成功 ${batchState.data.succeeded_count}/${batchState.data.count}）`}
-              description="按风险收益比与累计收益降序排列，支持将表现突出的标的直接部署到自动影子盘跟踪。"
+              description={
+                <span className="text-micro text-muted">
+                  区间 <span className="num text-inkSoft">{period || "2y"}</span>
+                  {costSummary ? (
+                    <>
+                      {" "}
+                      · 成本假设 <span className="num text-inkSoft">{costSummary}</span>
+                    </>
+                  ) : null}
+                  {" "}
+                  · 按夏普比与累计收益降序排列；交易不足 10 笔的标的标注样本量提示。
+                </span>
+              }
             />
             <TableWrap>
               <thead>
@@ -329,11 +379,22 @@ export function StrategyDiagnosticsTabs({
                           {row.cvar_95_1d_pct == null ? "—" : `-${row.cvar_95_1d_pct}%`}
                         </Td>
                         <Td align="right" className="num text-nano">
-                          {row.win_rate_pct == null ? "—" : fmtRate(row.win_rate_pct)} /{" "}
-                          {row.profit_factor == null ? "—" : fmtNumber(row.profit_factor, 2)}
+                          {(row.trade_count ?? 0) < 10 ? (
+                            <span className="text-caution" title="已平仓样本不足 10 笔，统计置信度有限">
+                              样本不足
+                            </span>
+                          ) : (
+                            <>
+                              {row.win_rate_pct == null ? "—" : fmtRate(row.win_rate_pct)} /{" "}
+                              {row.profit_factor == null ? "—" : fmtNumber(row.profit_factor, 2)}
+                            </>
+                          )}
                         </Td>
                         <Td align="right" className="num">
-                          {row.trade_count}
+                          <span>{row.trade_count}</span>
+                          {(row.trade_count ?? 0) < 10 ? (
+                            <span className="ml-1 text-nano text-caution">(&lt;10)</span>
+                          ) : null}
                         </Td>
                         <Td align="right">
                           <button

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   Area,
@@ -33,14 +33,16 @@ import {
   ErrorBlock,
   LoadingBlock,
   Metric,
+  Notice,
   Pill,
   type PillTone,
   fmtMoney,
   fmtPct,
 } from "@/components/ui";
+import type { BacktestTaskState } from "@/features/strategy/StrategyBacktestPanels";
 
 const INPUT =
-  "num w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full min-w-[130px] rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 function cellBgStyle(cell: ParamHeatmapCell): string {
   if (!cell.valid || cell.classification === "INVALID_PAIR") {
@@ -84,6 +86,7 @@ export function StrategyRobustnessPanel({
   takeProfitPct,
   cooldownBars,
   preloadedTrades,
+  onTaskStateChange,
 }: {
   symbol: string;
   strategyId: string;
@@ -95,6 +98,7 @@ export function StrategyRobustnessPanel({
   takeProfitPct: number | null;
   cooldownBars: number;
   preloadedTrades?: BacktestTrade[];
+  onTaskStateChange?: (state: BacktestTaskState) => void;
 }) {
   const [hmState, setHmState] = useState<
     | { status: "idle" }
@@ -116,8 +120,9 @@ export function StrategyRobustnessPanel({
   >({ status: "idle" });
 
   const ccy = inferCurrencyFromSymbol(symbol);
+  const autoRanRef = useRef(false);
 
-  const handleRunHeatmap = async () => {
+  const handleRunHeatmap = useCallback(async () => {
     setHmState({ status: "loading" });
     try {
       const cleanSym = normalizeSymbolInput(symbol) || "NVDA";
@@ -138,9 +143,9 @@ export function StrategyRobustnessPanel({
       const e = err as ApiError;
       setHmState({ status: "error", message: e.message || "2D 参数高原扫描失败" });
     }
-  };
+  }, [symbol, strategyId, period, initialCapital, commission, slippagePct, stopLossPct, takeProfitPct, cooldownBars]);
 
-  const handleRunMonteCarlo = async () => {
+  const handleRunMonteCarlo = useCallback(async () => {
     setMcState({ status: "loading" });
     try {
       const cleanSym = normalizeSymbolInput(symbol) || "NVDA";
@@ -163,19 +168,28 @@ export function StrategyRobustnessPanel({
       const e = err as ApiError;
       setMcState({ status: "error", message: e.message || "蒙特卡洛压力测试失败" });
     }
-  };
+  }, [symbol, strategyId, period, initialCapital, preloadedTrades, nSims, slipShockBps, skipProbPct, ddThreshold]);
 
-  // Auto-run Monte Carlo immediately when preloadedTrades has >= 3 closed roundtrips and mcState is idle
+  // Eliminate blank "未运行" shell: auto-run both Monte Carlo stress test and 2D parameter plateau scan on mount
   useEffect(() => {
-    if (
-      mcState.status === "idle" &&
-      Array.isArray(preloadedTrades) &&
-      preloadedTrades.filter((t) => t.pnl_pct !== null && t.pnl_pct !== undefined).length >= 3
-    ) {
-      handleRunMonteCarlo();
+    if (autoRanRef.current) return;
+    autoRanRef.current = true;
+    void handleRunMonteCarlo();
+    void handleRunHeatmap();
+  }, [handleRunMonteCarlo, handleRunHeatmap]);
+
+  useEffect(() => {
+    if (!onTaskStateChange) return;
+    if (mcState.status === "loading" || hmState.status === "loading") {
+      onTaskStateChange("running");
+    } else if (mcState.status === "ready" || hmState.status === "ready") {
+      onTaskStateChange("done");
+    } else if (mcState.status === "error" && hmState.status === "error") {
+      onTaskStateChange("failed");
+    } else {
+      onTaskStateChange("idle");
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preloadedTrades]);
+  }, [mcState.status, hmState.status, onTaskStateChange]);
 
   const gridMatrix = useMemo(() => {
     if (hmState.status !== "ready") return [];
@@ -190,6 +204,19 @@ export function StrategyRobustnessPanel({
 
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-line bg-panelAlt/45 px-3 py-2 text-nano text-muted">
+        <span>
+          压测标的：<strong className="num text-ink">{normalizeSymbolInput(symbol) || "NVDA"}</strong> · 区间{" "}
+          <strong className="num text-ink">{period}</strong> · 基础成本：手续费{" "}
+          <strong className="num text-ink">{fmtMoney(commission, 2, ccy)}</strong>/笔，滑点{" "}
+          <strong className="num text-ink">{(slippagePct * 100).toFixed(2)}%</strong> + 额外冲击{" "}
+          <strong className="num text-ink">{slipShockBps} bps</strong>
+        </span>
+        {Array.isArray(preloadedTrades) && preloadedTrades.length > 0 ? (
+          <Pill tone="accent">已复用最近回测 {preloadedTrades.length} 笔交易序列</Pill>
+        ) : null}
+      </div>
+
       {/* SECTION 1: 2D Parameter Robustness Plateau Heatmap */}
       <Card className="overflow-hidden">
         <CardHeader
@@ -459,6 +486,16 @@ export function StrategyRobustnessPanel({
                 {mcState.data.n_sims} 条路径 · 样本 {mcState.data.trade_count} 笔闭环交易
               </Pill>
             </div>
+
+            {mcState.data.trade_count < 10 ? (
+              <div className="px-4">
+                <Notice tone="warn" title="样本量提示：统计置信度有限">
+                  <span className="text-micro">
+                    当前仅有 <strong className="num">{mcState.data.trade_count}</strong> 笔闭环交易（少于 10 笔），蒙特卡洛分位区间波动较大，建议结合更长周期或多股对比验证。
+                  </span>
+                </Notice>
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel">
               <Metric

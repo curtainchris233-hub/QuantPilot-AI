@@ -66,6 +66,7 @@ import {
   StrategyValidationFlow,
   type ValidationStep,
 } from "@/features/strategy/StrategyValidationFlow";
+import type { LabTab } from "@/features/strategy/strategyHelpers";
 
 const OrthogonalStrategyMatrixPanel = dynamic(
   () =>
@@ -205,9 +206,11 @@ function compactMoney(v: number): string {
 export function PortfolioBacktestEvolutionPanel({
   prefill,
   onPrefillConsumed,
+  onSwitchTab,
 }: {
   prefill?: PortfolioDraftPrefill | null;
   onPrefillConsumed?: () => void;
+  onSwitchTab?: (tab: LabTab) => void;
 }) {
   const { toast } = useToast();
   const router = useRouter();
@@ -260,8 +263,10 @@ export function PortfolioBacktestEvolutionPanel({
   // 版本库是真实数据，可能几十条；默认收起前 6 条，避免把页面拉成几屏长
   const [showAllVersions, setShowAllVersions] = useState(false);
   const [showRebalances, setShowRebalances] = useState(false);
+  const [pendingAutoAction, setPendingAutoAction] = useState<"backtest" | "evolution" | null>(null);
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoRanInitialRef = useRef(false);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current) {
@@ -312,7 +317,7 @@ export function PortfolioBacktestEvolutionPanel({
     loadVersions();
   }, [loadVersions]);
 
-  // Apply prefill sent from UnifiedStrategyStudioPanel
+  // Apply prefill sent from My Strategies / Create Strategy / Factor Lab
   useEffect(() => {
     if (!prefill) return;
     setCustomInline(prefill);
@@ -330,6 +335,7 @@ export function PortfolioBacktestEvolutionPanel({
       if (typeof prefill.params.rebalance === "string") setRebalance(prefill.params.rebalance);
       if (typeof prefill.params.weight_scheme === "string") setWeightScheme(prefill.params.weight_scheme);
     }
+    setPendingAutoAction(prefill.autoAction || "backtest");
     onPrefillConsumed?.();
   }, [prefill, onPrefillConsumed]);
 
@@ -513,6 +519,7 @@ export function PortfolioBacktestEvolutionPanel({
   useEffect(() => {
     const raw = readPendingJob();
     if (!raw) return;
+    autoRanInitialRef.current = true;
     let cancelled = false;
     fetchLocalJob(raw.id)
       .then((job) => {
@@ -592,7 +599,7 @@ export function PortfolioBacktestEvolutionPanel({
     toast({ tone: "info", title: "已恢复默认回测参数" });
   }, [templates, toast]);
 
-  const handleRunPortfolioBacktest = async (forceAsync = false) => {
+  const handleRunPortfolioBacktest = useCallback(async (forceAsync = false) => {
     if (!activeStrategyInfo) return;
     setErrorMsg(null);
     setLastAction("backtest");
@@ -626,9 +633,9 @@ export function PortfolioBacktestEvolutionPanel({
       setRunningBacktest(false);
       setErrorMsg(err instanceof ApiError ? err.message : "组合回测执行失败，请检查行情与策略设置。");
     }
-  };
+  }, [activeStrategyInfo, buildPayload, canMutate, maxSymbols, pollJobUntilDone, toast, universeRef]);
 
-  const handleRunEvolution = async () => {
+  const handleRunEvolution = useCallback(async () => {
     if (!activeStrategyInfo) return;
     setErrorMsg(null);
     setLastAction("evolution");
@@ -671,7 +678,36 @@ export function PortfolioBacktestEvolutionPanel({
       setRunningEvolution(false);
       setErrorMsg(err instanceof ApiError ? err.message : "参数进化执行失败。");
     }
-  };
+  }, [activeStrategyInfo, buildPayload, canMutate, maxSymbols, maxTrials, pollJobUntilDone, searchMethod, toast]);
+
+  // Eliminate blank "未运行" empty state: auto-run prefill actions or default portfolio backtest on mount
+  useEffect(() => {
+    if (!activeStrategyInfo) return;
+    if (pendingAutoAction) {
+      const action = pendingAutoAction;
+      setPendingAutoAction(null);
+      autoRanInitialRef.current = true;
+      if (action === "evolution") {
+        void handleRunEvolution();
+      } else {
+        void handleRunPortfolioBacktest(false);
+      }
+      return;
+    }
+    if (!autoRanInitialRef.current && !btResult && !runningBacktest && !runningEvolution && !errorMsg) {
+      autoRanInitialRef.current = true;
+      void handleRunPortfolioBacktest(false);
+    }
+  }, [
+    activeStrategyInfo,
+    pendingAutoAction,
+    btResult,
+    runningBacktest,
+    runningEvolution,
+    errorMsg,
+    handleRunPortfolioBacktest,
+    handleRunEvolution,
+  ]);
 
   const handleCancelActiveJob = async () => {
     if (!activeJob) return;
@@ -845,8 +881,8 @@ export function PortfolioBacktestEvolutionPanel({
       key: "rules",
       label: "创建规则",
       status: activeStrategyInfo ? "done" : "pending",
-      detail: activeStrategyInfo ? activeStrategyInfo.nameZh : "先在左侧选择策略模板或从策略工坊带入",
-      onSelect: scrollToWorkbench,
+      detail: activeStrategyInfo ? activeStrategyInfo.nameZh : "先在左侧选择策略模板或从「创建策略」带入",
+      onSelect: () => (onSwitchTab ? onSwitchTab("copilot") : scrollToWorkbench()),
     },
     {
       key: "backtest",
@@ -905,7 +941,7 @@ export function PortfolioBacktestEvolutionPanel({
 
       <div
         id="qp-strategy-backtest-workbench"
-        className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(272px,25%)_minmax(0,1fr)] xl:[&>*:first-child]:self-stretch"
+        className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(296px,27%)_minmax(0,1fr)] xl:[&>*:first-child]:self-stretch"
       >
         <PortfolioBacktestConfigPanel
           templates={templates}
@@ -982,8 +1018,17 @@ export function PortfolioBacktestEvolutionPanel({
                   <KeyMetricsStrip result={btResult} />
                 </div>
                 <div className="mt-2">
-                  <SecondaryMetricsStrip result={btResult} />
+                  <SecondaryMetricsStrip result={btResult} realisticCosts={realisticCosts} />
                 </div>
+                {btResult && (btResult.metrics.closed_trade_count ?? 0) < 10 ? (
+                  <div className="mt-2">
+                    <Notice tone="warn" title="样本充足性提示：统计置信度有限">
+                      <span className="text-micro">
+                        本次组合回测已平仓 <strong className="num">{btResult.metrics.closed_trade_count ?? 0}</strong> 笔（少于 10 笔），胜率与盈亏比统计置信度有限，不展示胜率结论。
+                      </span>
+                    </Notice>
+                  </div>
+                ) : null}
                 {!btResult ? (
                   <p className="mt-1 text-[10px] leading-[15px] text-muted">
                     {taskState === "running"
@@ -1228,7 +1273,7 @@ export function PortfolioBacktestEvolutionPanel({
             }
           />
 
-          <Notice tone="info" title="一句话大白话体检结论">
+          <Notice tone="info" title="回测诊断摘要">
             {btResult.plain_summary_zh}
           </Notice>
 

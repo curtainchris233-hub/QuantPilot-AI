@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   ArrowRight,
@@ -49,6 +49,8 @@ import {
   CardHeader,
   EmptyBlock,
   ErrorBlock,
+  LoadingBlock,
+  Metric,
   Notice,
   Pill,
   SegmentedTabs,
@@ -57,13 +59,20 @@ import {
   Th,
   type PillTone,
 } from "@/components/ui";
-import { useToast } from "@/components/motion";
+import { InfoTip, useToast } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
 
 type SubView = "lab" | "trials";
 
+const DEFAULT_CORE_FACTORS = ["ret_20d", "volatility_20d", "cmf_20"] as const;
 const BUCKET_COLORS = ["#64748B", "#0EA5E9", "#8B5CF6", "#F59E0B", "#10B981"];
+
+const DEFAULT_METHODOLOGY_TIP =
+  "所有 20 个因子均与策略回测引擎同源，前向收益严格按次日开盘价起算并扣除真实交易成本，缺失值如实留空。同时输出方向对齐 Rank-IC、IC-IR、5 分位净值曲线、2 倍成本压力存活检验与因子间秩相关性热力图。";
+
+const SELECT_CLS =
+  "w-full min-w-[120px] rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-micro text-ink outline-none transition-colors focus:border-accent";
 
 function lifecycleMeta(state: string): { label: string; tone: PillTone } {
   switch ((state || "").toUpperCase()) {
@@ -95,6 +104,20 @@ function trialKindLabel(kind: string): string {
   }
 }
 
+function corrHeatStyle(val: number | null | undefined, isDiag: boolean): string {
+  if (isDiag) return "bg-panelAlt/70 text-muted";
+  if (val == null || !Number.isFinite(val)) return "text-muted";
+  const abs = Math.abs(val);
+  if (abs >= 0.7) {
+    return "bg-cautionSoft/90 font-semibold text-caution ring-1 ring-inset ring-caution/40";
+  }
+  if (val >= 0.4) return "bg-accent/20 text-accentStrong font-medium";
+  if (val >= 0.15) return "bg-accent/10 text-inkSoft";
+  if (val <= -0.4) return "bg-negativeSoft/70 text-negative font-medium";
+  if (val <= -0.15) return "bg-negativeSoft/35 text-inkSoft";
+  return "bg-panelSolid text-inkSoft";
+}
+
 export function FactorResearchLabPanel({
   onSendToPortfolio,
 }: {
@@ -108,15 +131,12 @@ export function FactorResearchLabPanel({
 
   // Catalog & Universe
   const [catalog, setCatalog] = useState<EngineFactorCatalogItem[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
   const [pledgeZh, setPledgeZh] = useState<string>("");
   const [groups, setGroups] = useState<EngineUniverseGroup[]>([]);
 
   // Form Controls
-  const [selectedFactors, setSelectedFactors] = useState<string[]>([
-    "ret_20d",
-    "volatility_20d",
-    "cmf_20",
-  ]);
+  const [selectedFactors, setSelectedFactors] = useState<string[]>([...DEFAULT_CORE_FACTORS]);
   const [universeRef, setUniverseRef] = useState<string>("pool:US");
   const [period, setPeriod] = useState<string>("2y");
   const [primaryHorizon, setPrimaryHorizon] = useState<number>(5);
@@ -135,26 +155,7 @@ export function FactorResearchLabPanel({
   const [trialsRes, setTrialsRes] = useState<EngineResearchTrialsListResponse | null>(null);
   const [loadingTrials, setLoadingTrials] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([fetchEngineFactorsCatalog(), fetchEngineUniverses()])
-      .then(([catRes, uniRes]) => {
-        if (!active) return;
-        setCatalog(catRes.factors || []);
-        setPledgeZh(catRes.honesty_pledge_zh || "");
-        const gs = uniRes.watchlist_groups || [];
-        setGroups(gs);
-        if (gs.length > 0) {
-          setUniverseRef(gs[0].id);
-        }
-      })
-      .catch(() => {
-        /* fallback gracefully */
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const autoEvaluatedRef = useRef(false);
 
   const refreshSavedAndTrials = useCallback(async () => {
     setLoadingTrials(true);
@@ -170,6 +171,95 @@ export function FactorResearchLabPanel({
     } finally {
       setLoadingTrials(false);
     }
+  }, []);
+
+  const runEvaluation = useCallback(
+    async (opts?: {
+      factorIds?: string[];
+      universe?: string;
+      periodVal?: string;
+      horizonVal?: number;
+      quantilesVal?: number;
+      rebalanceVal?: number;
+    }) => {
+      const fids = opts?.factorIds ?? selectedFactors;
+      if (fids.length === 0) return;
+      setRunning(true);
+      setErrorMsg(null);
+      try {
+        const res = await evaluateEngineFactors({
+          factor_ids: fids,
+          universe_ref: opts?.universe ?? universeRef,
+          period: opts?.periodVal ?? period,
+          primary_horizon: opts?.horizonVal ?? primaryHorizon,
+          quantiles: opts?.quantilesVal ?? quantiles,
+          rebalance_days: opts?.rebalanceVal ?? rebalanceDays,
+          max_symbols: 35,
+        });
+        setEvalRes(res);
+        if (res.factors.length > 0) {
+          setFocusedFactorId(res.factors[0].factor_id);
+        }
+        void refreshSavedAndTrials();
+      } catch (err) {
+        setErrorMsg(err instanceof ApiError ? err.message : "截面因子检验运行失败");
+      } finally {
+        setRunning(false);
+      }
+    },
+    [selectedFactors, universeRef, period, primaryHorizon, quantiles, rebalanceDays, refreshSavedAndTrials],
+  );
+
+  useEffect(() => {
+    let active = true;
+    setCatalogLoading(true);
+    Promise.all([
+      fetchEngineFactorsCatalog(),
+      fetchEngineUniverses().catch(() => ({ watchlist_total: 0, watchlist_groups: [] as EngineUniverseGroup[] })),
+    ])
+      .then(([catRes, uniRes]) => {
+        if (!active) return;
+        const factors = catRes.factors || [];
+        setCatalog(factors);
+        setPledgeZh(catRes.honesty_pledge_zh || "");
+        const gs = uniRes.watchlist_groups || [];
+        setGroups(gs);
+        const resolvedUniverse = gs.length > 0 ? gs[0].id : "pool:US";
+        setUniverseRef(resolvedUniverse);
+
+        const availableIds = new Set(factors.map((f) => f.factor_id));
+        const coreMatched = DEFAULT_CORE_FACTORS.filter((id) => availableIds.has(id));
+        const initialFactors =
+          coreMatched.length > 0
+            ? coreMatched
+            : factors.length > 0
+              ? factors.slice(0, 3).map((f) => f.factor_id)
+              : [...DEFAULT_CORE_FACTORS];
+        setSelectedFactors(initialFactors);
+
+        if (!autoEvaluatedRef.current) {
+          autoEvaluatedRef.current = true;
+          void runEvaluation({
+            factorIds: initialFactors,
+            universe: resolvedUniverse,
+            periodVal: "2y",
+            horizonVal: 5,
+            quantilesVal: 5,
+            rebalanceVal: 5,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setErrorMsg(err instanceof ApiError ? err.message : "加载因子目录失败，请稍后重试");
+      })
+      .finally(() => {
+        if (active) setCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -193,37 +283,11 @@ export function FactorResearchLabPanel({
         return prev.filter((x) => x !== fid);
       }
       if (prev.length >= 6) {
-        toast({ tone: "info", title: "单次最多同时对比 6 个因子，以保持相关性矩阵清晰可读" });
+        toast({ tone: "info", title: "单次最多同时对比 6 个因子，以保持相关性热力图清晰可读" });
         return prev;
       }
       return [...prev, fid];
     });
-  };
-
-  const handleEvaluate = async () => {
-    if (selectedFactors.length === 0) return;
-    setRunning(true);
-    setErrorMsg(null);
-    try {
-      const res = await evaluateEngineFactors({
-        factor_ids: selectedFactors,
-        universe_ref: universeRef,
-        period,
-        primary_horizon: primaryHorizon,
-        quantiles,
-        rebalance_days: rebalanceDays,
-        max_symbols: 35,
-      });
-      setEvalRes(res);
-      if (res.factors.length > 0) {
-        setFocusedFactorId(res.factors[0].factor_id);
-      }
-      void refreshSavedAndTrials();
-    } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "截面因子检验运行失败");
-    } finally {
-      setRunning(false);
-    }
   };
 
   const handleSaveStudy = async () => {
@@ -276,11 +340,29 @@ export function FactorResearchLabPanel({
     return evalRes.factors.find((f) => f.factor_id === focusedFactorId) || evalRes.factors[0];
   }, [evalRes, focusedFactorId]);
 
+  const kpiSummary = useMemo(() => {
+    if (!evalRes || evalRes.factors.length === 0) return null;
+    const validIc = evalRes.factors.filter((f) => f.mean_ic_aligned != null);
+    const bestIc = validIc.reduce<EngineFactorReportItem | null>(
+      (best, cur) =>
+        !best || (cur.mean_ic_aligned ?? -Infinity) > (best.mean_ic_aligned ?? -Infinity) ? cur : best,
+      null,
+    );
+    const validIr = evalRes.factors.filter((f) => f.ic_ir != null);
+    const bestIr = validIr.reduce<EngineFactorReportItem | null>(
+      (best, cur) => (!best || (cur.ic_ir ?? -Infinity) > (best.ic_ir ?? -Infinity) ? cur : best),
+      null,
+    );
+    const survived2x = evalRes.factors.filter((f) => f.quantile_backtest?.survives_2x_cost).length;
+    return { bestIc, bestIr, survived2x, total: evalRes.factors.length };
+  }, [evalRes]);
+
   const tickColor = isDark ? "#92AECC" : "#445E7D";
   const gridColor = isDark ? "rgba(112,160,214,0.18)" : "rgba(98,132,169,0.18)";
+  const methodologyTip = pledgeZh || DEFAULT_METHODOLOGY_TIP;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
           ariaLabel="因子研究与试验台账切换"
@@ -291,12 +373,12 @@ export function FactorResearchLabPanel({
           items={[
             {
               id: "lab",
-              label: `透明跨市场因子实验室 (${catalog.length || 20} 因子)`,
+              label: `因子实验室 (${catalog.length || 20} 因子)`,
               icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden />,
             },
             {
               id: "trials",
-              label: `全量试验台账 & 保留集防污染 (${trialsRes?.count ?? 0})`,
+              label: `研究试验台账 (${trialsRes?.count ?? 0})`,
               icon: <History className="h-3.5 w-3.5" aria-hidden />,
             },
           ]}
@@ -320,30 +402,39 @@ export function FactorResearchLabPanel({
           <Card>
             <CardHeader
               title={
-                <span className="flex items-center gap-1.5 text-body">
+                <span className="flex flex-wrap items-center gap-1.5 text-body">
                   <FlaskConical className="h-4 w-4 text-accent" aria-hidden />
-                  透明截面因子实验室（IC / 衰减 / 五分位净值 / 2倍成本压力 / 冗余相关性）
+                  <span>截面因子评估实验室</span>
+                  <InfoTip text={methodologyTip} />
                 </span>
               }
-              description={
-                pledgeZh ||
-                "不堆砌不可解释的黑箱公式；所有因子与统一策略引擎同源，前向收益严格从次日开盘价起算，缺失值如实留空。"
+              description="检验 Rank-IC、IC-IR、五分位净值曲线、2 倍成本存活及因子相关性热力图。"
+              aside={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={running}
+                  icon={<Play className="h-3.5 w-3.5" aria-hidden />}
+                  onClick={() => void runEvaluation()}
+                >
+                  运行截面评估
+                </Button>
               }
             />
 
-            {/* Controls Row */}
-            <div className="grid grid-cols-1 gap-3 border-t border-line px-4 py-3 md:grid-cols-2 lg:grid-cols-5">
-              <label className="block space-y-1 lg:col-span-2">
+            {/* Controls Row: generous select widths so options never clip */}
+            <div className="grid grid-cols-1 gap-3 border-t border-line px-4 py-3 sm:grid-cols-2 lg:grid-cols-6">
+              <label className="block min-w-0 space-y-1 sm:col-span-2">
                 <span className="text-micro font-medium text-muted">
-                  研究股票池（{groups.length > 0 ? `${groups.length} 个主题分组 / ` : ""}市场池）
+                  研究股票池{groups.length > 0 ? `（${groups.length} 组）` : ""}
                 </span>
                 <select
                   value={universeRef}
                   onChange={(e) => setUniverseRef(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
+                  className={SELECT_CLS}
                 >
                   {groups.length > 0 ? (
-                    <optgroup label={`自选主题分组（当前 ${groups.length} 组）`}>
+                    <optgroup label={`主题分组（${groups.length} 组）`}>
                       {groups.map((g) => (
                         <option key={g.id} value={g.id}>
                           {g.label_zh} ({g.count} 只)
@@ -351,7 +442,7 @@ export function FactorResearchLabPanel({
                       ))}
                     </optgroup>
                   ) : null}
-                  <optgroup label="跨市场公共核心池">
+                  <optgroup label="公共核心池">
                     <option value="pool:US">美股核心池</option>
                     <option value="pool:CN">A 股核心池</option>
                     <option value="pool:HK">港股核心池</option>
@@ -360,12 +451,12 @@ export function FactorResearchLabPanel({
                 </select>
               </label>
 
-              <label className="block space-y-1">
+              <label className="block min-w-0 space-y-1">
                 <span className="text-micro font-medium text-muted">检验区间</span>
                 <select
                   value={period}
                   onChange={(e) => setPeriod(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
+                  className={SELECT_CLS}
                 >
                   <option value="1y">近 1 年</option>
                   <option value="2y">近 2 年（推荐）</option>
@@ -375,117 +466,137 @@ export function FactorResearchLabPanel({
                 </select>
               </label>
 
-              <label className="block space-y-1">
-                <span className="text-micro font-medium text-muted">主前向窗口（IC）</span>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-micro font-medium text-muted">前向窗口</span>
                 <select
                   value={primaryHorizon}
                   onChange={(e) => setPrimaryHorizon(Number(e.target.value))}
-                  className="w-full rounded-lg border border-border bg-surface/80 px-2.5 py-2 text-body text-ink focus:border-accent focus:outline-none"
+                  className={SELECT_CLS}
                 >
                   <option value={1}>1 交易日</option>
-                  <option value={5}>5 交易日（1周）</option>
-                  <option value={10}>10 交易日（2周）</option>
-                  <option value={20}>20 交易日（1月）</option>
+                  <option value={5}>5 交易日（1 周）</option>
+                  <option value={10}>10 交易日（2 周）</option>
+                  <option value={20}>20 交易日（1 月）</option>
                 </select>
               </label>
 
-              <label className="block space-y-1">
-                <span className="text-micro font-medium text-muted">分位组数 & 调仓</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    value={quantiles}
-                    onChange={(e) => setQuantiles(Number(e.target.value))}
-                    className="w-full rounded-lg border border-border bg-surface/80 px-2 py-2 text-body text-ink focus:border-accent focus:outline-none"
-                  >
-                    <option value={3}>3 分位</option>
-                    <option value={5}>5 分位</option>
-                  </select>
-                  <select
-                    value={rebalanceDays}
-                    onChange={(e) => setRebalanceDays(Number(e.target.value))}
-                    className="w-full rounded-lg border border-border bg-surface/80 px-2 py-2 text-body text-ink focus:border-accent focus:outline-none"
-                  >
-                    <option value={5}>5日调仓</option>
-                    <option value={10}>10日调仓</option>
-                    <option value={20}>20日调仓</option>
-                  </select>
-                </div>
+              <label className="block min-w-0 space-y-1">
+                <span className="text-micro font-medium text-muted">分位组数</span>
+                <select
+                  value={quantiles}
+                  onChange={(e) => setQuantiles(Number(e.target.value))}
+                  className={SELECT_CLS}
+                >
+                  <option value={3}>3 分位</option>
+                  <option value={5}>5 分位</option>
+                </select>
+              </label>
+
+              <label className="block min-w-0 space-y-1">
+                <span className="text-micro font-medium text-muted">调仓周期</span>
+                <select
+                  value={rebalanceDays}
+                  onChange={(e) => setRebalanceDays(Number(e.target.value))}
+                  className={SELECT_CLS}
+                >
+                  <option value={5}>5 日调仓</option>
+                  <option value={10}>10 日调仓</option>
+                  <option value={20}>20 日调仓</option>
+                </select>
               </label>
             </div>
 
             {/* 20-Factor Family Multi-Selector */}
-            <div className="space-y-3 border-t border-line px-4 py-3">
+            <div className="space-y-2.5 border-t border-line px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-micro font-medium text-inkSoft">
-                  勾选待检验因子（已选 {selectedFactors.length} / 最多 6 个，点击即可切换）：
+                  待检验因子（已选 <span className="num text-ink">{selectedFactors.length}</span> / 最多 6 个）：
                 </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    loading={running}
-                    icon={<Play className="h-3.5 w-3.5" aria-hidden />}
-                    onClick={() => void handleEvaluate()}
-                  >
-                    运行截面因子检验
-                  </Button>
-                </div>
+                <span className="text-nano text-muted">悬停因子芯片可查看具体定义与预期方向</span>
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-                {factorsByFamily.map(([famKey, famGroup]) => (
-                  <div
-                    key={famKey}
-                    className="rounded-xl border border-border/70 bg-surface/50 p-2.5"
-                  >
-                    <div className="mb-1.5 flex items-center justify-between text-micro font-semibold text-ink">
-                      <span>{famGroup.label}</span>
-                      <span className="text-muted">{famGroup.items.length} 项</span>
+              {catalogLoading && factorsByFamily.length === 0 ? (
+                <LoadingBlock label="正在加载 20 个跨市场因子目录…" rows={2} />
+              ) : (
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
+                  {factorsByFamily.map(([famKey, famGroup]) => (
+                    <div
+                      key={famKey}
+                      className="rounded-subcard border border-line bg-panelAlt/35 p-2.5"
+                    >
+                      <div className="mb-1.5 flex items-center justify-between text-micro font-semibold text-ink">
+                        <span>{famGroup.label}</span>
+                        <span className="num text-nano font-normal text-muted">{famGroup.items.length} 项</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {famGroup.items.map((f) => {
+                          const active = selectedFactors.includes(f.factor_id);
+                          return (
+                            <button
+                              key={f.factor_id}
+                              type="button"
+                              title={`${f.formula_plain_zh}\n${f.direction_label_zh}`}
+                              onClick={() => toggleFactor(f.factor_id)}
+                              className={clsx(
+                                "pressable rounded-control border px-2 py-0.5 text-left text-nano transition-colors",
+                                active
+                                  ? "border-accent bg-accentSoft/70 font-semibold text-accentStrong"
+                                  : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                              )}
+                            >
+                              <span>{f.name_zh}</span>
+                              <span className="ml-1 font-mono opacity-75">
+                                ({f.direction > 0 ? "+" : "-"})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {famGroup.items.map((f) => {
-                        const active = selectedFactors.includes(f.factor_id);
-                        return (
-                          <button
-                            key={f.factor_id}
-                            type="button"
-                            title={`${f.formula_plain_zh}\n${f.direction_label_zh}`}
-                            onClick={() => toggleFactor(f.factor_id)}
-                            className={clsx(
-                              "rounded-md border px-2 py-1 text-left text-nano transition-colors",
-                              active
-                                ? "border-accent bg-accent/15 font-medium text-accent"
-                                : "border-border/70 bg-panel text-inkSoft hover:border-accent/40",
-                            )}
-                          >
-                            <span>{f.name_zh}</span>
-                            <span className="ml-1 font-mono text-nano opacity-75">
-                              ({f.direction > 0 ? "+" : "-"})
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </Card>
 
-          {errorMsg ? <ErrorBlock message={errorMsg} /> : null}
+          {errorMsg ? (
+            <ErrorBlock
+              title="截面因子检验未完成"
+              message={errorMsg}
+              onRetry={() => void runEvaluation()}
+            />
+          ) : null}
+
+          {running && !evalRes ? (
+            <Card>
+              <LoadingBlock
+                label={`正在对 ${selectedFactors.join("、")} 执行截面 Rank-IC、5 分位净值与 2 倍成本存活检验…`}
+                rows={5}
+              />
+            </Card>
+          ) : null}
 
           {evalRes ? (
             <>
-              {/* Summary & One-Click DSL Handoff Card */}
+              {/* Summary & Factor Comparison Table */}
               <Card>
                 <CardHeader
                   title={
-                    <span className="flex items-center gap-2 text-body">
+                    <span className="flex flex-wrap items-center gap-2 text-body">
                       <Layers className="h-4 w-4 text-accent" aria-hidden />
-                      {evalRes.universe_label_zh} · 因子检验报告（{evalRes.symbols_evaluated} 只有效标的 ·{" "}
-                      {evalRes.start_date} ~ {evalRes.end_date}）
+                      <span>
+                        {evalRes.universe_label_zh} · 截面评估报告（{evalRes.symbols_evaluated} 只有效标的 ·{" "}
+                        <span className="num">
+                          {evalRes.start_date} ~ {evalRes.end_date}
+                        </span>
+                        ）
+                      </span>
+                      {evalRes.disclosures_zh.length > 0 ? (
+                        <InfoTip text={evalRes.disclosures_zh.join("；")} />
+                      ) : null}
                     </span>
                   }
+                  description={evalRes.summary_plain_zh}
                   aside={
                     <Pill tone={lifecycleMeta(evalRes.lifecycle_state).tone}>
                       {lifecycleMeta(evalRes.lifecycle_state).label}
@@ -493,13 +604,50 @@ export function FactorResearchLabPanel({
                   }
                 />
 
-                <div className="space-y-3 px-4 pb-4">
-                  <Notice tone="info" title="截面因子综合诊断">
-                    {evalRes.summary_plain_zh}
-                  </Notice>
+                {kpiSummary ? (
+                  <div className="grid grid-cols-2 gap-px border-y border-line bg-line lg:grid-cols-4 [&>div]:bg-panel">
+                    <Metric
+                      label="有效标的 / 交易日"
+                      value={`${evalRes.symbols_evaluated} 只`}
+                      sub={`${evalRes.trading_days} 个交易日 · ${evalRes.primary_horizon} 日前向`}
+                    />
+                    <Metric
+                      label="领先因子均值 Rank-IC"
+                      value={
+                        kpiSummary.bestIc?.mean_ic_aligned != null
+                          ? `${kpiSummary.bestIc.mean_ic_aligned >= 0 ? "+" : ""}${kpiSummary.bestIc.mean_ic_aligned.toFixed(4)}`
+                          : "—"
+                      }
+                      tone={
+                        (kpiSummary.bestIc?.mean_ic_aligned ?? 0) >= 0.02
+                          ? "positive"
+                          : (kpiSummary.bestIc?.mean_ic_aligned ?? 0) < 0
+                            ? "negative"
+                            : "neutral"
+                      }
+                      sub={kpiSummary.bestIc ? kpiSummary.bestIc.name_zh : "暂无有效 IC"}
+                    />
+                    <Metric
+                      label="领先因子 IC-IR"
+                      value={
+                        kpiSummary.bestIr?.ic_ir != null
+                          ? kpiSummary.bestIr.ic_ir.toFixed(2)
+                          : "—"
+                      }
+                      sub={kpiSummary.bestIr ? kpiSummary.bestIr.name_zh : "暂无有效 IC-IR"}
+                    />
+                    <Metric
+                      label="2 倍成本存活检验"
+                      value={`${kpiSummary.survived2x} / ${kpiSummary.total}`}
+                      tone={kpiSummary.survived2x > 0 ? "positive" : "neutral"}
+                      sub="多头分位扣除 2x 交易成本仍为正收益"
+                    />
+                  </div>
+                ) : null}
 
+                <div className="space-y-3 p-4">
                   {evalRes.redundant_pairs.length > 0 ? (
-                    <Notice tone="warn" title="检测到高度同源冗余因子（避免重复加权）">
+                    <Notice tone="warn" title="检测到高度同源冗余因子（|r| ≥ 0.70）">
                       <ul className="list-disc space-y-1 pl-4 text-micro">
                         {evalRes.redundant_pairs.map((rp, idx) => (
                           <li key={idx}>{rp.warning_zh}</li>
@@ -508,19 +656,18 @@ export function FactorResearchLabPanel({
                     </Notice>
                   ) : null}
 
-                  {/* Factor Comparison Summary Table */}
                   <TableWrap>
                     <thead>
                       <tr>
-                        <Th>因子名称 / ID</Th>
-                        <Th>方向与公式说明</Th>
-                        <Th className="text-right">截面覆盖率</Th>
-                        <Th className="text-right">{evalRes.primary_horizon}日均值 IC</Th>
-                        <Th className="text-right">ICIR / t统计</Th>
-                        <Th className="text-right">IC 胜率</Th>
-                        <Th className="text-right">多空分位差 (1x)</Th>
-                        <Th className="text-right">多头组 2x成本净值</Th>
-                        <Th>生命周期结论</Th>
+                        <Th>因子名称</Th>
+                        <Th>预期方向与公式</Th>
+                        <Th align="right">覆盖率</Th>
+                        <Th align="right">{evalRes.primary_horizon} 日 Rank-IC</Th>
+                        <Th align="right">IC-IR / t 统计</Th>
+                        <Th align="right">IC 胜率</Th>
+                        <Th align="right">多空分位差</Th>
+                        <Th align="right">2x 成本净收益</Th>
+                        <Th>评估结论</Th>
                       </tr>
                     </thead>
                     <tbody>
@@ -533,24 +680,27 @@ export function FactorResearchLabPanel({
                             key={f.factor_id}
                             onClick={() => setFocusedFactorId(f.factor_id)}
                             className={clsx(
-                              "cursor-pointer transition-colors hover:bg-surface/70",
-                              isFocused ? "bg-accent/10" : undefined,
+                              "cursor-pointer transition-colors hover:bg-panelAlt/70",
+                              isFocused ? "bg-accentSoft/45" : undefined,
                             )}
                           >
                             <Td>
                               <div className="font-medium text-ink">{f.name_zh}</div>
                               <div className="font-mono text-nano text-muted">{f.factor_id}</div>
                             </Td>
-                            <Td className="max-w-[240px] text-micro text-inkSoft">
+                            <Td className="max-w-[230px] text-micro text-inkSoft">
                               <div>{f.direction_label_zh}</div>
                               <div className="truncate text-muted" title={f.formula_plain_zh}>
                                 {f.formula_plain_zh}
                               </div>
                             </Td>
-                            <Td className="num text-right">{f.coverage_pct}%</Td>
+                            <Td align="right" className="num">
+                              {f.coverage_pct}%
+                            </Td>
                             <Td
+                              align="right"
                               className={clsx(
-                                "num text-right font-semibold",
+                                "num font-semibold",
                                 f.mean_ic_aligned == null
                                   ? "text-muted"
                                   : f.mean_ic_aligned >= 0.02
@@ -564,17 +714,18 @@ export function FactorResearchLabPanel({
                                 ? `${f.mean_ic_aligned >= 0 ? "+" : ""}${f.mean_ic_aligned.toFixed(4)}`
                                 : "—"}
                             </Td>
-                            <Td className="num text-right">
+                            <Td align="right" className="num">
                               {f.ic_ir != null
                                 ? `${f.ic_ir.toFixed(2)} / ${(f.t_stat ?? 0).toFixed(2)}`
                                 : "—"}
                             </Td>
-                            <Td className="num text-right">
+                            <Td align="right" className="num">
                               {f.ic_positive_rate_pct != null ? `${f.ic_positive_rate_pct}%` : "—"}
                             </Td>
                             <Td
+                              align="right"
                               className={clsx(
-                                "num text-right font-medium",
+                                "num font-medium",
                                 (qbt?.top_minus_bottom_net_pct ?? 0) > 0
                                   ? "text-positive"
                                   : "text-negative",
@@ -585,8 +736,9 @@ export function FactorResearchLabPanel({
                                 : "—"}
                             </Td>
                             <Td
+                              align="right"
                               className={clsx(
-                                "num text-right",
+                                "num",
                                 qbt?.survives_2x_cost ? "text-positive" : "text-caution",
                               )}
                             >
@@ -604,16 +756,16 @@ export function FactorResearchLabPanel({
                   </TableWrap>
 
                   {/* Save & One-Click Portfolio Strategy Draft Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent/5 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-accent/25 bg-accentSoft/25 p-3">
                     <div className="space-y-0.5 text-micro">
                       <div className="font-medium text-ink">
-                        自动去冗余合成选股公式：
-                        <code className="ml-1.5 rounded bg-panel px-1.5 py-0.5 font-mono text-nano text-accent">
+                        去冗余合成打分公式：
+                        <code className="ml-1.5 rounded bg-panelSolid px-1.5 py-0.5 font-mono text-nano text-accentStrong">
                           {evalRes.suggested_dsl_draft?.order_by || "—"}
                         </code>
                       </div>
-                      <div className="text-muted">
-                        点击表格任意行可切换下方分位净值曲线与 IC 衰减图；也可直接把去冗余后的因子合成为声明式组合策略送入三段式盲测。
+                      <div className="text-nano text-muted">
+                        点击表格任意因子行可切换下方分位曲线与衰减图，或直接合成策略带入回测验证。
                       </div>
                     </div>
 
@@ -625,7 +777,7 @@ export function FactorResearchLabPanel({
                             value={studyNameInput}
                             onChange={(e) => setStudyNameInput(e.target.value)}
                             placeholder="可选：研究档案名称"
-                            className="w-36 rounded-lg border border-border bg-panel px-2 py-1 text-micro text-ink focus:border-accent focus:outline-none"
+                            className="w-36 rounded-control border border-line bg-panelSolid px-2 py-1 text-micro text-ink outline-none focus:border-accent"
                           />
                           <Button
                             variant="secondary"
@@ -661,7 +813,7 @@ export function FactorResearchLabPanel({
                             });
                           }}
                         >
-                          一键送入组合回测 & 盲测进化
+                          带入组合回测验证
                         </Button>
                       ) : null}
                     </div>
@@ -669,16 +821,21 @@ export function FactorResearchLabPanel({
                 </div>
               </Card>
 
-              {/* Focused Single-Factor Deep Dive: Quantile Curves + IC Decay + Correlation Matrix */}
+              {/* Focused Single-Factor Deep Dive: Quantile Curves + IC Decay + Correlation Heatmap */}
               {focusedReport ? (
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
                   {/* Left: Quantile Bucket Curves & Bucket Table */}
                   <Card>
                     <CardHeader
-                      title={`「${focusedReport.name_zh}」分位组合净值曲线（次日开盘成交 · 含双倍成本虚线）`}
+                      title={
+                        <span className="flex items-center gap-1.5">
+                          <span>「{focusedReport.name_zh}」分位组合净值曲线</span>
+                          <InfoTip text="按因子截面排序等分为多组，次日开盘价成交；红色虚线为最高分位在 2 倍交易成本压力下的净值表现。" />
+                        </span>
+                      }
                       description={focusedReport.plain_verdict_zh}
                     />
-                    <div className="space-y-3 px-4 pb-4">
+                    <div className="space-y-3 border-t border-line p-4">
                       {focusedReport.quantile_backtest &&
                       focusedReport.quantile_backtest.equity_curves.length > 1 ? (
                         <>
@@ -715,7 +872,7 @@ export function FactorResearchLabPanel({
                                 <Line
                                   type="monotone"
                                   dataKey="top_2x_cost"
-                                  name="最高分位 (2倍成本压力)"
+                                  name="最高分位 (2 倍成本)"
                                   stroke="#EF4444"
                                   strokeDasharray="4 4"
                                   strokeWidth={1.5}
@@ -729,10 +886,10 @@ export function FactorResearchLabPanel({
                             <thead>
                               <tr>
                                 <Th>分位组</Th>
-                                <Th className="text-right">扣费净收益</Th>
-                                <Th className="text-right">毛收益 / 成本拖累</Th>
-                                <Th className="text-right">夏普</Th>
-                                <Th className="text-right">最大回撤</Th>
+                                <Th align="right">扣费净收益</Th>
+                                <Th align="right">毛收益 / 成本拖累</Th>
+                                <Th align="right">夏普</Th>
+                                <Th align="right">最大回撤</Th>
                               </tr>
                             </thead>
                             <tbody>
@@ -740,22 +897,23 @@ export function FactorResearchLabPanel({
                                 <tr key={b.bucket}>
                                   <Td className="font-medium">{b.label_zh}</Td>
                                   <Td
+                                    align="right"
                                     className={clsx(
-                                      "num text-right font-semibold",
+                                      "num font-semibold",
                                       b.net_return_pct >= 0 ? "text-positive" : "text-negative",
                                     )}
                                   >
                                     {b.net_return_pct >= 0 ? "+" : ""}
                                     {b.net_return_pct}%
                                   </Td>
-                                  <Td className="num text-right text-micro text-muted">
+                                  <Td align="right" className="num text-micro text-muted">
                                     {b.gross_return_pct >= 0 ? "+" : ""}
                                     {b.gross_return_pct}% / -{b.cost_drag_pct}%
                                   </Td>
-                                  <Td className="num text-right">
+                                  <Td align="right" className="num">
                                     {b.sharpe_ratio != null ? b.sharpe_ratio.toFixed(2) : "—"}
                                   </Td>
-                                  <Td className="num text-right text-negative">
+                                  <Td align="right" className="num text-negative">
                                     -{b.max_drawdown_pct}%
                                   </Td>
                                 </tr>
@@ -772,13 +930,18 @@ export function FactorResearchLabPanel({
                     </div>
                   </Card>
 
-                  {/* Right: Multi-Horizon IC Decay + Cumulative IC + Cross-Factor Correlation */}
+                  {/* Right: Multi-Horizon IC Decay + Color-Coded Factor Correlation Heatmap */}
                   <Card>
                     <CardHeader
-                      title={`「${focusedReport.name_zh}」多持有期 IC 衰减 & 因子间秩相关矩阵`}
-                      description="观察因子预测能力在 1 / 5 / 10 / 20 个交易日上的衰减速度，以及与其他因子的相关性。"
+                      title={
+                        <span className="flex items-center gap-1.5">
+                          <span>「{focusedReport.name_zh}」IC 衰减 & 相关性热力图</span>
+                          <InfoTip text="柱状图展示因子在 1 / 5 / 10 / 20 个交易日前向窗口的均值 Rank-IC 衰减特征；热力图展示因子两两截面 Spearman 秩相关系数，|r| ≥ 0.70 标记为同源冗余。" />
+                        </span>
+                      }
+                      description="衡量因子预测半衰期与多因子组合的分散度。"
                     />
-                    <div className="space-y-3 px-4 pb-4">
+                    <div className="space-y-3.5 border-t border-line p-4">
                       {focusedReport.ic_decay.length > 0 ? (
                         <div className="h-44 w-full">
                           <ResponsiveContainer width="100%" height="100%">
@@ -804,61 +967,62 @@ export function FactorResearchLabPanel({
                         </div>
                       ) : null}
 
-                      {/* Cross-Factor Spearman Correlation Matrix */}
+                      {/* Cross-Factor Spearman Correlation Heatmap */}
                       {evalRes.correlation_matrix.length > 1 ? (
                         <div className="space-y-1.5">
-                          <div className="flex items-center gap-1.5 text-micro font-medium text-ink">
-                            <GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />
-                            多因子截面秩相关矩阵（|r| ≥ 0.70 高亮提示同源冗余）
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-micro font-medium text-ink">
+                            <span className="inline-flex items-center gap-1.5">
+                              <GitCompareArrows className="h-3.5 w-3.5 text-accent" aria-hidden />
+                              因子截面秩相关性热力图
+                            </span>
+                            <span className="text-nano font-normal text-muted">
+                              浅蓝正相关 · 淡红负相关 · 琥珀高亮 |r| ≥ 0.70
+                            </span>
                           </div>
-                          <TableWrap>
-                            <thead>
-                              <tr>
-                                <Th>因子</Th>
-                                {evalRes.correlation_matrix.map((col) => (
-                                  <Th key={col.factor_id} className="text-right font-mono text-nano">
-                                    {col.factor_id}
-                                  </Th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {evalRes.correlation_matrix.map((row) => (
-                                <tr key={row.factor_id}>
-                                  <Td className="text-micro font-medium">{row.name_zh}</Td>
-                                  {evalRes.correlation_matrix.map((col) => {
-                                    const val = row.correlations[col.factor_id];
-                                    const isDiag = row.factor_id === col.factor_id;
-                                    const highCorr = !isDiag && val != null && Math.abs(val) >= 0.7;
-                                    return (
-                                      <Td
-                                        key={col.factor_id}
-                                        className={clsx(
-                                          "num text-right text-micro",
-                                          isDiag
-                                            ? "text-muted"
-                                            : highCorr
-                                              ? "font-semibold text-caution"
-                                              : "text-inkSoft",
-                                        )}
-                                      >
-                                        {val != null ? val.toFixed(2) : "—"}
-                                      </Td>
-                                    );
-                                  })}
+                          <div className="overflow-x-auto">
+                            <table className="w-full border-separate border-spacing-1 text-center">
+                              <thead>
+                                <tr>
+                                  <th className="px-2 py-1 text-left text-nano font-medium text-muted">因子</th>
+                                  {evalRes.correlation_matrix.map((col) => (
+                                    <th
+                                      key={col.factor_id}
+                                      className="px-2 py-1 font-mono text-nano font-medium text-muted"
+                                    >
+                                      {col.factor_id}
+                                    </th>
+                                  ))}
                                 </tr>
-                              ))}
-                            </tbody>
-                          </TableWrap>
+                              </thead>
+                              <tbody>
+                                {evalRes.correlation_matrix.map((row) => (
+                                  <tr key={row.factor_id}>
+                                    <td className="whitespace-nowrap px-2 py-1.5 text-left text-micro font-medium text-ink">
+                                      {row.name_zh}
+                                    </td>
+                                    {evalRes.correlation_matrix.map((col) => {
+                                      const val = row.correlations[col.factor_id];
+                                      const isDiag = row.factor_id === col.factor_id;
+                                      return (
+                                        <td
+                                          key={col.factor_id}
+                                          title={`${row.name_zh} vs ${col.name_zh}: ${val != null ? val.toFixed(3) : "—"}`}
+                                          className={clsx(
+                                            "num rounded-control px-2 py-1.5 text-micro",
+                                            corrHeatStyle(val, isDiag),
+                                          )}
+                                        >
+                                          {val != null ? val.toFixed(2) : "—"}
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       ) : null}
-
-                      {/* Disclosures */}
-                      <div className="rounded-lg border border-border/60 bg-surface/50 p-2.5 text-nano text-muted">
-                        {evalRes.disclosures_zh.map((d, idx) => (
-                          <div key={idx}>• {d}</div>
-                        ))}
-                      </div>
                     </div>
                   </Card>
                 </div>
@@ -870,8 +1034,8 @@ export function FactorResearchLabPanel({
           {savedStudies.length > 0 ? (
             <Card>
               <CardHeader
-                title={`已保存的截面因子研究档案 (${savedStudies.length})`}
-                description="随时回看历史因子检验结论，或一键将合成策略草案带入组合回测。"
+                title={`已保存的因子研究档案 (${savedStudies.length})`}
+                description="随时回看历史因子评估结论或带入组合回测。"
               />
               <div className="px-4 pb-4">
                 <TableWrap>
@@ -944,10 +1108,11 @@ export function FactorResearchLabPanel({
             title={
               <span className="flex items-center gap-2 text-body">
                 <ShieldAlert className="h-4 w-4 text-accent" aria-hidden />
-                全量研究与寻优试验台账（防挑樱桃偏差 & 盲测保留区重复解封监控）
+                <span>研究与寻优试验台账</span>
+                <InfoTip text="按只追加不篡改规范记录每一次因子检验、组合回测与参数进化尝试，监控盲测保留集是否被重复解封，防止挑樱桃偏差。" />
               </span>
             }
-            description="严格按规范只追加不篡改：无论成功、取消、失败还是重复解封保留集，全部真实入账，防止只挑好看结果展示。"
+            description="完整记录所有成功、失败与取消的研究尝试，保障统计验真独立性。"
             aside={
               trialsRes ? (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -963,7 +1128,7 @@ export function FactorResearchLabPanel({
             {!trialsRes || trialsRes.items.length === 0 ? (
               <EmptyBlock
                 title="当前暂无研究试验记录"
-                description="运行截面因子检验、多标组合回测或三段式参数进化后，系统会自动在此追加不可篡改的试验审计流水。"
+                description="运行截面因子评估、多股组合回测或三段式参数进化后，系统会自动记录不可篡改的试验流水。"
               />
             ) : (
               <TableWrap>
@@ -972,9 +1137,9 @@ export function FactorResearchLabPanel({
                     <Th>实验编号 / 时间</Th>
                     <Th>类型</Th>
                     <Th>名称与股票池</Th>
-                    <Th className="text-right">评估组数</Th>
-                    <Th>盲测解封 / 污染检查</Th>
-                    <Th>执行状态 / 结论</Th>
+                    <Th align="right">评估组数</Th>
+                    <Th>盲测解封检查</Th>
+                    <Th>状态 / 结论</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -993,7 +1158,9 @@ export function FactorResearchLabPanel({
                         <div className="font-medium text-ink">{tr.name_zh}</div>
                         <div className="text-micro text-muted">{tr.universe_ref}</div>
                       </Td>
-                      <Td className="num text-right font-medium">{tr.trials_count}</Td>
+                      <Td align="right" className="num font-medium">
+                        {tr.trials_count}
+                      </Td>
                       <Td>
                         {tr.holdout_polluted ? (
                           <Pill tone="caution">已触发重复解封降级</Pill>

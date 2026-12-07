@@ -126,11 +126,13 @@ export function BacktestView({
           title="回测结论与尾部风险体检"
           description={
             <span className="text-micro text-muted">
-              <span className="num">{request.symbol}</span> · {result.strategy.name} ·{" "}
-              <span className="num">{result.period.start ?? "—"}</span> 至{" "}
-              <span className="num">{result.period.end ?? "—"}</span>（
+              <span className="num">{request.symbol}</span> · {result.strategy.name} · 区间{" "}
+              <span className="num text-inkSoft">{result.period.start ?? "—"}</span> 至{" "}
+              <span className="num text-inkSoft">{result.period.end ?? "—"}</span>（
               <span className="num">{result.period.bars}</span> 根 · 按{" "}
-              <span className="num">{metrics.periods_per_year ?? 252}</span> 日年化）
+              <span className="num">{metrics.periods_per_year ?? 252}</span> 日年化）· 成本假设：手续费{" "}
+              <span className="num text-inkSoft">{fmtMoney(request.commission ?? 1, 2, ccy)}</span>/笔，滑点{" "}
+              <span className="num text-inkSoft">{((request.slippage_pct ?? 0) * 100).toFixed(2)}%</span>
             </span>
           }
           aside={
@@ -164,6 +166,16 @@ export function BacktestView({
             </div>
           }
         />
+
+        {(metrics.trade_count ?? 0) < 10 ? (
+          <div className="border-t border-line px-3 py-2">
+            <Notice tone="warn" title="样本充足性提示：统计置信度有限">
+              <span className="text-micro">
+                当前区间已平仓仅 <strong className="num">{metrics.trade_count ?? 0}</strong> 笔（少于 10 笔），胜率与盈亏比统计置信度有限，不展示胜率结论；建议拉长回测区间或结合「样本外检验」「多股对比」交叉验证。
+              </span>
+            </Notice>
+          </div>
+        ) : null}
 
         <div className={METRIC_GRID}>
           <Metric

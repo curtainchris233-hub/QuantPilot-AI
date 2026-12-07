@@ -7,14 +7,13 @@ import {
   Bot,
   FlaskConical,
   GitCompareArrows,
-  Layers,
   LineChart,
   ListTodo,
   Rocket,
   ShieldCheck,
 } from "lucide-react";
 import { normalizeSymbolInput } from "@/lib/format";
-import { AiStrategyCopilotPanel } from "@/components/AiStrategyCopilotPanel";
+import { AiStrategyCopilotPanel, type StrategyCreateMode } from "@/components/AiStrategyCopilotPanel";
 import { ByokTriggerButton } from "@/components/ByokLocalVaultCard";
 import { MotionPanel } from "@/components/motion";
 import { Badge, Button, LoadingBlock, PageHead, Pill, SegmentedTabs } from "@/components/ui";
@@ -49,22 +48,22 @@ const CashParkingPanel = dynamic(
 );
 const StrategyResearchCenterPanel = dynamic(
   () => import("@/components/StrategyResearchCenterPanel").then((m) => m.StrategyResearchCenterPanel),
-  { ssr: false, loading: () => <LoadingBlock label="正在加载策略严选与防过拟合验证中心…" rows={5} /> },
+  { ssr: false, loading: () => <LoadingBlock label="正在加载策略历史版本与检验档案…" rows={5} /> },
 );
 const StrategyRobustnessPanel = dynamic(
   () => import("@/components/StrategyRobustnessPanel").then((m) => m.StrategyRobustnessPanel),
-  { ssr: false, loading: () => <LoadingBlock label="正在加载参数高原与稳健性压测…" rows={5} /> },
+  { ssr: false, loading: () => <LoadingBlock label="正在加载成本压力与稳健性检验…" rows={5} /> },
 );
 const UnifiedStrategyStudioPanel = dynamic(
   () => import("@/components/UnifiedStrategyStudioPanel").then((m) => m.UnifiedStrategyStudioPanel),
-  { ssr: false, loading: () => <LoadingBlock label="正在加载统一策略工作室…" rows={5} /> },
+  { ssr: false, loading: () => <LoadingBlock label="正在加载策略模板与规则库…" rows={5} /> },
 );
 const PortfolioBacktestEvolutionPanel = dynamic(
   () =>
     import("@/components/PortfolioBacktestEvolutionPanel").then(
       (m) => m.PortfolioBacktestEvolutionPanel,
     ),
-  { ssr: false, loading: () => <LoadingBlock label="正在加载组合回测与进化面板…" rows={5} /> },
+  { ssr: false, loading: () => <LoadingBlock label="正在加载多股组合回测面板…" rows={5} /> },
 );
 const FactorResearchLabPanel = dynamic(
   () => import("@/components/FactorResearchLabPanel").then((m) => m.FactorResearchLabPanel),
@@ -79,7 +78,14 @@ const PRIMARY_TABS: { id: LabTab; label: string; icon: React.ReactNode }[] = [
   { id: "factors", label: "高级研究", icon: <FlaskConical className="h-3.5 w-3.5" aria-hidden /> },
 ];
 
-/** 回测验证子模式：单股回测、多股组合回测、样本外滚动检验与成本压测。 */
+/** 创建策略 3 个三级子页签。 */
+const CREATE_SUB_MODES: { id: StrategyCreateMode; label: string }[] = [
+  { id: "nl", label: "自然语言生成" },
+  { id: "dsl", label: "可视化条件规则 (DSL)" },
+  { id: "sandbox", label: "Python 脚本沙箱" },
+];
+
+/** 回测验证 5 个三级验证模式：单股回测、多股组合回测、样本外检验、成本压力测试、多股对比。 */
 const SINGLE_SUB_TOOLS: { id: LabTab; label: string }[] = [
   { id: "single", label: "单股回测" },
   { id: "portfolio", label: "多股组合回测" },
@@ -113,8 +119,10 @@ function StrategyLabInner() {
     accessTier,
     initialPrompt,
     tab,
+    createMode,
+    dslSeed,
+    sandboxSeed,
     primaryTab,
-    isSingleDiagnosticGroup,
     portfolioPrefill,
     setPortfolioPrefill,
     strategies,
@@ -130,6 +138,8 @@ function StrategyLabInner() {
     batchSymbols,
     setBatchSymbols,
     batchState,
+    robustnessTaskState,
+    setRobustnessTaskState,
     fillingWatchlist,
     watchGroups,
     deployingShadow,
@@ -143,6 +153,9 @@ function StrategyLabInner() {
     selectedStrategy,
     advancedSummary,
     handleTabChange,
+    handleCreateModeChange,
+    openInCreator,
+    launchSingleBacktest,
     loadStrategies,
     commonExecPayload,
     runSingle,
@@ -168,13 +181,16 @@ function StrategyLabInner() {
   const batchTaskState = taskStateOf(batchState.state);
   const backtestStep = stepStatusOf(result.state);
   const wfStep = stepStatusOf(wfState.state);
+  const execPayload = commonExecPayload();
+  const costAssumptionSummary = `手续费 ${execPayload.commission}/笔 · 滑点 ${(execPayload.slippage_pct * 100).toFixed(2)}%`;
 
   const singleSteps: ValidationStep[] = [
     {
       key: "rules",
       label: "创建规则",
       status: selectedStrategy ? "done" : "pending",
-      detail: selectedStrategy ? selectedStrategy.name || selectedStrategy.id : "先在下方选择内置策略",
+      detail: selectedStrategy ? selectedStrategy.name || selectedStrategy.id : "前往「创建策略」或下方选择模板",
+      onSelect: () => handleTabChange("copilot"),
     },
     {
       key: "backtest",
@@ -187,7 +203,8 @@ function StrategyLabInner() {
             ? result.error
             : result.state === "loading"
               ? "执行中 · 可离开页面"
-              : "配置参数后运行回测",
+              : "点击切换至「单股回测」执行",
+      onSelect: () => handleTabChange("single"),
     },
     {
       key: "oos",
@@ -195,12 +212,13 @@ function StrategyLabInner() {
       status: wfStep,
       detail:
         wfState.state === "ready"
-          ? "未来行情滚动检验已完成"
+          ? "样本外检验已完成"
           : wfState.state === "error"
             ? wfState.error
             : wfState.state === "loading"
-              ? "执行中"
-              : "尚未运行，切到「未来行情滚动检验」页签执行",
+              ? "样本外检验执行中"
+              : "点击切换至「样本外检验」自动执行",
+      onSelect: () => handleTabChange("walk_forward"),
     },
     {
       key: "paper",
@@ -211,9 +229,18 @@ function StrategyLabInner() {
     },
   ];
 
+  const activeDiagnosticTaskState: BacktestTaskState =
+    tab === "walk_forward"
+      ? wfTaskState
+      : tab === "batch"
+        ? batchTaskState
+        : tab === "robustness"
+          ? robustnessTaskState
+          : backtestState;
+
   return (
     <div className={clsx("min-w-0 space-y-3 overflow-x-clip", DENSE_TABLE)}>
-      {/* 标题行：标题 + 真实运行模式 + 口径声明（与 00 工作台同一写法，原图同行为徽标） */}
+      {/* 标题行：标题 + 真实运行模式 + 口径声明 */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">策略与回测</h1>
@@ -263,6 +290,7 @@ function StrategyLabInner() {
             items={PRIMARY_TABS.map((item) => ({ id: item.id, label: item.label, icon: item.icon }))}
           />
         </div>
+
         {tab === "studio" || tab === "governance" ? (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-1 py-1.5 text-nano">
             <span className="font-medium text-muted">子视图：</span>
@@ -286,6 +314,28 @@ function StrategyLabInner() {
             ))}
           </div>
         ) : null}
+
+        {tab === "copilot" ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-1 py-1.5 text-nano">
+            <span className="font-medium text-muted">创建方式：</span>
+            {CREATE_SUB_MODES.map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleCreateModeChange(sub.id)}
+                className={clsx(
+                  "pressable rounded-pill border px-2.5 py-0.5 font-medium transition-colors duration-fast",
+                  createMode === sub.id
+                    ? "border-accent bg-accent text-onAccent"
+                    : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
+                )}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         {isBacktestView ? (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-1 py-1.5 text-nano">
             <span className="font-medium text-muted">回测模式：</span>
@@ -346,14 +396,13 @@ function StrategyLabInner() {
               <div className="glass-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
                 <h2 className="flex flex-wrap items-center gap-1.5 text-lead font-semibold text-ink">
                   回测结果
-                  <TaskStatePill
-                    state={tab === "walk_forward" ? wfTaskState : tab === "batch" ? batchTaskState : backtestState}
-                  />
+                  <TaskStatePill state={activeDiagnosticTaskState} />
                   <Pill tone="caution">历史模拟 · 非实盘业绩</Pill>
                 </h2>
                 <span className="text-nano text-muted">
-                  当前标的：<span className="num text-inkSoft">{form.symbol}</span> · 周期{" "}
-                  <span className="num text-inkSoft">{form.period}</span>
+                  标的：<span className="num text-inkSoft">{form.symbol}</span> · 区间{" "}
+                  <span className="num text-inkSoft">{form.period}</span> ·{" "}
+                  <span className="num text-inkSoft">{costAssumptionSummary}</span>
                 </span>
               </div>
               <MotionPanel panelKey={tab} className="space-y-3">
@@ -361,15 +410,17 @@ function StrategyLabInner() {
                   <StrategyDiagnosticsTabs
                     tab={tab}
                     symbol={form.symbol}
+                    period={form.period}
+                    costSummary={costAssumptionSummary}
                     result={result}
                     filledDefaults={filledDefaults}
                     wfState={wfState}
                     batchState={batchState}
                     canAccessPrivate={canAccessPrivate}
                     deployingShadow={deployingShadow}
-                    runSingle={() => runSingle()}
-                    runWalkForward={runWalkForward}
-                    runBatch={runBatch}
+                    runSingle={() => void runSingle()}
+                    runWalkForward={() => void runWalkForward()}
+                    runBatch={() => void runBatch()}
                     deployToShadow={deployToShadow}
                     onSwitchTab={handleTabChange}
                   />
@@ -379,7 +430,7 @@ function StrategyLabInner() {
                     symbol={form.symbol}
                     strategyId={form.strategy_id}
                     period={form.period}
-                    execPayload={commonExecPayload()}
+                    execPayload={execPayload}
                   />
                 ) : null}
                 {tab === "robustness" ? (
@@ -387,13 +438,14 @@ function StrategyLabInner() {
                     symbol={form.symbol}
                     strategyId={form.strategy_id}
                     period={form.period}
-                    initialCapital={commonExecPayload().initial_capital}
-                    commission={commonExecPayload().commission}
-                    slippagePct={commonExecPayload().slippage_pct}
-                    stopLossPct={commonExecPayload().stop_loss_pct}
-                    takeProfitPct={commonExecPayload().take_profit_pct}
-                    cooldownBars={commonExecPayload().cooldown_bars}
+                    initialCapital={execPayload.initial_capital}
+                    commission={execPayload.commission}
+                    slippagePct={execPayload.slippage_pct}
+                    stopLossPct={execPayload.stop_loss_pct}
+                    takeProfitPct={execPayload.take_profit_pct}
+                    cooldownBars={execPayload.cooldown_bars}
                     preloadedTrades={result.state === "ready" ? result.data.trades : undefined}
+                    onTaskStateChange={setRobustnessTaskState}
                   />
                 ) : null}
               </MotionPanel>
@@ -406,13 +458,19 @@ function StrategyLabInner() {
         <PortfolioBacktestEvolutionPanel
           prefill={portfolioPrefill}
           onPrefillConsumed={() => setPortfolioPrefill(null)}
+          onSwitchTab={handleTabChange}
         />
       ) : null}
 
       {tab === "copilot" ? (
-        <MotionPanel panelKey="copilot">
+        <MotionPanel panelKey={`copilot-${createMode}`}>
           <AiStrategyCopilotPanel
             initialPrompt={initialPrompt}
+            createMode={createMode}
+            onCreateModeChange={handleCreateModeChange}
+            hideModeTabs
+            dslSeed={dslSeed}
+            sandboxSeed={sandboxSeed}
             onSendToPortfolio={(draft) => {
               setPortfolioPrefill(draft);
               handleTabChange("portfolio");
@@ -429,6 +487,8 @@ function StrategyLabInner() {
               setPortfolioPrefill(draft);
               handleTabChange("portfolio");
             }}
+            onSendToSingleBacktest={launchSingleBacktest}
+            onEditInCreator={openInCreator}
           />
         </MotionPanel>
       ) : null}
@@ -450,12 +510,12 @@ function StrategyLabInner() {
             symbol={normalizeSymbolInput(form.symbol) || "AAPL"}
             strategyId={form.strategy_id}
             period={form.period}
-            initialCapital={commonExecPayload(form).initial_capital}
-            commission={commonExecPayload(form).commission}
-            slippagePct={commonExecPayload(form).slippage_pct}
-            stopLossPct={commonExecPayload(form).stop_loss_pct}
-            takeProfitPct={commonExecPayload(form).take_profit_pct}
-            cooldownBars={commonExecPayload(form).cooldown_bars}
+            initialCapital={execPayload.initial_capital}
+            commission={execPayload.commission}
+            slippagePct={execPayload.slippage_pct}
+            stopLossPct={execPayload.stop_loss_pct}
+            takeProfitPct={execPayload.take_profit_pct}
+            cooldownBars={execPayload.cooldown_bars}
           />
         </MotionPanel>
       ) : null}
@@ -463,9 +523,7 @@ function StrategyLabInner() {
       {isBacktestView ? (
         <p className="text-nano leading-relaxed text-muted">
           <Badge tone="neutral">口径说明</Badge>{" "}
-          本页「回测」= 历史行情模拟；「模拟交易 / 自动影子盘」= 前向虚拟盘成交记录；两者都不代表实盘业绩，也不会触达真实资金。
-          结论三档：<span className="text-positive">可跟</span> / <span className="text-caution">观察</span> /{" "}
-          <span className="text-negative">别碰</span>，样本少于 10 笔不显示胜率。
+          回测结果为历史行情模拟；模拟交易与影子盘为前向虚拟记录，均不代表实盘业绩，不触达真实资金。样本不足 10 笔时统计置信度有限，不展示胜率结论。
         </p>
       ) : null}
 
@@ -490,8 +548,8 @@ export default function StrategyPage() {
     <Suspense
       fallback={
         <div className="space-y-3.5">
-          <PageHead title="策略中心" />
-          <LoadingBlock label="正在初始化策略中心…" rows={5} />
+          <PageHead title="策略与回测" />
+          <LoadingBlock label="正在初始化策略与回测工作台…" rows={5} />
         </div>
       }
     >

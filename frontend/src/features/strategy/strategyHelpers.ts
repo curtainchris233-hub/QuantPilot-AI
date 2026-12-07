@@ -25,7 +25,10 @@ export type LoadState<T> =
   | { state: "error"; error: string; code?: string };
 
 export const INPUT_CLS =
-  "num w-full min-w-0 max-w-full truncate rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "num w-full min-w-0 max-w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+
+export const SELECT_CLS =
+  "num w-full min-w-[140px] max-w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 pr-7 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 export const PERIODS = [
   { value: "6mo", label: "6 个月" },

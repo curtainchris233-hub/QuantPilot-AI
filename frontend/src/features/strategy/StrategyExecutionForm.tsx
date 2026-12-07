@@ -19,6 +19,7 @@ import { Button, Card, CardHeader, ErrorBlock } from "@/components/ui";
 import {
   INPUT_CLS,
   PERIODS,
+  SELECT_CLS,
   isStrategyApplicableToMarket,
   type LabTab,
   type LoadState,
@@ -251,8 +252,9 @@ export function StrategyExecutionForm({
 
           <Field label="策略引擎" hint="按市场自动禁用错配策略">
             <select
-              className={INPUT_CLS}
+              className={SELECT_CLS}
               value={form.strategy_id}
+              title={selectedStrategy?.name || form.strategy_id}
               onChange={(e) => patch({ strategy_id: e.target.value })}
               disabled={strategies.state !== "ready"}
             >
@@ -278,7 +280,7 @@ export function StrategyExecutionForm({
 
           <Field label="回测区间">
             <select
-              className={INPUT_CLS}
+              className={SELECT_CLS}
               value={form.period}
               onChange={(e) => patch({ period: e.target.value })}
             >
@@ -293,7 +295,7 @@ export function StrategyExecutionForm({
           {tab === "walk_forward" ? (
             <Field label="样本外折数（Folds）" hint="2 ~ 4 折">
               <select
-                className={INPUT_CLS}
+                className={SELECT_CLS}
                 value={wfSplits}
                 onChange={(e) => setWfSplits(e.target.value)}
               >

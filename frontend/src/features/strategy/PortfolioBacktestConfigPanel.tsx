@@ -61,7 +61,7 @@ export type PortfolioBacktestConfigPanelProps = {
 const INPUT =
   "num w-full min-w-0 rounded-control border border-line bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30 disabled:opacity-60";
 
-const SELECT = INPUT + " appearance-none pr-7";
+const SELECT = INPUT + " min-w-[136px] appearance-none pr-7";
 
 const TRIGGER =
   "\n  bg-[url(\"data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")] bg-[length:12px_12px] bg-[right_0.55rem_center] bg-no-repeat";
@@ -69,12 +69,33 @@ const TRIGGER =
 function FieldRow({
   label,
   hint,
+  stacked = false,
   children,
 }: {
   label: ReactNode;
   hint?: string;
+  stacked?: boolean;
   children: ReactNode;
 }) {
+  if (stacked) {
+    return (
+      <div className="space-y-1 py-[5px]">
+        <span className="flex min-w-0 items-center gap-1 text-micro text-inkSoft">
+          <span className="truncate">{label}</span>
+          {hint ? (
+            <span
+              title={hint}
+              aria-label={hint}
+              className="inline-flex h-[15px] w-[15px] shrink-0 cursor-help items-center justify-center rounded-full border border-lineStrong text-[10px] font-semibold text-muted"
+            >
+              i
+            </span>
+          ) : null}
+        </span>
+        <div className="min-w-0">{children}</div>
+      </div>
+    );
+  }
   return (
     <div className="flex items-center justify-between gap-2 py-[5px]">
       <span className="flex min-w-0 items-center gap-1 text-micro text-inkSoft">
@@ -89,7 +110,7 @@ function FieldRow({
           </span>
         ) : null}
       </span>
-      <div className="flex w-[54%] min-w-0 shrink-0 items-center justify-end gap-1">{children}</div>
+      <div className="flex w-[60%] min-w-[144px] shrink-0 items-center justify-end gap-1">{children}</div>
     </div>
   );
 }
@@ -258,10 +279,11 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-1 xl:overscroll-contain">
-        <FieldRow label="策略模板" hint="来自策略库模板、我保存的自定义策略，或策略工坊带入的草稿">
+        <FieldRow label="策略模板" hint="来自策略库模板、我保存的自定义策略，或创建策略带入的草案" stacked>
           <select
             aria-label="策略模板"
             value={strategyChoice}
+            title={strategyNameZh || strategyChoice}
             onChange={(e) => setStrategyChoice(e.target.value)}
             className={clsx(SELECT, TRIGGER)}
           >
@@ -296,7 +318,7 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
           </select>
         </FieldRow>
 
-        <FieldRow label="股票池" hint={`自选主题分组（${groups.length} 组）或跨市场公共核心池`}>
+        <FieldRow label="股票池" hint={`自选主题分组（${groups.length} 组）或跨市场公共核心池`} stacked>
           <select
             aria-label="股票池"
             value={universeRef}

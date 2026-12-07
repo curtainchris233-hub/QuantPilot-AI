@@ -26,6 +26,11 @@ import {
 } from "@/lib/format";
 import { useViewer } from "@/lib/viewer";
 import type { PortfolioDraftPrefill } from "@/components/PortfolioBacktestEvolutionPanel";
+import type { StrategyCreateMode } from "@/components/AiStrategyCopilotPanel";
+import type { CreatorEditSeed, SingleBacktestPrefill } from "@/components/UnifiedStrategyStudioPanel";
+import type { DslRuleSeed } from "./DslRuleBuilderPanel";
+import type { PythonSandboxSeed } from "./PythonSandboxPanel";
+import type { BacktestTaskState } from "./StrategyBacktestPanels";
 import { useToast } from "@/components/motion";
 import { fmtMoney } from "@/components/ui";
 import {
@@ -40,6 +45,12 @@ import {
   type StrategyForm,
 } from "./strategyHelpers";
 
+function parseCreateMode(raw: string | null | undefined): StrategyCreateMode | null {
+  const v = (raw || "").trim().toLowerCase();
+  if (v === "nl" || v === "dsl" || v === "sandbox") return v;
+  return null;
+}
+
 export function useStrategyLabState() {
   const router = useRouter();
   const { toast } = useToast();
@@ -48,6 +59,7 @@ export function useStrategyLabState() {
   const searchParams = useSearchParams();
   const querySym = searchParams.get("symbol")?.trim() || "";
   const queryTab = searchParams.get("tab")?.trim() || "";
+  const queryMode = searchParams.get("mode")?.trim() || "";
   const initialPrompt = searchParams.get("prompt")?.trim() || undefined;
 
   const isCloudStatic = process.env.NEXT_PUBLIC_RUNTIME_MODE === "cloud";
@@ -55,6 +67,11 @@ export function useStrategyLabState() {
   const [tab, setTab] = useState<LabTab>(() =>
     isCloudStatic ? "single" : (parseLabTab(queryTab) ?? "single"),
   );
+  const [createMode, setCreateMode] = useState<StrategyCreateMode>(
+    () => parseCreateMode(queryMode) ?? "nl",
+  );
+  const [dslSeed, setDslSeed] = useState<DslRuleSeed | null>(null);
+  const [sandboxSeed, setSandboxSeed] = useState<PythonSandboxSeed | null>(null);
   const [portfolioPrefill, setPortfolioPrefill] = useState<PortfolioDraftPrefill | null>(null);
   const defaultTabAppliedRef = useRef(false);
   const [strategies, setStrategies] = useState<LoadState<Strategy[]>>({ state: "loading" });
@@ -62,6 +79,7 @@ export function useStrategyLabState() {
     ...DEFAULT_FORM,
     symbol: !isCloudStatic && querySym ? normalizeSymbolInput(querySym) : DEFAULT_FORM.symbol,
   }));
+  const [formParams, setFormParams] = useState<Record<string, number | boolean | string>>({});
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [result, setResult] = useState<LoadState<BacktestResult>>({ state: "idle" });
@@ -70,10 +88,13 @@ export function useStrategyLabState() {
   const [wfState, setWfState] = useState<LoadState<WalkForwardResponse>>({ state: "idle" });
   const [batchSymbols, setBatchSymbols] = useState("NVDA, AAPL, MSFT, 0700.HK, BTC-USDT");
   const [batchState, setBatchState] = useState<LoadState<BatchValidateResponse>>({ state: "idle" });
+  const [robustnessTaskState, setRobustnessTaskState] = useState<BacktestTaskState>("idle");
   const [fillingWatchlist, setFillingWatchlist] = useState(false);
   const [watchGroups, setWatchGroups] = useState<WatchlistGroup[]>([]);
   const [deployingShadow, setDeployingShadow] = useState(false);
   const autoRanRef = useRef(false);
+  const autoRanWfRef = useRef(false);
+  const autoRanBatchRef = useRef(false);
 
   const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
@@ -81,12 +102,18 @@ export function useStrategyLabState() {
 
   useEffect(() => {
     let resolvedTab = parseLabTab(queryTab);
-    if (!resolvedTab && typeof window !== "undefined") {
+    let resolvedMode = parseCreateMode(queryMode);
+    if (typeof window !== "undefined") {
       try {
-        resolvedTab = parseLabTab(new URLSearchParams(window.location.search).get("tab") || "");
+        const sp = new URLSearchParams(window.location.search);
+        if (!resolvedTab) resolvedTab = parseLabTab(sp.get("tab") || "");
+        if (!resolvedMode) resolvedMode = parseCreateMode(sp.get("mode"));
       } catch {
         /* ignore */
       }
+    }
+    if (resolvedMode) {
+      setCreateMode(resolvedMode);
     }
     if (resolvedTab) {
       setTab(resolvedTab);
@@ -97,24 +124,62 @@ export function useStrategyLabState() {
       defaultTabAppliedRef.current = true;
       setTab("single");
     }
-  }, [queryTab, querySym, viewerReady]);
+  }, [queryTab, queryMode, querySym, viewerReady]);
+
+  const syncUrlParams = useCallback((nextTab: LabTab, nextMode?: StrategyCreateMode | null) => {
+    if (typeof window === "undefined") return;
+    const qs = new URLSearchParams(window.location.search);
+    qs.set("tab", nextTab);
+    if (nextTab === "copilot" && nextMode) {
+      qs.set("mode", nextMode);
+    } else if (nextTab !== "copilot") {
+      qs.delete("mode");
+    }
+    const nextUrl = `/strategy?${qs.toString()}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, []);
 
   const handleTabChange = useCallback(
     (nextTab: LabTab) => {
       setTab(nextTab);
       defaultTabAppliedRef.current = true;
-      if (typeof window !== "undefined") {
-        const qs = new URLSearchParams(window.location.search);
-        qs.set("tab", nextTab);
-        const nextUrl = `/strategy?${qs.toString()}`;
-        window.history.replaceState(window.history.state, "", nextUrl);
+      syncUrlParams(nextTab, nextTab === "copilot" ? createMode : null);
+    },
+    [createMode, syncUrlParams],
+  );
+
+  const handleCreateModeChange = useCallback(
+    (nextMode: StrategyCreateMode) => {
+      setCreateMode(nextMode);
+      setTab("copilot");
+      defaultTabAppliedRef.current = true;
+      syncUrlParams("copilot", nextMode);
+    },
+    [syncUrlParams],
+  );
+
+  const openInCreator = useCallback(
+    (seed: CreatorEditSeed) => {
+      if (seed.mode === "dsl") {
+        setDslSeed({
+          nameZh: seed.nameZh,
+          universe: seed.universe,
+          filter: seed.filter,
+          orderBy: seed.orderBy,
+          topN: seed.topN,
+          weightScheme: seed.weightScheme,
+        });
+        handleCreateModeChange("dsl");
       } else {
-        const qs = new URLSearchParams(searchParams.toString());
-        qs.set("tab", nextTab);
-        router.replace(`/strategy?${qs.toString()}`, { scroll: false });
+        setSandboxSeed({
+          kind: seed.kind,
+          nameZh: seed.nameZh,
+          sourceCode: seed.sourceCode,
+        });
+        handleCreateModeChange("sandbox");
       }
     },
-    [router, searchParams],
+    [handleCreateModeChange],
   );
 
   useEffect(() => {
@@ -204,8 +269,9 @@ export function useStrategyLabState() {
   );
 
   const runSingle = useCallback(
-    async (overrideForm?: StrategyForm) => {
+    async (overrideForm?: StrategyForm, overrideParams?: Record<string, number | boolean | string>) => {
       const activeForm = overrideForm ?? form;
+      const activeParams = overrideParams ?? formParams;
       const cleanSym = normalizeSymbolInput(activeForm.symbol);
       if (!cleanSym) return;
       if (cleanSym !== activeForm.symbol) {
@@ -224,7 +290,7 @@ export function useStrategyLabState() {
         const data = await runBacktest({
           symbol: cleanSym,
           strategy_id: activeForm.strategy_id,
-          params: {},
+          params: activeParams,
           period: activeForm.period,
           ...commonExecPayload(activeForm),
         });
@@ -241,7 +307,34 @@ export function useStrategyLabState() {
         setResult({ state: "error", error: err.message, code: err.code });
       }
     },
-    [form, commonExecPayload],
+    [form, formParams, commonExecPayload],
+  );
+
+  const launchSingleBacktest = useCallback(
+    (prefill: SingleBacktestPrefill) => {
+      const nextSym = prefill.symbol ? normalizeSymbolInput(prefill.symbol) : form.symbol;
+      const avail = strategies.state === "ready" ? strategies.data : [];
+      const symMarket = inferMarketCode(nextSym);
+      const requestedStrat = prefill.strategyId
+        ? avail.find((s) => s.id === prefill.strategyId && isStrategyApplicableToMarket(s, symMarket))
+        : undefined;
+      const fallbackStrat =
+        avail.find((s) => s.id === form.strategy_id && isStrategyApplicableToMarket(s, symMarket)) ||
+        avail.find((s) => isStrategyApplicableToMarket(s, symMarket));
+      const nextStrategyId = requestedStrat?.id || fallbackStrat?.id || form.strategy_id;
+      const nextForm: StrategyForm = {
+        ...form,
+        symbol: nextSym,
+        strategy_id: nextStrategyId,
+      };
+      const nextParams = prefill.params || {};
+      setForm(nextForm);
+      setFormParams(nextParams);
+      autoRanRef.current = true;
+      handleTabChange("single");
+      void runSingle(nextForm, nextParams);
+    },
+    [form, strategies, handleTabChange, runSingle],
   );
 
   useEffect(() => {
@@ -254,14 +347,14 @@ export function useStrategyLabState() {
         curStrat && isStrategyApplicableToMarket(curStrat, symMarket)
           ? curStrat.id
           : strategies.data.find((s) => isStrategyApplicableToMarket(s, symMarket))?.id || form.strategy_id;
-      runSingle({ ...form, symbol: sym, strategy_id: chosenId });
+      void runSingle({ ...form, symbol: sym, strategy_id: chosenId });
     }
   }, [tab, strategies, form, querySym, runSingle]);
 
-  const runWalkForward = async () => {
+  const runWalkForward = useCallback(async () => {
     const cleanSym = normalizeSymbolInput(form.symbol);
     if (!cleanSym) return;
-    if (cleanSym !== form.symbol) patch({ symbol: cleanSym });
+    if (cleanSym !== form.symbol) setForm((prev) => ({ ...prev, symbol: cleanSym }));
     rememberSymbolGlobal(cleanSym);
     setWfState({ state: "loading" });
     try {
@@ -277,9 +370,9 @@ export function useStrategyLabState() {
       const err = e as ApiError;
       setWfState({ state: "error", error: err.message, code: err.code });
     }
-  };
+  }, [form, wfSplits, commonExecPayload]);
 
-  const runBatch = async () => {
+  const runBatch = useCallback(async () => {
     const normalizedList = batchSymbols
       .split(/[,，\s]+/)
       .map((s) => normalizeSymbolInput(s))
@@ -301,7 +394,22 @@ export function useStrategyLabState() {
       const err = e as ApiError;
       setBatchState({ state: "error", error: err.message, code: err.code });
     }
-  };
+  }, [batchSymbols, form.strategy_id, form.period, commonExecPayload]);
+
+  // Eliminate idle "未运行" empty shells: auto-run walk_forward & batch on first visit
+  useEffect(() => {
+    if (tab === "walk_forward" && strategies.state === "ready" && wfState.state === "idle" && !autoRanWfRef.current) {
+      autoRanWfRef.current = true;
+      void runWalkForward();
+    }
+  }, [tab, strategies.state, wfState.state, runWalkForward]);
+
+  useEffect(() => {
+    if (tab === "batch" && strategies.state === "ready" && batchState.state === "idle" && !autoRanBatchRef.current) {
+      autoRanBatchRef.current = true;
+      void runBatch();
+    }
+  }, [tab, strategies.state, batchState.state, runBatch]);
 
   const fillBatchFromWatchlist = async () => {
     if (!canAccessPrivate) {
@@ -334,10 +442,10 @@ export function useStrategyLabState() {
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (tab === "single") runSingle();
-    else if (tab === "walk_forward") runWalkForward();
-    else if (tab === "batch") runBatch();
-    else runSingle();
+    if (tab === "single") void runSingle();
+    else if (tab === "walk_forward") void runWalkForward();
+    else if (tab === "batch") void runBatch();
+    else void runSingle();
   };
 
   const deployToShadow = async (targetSymbol?: string) => {
@@ -400,7 +508,7 @@ export function useStrategyLabState() {
       toast({
         tone: "success",
         title: "已加入后台任务中心",
-        description: `任务号 ${created.job_id.slice(0, 8)} · 正在后台排队运行，可随时在右上角「任务」里查看进度或安全取消。`,
+        description: `任务号 ${created.job_id.slice(0, 8)} · 正在后台排队运行，可随时在右上角「运行任务」查看进度。`,
       });
       setJobsDrawerOpen(true);
     } catch (e) {
@@ -450,6 +558,9 @@ export function useStrategyLabState() {
     accessTier,
     initialPrompt,
     tab,
+    createMode,
+    dslSeed,
+    sandboxSeed,
     primaryTab,
     isSingleDiagnosticGroup,
     portfolioPrefill,
@@ -467,6 +578,8 @@ export function useStrategyLabState() {
     batchSymbols,
     setBatchSymbols,
     batchState,
+    robustnessTaskState,
+    setRobustnessTaskState,
     fillingWatchlist,
     watchGroups,
     deployingShadow,
@@ -480,6 +593,9 @@ export function useStrategyLabState() {
     selectedStrategy,
     advancedSummary,
     handleTabChange,
+    handleCreateModeChange,
+    openInCreator,
+    launchSingleBacktest,
     loadStrategies,
     commonExecPayload,
     runSingle,

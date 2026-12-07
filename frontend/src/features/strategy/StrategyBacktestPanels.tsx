@@ -818,13 +818,13 @@ export function KeyMetricsStrip({ result }: { result: EnginePortfolioBacktestRes
   return (
     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
       <KpiTile
-        label="累计收益率"
+        label="累计 / 年化收益"
         value={
           metrics ? `${metrics.total_return_pct >= 0 ? "+" : ""}${metrics.total_return_pct.toFixed(2)}%` : UNAVAILABLE
         }
         sub={
           metrics
-            ? `毛收益 ${metrics.gross_return_pct >= 0 ? "+" : ""}${metrics.gross_return_pct}% · 成本 -${metrics.cost_drag_pct}%`
+            ? `年化 ${metrics.cagr_pct >= 0 ? "+" : ""}${metrics.cagr_pct.toFixed(2)}% · 成本 -${metrics.cost_drag_pct}%`
             : "运行回测后显示"
         }
         tone={metrics ? (metrics.total_return_pct >= 0 ? "up" : "down") : "ink"}
@@ -867,11 +867,24 @@ export function KeyMetricsStrip({ result }: { result: EnginePortfolioBacktestRes
   );
 }
 
-export function SecondaryMetricsStrip({ result }: { result: EnginePortfolioBacktestResponse | null }) {
+export function SecondaryMetricsStrip({
+  result,
+  realisticCosts = true,
+}: {
+  result: EnginePortfolioBacktestResponse | null;
+  realisticCosts?: boolean;
+}) {
   const m = result?.metrics;
   if (!m) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-subcard border border-line bg-panelAlt/45 px-3 py-1.5 text-nano text-muted">
+      <span>
+        年化收益
+        <span className={clsx("num ml-1 font-semibold", m.cagr_pct >= 0 ? "text-up" : "text-down")}>
+          {m.cagr_pct >= 0 ? "+" : ""}
+          {m.cagr_pct.toFixed(2)}%
+        </span>
+      </span>
       <span>
         跑赢基准
         <span className={clsx("num ml-1 font-semibold", m.excess_return_pct >= 0 ? "text-up" : "text-down")}>
@@ -891,6 +904,9 @@ export function SecondaryMetricsStrip({ result }: { result: EnginePortfolioBackt
       </span>
       <span>
         平均持股<span className="num ml-1 text-inkSoft">{m.avg_holdings.toFixed(1)} 只</span>
+      </span>
+      <span>
+        成本口径<span className="ml-1 text-inkSoft">{realisticCosts ? "真实四市场成本" : "基础手续费"}</span>
       </span>
       <span>
         总费用<span className="num ml-1 text-inkSoft">{fmtNumber(m.total_fees, 2)}</span>
