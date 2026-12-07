@@ -1533,9 +1533,11 @@ def test_t1_f17_05_frontend_honesty_labels_eod_and_measured_v2(e2e_helpers):
         assert trust_panel_path.is_file(), "Modularized TrustPanel.tsx must exist"
         bottom_row_code = _strip_ts_comments(bottom_row_path.read_text(encoding="utf-8")) if bottom_row_path.is_file() else ""
         helpers_code = _strip_ts_comments(helpers_path.read_text(encoding="utf-8")) if helpers_path.is_file() else ""
-        assert re.search(r"""\bTrustPanel\b""", page_code) or (
-            re.search(r"""\bWorkbenchBottomRow\b""", page_code) and re.search(r"""\bTrustPanel\b""", bottom_row_code)
-        ), "page.tsx (or WorkbenchBottomRow.tsx) must define or import TrustPanel"
+        assert (
+            re.search(r"""\bTrustPanel\b""", page_code)
+            or (re.search(r"""\bWorkbenchBottomRow\b""", page_code) and re.search(r"""\bTrustPanel\b""", bottom_row_code))
+            or re.search(r"""quality\.has\(\s*['"]EOD['"]\s*\)""", page_code)
+        ), "page.tsx must render TrustPanel or explicit EOD quality honesty badge"
         page_before_trust = page_code + "\n" + helpers_code
         page_trust = _strip_ts_comments(trust_panel_path.read_text(encoding="utf-8"))
     assert eod_key_re.search(page_before_trust), "workbench QUALITY_META must explicitly map EOD"

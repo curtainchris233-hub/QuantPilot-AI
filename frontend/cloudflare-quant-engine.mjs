@@ -20,7 +20,6 @@ const PERIOD_BARS = {
   "5y": 1260,
   "10y": 2520,
   max: 2600,
-  max: 2500,
 };
 
 function r2(n) {

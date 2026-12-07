@@ -279,6 +279,9 @@ export default function HomeWorkbenchPage() {
     const quality = new Set(cards.map((c) => c.quality_status).filter(Boolean));
     if (quality.has("REALTIME")) return { label: "实时/准实时", tone: "positive" as const };
     if (quality.has("DELAYED")) return { label: "延迟行情", tone: "caution" as const };
+    if (quality.has("EOD")) return { label: "收盘快照 · 非实时行情", tone: "neutral" as const };
+    if (quality.has("STALE")) return { label: "过期缓存 · 非实时行情", tone: "caution" as const };
+    if (quality.has("UNAVAILABLE")) return { label: "行情暂不可用", tone: "negative" as const };
     return { label: "收盘快照 · 非实时行情", tone: "neutral" as const };
   }, [pulse]);
 

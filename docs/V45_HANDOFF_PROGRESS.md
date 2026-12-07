@@ -174,3 +174,19 @@ backend/.venv/bin/python scripts/bench_baseline.py --mode quick --json-out /tmp/
 # 7. 前端类型检查与生产构建
 cd frontend && npx tsc --noEmit && npm run build
 ```
+
+---
+
+## 7. 2026-12-07 全云端重构与 10 年复权回测交接记录
+
+- **云端线上环境**：
+  - 公开只读站（Cloudflare Workers + Static Assets + KV）：`https://quantpilot-web.871238480.workers.dev`
+  - 私人工作台（Cloudflare Access Zero Trust）：`https://qp.16150587.xyz`
+  - 常驻后端（Railway + GHCR）：`https://quantpilot-backend-production.up.railway.app`（`ENABLE_SCHEDULER=false`、`TRADING_LIVE_ENABLED=false`）
+  - 数据库（Neon PostgreSQL 17）：`historical_bars = 242,180` 行（零删除，已完成 9 只拆股标的 10 年 Yahoo v8 前复权校准）、`engine_virtual_orders = 105`、`engine_formal_signals = 105`、空闲连接数 `1`。
+- **关键成果**：
+  - 完成《全云端与产品重构开发手册》Phase A（P0 可信度）、Phase B（5+1 架构与 7 页冰川改版）、Phase C（加密保险箱、免费额度守卫、Cloudflare Cron 单一幂等调度）及用户追加的 **10 年历史回测（`10y`）**；
+  - 同步 macOS + Linux 14 张新版视觉基线并修复 `test_t1_f17_05`（适配新版首页 EOD 诚实标签）与 `/stock/<symbol>` Cloudflare 静态壳水合 `#418` 报错。
+- **诚实待办（未验收/阻塞）**：
+  - `E12` 真实邮件投递：**阻塞**（需用户在 `/settings` 配置自有 Resend 密钥与已验证域名后发送实测）；
+  - `D05`/`E18` 72 小时稳定运行与连续 5 个交易日自然日早报观察：**未验收（观察窗口进行中）**。

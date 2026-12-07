@@ -45,9 +45,9 @@ export function useResolvedStockSymbol(paramsSymbol: string | string[] | undefin
   ready: boolean;
 } {
   const nextPathname = usePathname();
-  const [browserPath, setBrowserPath] = useState<string | null>(() =>
-    typeof window !== "undefined" ? window.location.pathname : null,
-  );
+  // Keep initial render identical across SSR static export (/stock/NVDA) and client hydration
+  // so Cloudflare's static fallback shell for /stock/<symbol> never triggers React #418 mismatch.
+  const [browserPath, setBrowserPath] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -58,8 +58,7 @@ export function useResolvedStockSymbol(paramsSymbol: string | string[] | undefin
   }, [nextPathname]);
 
   const effectivePath = browserPath ?? nextPathname;
-  const symbol = resolveStockRouteSymbol(paramsSymbol, effectivePath);
-  // Avoid firing requests against a stale static-shell param before browser pathname mounts.
-  const ready = typeof window === "undefined" ? Boolean(symbol) : browserPath !== null && Boolean(symbol);
+  const symbol = browserPath !== null ? resolveStockRouteSymbol(paramsSymbol, effectivePath) : "";
+  const ready = browserPath !== null && Boolean(symbol);
   return { symbol, ready };
 }

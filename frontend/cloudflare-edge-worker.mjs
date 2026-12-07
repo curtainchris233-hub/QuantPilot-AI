@@ -80,9 +80,11 @@ const PRIVATE_PREFIXES = [
   "trading",
   "settings/credentials",
   "settings/connections",
+  "settings/quota",
   "settings/llm",
   "settings/config",
   "settings/adapters",
+  "watchlist/",
   "workbench/watchlist/import",
   "workbench/watchlist/groups",
   "account/",
@@ -1546,12 +1548,15 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     hdrs.set("X-QuantPilot-Runtime", isPrivateHost ? "cloudflare-workers-private" : "cloudflare-workers-public");
     hdrs.set("X-QuantPilot-Version", APP_VERSION);
     if (rewrittenStockSymbol && rewrittenStockSymbol !== "NVDA") {
-      // QPR-001: rewrite static shell title & canonical so /stock/SOXL never exposes NVDA metadata
+      // QPR-001: rewrite static shell title & canonical only (preserve RSC/nav payload for zero hydration mismatch)
       const safeSym = escapeHtmlText(rewrittenStockSymbol);
       const encSym = encodeURIComponent(rewrittenStockSymbol);
       let html = await resp.text();
       html = html.replace(/<title>[^<]*<\/title>/i, `<title>${safeSym} 个股研究 · QuantPilot AI</title>`);
-      html = html.replace(/\/stock\/NVDA(?=["'/?#])/gi, `/stock/${encSym}`);
+      html = html.replace(
+        /(<link[^>]+rel=["']canonical["'][^>]+href=["'][^"']*)\/stock\/NVDA(["'])/i,
+        `$1/stock/${encSym}$2`,
+      );
       hdrs.delete("content-length");
       return new Response(html, { status: 200, headers: hdrs });
     }

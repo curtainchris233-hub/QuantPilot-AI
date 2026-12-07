@@ -1,4 +1,26 @@
-# QuantPilot AI 云端部署
+# QuantPilot AI 全云端部署指南
+
+## 当前生产拓扑（Cloudflare Workers + Railway + Neon · 零 Mac mini 常驻）
+
+QuantPilot AI 现已运行在全云端架构，脱离本地常驻依赖与 Vercel 配额限制：
+
+1. **边缘与静态站点（Cloudflare Workers + Static Assets + KV）**：
+   - 公开只读站：`https://quantpilot-web.871238480.workers.dev`（`quantpilot-web` Worker + 静态预渲染资源 + `SNAPSHOTS_KV` 脱敏快照，支持 10 年复权日线公开回测与加密 1h/4h 真实闭合 K 线；所有私有接口统一返回 `401 AUTH_REQUIRED`）。
+   - 私人工作台：`https://qp.16150587.xyz`（由 Cloudflare Access Zero Trust JWT 保护，验签通过后携 `X-QuantPilot-Service-Secret` 与 `X-QuantPilot-User-Role: admin` 转发至后端）。
+   - 唯一云端定时源（Cloudflare Cron Triggers）：`0 0 * * *`（每日早报）、`5 2,7,9,14,18,21 * * 1-5`（多市场交易时段巡检）、`10 */4 * * *`（4 小时加密巡检），统一调用后端 `POST /api/internal/cron/tick` 并基于 `background_job_runs` 做幂等防重。
+2. **后端量化引擎（Railway 常驻容器 + GHCR 镜像）**：
+   - 镜像由 `.github/workflows/backend-image.yml` 自动构建并推送至 `ghcr.io/curtainchris233-hub/quantpilot-backend:<sha>`。
+   - 生产环境变量强制锁定 `RUNTIME_MODE=cloud`、`ENABLE_SCHEDULER=false`（禁止进程内重复调度）、`TRADING_LIVE_ENABLED=false`（锁定禁止实盘）及 `INTERNAL_SERVICE_SECRET`（未携带网关密钥直接访问返回 `401 GATEWAY_REQUIRED`）。
+   - 健康探针：`GET /healthz?deep=true`（校验 PostgreSQL 连通性、延迟、`git_sha` 与实盘锁状态）。
+3. **云端数据库（Neon PostgreSQL 17）**：
+   - 持久化存储历史多周期 K 线（`historical_bars`，含 `interval`、`bar_end`、`is_closed` 与 `(symbol, interval, date)` 唯一约束，美/港股拆股标的已按 Yahoo v8 前复权校准）、虚拟模拟盘账本（`engine_virtual_orders` / `engine_formal_signals`）、加密服务连接保险箱（`service_connections`，Fernet 密文存储，前端只写不回显）、免费额度守卫（`provider_usage_counters`）与定时任务幂等流水（`background_job_runs`）。
+4. **网页端服务密钥与邮件推送**：
+   - 私人工作台 `/settings` 的「服务连接与密钥」支持在线配置 Twelve Data、Finnhub、Gemini、DeepSeek、OpenAI 兼容接口与 Resend 邮件密钥，并在保存后提供真实连通测试与免费额度用量统计。
+   - 未配置 Resend 密钥及已验证发信域前，每日早报仅站内生成，真实收件箱投递明确标记为未配置/阻塞。
+
+---
+
+## 历史参考：独立空库与本地工作站部署
 
 先用独立的空数据库验证上线。网页服务与 Python 服务可以使用同一个 PostgreSQL 实例。网页使用 `quantpilot_web`，后端使用另外的数据库或模式，避免两套同名表互相覆盖。使用 Supabase 时，将两套表所在的模式保留在 Data API 的暴露范围之外。
 
