@@ -41,16 +41,41 @@ const KNOWN_ETF_SYMBOLS = new Set([
   "2800.HK", "3033.HK", "510300.SH", "512480.SH", "515030.SH", "512880.SH", "512010.SH",
 ]);
 
-function humanizeQuoteSource(raw?: string | null): string {
+function humanizeQuoteSource(raw?: string | null, market?: string | null): string {
   const s = (raw || "").trim().toLowerCase();
+  const m = (market || "").trim().toUpperCase();
+  if (m === "CRYPTO" || s.includes("okx") || s.includes("binance") || s.includes("crypto")) {
+    return "公共加密交易所行情";
+  }
+  if (m === "US") {
+    if (s.includes("twelvedata")) return "Twelve Data 美股实时通道";
+    if (s.includes("finnhub")) return "Finnhub 美股行情通道";
+    if (s.includes("yahoo") || s.includes("cboe")) return "Yahoo / 美股公开行情";
+    if (s.includes("showcase") || s.includes("edge") || s.includes("db")) return "Yahoo / 云端美股行情快照";
+    return "Yahoo / 云端美股行情快照";
+  }
   if (!s) return "多源行情网关";
-  if (s.includes("okx") || s.includes("binance") || s.includes("crypto")) return "公共加密交易所行情";
-  if (s.includes("showcase") || s.includes("edge") || s.includes("db")) return "公开收盘快照库";
+  if (s.includes("showcase") || s.includes("edge") || s.includes("db")) return "云端收盘行情快照";
   if (s.includes("twelvedata")) return "Twelve Data 实时通道";
   if (s.includes("finnhub")) return "Finnhub 行情通道";
   if (s.includes("yahoo") || s.includes("cboe")) return "全球公开行情源";
-  if (s.includes("tencent") || s.includes("akshare") || s.includes("eastmoney")) return "沪深港公共行情源";
+  if (s.includes("tencent") || s.includes("akshare") || s.includes("eastmoney")) {
+    return m === "HK" ? "港股公共行情源" : "沪深港公共行情源";
+  }
   return "多源行情网关";
+}
+
+function syncStockTabUrl(nextTab: StockTab) {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", nextTab);
+    url.searchParams.delete("view");
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  } catch {
+    /* ignore */
+  }
 }
 
 function parseInitialTab(raw: string | null): StockTab {
@@ -170,6 +195,11 @@ function StockResearchInner() {
     }
   }, [canAccessPrivate, inWatchlist, activeSymbol, toast, watchPending]);
 
+  const handleTabChange = useCallback((nextTab: StockTab) => {
+    setTab(nextTab);
+    syncStockTabUrl(nextTab);
+  }, []);
+
   const handleBack = useCallback(() => {
     if (typeof window !== "undefined" && window.history.length > 1) {
       router.back();
@@ -215,7 +245,7 @@ function StockResearchInner() {
       <StockHeader
         detail={detail}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={handleTabChange}
         sessionClock={sessionClock}
         watchlist={{ canManage: canAccessPrivate, inWatchlist, pending: watchPending }}
         onToggleWatch={() => void toggleWatchlist()}
@@ -379,7 +409,7 @@ function StockResearchInner() {
                     风控维度得分：{score?.risk_score != null ? `${Math.round(score.risk_score)} / 100` : "暂不可用"}
                   </li>
                   <li>
-                    行情口径：{qualityLabel(q?.quality_status)} · {humanizeQuoteSource(q?.source)}
+                    行情口径：{qualityLabel(q?.quality_status)} · {humanizeQuoteSource(q?.source, detail.marketCode)}
                   </li>
                   <li>
                     历史走势与规则信号仅作研究参考，实盘交易通道默认关闭。
@@ -398,7 +428,7 @@ function StockResearchInner() {
                 loading={detail.score.loading}
                 error={detail.score.error}
                 unavailable={detail.score.unavailable}
-                onOpenDetail={() => setTab("finance")}
+                onOpenDetail={() => handleTabChange("finance")}
               />
               <StockEarningsRiskRegion
                 score={detail.score.data}
@@ -439,7 +469,9 @@ function StockResearchInner() {
                 </div>
                 <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
                   <div className="text-nano text-muted">行情通道</div>
-                  <div className="mt-1 text-label font-semibold text-inkSoft">{humanizeQuoteSource(q?.source)}</div>
+                  <div className="mt-1 text-label font-semibold text-inkSoft">
+                    {humanizeQuoteSource(q?.source, detail.marketCode)}
+                  </div>
                 </div>
               </div>
             </Card>
@@ -489,7 +521,12 @@ function StockResearchInner() {
         {tab === "research" ? <StockResearchTab detail={detail} /> : null}
 
         {tab === "signals" ? (
-          <StockStrategyTab detail={detail} canAccessPrivate={canAccessPrivate} viewerReady={viewerReady} />
+          <StockStrategyTab
+            detail={detail}
+            canAccessPrivate={canAccessPrivate}
+            viewerReady={viewerReady}
+            initialChartTab={chartTab}
+          />
         ) : null}
       </div>
 

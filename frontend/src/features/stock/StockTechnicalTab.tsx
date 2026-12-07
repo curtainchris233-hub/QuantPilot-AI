@@ -9,7 +9,7 @@
  */
 
 import Link from "next/link";
-import { Sparkles } from "lucide-react";
+import { Info, Sparkles } from "lucide-react";
 import {
   fetchOptionsWall,
   fetchSrAnchors,
@@ -19,6 +19,7 @@ import {
   type SymbolPredictionResponse,
 } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
+import { InfoTip } from "@/components/motion";
 import { Card, CardHeader, Pill } from "@/components/ui";
 import {
   DynamicOrderflowLensCard as OrderflowLensCard,
@@ -27,6 +28,7 @@ import {
 } from "@/components/charts/dynamicCharts";
 import { OptionsWallCard } from "@/components/OptionsWallCard";
 import { SrAnchorLadderCard } from "@/components/SrAnchorLadderCard";
+import { MARKET_NAME_ZH } from "./stockHelpers";
 import type { StockDetail } from "./useStockDetail";
 import { StockChartCard } from "./StockChartCard";
 import { StockReplayScorecardPanel } from "./StockReplayScorecardPanel";
@@ -73,8 +75,12 @@ export function StockTechnicalTab({
           <Card className="min-w-0">
             <CardHeader
               className="!px-3.5 !pb-2 !pt-3"
-              title="三维因子拆解"
-              description="基于真实财报质量、技术结构与波动回撤因子的子项分布。"
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <span>三维因子拆解</span>
+                  <InfoTip text="基于真实财报质量、技术结构与波动回撤因子的子项分布。" />
+                </span>
+              }
             />
             <div className="border-t border-line px-3 py-3">
               <ScoreBreakdownChart score={score} />
@@ -84,7 +90,7 @@ export function StockTechnicalTab({
           <Card className="min-w-0">
             <CardHeader className="!px-3.5 !pb-2 !pt-3" title="三维因子拆解" />
             <p className="border-t border-line px-3.5 py-3 text-micro text-muted">
-              评分不可用，因此不画因子拆解图。
+              当前标的评分暂不可用，待行情与因子输入补全后展示拆解图。
             </p>
           </Card>
         )}
@@ -92,7 +98,7 @@ export function StockTechnicalTab({
           score={score}
           dimensions={["timing", "risk"]}
           title="交易时机与风险分项"
-          description="时机基于真实日线量价，风险基于波动/回撤/估值/事件输入。"
+          description="基于日线量价动量与波动回撤因子"
         />
       </div>
 
@@ -100,7 +106,35 @@ export function StockTechnicalTab({
 
       {priceAvailable ? <OrderflowLensCard symbol={symbol} currency={currency} /> : null}
 
-      {optionsRes.data ? <OptionsWallCard data={optionsRes.data} /> : null}
+      {optionsRes.data?.supported && optionsRes.data?.available ? (
+        <OptionsWallCard data={optionsRes.data} />
+      ) : priceAvailable && !optionsRes.loading ? (
+        <Card className="min-w-0">
+          <CardHeader
+            className="!px-3.5 !pb-2 !pt-3"
+            title={
+              <span className="inline-flex items-center gap-1.5">
+                <span>期权主力墙与预期波动带</span>
+                <InfoTip text="仅适用于具备活跃美股期权链的标的，用于观察主力 Call/Put 压力支撑与平值跨式隐含波动区间。" />
+              </span>
+            }
+            aside={
+              <Pill tone="neutral">
+                {detail.marketCode === "US" ? "期权链暂未覆盖" : "不适用该市场"}
+              </Pill>
+            }
+          />
+          <div className="flex items-start gap-2 border-t border-line px-3.5 py-3 text-micro text-muted">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-mutedSoft" aria-hidden />
+            <span>
+              {detail.marketCode !== "US"
+                ? `${symbol} 属于${MARKET_NAME_ZH[detail.marketCode]}，美股期权主力墙不适用；可结合上方支撑阻力阶梯与量价筹码结构评估波动边界。`
+                : optionsRes.data?.reason ||
+                  "当前快照通道暂未提供该标的的实时期权链数据，可结合上方支撑阻力阶梯与量价筹码分析评估关键价位。"}
+            </span>
+          </div>
+        </Card>
+      ) : null}
 
       {priceAvailable && prediction?.available && prediction.spacetime_15d?.available ? (
         <Card className="min-w-0">

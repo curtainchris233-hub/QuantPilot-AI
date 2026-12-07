@@ -9,8 +9,10 @@ import { useViewer } from "@/lib/viewer";
 import { MARKET_GROUPS, SORT_OPTIONS, groupOfPool, poolsOfGroup } from "./screenerHelpers";
 import type { ScreenerData } from "./useScreenerData";
 
+export type ScreenerViewTab = "watchlist" | "market" | "themes" | "patterns";
+
 export const SELECT_CLS =
-  "h-9 max-w-full rounded-control border border-line bg-panelSolid px-2.5 text-label text-ink outline-none transition-colors duration-fast hover:border-accent/45 focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
+  "h-8 max-w-full rounded-control border border-line bg-panelSolid px-2 text-micro text-ink outline-none transition-colors duration-fast hover:border-accent/45 focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
 
 export function useDataStatus(data: ScreenerData): {
   label: string;
@@ -36,49 +38,95 @@ function formatHm(iso?: string | null): string | null {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 页面标题行：真实数据状态 + 更新时间 + 重新扫描。 */
-export function ScreenerHeader({ data }: { data: ScreenerData }) {
+const VIEW_HEADER_META: Record<
+  ScreenerViewTab,
+  { title: string; subtitle: string; showPoolControls: boolean }
+> = {
+  watchlist: {
+    title: "我的自选",
+    subtitle: "自选标的实时与收盘横截面",
+    showPoolControls: true,
+  },
+  market: {
+    title: "行情与选股",
+    subtitle: "三维评分横截面筛选",
+    showPoolControls: true,
+  },
+  themes: {
+    title: "行业主题轮动",
+    subtitle: "核心产业主线与行业板块相对强弱",
+    showPoolControls: false,
+  },
+  patterns: {
+    title: "形态扫描与异动",
+    subtitle: "K 线结构共振扫描与近 2 年前瞻胜率检验",
+    showPoolControls: false,
+  },
+};
+
+/** 页面标题行：随当前激活子页动态展示最相关的简洁标题与操作。 */
+export function ScreenerHeader({
+  data,
+  viewTab = "market",
+}: {
+  data: ScreenerData;
+  viewTab?: ScreenerViewTab;
+}) {
   const status = useDataStatus(data);
   const { result, busy, refresh, stats, activePoolLabel } = data;
   const { accessTier } = useViewer();
   const reduced = usePrefersReducedMotion();
   const asOf = formatHm(result.state === "ready" ? result.data.as_of : null);
+  const meta = VIEW_HEADER_META[viewTab];
 
   return (
     <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">行情与选股</h1>
-        <Pill tone={status.tone}>{status.label}</Pill>
-        <span className="text-micro text-muted">
-          基于后端真实三维评分筛选，当前标的池「
-          <span className="font-medium text-inkSoft">{activePoolLabel}</span>」符合条件{" "}
-          <span className="num font-semibold text-inkSoft">{stats.matched}</span> 只
-        </span>
+        <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">{meta.title}</h1>
+        {meta.showPoolControls ? (
+          <>
+            <Pill tone={status.tone}>{status.label}</Pill>
+            <span className="text-micro text-muted">
+              <span className="font-medium text-inkSoft">{activePoolLabel}</span> · 命中{" "}
+              <span className="num font-semibold text-inkSoft">{stats.matched}</span> 只
+            </span>
+          </>
+        ) : (
+          <span className="text-micro text-muted">{meta.subtitle}</span>
+        )}
       </div>
       <div className="flex items-center gap-2">
         {accessTier === "PUBLIC_READ_ONLY" ? <ByokTriggerButton /> : null}
-        <span className="num text-nano text-muted">
-          {asOf ? `数据更新 ${asOf}` : "数据更新时间未知"}
-        </span>
-        <button
-          type="button"
-          onClick={refresh}
-          disabled={busy}
-          aria-label="重新扫描当前股票池"
-          title="重新扫描当前股票池（真实接口）"
-          className={clsx(
-            "pressable flex h-8 w-8 items-center justify-center rounded-control border border-line bg-panelSolid text-inkSoft hover:border-accent/45 hover:text-accentStrong disabled:cursor-not-allowed disabled:opacity-60",
-          )}
-        >
-          <RefreshCw className={clsx("h-4 w-4", busy && !reduced && "qp-spinner")} aria-hidden />
-        </button>
+        {meta.showPoolControls ? (
+          <>
+            {asOf ? <span className="num text-nano text-muted">更新 {asOf}</span> : null}
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={busy}
+              aria-label="重新扫描当前股票池"
+              title="重新扫描当前股票池"
+              className={clsx(
+                "pressable flex h-8 w-8 items-center justify-center rounded-control border border-line bg-panelSolid text-inkSoft hover:border-accent/45 hover:text-accentStrong disabled:cursor-not-allowed disabled:opacity-60",
+              )}
+            >
+              <RefreshCw className={clsx("h-4 w-4", busy && !reduced && "qp-spinner")} aria-hidden />
+            </button>
+          </>
+        ) : null}
       </div>
     </div>
   );
 }
 
-/** 工具条：市场、股票池、主题、搜索、排序、更多筛选、重置。 */
-export function ScreenerToolbar({ data }: { data: ScreenerData }) {
+/** 工具条：桌面端压缩为高密度单行布局（市场/股票池/主题/搜索/完整度/排序/更多筛选/重置）。 */
+export function ScreenerToolbar({
+  data,
+  viewTab = "market",
+}: {
+  data: ScreenerData;
+  viewTab?: ScreenerViewTab;
+}) {
   const {
     form,
     markets,
@@ -121,35 +169,37 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
   ].filter((v) => v !== "" && v !== null && v !== undefined).length;
 
   return (
-    <div className="space-y-2.5">
-    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
-      <label className="flex items-center gap-1.5 text-label font-medium text-inkSoft">
-        <span className="whitespace-nowrap">市场：</span>
-        <select
-          className={SELECT_CLS}
-          aria-label="选择市场"
-          value={group ?? "__derived"}
-          onChange={(e) => {
-            const next = e.target.value;
-            if (next === "__derived") return;
-            selectMarket(next as (typeof MARKET_GROUPS)[number]["id"]);
-          }}
-        >
-          {group === null ? (
-            <option value="__derived">{themeActive ? "由主题池决定" : "由自选分组决定"}</option>
-          ) : null}
-          {MARKET_GROUPS.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.label}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div className="space-y-2">
+    <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
+      {viewTab !== "watchlist" ? (
+        <label className="flex shrink-0 items-center gap-1 text-micro font-medium text-inkSoft">
+          <span className="whitespace-nowrap text-muted">市场</span>
+          <select
+            className={clsx(SELECT_CLS, "w-[88px]")}
+            aria-label="选择市场"
+            value={group ?? "__derived"}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next === "__derived") return;
+              selectMarket(next as (typeof MARKET_GROUPS)[number]["id"]);
+            }}
+          >
+            {group === null ? (
+              <option value="__derived">{themeActive ? "按主题" : "按自选"}</option>
+            ) : null}
+            {MARKET_GROUPS.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
 
-      <label className="flex items-center gap-1.5 text-label font-medium text-inkSoft">
-        <span className="whitespace-nowrap">股票池：</span>
+      <label className="flex shrink-0 items-center gap-1 text-micro font-medium text-inkSoft">
+        <span className="whitespace-nowrap text-muted">{viewTab === "watchlist" ? "分组" : "股池"}</span>
         <select
-          className={clsx(SELECT_CLS, "max-w-[220px]")}
+          className={clsx(SELECT_CLS, "max-w-[168px]")}
           aria-label="选择股票池"
           value={themeActive ? "__theme" : form.pool}
           onChange={(e) => {
@@ -158,12 +208,12 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
             selectPool(next);
           }}
         >
-          {themeActive ? <option value="__theme">由主题池决定</option> : null}
-          {group
+          {themeActive ? <option value="__theme">由主题决定</option> : null}
+          {group && viewTab !== "watchlist"
             ? currentPools.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label_zh}
-                  {p.symbols?.length ? `（${p.symbols.length} 只）` : ""}
+                  {p.symbols?.length ? `（${p.symbols.length}）` : ""}
                 </option>
               ))
             : null}
@@ -173,7 +223,7 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
               {watchlistGroups.map((wg) => (
                 <option key={wg.id} value={wg.id}>
                   {wg.label_zh}
-                  {typeof wg.count === "number" ? `（${wg.count} 只）` : ""}
+                  {typeof wg.count === "number" ? `（${wg.count}）` : ""}
                 </option>
               ))}
               <option value="watchlist:all">全部自选池</option>
@@ -182,32 +232,34 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
         </select>
       </label>
 
-      <label className="flex items-center gap-1.5 text-label font-medium text-inkSoft">
-        <span className="whitespace-nowrap">主题：</span>
-        <select
-          className={clsx(SELECT_CLS, "max-w-[190px]")}
-          aria-label="选择产业主题"
-          value={themeActive ? form.pool : ""}
-          onChange={(e) => selectTheme(e.target.value)}
-        >
-          <option value="">全部主题</option>
-          {themes.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.label_zh}
-              {t.symbols?.length ? `（${t.symbols.length} 只）` : ""}
-            </option>
-          ))}
-        </select>
-      </label>
+      {viewTab !== "watchlist" ? (
+        <label className="flex shrink-0 items-center gap-1 text-micro font-medium text-inkSoft">
+          <span className="whitespace-nowrap text-muted">主题</span>
+          <select
+            className={clsx(SELECT_CLS, "max-w-[152px]")}
+            aria-label="选择产业主题"
+            value={themeActive ? form.pool : ""}
+            onChange={(e) => selectTheme(e.target.value)}
+          >
+            <option value="">全部主题</option>
+            {themes.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label_zh}
+                {t.symbols?.length ? `（${t.symbols.length}）` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
 
-      <label className="relative flex min-w-[150px] flex-1 items-center md:max-w-[320px]">
+      <label className="relative flex min-w-[130px] flex-1 items-center">
         <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted" aria-hidden />
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           aria-label="在当前结果中搜索股票"
-          placeholder="搜索股票/代码/名称"
-          className="h-9 w-full rounded-control border border-line bg-panelSolid pl-8 pr-2.5 text-label text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
+          placeholder="代码或名称…"
+          className="h-8 w-full rounded-control border border-line bg-panelSolid pl-8 pr-2 text-micro text-ink placeholder:text-mutedSoft focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
         />
       </label>
 
@@ -221,7 +273,7 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
           patchThresholds({ complete_analysis_only: !form.complete_analysis_only })
         }
         className={clsx(
-          "pressable inline-flex h-9 items-center gap-2 rounded-control border px-3 text-label font-medium transition-colors duration-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+          "pressable inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control border px-2.5 text-micro font-medium transition-colors duration-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
           form.complete_analysis_only
             ? "border-accent bg-accentSoft text-accentStrong"
             : "border-line bg-panelSolid text-inkSoft hover:border-accent/45",
@@ -230,24 +282,24 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
         <span
           aria-hidden
           className={clsx(
-            "relative inline-flex h-4 w-7 shrink-0 items-center rounded-pill transition-colors",
+            "relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-pill transition-colors",
             form.complete_analysis_only ? "bg-accent" : "bg-lineStrong",
           )}
         >
           <span
             className={clsx(
-              "absolute h-3 w-3 rounded-full bg-white shadow-sm transition-transform",
-              form.complete_analysis_only ? "translate-x-3.5" : "translate-x-0.5",
+              "absolute h-2.5 w-2.5 rounded-full bg-white shadow-sm transition-transform",
+              form.complete_analysis_only ? "translate-x-3" : "translate-x-0.5",
             )}
           />
         </span>
-        仅完整分析
+        仅完整
       </button>
 
-      <label className="flex items-center gap-1.5 text-label font-medium text-inkSoft">
-        <span className="whitespace-nowrap">排序：</span>
+      <label className="flex shrink-0 items-center gap-1 text-micro font-medium text-inkSoft">
+        <span className="whitespace-nowrap text-muted">排序</span>
         <select
-          className={SELECT_CLS}
+          className={clsx(SELECT_CLS, "max-w-[132px]")}
           aria-label="选择排序字段"
           value={form.sort_by}
           onChange={(e) => handleSortFieldChange(e.target.value)}
@@ -268,20 +320,21 @@ export function ScreenerToolbar({ data }: { data: ScreenerData }) {
         }}
         aria-expanded={advancedOpen}
         className={clsx(
-          "pressable inline-flex h-9 items-center gap-1.5 rounded-control border px-3 text-label font-medium",
+          "pressable inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2.5 text-micro font-medium",
           advancedOpen || activeThresholdCount > 0
             ? "border-accent bg-accentSoft text-accentStrong"
             : "border-line bg-panelSolid text-inkSoft hover:border-accent/45 hover:text-accentStrong",
         )}
       >
         <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-        更多筛选{activeThresholdCount > 0 ? ` (${activeThresholdCount})` : ""}
+        筛选{activeThresholdCount > 0 ? `(${activeThresholdCount})` : ""}
       </button>
 
       <button
         type="button"
         onClick={resetFilters}
-        className="pressable inline-flex h-9 items-center gap-1.5 rounded-control border border-transparent px-2.5 text-label font-medium text-inkSoft hover:bg-accent/8 hover:text-accentStrong"
+        title="重置全部筛选条件"
+        className="pressable inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-transparent px-2 text-micro font-medium text-inkSoft hover:bg-accent/8 hover:text-accentStrong"
       >
         <RotateCcw className="h-3.5 w-3.5" aria-hidden />
         重置

@@ -81,6 +81,13 @@ import {
 } from "@/components/ui";
 
 type DimFilter = "all" | "fact" | "inference" | "falsification";
+type EmbeddedResearchTab = "arguments" | "intel" | "events";
+
+const EMBEDDED_RESEARCH_TABS: { id: EmbeddedResearchTab; label: string }[] = [
+  { id: "arguments", label: "核心论据与反方质询" },
+  { id: "intel", label: "公告与行业景气" },
+  { id: "events", label: "近期动态与事件" },
+];
 
 const DIM_TYPE_META: Record<
   string,
@@ -223,6 +230,8 @@ function ResearchWorkbenchInner({
   const [error, setError] = useState<{ message: string; code?: string } | null>(null);
 
   const [dimFilter, setDimFilter] = useState<DimFilter>("all");
+  const [embeddedTab, setEmbeddedTab] = useState<EmbeddedResearchTab>("arguments");
+  const [dimensionsExpanded, setDimensionsExpanded] = useState(!embedded);
   const [fundamentalsOpen, setFundamentalsOpen] = useState(true);
   const [activeEvidence, setActiveEvidence] = useState<string | null>(null);
   const [stressTest, setStressTest] = useState<ResearchStressTestResponse | null>(null);
@@ -347,9 +356,13 @@ function ResearchWorkbenchInner({
   const handleStressTest = useCallback(async () => {
     if (!activeSym) return;
     if (!canAccessPrivate) {
-      router.push(`/login?next=${encodeURIComponent(`/predictions?view=report&symbol=${activeSym}`)}`);
+      const nextTarget = embedded
+        ? `/stock/${encodeURIComponent(activeSym)}?tab=research`
+        : `/predictions?view=report&symbol=${activeSym}`;
+      router.push(`/login?next=${encodeURIComponent(nextTarget)}`);
       return;
     }
+    if (embedded) setEmbeddedTab("arguments");
     setStressLoading(true);
     setStressError(null);
     try {
@@ -368,7 +381,7 @@ function ResearchWorkbenchInner({
     } finally {
       setStressLoading(false);
     }
-  }, [activeSym, canAccessPrivate, router, toast]);
+  }, [activeSym, canAccessPrivate, embedded, router, toast]);
 
   const handleCopyMarkdown = async () => {
     if (!brief) return;
@@ -599,6 +612,353 @@ function ResearchWorkbenchInner({
               onRetry={() => loadAll(activeSym, true)}
             />
           </Card>
+        ) : showingMatchedBrief && embedded ? (
+          <>
+            {/* 嵌入模式三级子页签：显著压缩滚屏高度，移除与量化/财务重复的 5D 估值与财务摘要表 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-1">
+              <SegmentedTabs<EmbeddedResearchTab>
+                ariaLabel="研报子视角"
+                variant="underline"
+                size="sm"
+                value={embeddedTab}
+                onChange={setEmbeddedTab}
+                items={EMBEDDED_RESEARCH_TABS}
+              />
+              {!showingMatchedBrief.llm_configured ? (
+                <span className="text-nano text-muted">
+                  确定性证据简报（实盘口径）
+                  {canAccessPrivate ? (
+                    <>
+                      {" · "}
+                      <Link href="/settings" className="font-medium text-accent hover:underline">
+                        配置大模型 →
+                      </Link>
+                    </>
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
+
+            {showingMatchedBrief.llm_status === "error_fallback" && showingMatchedBrief.llm_error ? (
+              <Notice tone="warn" title="大模型调用异常，已安全回退至确定性证据简报">
+                错误信息：{showingMatchedBrief.llm_error}。下方所有实盘数据与结构化分析均完整有效。
+              </Notice>
+            ) : null}
+
+            {embeddedTab === "arguments" ? (
+              <div className="space-y-3">
+                <ResearchCoreConclusion
+                  brief={showingMatchedBrief}
+                  loading={loading}
+                  errorMessage={error?.message || null}
+                  onRetry={() => loadAll(activeSym, true)}
+                />
+
+                {stressError ? (
+                  <Notice tone="danger" shake>
+                    {stressError}
+                  </Notice>
+                ) : null}
+
+                <Collapsible open={Boolean(stressTest) && stressOpen}>
+                  {stressTest ? (
+                    <Card className="border-caution/45 bg-cautionSoft/20">
+                      <CardHeader
+                        title={
+                          <span className="flex items-center gap-1.5 text-body text-ink">
+                            <ShieldAlert className="h-4 w-4 text-caution" aria-hidden />
+                            反方质询与 6 个月风险预演
+                          </span>
+                        }
+                        aside={
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Pill
+                              tone={
+                                stressTest.verdict === "HIGH_VULNERABILITY"
+                                  ? "negative"
+                                  : stressTest.verdict === "MODERATE_VULNERABILITY"
+                                    ? "caution"
+                                    : "positive"
+                              }
+                            >
+                              {stressTest.verdict_label}
+                            </Pill>
+                            <span className="num text-micro font-semibold text-ink">
+                              脆弱度 {stressTest.vulnerability_score}/100
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setStressOpen(false)}
+                              aria-label="收起反方压力测试"
+                              className="pressable rounded-full p-1 text-muted hover:bg-panelAlt hover:text-ink"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden />
+                            </button>
+                          </div>
+                        }
+                      />
+                      <div className="space-y-3 border-t border-caution/25 p-3">
+                        <div className="grid gap-3 md:grid-cols-2">
+                          <div className="rounded-control border border-line bg-panelSolid p-2.5">
+                            <div className="mb-1.5 text-micro font-semibold text-positive">正方多头核心依据</div>
+                            <ul className="space-y-1.5 text-micro text-inkSoft">
+                              {stressTest.bull_case.map((b, i) => (
+                                <li key={i}>
+                                  <span className="font-semibold text-ink">{b.title}：</span>
+                                  {b.point}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div className="rounded-control border border-negative/30 bg-panelSolid p-2.5">
+                            <div className="mb-1.5 text-micro font-semibold text-negative">反方魔鬼代言人质询</div>
+                            <ul className="space-y-1.5 text-micro text-inkSoft">
+                              {stressTest.devils_advocate.map((d, i) => (
+                                <li key={i}>
+                                  <Badge
+                                    tone={d.severity === "CRITICAL" || d.severity === "HIGH" ? "negative" : "caution"}
+                                    className="mr-1.5"
+                                  >
+                                    {d.category}
+                                  </Badge>
+                                  {d.challenge}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1.5 text-micro font-semibold text-ink">
+                            6 个月风险预演（30% 回撤潜在路径）
+                          </div>
+                          <div className="grid gap-2 md:grid-cols-3">
+                            {stressTest.pre_mortem_scenarios.map((pm, idx) => (
+                              <div key={idx} className="rounded-control border border-line bg-panelSolid p-2.5 text-nano">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-micro font-semibold text-ink">{pm.title}</span>
+                                  <Badge tone="neutral">{pm.probability_tier}</Badge>
+                                </div>
+                                <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path}</p>
+                                <div className="mt-1.5 border-t border-line pt-1 text-caution">
+                                  <strong>早期预警：</strong>
+                                  {pm.early_warning_trigger}
+                                </div>
+                                <div className="mt-0.5 text-negative">
+                                  <strong>证伪红线：</strong>
+                                  {pm.falsification_threshold}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {stressTest.ai_adversarial_debate ? (
+                          <div className="rounded-control border border-accent/35 bg-panelSolid p-2.5">
+                            <div className="mb-1 flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1 text-micro font-semibold text-accent">
+                                <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                                AI 投委会对抗辩论总结（{stressTest.ai_adversarial_debate.provider} /{" "}
+                                {stressTest.ai_adversarial_debate.model}）
+                              </span>
+                              <Badge tone="accent">可选 AI 对抗合成</Badge>
+                            </div>
+                            <p className="whitespace-pre-line text-micro leading-relaxed text-inkSoft">
+                              {stressTest.ai_adversarial_debate.content}
+                            </p>
+                          </div>
+                        ) : null}
+                      </div>
+                    </Card>
+                  ) : null}
+                </Collapsible>
+
+                {showingMatchedBrief.ai_interpretation ? (
+                  <Card className="border-accent/40 bg-accentSoft/20">
+                    <CardHeader
+                      title={
+                        <span className="flex flex-wrap items-center gap-1.5 text-body text-accentStrong">
+                          <Sparkles className="h-4 w-4" aria-hidden />
+                          <span>AI 深度解读（基于已核验证据 · 非投资建议）</span>
+                          {showingMatchedBrief.ai_interpretation.risk_override_applied ? (
+                            <Pill tone="negative">硬风控覆盖</Pill>
+                          ) : null}
+                        </span>
+                      }
+                      aside={
+                        <span className="num text-nano text-accentStrong">
+                          {showingMatchedBrief.ai_interpretation.provider} / {showingMatchedBrief.ai_interpretation.model}
+                        </span>
+                      }
+                    />
+                    <div className="border-t border-accent/20 px-3 py-2.5">
+                      <p className="whitespace-pre-line text-body leading-relaxed text-ink">
+                        {showingMatchedBrief.ai_interpretation.content}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-nano">
+                        <span className="text-muted">引用证据：</span>
+                        {showingMatchedBrief.ai_interpretation.evidence_refs.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => focusEvidence(id)}
+                            aria-pressed={activeEvidence === id}
+                            className={clsx(
+                              "pressable num rounded border px-1.5 py-0.5 font-semibold transition-colors duration-fast",
+                              activeEvidence === id
+                                ? "border-accent bg-accent text-onAccent"
+                                : "border-accent/40 bg-panelSolid text-accent hover:bg-accent hover:text-onAccent",
+                            )}
+                          >
+                            [{id}]
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </Card>
+                ) : null}
+
+                {/* 左右双栏：投资论证与可核验证据链 */}
+                <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] xl:items-start">
+                  <div className="min-w-0">
+                    <ResearchArgumentChain
+                      groups={argumentGroups}
+                      loading={loading && !showingMatchedBrief}
+                      onFocusEvidence={focusEvidence}
+                      activeEvidence={activeEvidence}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <ResearchEvidenceSources
+                      evidences={showingMatchedBrief.evidences || []}
+                      unavailableMetrics={showingMatchedBrief.unavailable_metrics || []}
+                      activeEvidence={activeEvidence}
+                      onSelectEvidence={setActiveEvidence}
+                      loading={loading}
+                    />
+                  </div>
+                </div>
+
+                {/* 分维度全文 + 核心证伪红线（默认折叠以控制首屏高度，点击一键展开全部） */}
+                <Card>
+                  <CardHeader
+                    title={
+                      <span className="flex items-center gap-1.5 text-body">
+                        <BookOpenText className="h-4 w-4 text-accent" aria-hidden />
+                        分维度结构化论据全文（{showingMatchedBrief.ten_dimensions.length} 条）
+                      </span>
+                    }
+                    aside={
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {dimensionsExpanded ? (
+                          <SegmentedTabs
+                            ariaLabel="信息类型筛选"
+                            size="xs"
+                            value={dimFilter}
+                            onChange={setDimFilter}
+                            items={[
+                              { id: "all" as DimFilter, label: `全部 (${showingMatchedBrief.ten_dimensions.length})` },
+                              { id: "fact" as DimFilter, label: `事实 (${showingMatchedBrief.facts.length})` },
+                              { id: "inference" as DimFilter, label: `推断 (${showingMatchedBrief.inferences.length})` },
+                              { id: "falsification" as DimFilter, label: "证伪" },
+                            ]}
+                          />
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDimensionsExpanded((v) => !v)}
+                        >
+                          <ChevronToggle open={dimensionsExpanded} />
+                          {dimensionsExpanded ? "收起全文" : "展开全部论据"}
+                        </Button>
+                      </div>
+                    }
+                  />
+
+                  <Collapsible open={dimensionsExpanded}>
+                    <MotionPanel panelKey={`${showingMatchedBrief.canonical_symbol}-${dimFilter}`}>
+                      <ol className="divide-y divide-line border-t border-line">
+                        {filteredDimensions.map((dim) => {
+                          const meta = DIM_TYPE_META[dim.type] || DIM_TYPE_META.fact;
+                          return (
+                            <li key={dim.index} className="px-3 py-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="num flex h-5 w-5 items-center justify-center rounded-full bg-panelAlt text-nano font-semibold text-muted">
+                                    {dim.index}
+                                  </span>
+                                  <span className="text-label font-semibold text-ink">{dim.title}</span>
+                                  <Badge tone={meta.tone}>{meta.label}</Badge>
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {dim.evidence_refs.map((id) => (
+                                    <button
+                                      key={id}
+                                      type="button"
+                                      onClick={() => focusEvidence(id)}
+                                      aria-pressed={activeEvidence === id}
+                                      className={clsx(
+                                        "pressable num rounded border px-1.5 py-0.5 text-nano font-semibold transition-colors duration-fast",
+                                        activeEvidence === id
+                                          ? "border-accent bg-accent text-onAccent"
+                                          : "border-lineStrong bg-panelAlt text-accent hover:border-accent",
+                                      )}
+                                    >
+                                      [{id}]
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <p className="mt-1.5 pl-7 text-body leading-relaxed text-inkSoft">{dim.content}</p>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </MotionPanel>
+                  </Collapsible>
+
+                  {showingMatchedBrief.falsification_conditions.length > 0 ? (
+                    <div className="border-t border-line bg-cautionSoft/30 px-3 py-2.5">
+                      <div className="flex items-center gap-1.5 text-label font-semibold text-caution">
+                        <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                        核心证伪红线（何时推翻以上判断）
+                      </div>
+                      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-micro text-inkSoft">
+                        {showingMatchedBrief.falsification_conditions.map((c, idx) => (
+                          <li key={idx}>{c}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </Card>
+              </div>
+            ) : null}
+
+            {embeddedTab === "intel" ? (
+              <div className="print:hidden">
+                <CompanyIntelligencePanel symbol={showingMatchedBrief.canonical_symbol} />
+              </div>
+            ) : null}
+
+            {embeddedTab === "events" ? (
+              <div className="space-y-3.5 print:hidden">
+                <NewsFeedPanel
+                  symbol={showingMatchedBrief.canonical_symbol}
+                  title={`${showingMatchedBrief.canonical_symbol} 近期动态与事件影响分析`}
+                  limit={8}
+                />
+                <ResearchScenarioCard
+                  prediction={predictionRes.data ?? null}
+                  predictionLoading={predictionRes.loading}
+                  predictionError={predictionRes.errorMessage}
+                  bars={barsRes.data ?? []}
+                  srAnchors={srRes.data ?? null}
+                  symbol={activeSym}
+                />
+              </div>
+            ) : null}
+          </>
         ) : showingMatchedBrief ? (
           <>
             {/* 首屏：结论优先，左证据链与风险 / 右五维量化与基本面 */}

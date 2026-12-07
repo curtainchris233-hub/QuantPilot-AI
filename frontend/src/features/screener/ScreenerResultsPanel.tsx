@@ -172,8 +172,10 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
     result,
     busy,
     stats,
+    analysisCoverage,
     excludedRows,
     activePoolLabel,
+    form,
     applied,
     toggleColumnSort,
     pagedItems,
@@ -238,9 +240,9 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
         <div className="min-w-0">
           <h2 className="text-lead font-semibold tracking-tight text-ink">筛选结果</h2>
           <p className="mt-0.5 truncate text-nano text-muted" title={`当前标的池「${activePoolLabel}」`}>
-            当前标的池「{activePoolLabel}」· 按「{activeSortLabel}
-            {applied.sort_desc ? "降序" : "升序"}」排列
-            {result.state === "ready" ? ` · 更新于 ${formatDateTime(result.data.as_of) || "不可用"}` : ""}
+            {activePoolLabel} · 按{activeSortLabel}
+            {applied.sort_desc ? "降序" : "升序"}
+            {result.state === "ready" ? ` · ${formatDateTime(result.data.as_of) || "时间未知"}` : ""}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -334,12 +336,14 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
 
       {result.state === "ready" ? (
         <div className={clsx("transition-opacity duration-fast", busy && "opacity-60")}>
-          {result.data.analysis_coverage ? (
-            <AnalysisCoverageSummary coverage={result.data.analysis_coverage} />
+          {analysisCoverage ? (
+            <AnalysisCoverageSummary coverage={analysisCoverage} />
           ) : null}
-          {result.data.status === "PARTIAL" ? (
+          {result.data.status === "PARTIAL" &&
+          !(form.pool === "watchlist:all" && !canAccessPrivate) &&
+          (stats.failed ?? 0) > 0 ? (
             <div className="px-4 pt-2">
-              <Notice tone="warn" title={`${result.data.failed_count} 只标的评分失败，未纳入本次筛选`}>
+              <Notice tone="warn" title={`${stats.failed} 只标的评分失败，未纳入本次筛选`}>
                 <span className="num text-micro text-inkSoft">
                   {(result.data.errors || []).slice(0, 8).map((e) => e.symbol).join("、")}
                 </span>

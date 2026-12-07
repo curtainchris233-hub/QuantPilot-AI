@@ -88,11 +88,13 @@ function hhmm(iso?: string | null): string | null {
 }
 
 function marketOfSymbol(item: WatchlistQuote): MarketTab {
-  const m = (item.market || "").toLowerCase();
+  const m = (item.market || "").trim().toLowerCase();
+  if (!m) return marketOfTicker(item.canonical_symbol || item.symbol);
   if (m.startsWith("hk")) return "hk";
   if (m.startsWith("a_share") || m.startsWith("cn")) return "cn";
   if (m.startsWith("crypto")) return "crypto";
-  return "us";
+  if (m.startsWith("us")) return "us";
+  return marketOfTicker(item.canonical_symbol || item.symbol);
 }
 
 function marketOfTicker(sym: string): MarketTab {
@@ -348,12 +350,12 @@ export default function HomeWorkbenchPage() {
     const asOfMs = pulse.data.as_of ? new Date(pulse.data.as_of).getTime() : NaN;
     const isStaleAge = Number.isFinite(asOfMs) && Date.now() - asOfMs > 15 * 60 * 1000;
     const quality = new Set(cards.map((c) => c.quality_status).filter(Boolean));
-    if (quality.has("REALTIME") && !isStaleAge) return { label: "实时/准实时", tone: "positive" as const };
+    if (quality.has("REALTIME") && !isStaleAge) return { label: "实时行情", tone: "positive" as const };
     if (quality.has("DELAYED") && !isStaleAge) return { label: "延迟行情", tone: "caution" as const };
-    if (quality.has("EOD") || isStaleAge) return { label: "收盘快照 · 非实时行情", tone: "neutral" as const };
-    if (quality.has("STALE")) return { label: "缓存快照 · 非实时行情", tone: "caution" as const };
+    if (quality.has("EOD") || isStaleAge) return { label: "收盘快照", tone: "neutral" as const };
+    if (quality.has("STALE")) return { label: "缓存快照", tone: "caution" as const };
     if (quality.has("UNAVAILABLE")) return { label: "行情暂不可用", tone: "negative" as const };
-    return { label: "收盘快照 · 非实时行情", tone: "neutral" as const };
+    return { label: "收盘快照", tone: "neutral" as const };
   }, [pulse]);
 
   const handleRefreshWorkspace = () => {
@@ -392,7 +394,7 @@ export default function HomeWorkbenchPage() {
         <div>
           <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">投资工作台</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-micro text-muted">
-            <span>{formatDateZh()} · 市场概览</span>
+            <span>{formatDateZh()}</span>
             <Pill tone={dataStatus.tone}>{dataStatus.label}</Pill>
             {updatedAt ? <span className="num">更新 {updatedAt}</span> : null}
           </div>
@@ -443,14 +445,11 @@ export default function HomeWorkbenchPage() {
                   {pct != null ? fmtPct(pct) : ""}
                 </div>
               </div>
-              <div className="hidden w-[84px] shrink-0 sm:block">
+              <div className="hidden w-[84px] shrink-0 sm:block" title="近 30 日走势">
                 {item.series.length >= 2 ? (
-                  <>
-                    <Sparkline data={item.series} tone={curveUp ? "positive" : "negative"} height={38} />
-                    <div className="mt-0.5 text-right text-[10px] text-mutedSoft">近30日</div>
-                  </>
+                  <Sparkline data={item.series} tone={curveUp ? "positive" : "negative"} height={40} />
                 ) : (
-                  <div className="h-[42px] rounded bg-panelAlt/60" />
+                  <div className="h-[40px] rounded bg-panelAlt/60" />
                 )}
               </div>
             </button>
@@ -728,7 +727,7 @@ export default function HomeWorkbenchPage() {
                 </div>
               ) : (
                 <div className="flex h-[56px] items-center justify-center rounded-subcard border border-dashed border-line text-nano text-muted">
-                  {wb.isVisitor ? "实盘通道已关闭 · 可前往模拟交易查看组合风控" : "暂无模拟策略记录 · 在策略页部署后自动跟踪"}
+                  {wb.isVisitor ? "实盘通道已关闭 · 前往模拟交易查看风控" : "暂无模拟策略 · 策略页部署后自动跟踪"}
                 </div>
               )}
             </div>
@@ -755,7 +754,7 @@ export default function HomeWorkbenchPage() {
               <div className="flex min-w-0 items-center gap-2">
                 <Pill tone="accent">早报</Pill>
                 <span className="truncate font-medium text-ink">
-                  {latestBriefItem.date} 多市场投研行动早报（美/港/A/加密）
+                  {latestBriefItem.date} 多市场投研早报
                 </span>
               </div>
               <span className="num shrink-0 text-nano text-muted">

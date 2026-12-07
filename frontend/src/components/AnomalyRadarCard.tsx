@@ -9,6 +9,7 @@ import {
   fetchAnomalyRadar,
   type AnomalyRadarResponse,
 } from "@/lib/api";
+import { InfoTip } from "@/components/motion";
 import {
   Badge,
   Button,
@@ -17,7 +18,6 @@ import {
   EmptyBlock,
   ErrorBlock,
   LoadingBlock,
-  Pill,
 } from "@/components/ui";
 
 function AnomalyRadarCardImpl({
@@ -77,13 +77,12 @@ function AnomalyRadarCardImpl({
     <Card className="min-w-0 overflow-hidden">
       <CardHeader
         title={
-          <span className="flex flex-wrap items-center gap-2 text-body">
+          <span className="inline-flex items-center gap-1.5 text-body">
             <Activity className="h-4 w-4 text-accent" aria-hidden />
             <span>{title}</span>
-            <Pill tone="accent">仅观察提醒 · 不是买卖指令</Pill>
+            <InfoTip text="检测成交量倍数（RVOL）、跳空缺口或显著超出常态区间的日度异动；全部结果仅作研究观察参考，不构成交易指令。" />
           </span>
         }
-        description="帮你第一时间发现哪只股票突然放量、跳空或涨跌幅超出平时节奏；所有提醒都只供观察研究，绝不直接下单。"
         aside={
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -192,11 +191,11 @@ function AnomalyRadarCardImpl({
                         ) : null}
                       </div>
                       <Link
-                        href={`/predictions?view=report&symbol=${encodeURIComponent(item.symbol)}`}
+                        href={`/stock/${encodeURIComponent(item.symbol)}?tab=research`}
                         className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
                       >
                         <Eye className="h-3 w-3" aria-hidden />
-                        看详情与公告
+                        个股研报与公告
                       </Link>
                     </div>
                   </div>

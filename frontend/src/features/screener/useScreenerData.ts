@@ -10,6 +10,7 @@ import {
   fetchWatchlist,
   removeWatchlistItem,
   type MarketCapabilityRow,
+  type ScreenerAnalysisCoverage,
   type ScreenerItem,
   type ScreenerPoolSpec,
   type ScreenerUniverseResponse,
@@ -34,6 +35,7 @@ import {
   averageOf,
   buildFilters,
   evaluateClientFilters,
+  isWatchlistPool,
   normalizeThresholds,
   poolKind,
   poolsOfGroup,
@@ -236,6 +238,9 @@ export function useScreenerData() {
         if (accessTier === "PUBLIC_READ_ONLY") {
           const res = toggleVisitorWatchlistSymbol(symbol);
           setWatchSet(new Set(res.symbols.map((s) => s.toUpperCase())));
+          if (formRef.current.pool === "watchlist:all") {
+            void scan(formRef.current, true);
+          }
           toast({
             tone: res.added ? "success" : "info",
             title: res.added ? `已加入本机浏览器自选：${symbol.toUpperCase()}` : `已从本机自选移除 ${symbol.toUpperCase()}`,
@@ -289,7 +294,7 @@ export function useScreenerData() {
         setWatchBusySym(null);
       }
     },
-    [canAccessPrivate, accessTier, router, toast, watchSet],
+    [canAccessPrivate, accessTier, router, scan, toast, watchSet],
   );
 
   /* ------------------------------------------------------------- presets */
@@ -515,15 +520,104 @@ export function useScreenerData() {
 
   /* --------------------------------------------------------------- stats */
 
+  const isWatchPool = isWatchlistPool(form.pool);
+
+  const analysisCoverage = useMemo<ScreenerAnalysisCoverage | null>(() => {
+    if (result.state !== "ready") return null;
+    const raw = result.data.analysis_coverage ?? null;
+    // 若当前是自选池或后端返回的总数与实际条目数不一致（例如公开边缘快照沿用了 US 21 只池的元数据），
+    // 按当前实际标的列表实时重算完整度，绝不用全市场股池数字冒充自选统计。
+    const mismatched =
+      isWatchPool ||
+      (raw !== null &&
+        typeof raw.total_evaluated === "number" &&
+        raw.total_evaluated !== allItems.length);
+    if (!mismatched) return raw;
+    if (allItems.length === 0) {
+      return {
+        total_evaluated: 0,
+        complete_count: 0,
+        partial_count: 0,
+        financial_complete_count: 0,
+        financial_partial_count: 0,
+        financial_na_count: 0,
+        gap_counts: {},
+        gap_labels_zh: raw?.gap_labels_zh || {},
+        definition_zh: raw?.definition_zh || "按当前自选池实际标的统计分析完整度。",
+      };
+    }
+
+    let completeCount = 0;
+    let partialCount = 0;
+    let finComplete = 0;
+    let finPartial = 0;
+    let finNa = 0;
+    const gapCounts: Record<string, number> = {};
+
+    for (const item of allItems) {
+      const finStatus = String(item.financial_coverage_status || "").toUpperCase();
+      if (item.valuation_applicable === false || finStatus === "NOT_APPLICABLE") {
+        finNa += 1;
+      } else if (finStatus === "COMPLETE") {
+        finComplete += 1;
+      } else if (finStatus === "PARTIAL") {
+        finPartial += 1;
+      }
+      const status = String(item.analysis_status || "").toUpperCase();
+      const hasRiskGaps = Array.isArray(item.risk_unavailable_inputs) && item.risk_unavailable_inputs.length > 0;
+      const isComplete = status === "COMPLETE" || (status === "" && !hasRiskGaps && finStatus !== "PARTIAL");
+      if (isComplete) {
+        completeCount += 1;
+      } else {
+        partialCount += 1;
+      }
+      if (Array.isArray(item.risk_unavailable_inputs)) {
+        for (const k of item.risk_unavailable_inputs) {
+          gapCounts[k] = (gapCounts[k] || 0) + 1;
+        }
+      }
+      if (Array.isArray(item.investment_unavailable_inputs)) {
+        for (const k of item.investment_unavailable_inputs) {
+          gapCounts[k] = (gapCounts[k] || 0) + 1;
+        }
+      }
+    }
+
+    return {
+      total_evaluated: allItems.length,
+      complete_count: completeCount,
+      partial_count: partialCount,
+      financial_complete_count: finComplete,
+      financial_partial_count: finPartial,
+      financial_na_count: finNa,
+      gap_counts: gapCounts,
+      gap_labels_zh: raw?.gap_labels_zh || {},
+      definition_zh: raw?.definition_zh || "按当前自选池实际标的统计分析完整度。",
+    };
+  }, [result, isWatchPool, allItems]);
+
   const stats = useMemo(() => {
     const usable = tabItems.filter((item) => item.score_status !== "UNAVAILABLE");
     const ready = result.state === "ready" ? result.data : null;
+    const trueWatchTotal =
+      form.pool === "watchlist:all"
+        ? canAccessPrivate
+          ? (universe?.watchlist_total ?? Math.max(watchSet.size, allItems.length))
+          : watchSet.size
+        : null;
+    const totalScanned = isWatchPool
+      ? (trueWatchTotal ?? allItems.length)
+      : (ready?.total_scanned ?? null);
+    const evaluated = isWatchPool ? allItems.length : (ready?.evaluated_count ?? null);
+    const failed = isWatchPool
+      ? (!canAccessPrivate ? 0 : (ready?.failed_count ?? 0))
+      : (ready?.failed_count ?? null);
     return {
       matched: clientEval.matched.length,
       shown: tabItems.length,
-      totalScanned: ready?.total_scanned ?? null,
-      evaluated: ready?.evaluated_count ?? null,
-      failed: ready?.failed_count ?? null,
+      totalScanned,
+      evaluated,
+      failed,
       avgChange: averageOf(
         tabItems.map((item) => (item.price && item.price > 0 ? item.change_percent : null)),
       ),
@@ -532,7 +626,17 @@ export function useScreenerData() {
         new Set(tabItems.map((item) => item.price_quality).filter((q): q is string => Boolean(q))),
       ),
     };
-  }, [tabItems, clientEval.matched.length, result]);
+  }, [
+    tabItems,
+    clientEval.matched.length,
+    result,
+    isWatchPool,
+    form.pool,
+    canAccessPrivate,
+    universe?.watchlist_total,
+    watchSet.size,
+    allItems.length,
+  ]);
 
   const excludedRows = useMemo(
     () =>
@@ -584,6 +688,7 @@ export function useScreenerData() {
     result,
     busy,
     stats,
+    analysisCoverage,
     excludedRows,
     nearMisses: clientEval.nearMisses,
     activeFilterSummary,

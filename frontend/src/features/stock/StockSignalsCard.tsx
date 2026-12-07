@@ -72,8 +72,10 @@ export function StockSignalsCard({
       ) : rows.length === 0 ? (
         <div className="flex flex-col items-center gap-1 px-3.5 py-5 text-center">
           <Signal className="h-4 w-4 text-muted" aria-hidden />
-          <p className="text-micro text-muted">{symbol} 近期没有正式策略信号</p>
-          <p className="text-nano text-muted">不是漏数：后端正式信号表里确实没有该标的的触发记录。</p>
+          <p className="text-micro font-medium text-inkSoft">{symbol} 暂无正式策略信号记录</p>
+          <p className="text-nano text-muted">
+            当收盘触发已启用的正式策略规则时，记录将自动归档于此并同步至「信号与提醒」；下方可查看当前周期的技术结构观察点。
+          </p>
         </div>
       ) : (
         <ul className="mt-2 space-y-1.5 px-3.5 pb-3">

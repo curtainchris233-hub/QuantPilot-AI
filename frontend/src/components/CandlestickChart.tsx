@@ -191,6 +191,33 @@ function computeOscillatorSnapshot(bars: Bar[]) {
   return { rsi14, atr14, macd, signal, hist, kVal, dVal, jVal };
 }
 
+function computeSafeBottomMargin(minLow: number, maxHigh: number, topMargin = 0.08, defaultBottom = 0.22): number {
+  if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || minLow < 0 || maxHigh <= minLow) {
+    return defaultBottom;
+  }
+  // Ensure price at bottom edge of chart stays >= 0:
+  // axisBottom = minLow - (bottom / (1 - top - bottom)) * (maxHigh - minLow) >= 0
+  // <=> bottom <= (minLow / maxHigh) * (1 - top)
+  const maxSafeBottom = (minLow / maxHigh) * (1 - topMargin) * 0.88;
+  return Math.max(0.02, Math.min(defaultBottom, Number(maxSafeBottom.toFixed(4))));
+}
+
+function clampNonNegativeAutoscale(
+  original: () => { priceRange?: { minValue: number; maxValue: number }; margins?: { above: number; below: number } } | null,
+) {
+  const res = original();
+  if (!res?.priceRange) return res;
+  const rawMin = res.priceRange.minValue;
+  const rawMax = res.priceRange.maxValue;
+  if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) return res;
+  const safeMin = Math.max(0, rawMin);
+  const safeMax = Math.max(safeMin + 0.01, safeMin * 1.005, rawMax);
+  return {
+    ...res,
+    priceRange: { minValue: safeMin, maxValue: safeMax },
+  };
+}
+
 function fmtVol(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return "—";
   if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
@@ -370,15 +397,7 @@ export function CandlestickChart({
       borderDownColor: marketColors.down,
       wickUpColor: marketColors.up,
       wickDownColor: marketColors.down,
-      autoscaleInfoProvider: (original: () => { priceRange?: { minValue: number; maxValue: number } } | null) => {
-        const res = original();
-        if (res && res.priceRange) {
-          const minVal = Math.max(0.0001, res.priceRange.minValue);
-          const maxVal = Math.max(minVal * 1.005, res.priceRange.maxValue);
-          return { ...res, priceRange: { minValue: minVal, maxValue: maxVal } };
-        }
-        return res;
-      },
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     candleSeriesRef.current = candleSeries;
 
@@ -399,6 +418,7 @@ export function CandlestickChart({
       priceLineVisible: false,
       lastValueVisible: false,
       visible: showMa5,
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     ma5Ref.current = ma5;
 
@@ -408,6 +428,7 @@ export function CandlestickChart({
       priceLineVisible: false,
       lastValueVisible: false,
       visible: showMa20,
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     ma20Ref.current = ma20;
 
@@ -418,6 +439,7 @@ export function CandlestickChart({
       priceLineVisible: false,
       lastValueVisible: false,
       visible: showMa60,
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     ma60Ref.current = ma60;
 
@@ -427,6 +449,7 @@ export function CandlestickChart({
       priceLineVisible: false,
       lastValueVisible: false,
       visible: showEma,
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     ema12Ref.current = ema12;
 
@@ -436,6 +459,7 @@ export function CandlestickChart({
       priceLineVisible: false,
       lastValueVisible: false,
       visible: showEma,
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     ema26Ref.current = ema26;
 
@@ -446,6 +470,7 @@ export function CandlestickChart({
       priceLineVisible: false,
       lastValueVisible: false,
       visible: showBoll,
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     bollUpRef.current = bollUp;
 
@@ -456,12 +481,38 @@ export function CandlestickChart({
       priceLineVisible: false,
       lastValueVisible: false,
       visible: showBoll,
+      autoscaleInfoProvider: clampNonNegativeAutoscale,
     });
     bollLoRef.current = bollLo;
 
-    // 10,000-bar historical pan lazy-loading via visible logical range subscription
+    // 10,000-bar historical pan lazy-loading + dynamic non-negative Y-axis margin guard
+    let lastBottomMargin = 0.22;
+    const syncSafeScaleMargin = (fromIdx: number, toIdx: number) => {
+      const seriesBars = renderedBarsRef.current;
+      if (seriesBars.length < 2) return;
+      const start = Math.max(0, Math.floor(fromIdx));
+      const end = Math.min(seriesBars.length - 1, Math.ceil(toIdx));
+      if (end < start) return;
+      let minLow = Infinity;
+      let maxHigh = -Infinity;
+      for (let i = start; i <= end; i += 1) {
+        const b = seriesBars[i];
+        if (b.low < minLow) minLow = b.low;
+        if (b.high > maxHigh) maxHigh = b.high;
+      }
+      if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || minLow < 0) return;
+      const nextBottom = computeSafeBottomMargin(minLow, maxHigh, 0.08, 0.22);
+      if (Math.abs(nextBottom - lastBottomMargin) >= 0.005) {
+        lastBottomMargin = nextBottom;
+        chart.priceScale("right").applyOptions({
+          scaleMargins: { top: 0.08, bottom: nextBottom },
+        });
+      }
+    };
+
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       if (!range) return;
+      syncSafeScaleMargin(range.from, range.to);
       const snap = windowSliceRef.current;
       if (range.from < LEFT_PAN_TRIGGER_THRESHOLD && snap.hasOlderHistory) {
         setWindowLimit((prev) => {
@@ -606,6 +657,19 @@ export function CandlestickChart({
     bollLoRef.current?.setData(boll.lower);
 
     renderedBarsRef.current = visibleBars;
+    // Pre-clamp Y-axis bottom margin on full dataset load so extreme drawdowns (e.g. SOXL) never show negative ticks
+    let minLow = Infinity;
+    let maxHigh = -Infinity;
+    for (const b of visibleBars) {
+      if (b.low < minLow) minLow = b.low;
+      if (b.high > maxHigh) maxHigh = b.high;
+    }
+    if (Number.isFinite(minLow) && Number.isFinite(maxHigh) && minLow >= 0) {
+      const safeBottom = computeSafeBottomMargin(minLow, maxHigh, 0.08, 0.22);
+      chart.priceScale("right").applyOptions({
+        scaleMargins: { top: 0.08, bottom: safeBottom },
+      });
+    }
     chart.timeScale().fitContent();
   }, [visibleBars, marketColors, isIntraday]);
 
@@ -719,93 +783,99 @@ export function CandlestickChart({
         </div>
       ) : null}
 
-      {/* Interactive OHLCV Readout & MA Toggles */}
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-2 text-micro">
+      {/* Interactive OHLCV Readout & MA Toggles — compact single-line OHLCV never orphans Volume onto line 2 */}
+      <div className="mb-2 flex flex-col gap-1.5 border-b border-line/70 pb-2 text-micro">
         {active ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Badge tone="neutral">{intervalLabel}</Badge>
-            <span className="num font-semibold text-ink">{active.date}</span>
-            <span className="text-muted">
+          <div className="flex flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <Badge tone="neutral" className="shrink-0">
+              {intervalLabel}
+            </Badge>
+            <span className="num shrink-0 font-semibold text-ink">{active.date}</span>
+            <span className="shrink-0 text-muted">
               开 <strong className="num text-inkSoft">{fmtMoney(active.open, 2, currency)}</strong>
             </span>
-            <span className="text-muted">
+            <span className="shrink-0 text-muted">
               高 <strong className="num text-up">{fmtMoney(active.high, 2, currency)}</strong>
             </span>
-            <span className="text-muted">
+            <span className="shrink-0 text-muted">
               低 <strong className="num text-down">{fmtMoney(active.low, 2, currency)}</strong>
             </span>
-            <span className="text-muted">
+            <span className="shrink-0 text-muted">
               收 <strong className="num text-ink">{fmtMoney(active.close, 2, currency)}</strong>
             </span>
             {active.changePct !== null ? (
               <span
                 className={clsx(
-                  "num font-medium",
+                  "num shrink-0 font-medium",
                   active.changePct >= 0 ? "text-up" : "text-down",
                 )}
               >
                 {fmtPct(active.changePct)}
               </span>
             ) : null}
-            <span className="text-muted">
+            <span className="shrink-0 text-muted">
               量 <strong className="num text-inkSoft">{fmtVol(active.volume)}</strong>
             </span>
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { label: "MA5", active: showMa5, toggle: () => setShowMa5((v) => !v), color: "bg-accent" },
-            { label: "MA20", active: showMa20, toggle: () => setShowMa20((v) => !v), color: "bg-[#d97706]" },
-            { label: "MA60", active: showMa60, toggle: () => setShowMa60((v) => !v), color: "bg-[#64748b]" },
-            { label: "EMA", active: showEma, toggle: () => setShowEma((v) => !v), color: "bg-[#0ea5e9]" },
-            { label: "BOLL", active: showBoll, toggle: () => setShowBoll((v) => !v), color: "bg-accent/70" },
-            { label: "副图指标", active: showOscillators, toggle: () => setShowOscillators((v) => !v), color: "bg-positive" },
-          ].map((m) => (
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            {[
+              { label: "MA5", active: showMa5, toggle: () => setShowMa5((v) => !v), color: "bg-accent" },
+              { label: "MA20", active: showMa20, toggle: () => setShowMa20((v) => !v), color: "bg-[#d97706]" },
+              { label: "MA60", active: showMa60, toggle: () => setShowMa60((v) => !v), color: "bg-[#64748b]" },
+              { label: "EMA", active: showEma, toggle: () => setShowEma((v) => !v), color: "bg-[#0ea5e9]" },
+              { label: "BOLL", active: showBoll, toggle: () => setShowBoll((v) => !v), color: "bg-accent/70" },
+              { label: "副图指标", active: showOscillators, toggle: () => setShowOscillators((v) => !v), color: "bg-positive" },
+            ].map((m) => (
+              <button
+                key={m.label}
+                type="button"
+                aria-pressed={m.active}
+                onClick={m.toggle}
+                className={clsx(
+                  "pressable inline-flex items-center gap-1 whitespace-nowrap rounded-pill border px-2 py-0.5 text-nano font-medium",
+                  m.active
+                    ? "border-lineStrong bg-panelSolid text-ink shadow-sm"
+                    : "border-transparent bg-panelAlt text-mutedSoft hover:text-inkSoft",
+                )}
+              >
+                <span className={clsx("h-1.5 w-1.5 rounded-full", m.color)} aria-hidden />
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            {symbol && desktopBridge ? (
+              <button
+                type="button"
+                onClick={() => void desktopBridge.openSecondaryChartWindow(symbol, intervalLabel)}
+                className="pressable inline-flex items-center gap-1 whitespace-nowrap rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+                title="在桌面端独立副屏图表窗口打开"
+              >
+                <ExternalLink className="h-3 w-3" aria-hidden />
+                副屏窗口
+              </button>
+            ) : null}
             <button
-              key={m.label}
               type="button"
-              aria-pressed={m.active}
-              onClick={m.toggle}
-              className={clsx(
-                "pressable inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-nano font-medium",
-                m.active
-                  ? "border-lineStrong bg-panelSolid text-ink shadow-sm"
-                  : "border-transparent bg-panelAlt text-mutedSoft hover:text-inkSoft",
-              )}
+              onClick={() => chartRef.current?.timeScale().fitContent()}
+              className="pressable whitespace-nowrap rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+              title="恢复默认缩放视野"
             >
-              <span className={clsx("h-1.5 w-1.5 rounded-full", m.color)} aria-hidden />
-              {m.label}
+              重置视野
             </button>
-          ))}
-          {symbol && desktopBridge ? (
             <button
               type="button"
-              onClick={() => void desktopBridge.openSecondaryChartWindow(symbol, intervalLabel)}
-              className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
-              title="在桌面端独立副屏图表窗口打开"
+              onClick={() => setFullscreen((v) => !v)}
+              className="pressable inline-flex items-center gap-1 whitespace-nowrap rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
+              title={fullscreen ? "退出全屏（Esc）" : "全屏放大 K 线图"}
             >
-              <ExternalLink className="h-3 w-3" aria-hidden />
-              副屏窗口
+              {fullscreen ? <Minimize2 className="h-3 w-3" aria-hidden /> : <Maximize2 className="h-3 w-3" aria-hidden />}
+              {fullscreen ? "退出全屏" : "全屏"}
             </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => chartRef.current?.timeScale().fitContent()}
-            className="pressable rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
-            title="恢复默认缩放视野"
-          >
-            重置视野
-          </button>
-          <button
-            type="button"
-            onClick={() => setFullscreen((v) => !v)}
-            className="pressable inline-flex items-center gap-1 rounded-pill border border-line bg-panelSolid px-2 py-0.5 text-nano font-medium text-inkSoft hover:border-accent/40 hover:text-accentStrong"
-            title={fullscreen ? "退出全屏（Esc）" : "全屏放大 K 线图"}
-          >
-            {fullscreen ? <Minimize2 className="h-3 w-3" aria-hidden /> : <Maximize2 className="h-3 w-3" aria-hidden />}
-            {fullscreen ? "退出全屏" : "全屏"}
-          </button>
+          </div>
         </div>
       </div>
 
