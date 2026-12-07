@@ -196,6 +196,22 @@ function formatParamsCompact(params: Record<string, unknown> | undefined): strin
   return entries.map(([k, v]) => `${k}=${String(v)}`).join(" · ");
 }
 
+function isValidPortfolioBacktest(res: unknown): res is EnginePortfolioBacktestResponse {
+  if (!res || typeof res !== "object") return false;
+  const candidate = res as Partial<EnginePortfolioBacktestResponse>;
+  return Boolean(
+    candidate.metrics &&
+      typeof candidate.metrics === "object" &&
+      typeof candidate.metrics.total_return_pct === "number",
+  );
+}
+
+function isValidEvolutionResult(res: unknown): res is EngineEvolutionRunResponse {
+  if (!res || typeof res !== "object") return false;
+  const candidate = res as Partial<EngineEvolutionRunResponse>;
+  return Boolean(candidate.champion && candidate.windows);
+}
+
 function compactMoney(v: number): string {
   const abs = Math.abs(v);
   if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
@@ -454,15 +470,25 @@ export function PortfolioBacktestEvolutionPanel({
     (rec: LocalJobRecord) => {
       if (!rec.result) return;
       if (rec.job_type === "strategy_evolution") {
-        const parsed = rec.result as unknown as EngineEvolutionRunResponse;
+        if (!isValidEvolutionResult(rec.result)) {
+          setErrorMsg("参数进化返回结果不完整，请稍后重试。");
+          return;
+        }
+        const parsed = rec.result;
         setEvoResult(parsed);
-        if (parsed.champion_backtest) setBtResult(parsed.champion_backtest);
+        if (isValidPortfolioBacktest(parsed.champion_backtest)) {
+          setBtResult(parsed.champion_backtest);
+        }
         toast({
           tone: parsed.verdict === "PASS" ? "success" : "info",
           title: `进化完成：${verdictMeta(parsed.verdict).label}`,
         });
       } else {
-        setBtResult(rec.result as unknown as EnginePortfolioBacktestResponse);
+        if (!isValidPortfolioBacktest(rec.result)) {
+          setErrorMsg("组合回测返回结果不完整，请检查行情与策略设置后重试。");
+          return;
+        }
+        setBtResult(rec.result);
         setEvoResult(null);
         toast({ tone: "success", title: "多标组合回测已完成" });
       }
@@ -599,41 +625,60 @@ export function PortfolioBacktestEvolutionPanel({
     toast({ tone: "info", title: "已恢复默认回测参数" });
   }, [templates, toast]);
 
-  const handleRunPortfolioBacktest = useCallback(async (forceAsync = false) => {
-    if (!activeStrategyInfo) return;
-    setErrorMsg(null);
-    setLastAction("backtest");
-    setRunningBacktest(true);
+  const handleRunPortfolioBacktest = useCallback(
+    async (forceAsync = false, silentOnInvalid = false) => {
+      if (!activeStrategyInfo) return;
+      setErrorMsg(null);
+      setLastAction("backtest");
+      setRunningBacktest(true);
 
-    const shouldUseAsync = canMutate && (forceAsync || maxSymbols > 35 || universeRef === "watchlist:all");
-    try {
-      if (shouldUseAsync) {
-        const sub = await submitLocalJob({
-          job_type: "portfolio_backtest",
-          payload: buildPayload(),
-        });
-        toast({
-          tone: "info",
-          title: "已提交多标组合回测异步任务",
-          description: `任务号 ${sub.job_id.slice(0, 12)}，正在后台拉取行情并撮合，可离开本页。`,
-        });
-        rememberPendingJob(sub.job_id, "portfolio_backtest");
-        pollJobUntilDone(sub.job_id);
-      } else {
-        const res = await runEnginePortfolioBacktest(buildPayload({ max_symbols: Math.min(maxSymbols, 35) }));
-        setBtResult(res);
-        setEvoResult(null);
+      const shouldUseAsync = canMutate && (forceAsync || maxSymbols > 35 || universeRef === "watchlist:all");
+      try {
+        if (shouldUseAsync) {
+          const sub = await submitLocalJob({
+            job_type: "portfolio_backtest",
+            payload: buildPayload(),
+          });
+          if (!sub || typeof sub.job_id !== "string") {
+            setRunningBacktest(false);
+            if (!silentOnInvalid) {
+              setErrorMsg("异步回测任务未返回有效任务号，请稍后重试。");
+            }
+            return;
+          }
+          toast({
+            tone: "info",
+            title: "已提交多标组合回测异步任务",
+            description: `任务号 ${sub.job_id.slice(0, 12)}，正在后台拉取行情并撮合，可离开本页。`,
+          });
+          rememberPendingJob(sub.job_id, "portfolio_backtest");
+          pollJobUntilDone(sub.job_id);
+        } else {
+          const res = await runEnginePortfolioBacktest(buildPayload({ max_symbols: Math.min(maxSymbols, 35) }));
+          if (!isValidPortfolioBacktest(res)) {
+            setRunningBacktest(false);
+            if (!silentOnInvalid) {
+              setErrorMsg("组合回测接口未返回完整绩效结果，请核对股票池与区间参数后重试。");
+            }
+            return;
+          }
+          setBtResult(res);
+          setEvoResult(null);
+          setRunningBacktest(false);
+          toast({
+            tone: "success",
+            title: `回测完成：净收益 ${res.metrics.total_return_pct >= 0 ? "+" : ""}${res.metrics.total_return_pct}%`,
+          });
+        }
+      } catch (err) {
         setRunningBacktest(false);
-        toast({
-          tone: "success",
-          title: `回测完成：净收益 ${res.metrics.total_return_pct >= 0 ? "+" : ""}${res.metrics.total_return_pct}%`,
-        });
+        if (!silentOnInvalid) {
+          setErrorMsg(err instanceof ApiError ? err.message : "组合回测执行失败，请检查行情与策略设置。");
+        }
       }
-    } catch (err) {
-      setRunningBacktest(false);
-      setErrorMsg(err instanceof ApiError ? err.message : "组合回测执行失败，请检查行情与策略设置。");
-    }
-  }, [activeStrategyInfo, buildPayload, canMutate, maxSymbols, pollJobUntilDone, toast, universeRef]);
+    },
+    [activeStrategyInfo, buildPayload, canMutate, maxSymbols, pollJobUntilDone, toast, universeRef],
+  );
 
   const handleRunEvolution = useCallback(async () => {
     if (!activeStrategyInfo) return;
@@ -653,6 +698,11 @@ export function PortfolioBacktestEvolutionPanel({
           job_type: "strategy_evolution",
           payload: evoPayload,
         });
+        if (!sub || typeof sub.job_id !== "string") {
+          setRunningEvolution(false);
+          setErrorMsg("异步进化任务未返回有效任务号，请稍后重试。");
+          return;
+        }
         toast({
           tone: "info",
           title: "已启动三段式防过拟合参数进化",
@@ -666,8 +716,15 @@ export function PortfolioBacktestEvolutionPanel({
           max_trials: Math.min(maxTrials, 10),
           max_symbols: Math.min(maxSymbols, 20),
         });
+        if (!isValidEvolutionResult(res)) {
+          setRunningEvolution(false);
+          setErrorMsg("参数进化接口未返回完整体检结果，请稍后重试。");
+          return;
+        }
         setEvoResult(res);
-        if (res.champion_backtest) setBtResult(res.champion_backtest);
+        if (isValidPortfolioBacktest(res.champion_backtest)) {
+          setBtResult(res.champion_backtest);
+        }
         setRunningEvolution(false);
         toast({
           tone: res.verdict === "PASS" ? "success" : "info",
@@ -690,13 +747,13 @@ export function PortfolioBacktestEvolutionPanel({
       if (action === "evolution") {
         void handleRunEvolution();
       } else {
-        void handleRunPortfolioBacktest(false);
+        void handleRunPortfolioBacktest(false, true);
       }
       return;
     }
     if (!autoRanInitialRef.current && !btResult && !runningBacktest && !runningEvolution && !errorMsg) {
       autoRanInitialRef.current = true;
-      void handleRunPortfolioBacktest(false);
+      void handleRunPortfolioBacktest(false, true);
     }
   }, [
     activeStrategyInfo,
@@ -1020,7 +1077,7 @@ export function PortfolioBacktestEvolutionPanel({
                 <div className="mt-2">
                   <SecondaryMetricsStrip result={btResult} realisticCosts={realisticCosts} />
                 </div>
-                {btResult && (btResult.metrics.closed_trade_count ?? 0) < 10 ? (
+                {btResult?.metrics && (btResult.metrics.closed_trade_count ?? 0) < 10 ? (
                   <div className="mt-2">
                     <Notice tone="warn" title="样本充足性提示：统计置信度有限">
                       <span className="text-micro">

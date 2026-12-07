@@ -403,7 +403,10 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
                 ) : null}
               </div>
 
-              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              <div
+                data-testid={p.provider === "resend" && canAccessPrivate ? "resend-vault-form" : undefined}
+                className="mt-3.5 flex flex-wrap items-center gap-2"
+              >
                 {isKeyless ? (
                   <>
                     <span className="min-w-[140px] flex-1 rounded-control border border-dashed border-line bg-panelAlt/45 px-3 py-1.5 text-micro text-muted">

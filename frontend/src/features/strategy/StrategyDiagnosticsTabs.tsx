@@ -116,6 +116,9 @@ export function StrategyDiagnosticsTabs({
   }
 
   if (tab === "walk_forward") {
+    const wfFolds = wfState.state === "ready" && Array.isArray(wfState.data?.folds) ? wfState.data.folds : [];
+    const wfSummary = wfState.state === "ready" ? wfState.data?.summary ?? null : null;
+    const wfSymbol = wfState.state === "ready" ? wfState.data?.symbol || symbol : symbol;
     return (
       <>
         {wfState.state === "idle" ? (
@@ -152,21 +155,23 @@ export function StrategyDiagnosticsTabs({
               title={
                 <span className="flex flex-wrap items-center gap-2">
                   <span>
-                    样本外滚动检验结论 · <span className="num">{wfState.data.symbol}</span>
+                    样本外滚动检验结论 · <span className="num">{wfSymbol}</span>
                   </span>
                   <InfoTip text="Walk-Forward（WFO）将历史切分为连续的训练段（IS）与未知验证段（OOS），避免只挑历史最高分参数导致的过拟合。" />
-                  <Pill tone={verdictTone(wfState.data.verdict)}>{wfState.data.verdict_label}</Pill>
+                  <Pill tone={verdictTone(wfState.data?.verdict || "")}>
+                    {wfState.data?.verdict_label || "待评估"}
+                  </Pill>
                 </span>
               }
               description={
                 <span className="text-micro text-muted">
                   数据区间：
                   <span className="num text-inkSoft">
-                    {wfState.data.folds[0]?.is_range?.split("~")[0]?.trim() || period || "默认区间"}
+                    {wfFolds[0]?.is_range?.split("~")[0]?.trim() || period || "默认区间"}
                   </span>{" "}
                   ~{" "}
                   <span className="num text-inkSoft">
-                    {wfState.data.folds[wfState.data.folds.length - 1]?.oos_range?.split("~")[1]?.trim() || "最新"}
+                    {wfFolds[wfFolds.length - 1]?.oos_range?.split("~")[1]?.trim() || "最新"}
                   </span>
                   {costSummary ? (
                     <>
@@ -174,10 +179,10 @@ export function StrategyDiagnosticsTabs({
                       · 成本假设：<span className="num text-inkSoft">{costSummary}</span>
                     </>
                   ) : null}
-                  {wfState.data.summary ? (
+                  {wfSummary ? (
                     <>
                       {" "}
-                      · 样本外总交易 <span className="num text-inkSoft">{wfState.data.summary.total_oos_trades}</span> 笔
+                      · 样本外总交易 <span className="num text-inkSoft">{wfSummary.total_oos_trades}</span> 笔
                     </>
                   ) : null}
                 </span>
@@ -186,7 +191,7 @@ export function StrategyDiagnosticsTabs({
                 <Button
                   size="sm"
                   variant="primary"
-                  onClick={() => deployToShadow(wfState.data.symbol)}
+                  onClick={() => deployToShadow(wfSymbol)}
                   loading={deployingShadow}
                   icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
                 >
@@ -195,47 +200,47 @@ export function StrategyDiagnosticsTabs({
               }
             />
 
-            {wfState.data.summary && wfState.data.summary.total_oos_trades < 10 ? (
+            {wfSummary && wfSummary.total_oos_trades < 10 ? (
               <div className="border-t border-line px-3.5 py-2">
                 <Notice tone="warn" title="样本量提示：统计置信度有限">
                   <span className="text-micro">
-                    样本外累计成交 <strong className="num">{wfState.data.summary.total_oos_trades}</strong> 笔（少于 10 笔），胜率与收益留存指标的统计显著性有限，建议拉长回测区间或结合多股对比验证。
+                    样本外累计成交 <strong className="num">{wfSummary.total_oos_trades}</strong> 笔（少于 10 笔），胜率与收益留存指标的统计显著性有限，建议拉长回测区间或结合多股对比验证。
                   </span>
                 </Notice>
               </div>
             ) : null}
 
-            {wfState.data.summary ? (
+            {wfSummary ? (
               <div className={METRIC_GRID}>
-                <Metric label="样本内平均收益 (IS)" value={fmtPct(wfState.data.summary.avg_is_return_pct)} />
+                <Metric label="样本内平均收益 (IS)" value={fmtPct(wfSummary.avg_is_return_pct)} />
                 <Metric
                   label="样本外平均收益 (OOS)"
-                  value={fmtPct(wfState.data.summary.avg_oos_return_pct)}
-                  tone={wfState.data.summary.avg_oos_return_pct > 0 ? "positive" : "negative"}
-                  sub={`盈利折数 ${wfState.data.summary.positive_oos_folds}/${wfState.data.summary.folds_count}`}
+                  value={fmtPct(wfSummary.avg_oos_return_pct)}
+                  tone={wfSummary.avg_oos_return_pct > 0 ? "positive" : "negative"}
+                  sub={`盈利折数 ${wfSummary.positive_oos_folds}/${wfSummary.folds_count}`}
                 />
                 <Metric
                   label="样本外均值夏普"
                   value={
-                    wfState.data.summary.avg_oos_sharpe == null
+                    wfSummary.avg_oos_sharpe == null
                       ? "—"
-                      : fmtNumber(wfState.data.summary.avg_oos_sharpe, 2)
+                      : fmtNumber(wfSummary.avg_oos_sharpe, 2)
                   }
                   sub={
-                    wfState.data.summary.oos_retention_ratio != null
-                      ? `收益留存率 ${(wfState.data.summary.oos_retention_ratio * 100).toFixed(0)}%`
-                      : "样本外成交 " + wfState.data.summary.total_oos_trades + " 笔"
+                    wfSummary.oos_retention_ratio != null
+                      ? `收益留存率 ${(wfSummary.oos_retention_ratio * 100).toFixed(0)}%`
+                      : "样本外成交 " + wfSummary.total_oos_trades + " 笔"
                   }
                 />
                 <Metric
                   label="样本外最差回撤"
-                  value={fmtPct(-wfState.data.summary.worst_oos_drawdown_pct)}
-                  tone={wfState.data.summary.worst_oos_drawdown_pct > 20 ? "negative" : "neutral"}
+                  value={fmtPct(-wfSummary.worst_oos_drawdown_pct)}
+                  tone={wfSummary.worst_oos_drawdown_pct > 20 ? "negative" : "neutral"}
                 />
               </div>
             ) : null}
 
-            {wfState.data.folds.length > 0 ? (
+            {wfFolds.length > 0 ? (
               <TableWrap>
                 <thead>
                   <tr>
@@ -250,7 +255,7 @@ export function StrategyDiagnosticsTabs({
                   </tr>
                 </thead>
                 <tbody>
-                  {wfState.data.folds.map((f) => (
+                  {wfFolds.map((f) => (
                     <tr key={f.fold} className="hover:bg-panelAlt">
                       <Td className="num font-semibold">第 {f.fold} 折</Td>
                       <Td className="num text-nano text-muted">{f.is_range}</Td>
@@ -287,6 +292,13 @@ export function StrategyDiagnosticsTabs({
     );
   }
 
+  const batchLeaderboard =
+    batchState.state === "ready" && Array.isArray(batchState.data?.leaderboard)
+      ? batchState.data.leaderboard
+      : [];
+  const batchAllocation =
+    batchState.state === "ready" ? batchState.data?.portfolio_allocation ?? null : null;
+
   return (
     <>
       {batchState.state === "idle" ? (
@@ -321,7 +333,7 @@ export function StrategyDiagnosticsTabs({
         <div className="space-y-3">
           <Card>
             <CardHeader
-              title={`多标的策略表现排行榜（成功 ${batchState.data.succeeded_count}/${batchState.data.count}）`}
+              title={`多标的策略表现排行榜（成功 ${batchState.data?.succeeded_count ?? 0}/${batchState.data?.count ?? batchLeaderboard.length}）`}
               description={
                 <span className="text-micro text-muted">
                   区间 <span className="num text-inkSoft">{period || "2y"}</span>
@@ -350,7 +362,7 @@ export function StrategyDiagnosticsTabs({
                 </tr>
               </thead>
               <tbody>
-                {batchState.data.leaderboard.map((row) => (
+                {batchLeaderboard.map((row) => (
                   <tr key={row.symbol} className="hover:bg-panelAlt">
                     <Td className="num font-semibold text-ink">{row.symbol}</Td>
                     {!row.success ? (
@@ -414,7 +426,7 @@ export function StrategyDiagnosticsTabs({
             </TableWrap>
           </Card>
 
-          {batchState.data.portfolio_allocation ? (
+          {batchAllocation ? (
             <Card>
               <CardHeader
                 title={
@@ -424,14 +436,14 @@ export function StrategyDiagnosticsTabs({
                     <InfoTip text="结合历史收益率相关性自动计算多种组合配仓方案：均衡风控（各标的承担同等波动风险）、按相关性分层分散（避免扎堆同涨同跌）、低波动防守以及防极端大跌配仓。" />
                   </span>
                 }
-                description={batchState.data.portfolio_allocation.note}
+                description={batchAllocation.note}
                 aside={
                   <div className="flex flex-wrap items-center gap-1.5 text-nano">
                     <Badge tone="accent">
-                      对齐交易日 {batchState.data.portfolio_allocation.aligned_observations} 天
+                      对齐交易日 {batchAllocation.aligned_observations} 天
                     </Badge>
                     <Badge tone="neutral">
-                      稳健平滑系数 {batchState.data.portfolio_allocation.ledoit_wolf_shrinkage}
+                      稳健平滑系数 {batchAllocation.ledoit_wolf_shrinkage}
                     </Badge>
                   </div>
                 }
@@ -440,29 +452,31 @@ export function StrategyDiagnosticsTabs({
                 {[
                   {
                     title: "等风险配仓（让每只标的承担相近波动）",
-                    data: batchState.data.portfolio_allocation.risk_parity,
+                    data: batchAllocation.risk_parity,
                   },
-                  ...(batchState.data.portfolio_allocation.hrp
+                  ...(batchAllocation.hrp
                     ? [
                         {
                           title: "分层分散配仓（按相关性拆解拥挤板块）",
-                          data: batchState.data.portfolio_allocation.hrp,
+                          data: batchAllocation.hrp,
                         },
                       ]
                     : []),
                   {
                     title: "低波动稳健配仓（追求净值平稳）",
-                    data: batchState.data.portfolio_allocation.min_variance,
+                    data: batchAllocation.min_variance,
                   },
-                  ...(batchState.data.portfolio_allocation.min_cvar
+                  ...(batchAllocation.min_cvar
                     ? [
                         {
                           title: "防大跌控回撤配仓（压缩极端单日亏损）",
-                          data: batchState.data.portfolio_allocation.min_cvar,
+                          data: batchAllocation.min_cvar,
                         },
                       ]
                     : []),
-                ].map((box) => (
+                ]
+                  .filter((box) => box.data && box.data.weights && typeof box.data.weights === "object")
+                  .map((box) => (
                   <div key={box.title} className="rounded-control border border-line bg-panelAlt p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-label font-semibold text-ink">{box.title}</span>
@@ -475,7 +489,7 @@ export function StrategyDiagnosticsTabs({
                     </div>
                     <div className="mt-2.5 space-y-2">
                       {Object.entries(box.data.weights).map(([sym, wPct]) => {
-                        const rcPct = box.data.risk_shares[sym] ?? 0;
+                        const rcPct = box.data.risk_shares?.[sym] ?? 0;
                         return (
                           <div key={sym}>
                             <div className="flex items-center justify-between text-micro">

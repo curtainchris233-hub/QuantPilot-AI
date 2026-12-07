@@ -911,7 +911,7 @@ export default function SettingsPage() {
                   title={
                     <span className="flex flex-wrap items-center gap-2 text-body">
                       <Activity className="h-4 w-4 text-accent" aria-hidden />
-                      <span>子系统运行状态</span>
+                      <span>系统各项功能运行状态</span>
                       <Pill tone="accent">{runtimeLabel}</Pill>
                     </span>
                   }
@@ -972,7 +972,11 @@ export default function SettingsPage() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-micro font-semibold text-ink">
-                              {meta.label}
+                              {meta.key === "local_engine"
+                                ? runtimeMode === "cloud"
+                                  ? "云端量化引擎"
+                                  : "本地量化引擎"
+                                : meta.label}
                             </span>
                             <Pill tone={tone}>{labelText}</Pill>
                           </div>

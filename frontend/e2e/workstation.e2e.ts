@@ -2211,11 +2211,11 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   test("renders v4.6 Theme Rotation and Observation-Only Anomaly Radar in plain Chinese on Screener", async ({ page }) => {
     await page.goto("/screener", { waitUntil: "domcontentloaded" });
     await page.getByRole("tab", { name: "行业主题" }).click();
-    await expect(page.getByText("热门主线强弱与涨跌家数")).toBeVisible();
+    await expect(page.getByText("热门主线强弱与广度轮动")).toBeVisible();
     await expect(page.getByText("AI 算力与云基础设施").first()).toBeVisible();
     await page.getByRole("tab", { name: "形态扫描" }).click();
     await expect(page.getByText("今日放量与异动观察")).toBeVisible();
-    await expect(page.getByText("仅观察提醒 · 不是买卖指令")).toBeVisible();
+    await expect(page.getByText(/观察提醒.*正式量化买卖信号严格隔离/)).toBeVisible();
   });
 
   test("handles large multi-group watchlist search, pagination, and on-demand quote fetch cleanly", async ({
@@ -2591,6 +2591,21 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.getByRole("heading", { name: /模拟交易/, level: 1 })).toBeVisible();
     await expect(page.locator("main").getByText(/实盘关闭|模拟盘/).first()).toBeVisible();
     await expect(page.getByTestId("page-admin-login-banner")).toBeVisible();
+    const overviewTab = page.getByRole("tab", { name: "组合总览与持仓" });
+    await expect(overviewTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("shadow-autopilot-cockpit")).toBeVisible();
+    // Switch to 2nd tab「多策略竞技榜单」in-place (no full page reload) and verify arena panel
+    await page.evaluate(() => {
+      (window as unknown as { __qpTradingNoReloadMarker?: string }).__qpTradingNoReloadMarker = "alive";
+    });
+    const arenaTab = page.getByRole("tab", { name: "多策略竞技榜单" });
+    await arenaTab.click();
+    await expect(arenaTab).toHaveAttribute("aria-selected", "true");
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __qpTradingNoReloadMarker?: string }).__qpTradingNoReloadMarker,
+      ),
+    ).toBe("alive");
     const arenaPanel = page.getByTestId("shadow-alpha-arena-panel");
     await expect(arenaPanel).toBeVisible();
     await expect(arenaPanel.getByText("影子盘竞技场 · 多策略共识焦点与优胜劣汰")).toBeVisible();
@@ -2607,7 +2622,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
     // 5. V6.0 `/strategy?tab=copilot`: visitor runs 1x+2x backtest and saves to local browser sandbox
     await page.goto("/strategy?tab=copilot", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("AI 一句话写策略 · 自动回测 & 一键投入影子盘")).toBeVisible();
+    await expect(page.getByText("自然语言策略生成")).toBeVisible();
     await page.getByRole("button", { name: "立即生成策略并跑历史回测" }).click();
     await expect(page.getByTestId("copilot-draft-result")).toBeVisible();
     await expect(
@@ -2802,15 +2817,17 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(monitorPanel.getByText("跨市场盘中异动与自动影子盘监控")).toBeVisible();
     await expect(monitorPanel.getByText(/NVDA 新开仓买入/).first()).toBeVisible();
 
-    // 3. Admin session: Encrypted Email Vault save on `/settings` + Autopilot Run & Arena Digest on `/trading`
+    // 3. Admin session: Single-source Encrypted Email Vault on `/settings` (邮件与提醒 → 服务接入) + Autopilot Run & Arena Digest on `/trading`
     viewerIsAdmin = true;
     await page.goto("/settings", { waitUntil: "load" });
     await page.getByRole("tab", { name: "邮件与提醒" }).click();
+    await expect(page.getByText("推送策略与防打扰设置")).toBeVisible();
+    await expect(page.getByTestId("resend-vault-form")).toHaveCount(0);
+    await page.getByRole("button", { name: "前往服务接入配置密钥" }).click();
     const vaultForm = page.getByTestId("resend-vault-form");
     await expect(vaultForm).toBeVisible();
-    await vaultForm.getByLabel("邮件发送密钥").fill("re_example_placeholder");
-    await vaultForm.getByLabel("默认收件邮箱").fill("trader@example.com");
-    await vaultForm.getByRole("button", { name: "加密保存并发一封测试邮件" }).click();
+    await vaultForm.getByLabel("Resend 密钥").fill("re_example_placeholder");
+    await vaultForm.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText(/已加密安全保存/).first()).toBeVisible();
 
     await page.goto("/trading?tab=shadow", { waitUntil: "load" });

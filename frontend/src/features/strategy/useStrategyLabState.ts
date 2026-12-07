@@ -351,65 +351,105 @@ export function useStrategyLabState() {
     }
   }, [tab, strategies, form, querySym, runSingle]);
 
-  const runWalkForward = useCallback(async () => {
-    const cleanSym = normalizeSymbolInput(form.symbol);
-    if (!cleanSym) return;
-    if (cleanSym !== form.symbol) setForm((prev) => ({ ...prev, symbol: cleanSym }));
-    rememberSymbolGlobal(cleanSym);
-    setWfState({ state: "loading" });
-    try {
-      const data = await runWalkForwardValidation({
-        symbol: cleanSym,
-        strategy_id: form.strategy_id,
-        period: form.period,
-        n_splits: Number(wfSplits) || 3,
-        ...commonExecPayload(),
-      });
-      setWfState({ state: "ready", data });
-    } catch (e) {
-      const err = e as ApiError;
-      setWfState({ state: "error", error: err.message, code: err.code });
-    }
-  }, [form, wfSplits, commonExecPayload]);
+  const executeWalkForward = useCallback(
+    async (silentOnInvalid: boolean) => {
+      const cleanSym = normalizeSymbolInput(form.symbol);
+      if (!cleanSym) return;
+      if (cleanSym !== form.symbol) setForm((prev) => ({ ...prev, symbol: cleanSym }));
+      rememberSymbolGlobal(cleanSym);
+      setWfState({ state: "loading" });
+      try {
+        const data = await runWalkForwardValidation({
+          symbol: cleanSym,
+          strategy_id: form.strategy_id,
+          period: form.period,
+          n_splits: Number(wfSplits) || 3,
+          ...commonExecPayload(),
+        });
+        if (!data || typeof data !== "object" || !Array.isArray(data.folds)) {
+          if (silentOnInvalid) {
+            setWfState({ state: "idle" });
+          } else {
+            setWfState({
+              state: "error",
+              error: "样本外检验接口未返回完整结果，请稍后重试",
+            });
+          }
+          return;
+        }
+        setWfState({ state: "ready", data });
+      } catch (e) {
+        if (silentOnInvalid) {
+          setWfState({ state: "idle" });
+          return;
+        }
+        const err = e as ApiError;
+        setWfState({ state: "error", error: err.message, code: err.code });
+      }
+    },
+    [form, wfSplits, commonExecPayload],
+  );
 
-  const runBatch = useCallback(async () => {
-    const normalizedList = batchSymbols
-      .split(/[,，\s]+/)
-      .map((s) => normalizeSymbolInput(s))
-      .filter(Boolean)
-      .join(", ");
-    if (normalizedList && normalizedList !== batchSymbols) {
-      setBatchSymbols(normalizedList);
-    }
-    setBatchState({ state: "loading" });
-    try {
-      const data = await runBatchStrategyScan({
-        symbols: normalizedList || batchSymbols,
-        strategy_id: form.strategy_id,
-        period: form.period,
-        ...commonExecPayload(),
-      });
-      setBatchState({ state: "ready", data });
-    } catch (e) {
-      const err = e as ApiError;
-      setBatchState({ state: "error", error: err.message, code: err.code });
-    }
-  }, [batchSymbols, form.strategy_id, form.period, commonExecPayload]);
+  const runWalkForward = useCallback(() => executeWalkForward(false), [executeWalkForward]);
+
+  const executeBatch = useCallback(
+    async (silentOnInvalid: boolean) => {
+      const normalizedList = batchSymbols
+        .split(/[,，\s]+/)
+        .map((s) => normalizeSymbolInput(s))
+        .filter(Boolean)
+        .join(", ");
+      if (normalizedList && normalizedList !== batchSymbols) {
+        setBatchSymbols(normalizedList);
+      }
+      setBatchState({ state: "loading" });
+      try {
+        const data = await runBatchStrategyScan({
+          symbols: normalizedList || batchSymbols,
+          strategy_id: form.strategy_id,
+          period: form.period,
+          ...commonExecPayload(),
+        });
+        if (!data || typeof data !== "object" || !Array.isArray(data.leaderboard)) {
+          if (silentOnInvalid) {
+            setBatchState({ state: "idle" });
+          } else {
+            setBatchState({
+              state: "error",
+              error: "批量扫描接口未返回完整结果，请稍后重试",
+            });
+          }
+          return;
+        }
+        setBatchState({ state: "ready", data });
+      } catch (e) {
+        if (silentOnInvalid) {
+          setBatchState({ state: "idle" });
+          return;
+        }
+        const err = e as ApiError;
+        setBatchState({ state: "error", error: err.message, code: err.code });
+      }
+    },
+    [batchSymbols, form.strategy_id, form.period, commonExecPayload],
+  );
+
+  const runBatch = useCallback(() => executeBatch(false), [executeBatch]);
 
   // Eliminate idle "未运行" empty shells: auto-run walk_forward & batch on first visit
   useEffect(() => {
     if (tab === "walk_forward" && strategies.state === "ready" && wfState.state === "idle" && !autoRanWfRef.current) {
       autoRanWfRef.current = true;
-      void runWalkForward();
+      void executeWalkForward(true);
     }
-  }, [tab, strategies.state, wfState.state, runWalkForward]);
+  }, [tab, strategies.state, wfState.state, executeWalkForward]);
 
   useEffect(() => {
     if (tab === "batch" && strategies.state === "ready" && batchState.state === "idle" && !autoRanBatchRef.current) {
       autoRanBatchRef.current = true;
-      void runBatch();
+      void executeBatch(true);
     }
-  }, [tab, strategies.state, batchState.state, runBatch]);
+  }, [tab, strategies.state, batchState.state, executeBatch]);
 
   const fillBatchFromWatchlist = async () => {
     if (!canAccessPrivate) {
