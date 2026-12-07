@@ -2209,11 +2209,19 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
   });
 
   test("renders v4.6 Theme Rotation and Observation-Only Anomaly Radar in plain Chinese on Screener", async ({ page }) => {
-    await page.goto("/screener", { waitUntil: "domcontentloaded" });
-    await page.getByRole("tab", { name: "行业主题" }).click();
+    await page.goto("/screener", { waitUntil: "load" });
+    const themeTab = page.getByRole("tab", { name: "行业主题" });
+    await expect(async () => {
+      await themeTab.click();
+      await expect(themeTab).toHaveAttribute("aria-selected", "true");
+    }).toPass({ timeout: 10_000 });
     await expect(page.getByText("热门主线强弱与广度轮动")).toBeVisible();
     await expect(page.getByText("AI 算力与云基础设施").first()).toBeVisible();
-    await page.getByRole("tab", { name: "形态扫描" }).click();
+    const patternTab = page.getByRole("tab", { name: "形态扫描" });
+    await expect(async () => {
+      await patternTab.click();
+      await expect(patternTab).toHaveAttribute("aria-selected", "true");
+    }).toPass({ timeout: 10_000 });
     await expect(page.getByText("今日放量与异动观察")).toBeVisible();
     await expect(page.getByText(/观察提醒.*正式量化买卖信号严格隔离/)).toBeVisible();
   });
