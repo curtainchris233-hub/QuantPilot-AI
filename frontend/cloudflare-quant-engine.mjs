@@ -958,9 +958,9 @@ function generateStrategySignals(strategyId, bars, params = {}) {
 
   const id = String(strategyId || "tsmom_vol_target").toLowerCase();
 
-  if (id === "ma_trend_cross" || id === "etf_dual_momentum_regime") {
-    const fast = Number(params.fast_period || params.short_window || 10);
-    const slow = Number(params.slow_period || params.long_window || 30);
+  if (id === "ma_trend_cross") {
+    const fast = Math.max(2, Math.round(Number(params.fast_period || params.short_window || 10)));
+    const slow = Math.max(fast + 1, Math.round(Number(params.slow_period || params.long_window || 30)));
     const sFast = ema(closes, fast);
     const sSlow = ema(closes, slow);
     for (let i = slow; i < n; i++) {
@@ -969,16 +969,31 @@ function generateStrategySignals(strategyId, bars, params = {}) {
     return sig;
   }
 
+  if (id === "etf_dual_momentum_regime") {
+    const fastMom = Math.max(5, Math.round(Number(params.fast_mom || params.fast_period || 21)));
+    const regimeSma = Math.max(20, Math.round(Number(params.regime_sma || params.slow_period || 100)));
+    const reg = sma(closes, regimeSma);
+    const startIdx = Math.max(fastMom, regimeSma);
+    for (let i = startIdx; i < n; i++) {
+      const mom = closes[i - fastMom] > 0 ? (closes[i] - closes[i - fastMom]) / closes[i - fastMom] : 0;
+      const aboveRegime = reg[i] != null ? closes[i] >= reg[i] : true;
+      sig[i] = mom > 0 && aboveRegime ? 1 : -1;
+    }
+    return sig;
+  }
+
   if (id === "rsi_reversion" || id === "rsi_ema_confluence") {
-    const r = rsiSeries(closes, Number(params.rsi_period || 14));
-    const e50 = ema(closes, 50);
-    const buyLv = Number(params.oversold || (id === "rsi_ema_confluence" ? 42 : 32));
-    const sellLv = Number(params.overbought || (id === "rsi_ema_confluence" ? 72 : 68));
-    for (let i = 20; i < n; i++) {
+    const r = rsiSeries(closes, Math.max(5, Math.round(Number(params.rsi_period || 14))));
+    const emaSlowPeriod = Math.max(10, Math.round(Number(params.ema_slow || 21)));
+    const eSlow = ema(closes, id === "rsi_ema_confluence" ? emaSlowPeriod : 50);
+    const buyLv = Number(params.rsi_oversold ?? params.oversold ?? (id === "rsi_ema_confluence" ? 42 : 32));
+    const sellLv = Number(params.rsi_overbought ?? params.overbought ?? (id === "rsi_ema_confluence" ? 72 : 68));
+    const startIdx = Math.max(20, emaSlowPeriod);
+    for (let i = startIdx; i < n; i++) {
       if (r[i] == null) continue;
       if (id === "rsi_ema_confluence") {
-        if (r[i] <= buyLv && closes[i] >= e50[i] * 0.96) sig[i] = 1;
-        else if (r[i] >= sellLv || closes[i] < e50[i] * 0.94) sig[i] = -1;
+        if (r[i] <= buyLv && closes[i] >= eSlow[i] * 0.96) sig[i] = 1;
+        else if (r[i] >= sellLv || closes[i] < eSlow[i] * 0.94) sig[i] = -1;
       } else {
         if (r[i] <= buyLv) sig[i] = 1;
         else if (r[i] >= sellLv) sig[i] = -1;
@@ -988,59 +1003,93 @@ function generateStrategySignals(strategyId, bars, params = {}) {
   }
 
   if (id === "breakout_momentum" || id === "squeeze_volatility_breakout") {
-    const lb = Number(params.lookback || 20);
-    const exitLb = Number(params.exit_lookback || 10);
+    const lb = Math.max(5, Math.round(Number(params.breakout_period ?? params.squeeze_window ?? params.lookback ?? 20)));
+    const exitLb = Math.max(3, Math.round(Number(params.exit_period ?? params.exit_lookback ?? Math.max(5, Math.floor(lb / 2)))));
+    const kcMult = Number(params.kc_mult ?? 1.5);
+    const atrs = id === "squeeze_volatility_breakout" ? atrSeries(bars, lb) : null;
+    const midSma = id === "squeeze_volatility_breakout" ? sma(closes, lb) : null;
     for (let i = lb; i < n; i++) {
-      let hi = -Infinity;
-      let lo = Infinity;
-      for (let j = i - lb; j < i; j++) hi = Math.max(hi, highs[j]);
-      for (let j = i - exitLb; j < i; j++) lo = Math.min(lo, lows[j]);
-      if (closes[i] > hi) sig[i] = 1;
-      else if (closes[i] < lo) sig[i] = -1;
+      if (id === "squeeze_volatility_breakout" && atrs && midSma && atrs[i] != null && midSma[i] != null) {
+        const upper = midSma[i] + kcMult * atrs[i];
+        const lower = midSma[i] - 0.8 * kcMult * atrs[i];
+        if (closes[i] > upper) sig[i] = 1;
+        else if (closes[i] < lower) sig[i] = -1;
+      } else {
+        let hi = -Infinity;
+        let lo = Infinity;
+        for (let j = i - lb; j < i; j++) hi = Math.max(hi, highs[j]);
+        for (let j = i - exitLb; j < i; j++) lo = Math.min(lo, lows[j]);
+        if (closes[i] > hi) sig[i] = 1;
+        else if (closes[i] < lo) sig[i] = -1;
+      }
     }
     return sig;
   }
 
   if (id === "chanlun_structure" || id === "chanlun_resonance") {
     const ch = computeChanlunCore(bars, "practical", id === "chanlun_resonance");
-    const byIdx = new Map();
-    for (const s of ch.signals) byIdx.set(s.bar_idx, s);
-    for (let i = 0; i < n; i++) {
-      const s = byIdx.get(i);
-      if (s?.side === "BUY") sig[i] = 1;
-      else if (s?.side === "SELL") sig[i] = -1;
+    const freshBars = Math.max(1, Math.round(Number(params.signal_fresh_bars || 2)));
+    const maPeriod = Math.max(15, Math.round(Number(params.ma_filter_period || 45)));
+    const maAnchor = id === "chanlun_resonance" ? sma(closes, maPeriod) : null;
+    for (const s of ch.signals) {
+      const idx = s.bar_idx;
+      if (s?.side === "BUY") {
+        for (let k = idx; k < Math.min(n, idx + freshBars); k++) {
+          if (!maAnchor || maAnchor[k] == null || closes[k] >= maAnchor[k] * 0.98) {
+            sig[k] = 1;
+          }
+        }
+      } else if (s?.side === "SELL") {
+        sig[idx] = -1;
+      }
     }
     return sig;
   }
 
   if (id === "pead_earnings_drift") {
+    const gapPct = Number(params.gap_pct ?? 0.018);
+    const holdBars = Math.max(3, Math.round(Number(params.hold_bars ?? 10)));
     const avgVol = sma(vols, 20);
     const ma20 = sma(closes, 20);
+    let holdLeft = 0;
     for (let i = 20; i < n; i++) {
       const dayRet = closes[i - 1] > 0 ? (closes[i] - closes[i - 1]) / closes[i - 1] : 0;
       const volRatio = avgVol[i] && avgVol[i] > 0 ? vols[i] / avgVol[i] : 1;
-      if (dayRet >= 0.035 && volRatio >= 1.4 && ma20[i] && closes[i] > ma20[i]) sig[i] = 1;
-      else if (ma20[i] && closes[i] < ma20[i] * 0.97) sig[i] = -1;
+      if (dayRet >= gapPct && volRatio >= 1.25 && ma20[i] && closes[i] > ma20[i]) {
+        sig[i] = 1;
+        holdLeft = holdBars;
+      } else if (holdLeft > 0) {
+        holdLeft -= 1;
+        if (holdLeft === 0 || (ma20[i] && closes[i] < ma20[i] * 0.97)) sig[i] = -1;
+      } else if (ma20[i] && closes[i] < ma20[i] * 0.97) {
+        sig[i] = -1;
+      }
     }
     return sig;
   }
 
   if (id === "crypto_funding_liquidity") {
-    const e12 = ema(closes, 12);
-    const e26 = ema(closes, 26);
-    const r = rsiSeries(closes, 14);
-    for (let i = 26; i < n; i++) {
-      if (e12[i] > e26[i] && (r[i] ?? 50) < 76) sig[i] = 1;
-      else if (e12[i] < e26[i] || (r[i] ?? 50) > 82) sig[i] = -1;
+    const flowWin = Math.max(6, Math.round(Number(params.flow_window ?? 14)));
+    const entryZ = Number(params.entry_z ?? 0.5);
+    const eFast = ema(closes, Math.max(5, Math.round(flowWin * 0.75)));
+    const eSlow = ema(closes, Math.max(12, Math.round(flowWin * 1.8)));
+    const r = rsiSeries(closes, flowWin);
+    const rets = closes.map((c, i) => (i === 0 ? 0 : (c - closes[i - 1]) / Math.max(1e-9, closes[i - 1])));
+    const stds = rollingStd(rets, flowWin);
+    for (let i = Math.max(20, flowWin * 2); i < n; i++) {
+      const mom = (closes[i] - closes[i - flowWin]) / Math.max(1e-9, closes[i - flowWin]);
+      const z = (stds[i] || 0.02) > 0 ? mom / ((stds[i] || 0.02) * Math.sqrt(flowWin)) : 0;
+      if (eFast[i] > eSlow[i] && z >= entryZ && (r[i] ?? 50) < 78) sig[i] = 1;
+      else if (eFast[i] < eSlow[i] || (r[i] ?? 50) > 82) sig[i] = -1;
     }
     return sig;
   }
 
   // Default / tsmom_vol_target / multi_factor_alpha_rotation / 3d_multi_factor
-  const momP = Number(params.mom_period || 20);
-  const volW = Number(params.vol_window || 20);
-  const entryZ = Number(params.entry_z ?? 0.45);
-  const exitZ = Number(params.exit_z ?? -0.1);
+  const momP = Math.max(5, Math.round(Number(params.mom_period ?? params.mom_window ?? params.fast_trend ?? 20)));
+  const volW = Math.max(5, Math.round(Number(params.vol_window || 20)));
+  const entryZ = Number(params.entry_z ?? params.entry_score ?? 0.45);
+  const exitZ = Number(params.exit_z ?? params.exit_score ?? -0.1);
   const rets = closes.map((c, i) => (i === 0 ? 0 : (c - closes[i - 1]) / Math.max(1e-9, closes[i - 1])));
   const stds = rollingStd(rets, volW);
   for (let i = Math.max(momP, volW); i < n; i++) {
@@ -1444,6 +1493,10 @@ export function runShowcaseWalkForward(symMetaRaw, dailyBarsRaw, benchDailyBarsR
     const oosRes = runShowcaseBacktest(meta, oosBars, benchDailyBarsRaw, { ...req, period: "max" }, strategiesCatalog);
     folds.push({
       fold: f + 1,
+      is_range: `${isBars[0].date} ~ ${isBars[isBars.length - 1].date}`,
+      oos_range: `${oosBars[0].date} ~ ${oosBars[oosBars.length - 1].date}`,
+      is_bars: isBars.length,
+      oos_bars: oosBars.length,
       train_start: isBars[0].date,
       train_end: isBars[isBars.length - 1].date,
       test_start: oosBars[0].date,
@@ -1452,8 +1505,12 @@ export function runShowcaseWalkForward(symMetaRaw, dailyBarsRaw, benchDailyBarsR
       oos_return_pct: oosRes.metrics.total_return_pct,
       is_sharpe: isRes.metrics.sharpe_ratio,
       oos_sharpe: oosRes.metrics.sharpe_ratio,
+      oos_max_dd_pct: oosRes.metrics.max_drawdown_pct,
       oos_max_drawdown_pct: oosRes.metrics.max_drawdown_pct,
+      oos_win_rate_pct: oosRes.metrics.win_rate_pct,
+      oos_profit_factor: oosRes.metrics.profit_factor,
       oos_trades: oosRes.metrics.trade_count,
+      oos_var_95_1d_pct: null,
     });
   }
 
@@ -1563,19 +1620,33 @@ export function runShowcasePortfolioBacktest(barsPack, req = {}) {
   const period = String(req.period || "1y");
   const weightScheme = String(req.weight_scheme || "equal_weight");
 
-  // Select pool symbols from preloaded pack
-  const poolKey = universeRef.replace(/^pool:/i, "").replace(/^theme:/i, "").toUpperCase();
+  // Select pool symbols from preloaded pack (supports custom_symbols, pool:*, theme:*, group:*)
+  const rawCustom = Array.isArray(req.custom_symbols)
+    ? req.custom_symbols
+    : Array.isArray(req.symbols)
+      ? req.symbols
+      : [];
+  const customList = rawCustom.map((s) => normalizeShowcaseSymbol(String(s || ""))).filter((s) => s && symbolsMap[s]);
+  const poolKey = universeRef.replace(/^(pool|theme|group):/i, "").toUpperCase();
   let poolSyms = Object.keys(symbolsMap).filter((s) => !s.startsWith("^"));
-  if (poolKey === "HK") poolSyms = poolSyms.filter((s) => s.endsWith(".HK"));
-  else if (poolKey === "CN") poolSyms = poolSyms.filter((s) => s.endsWith(".SH") || s.endsWith(".SZ"));
-  else if (poolKey === "CRYPTO") poolSyms = poolSyms.filter((s) => s.endsWith("-USDT"));
-  else if (poolKey === "US_ETF") poolSyms = poolSyms.filter((s) => ["SPY", "QQQ", "VOO", "IWM", "SMH", "XLK", "XLE", "XLF", "XLV", "GLD", "TLT", "SGOV"].includes(s));
-  else if (poolKey === "SEMICONDUCTOR" || poolKey === "AI_INFRA") {
-    poolSyms = poolSyms.filter((s) => ["NVDA", "AMD", "AVGO", "MU", "TSM", "ASML", "QCOM", "INTC", "SMCI", "MSFT", "GOOGL", "META"].includes(s));
+  if (customList.length >= 2) {
+    poolSyms = customList;
+  } else if (poolKey === "HK" || poolKey.includes("港股")) {
+    poolSyms = poolSyms.filter((s) => s.endsWith(".HK"));
+  } else if (poolKey === "CN" || poolKey.includes("A股") || poolKey.includes("沪深")) {
+    poolSyms = poolSyms.filter((s) => s.endsWith(".SH") || s.endsWith(".SZ"));
+  } else if (poolKey === "CRYPTO" || poolKey.includes("加密")) {
+    poolSyms = poolSyms.filter((s) => s.endsWith("-USDT"));
+  } else if (poolKey === "US_ETF" || poolKey.includes("ETF")) {
+    poolSyms = poolSyms.filter((s) => ["SPY", "QQQ", "VOO", "IWM", "SMH", "XLK", "XLE", "XLF", "XLV", "GLD", "TLT", "SGOV"].includes(s));
+  } else if (poolKey === "SEMICONDUCTOR" || poolKey === "AI_INFRA" || poolKey.includes("半导体") || poolKey.includes("存储") || poolKey.includes("AI")) {
+    const semi = poolSyms.filter((s) => ["NVDA", "AMD", "AVGO", "MU", "TSM", "ASML", "QCOM", "INTC", "SMCI", "MSFT", "GOOGL", "META", "SOXL"].includes(s));
+    poolSyms = semi.length >= 3 ? semi : poolSyms.filter((s) => !s.includes(".") && !s.includes("-"));
   } else {
     poolSyms = poolSyms.filter((s) => !s.includes(".") && !s.includes("-"));
   }
-  poolSyms = poolSyms.slice(0, 20);
+  const maxSyms = Math.max(4, Math.min(30, Number(req.max_symbols || 20)));
+  poolSyms = poolSyms.slice(0, maxSyms);
 
   const seriesBySym = {};
   const dateSet = new Set();
@@ -1592,8 +1663,16 @@ export function runShowcasePortfolioBacktest(barsPack, req = {}) {
     throw new Error("所选公开标的池历史日线不足，无法完成多标组合回测。");
   }
 
-  const benchSym =
-    poolKey === "HK" ? "2800.HK" : poolKey === "CN" ? "510300.SH" : poolKey === "CRYPTO" ? "BTC-USDT" : "SPY";
+  const requestedBench = normalizeShowcaseSymbol(req.benchmark_symbol || "");
+  const defaultBench =
+    poolKey === "HK" || poolKey.includes("港股")
+      ? "2800.HK"
+      : poolKey === "CN" || poolKey.includes("A股")
+        ? "510300.SH"
+        : poolKey === "CRYPTO" || poolKey.includes("加密")
+          ? "BTC-USDT"
+          : "SPY";
+  const benchSym = requestedBench && symbolsMap[requestedBench]?.bars?.length ? requestedBench : defaultBench;
   const benchSeries = new Map(unpackBars(symbolsMap[benchSym]?.bars || [], period, "1d").map((b) => [b.date, b.close]));
 
   let cash = initialCapital;
@@ -6591,5 +6670,664 @@ export function buildEdgeDataSourceCatalog(barsPack = null) {
       cloudflare_edge_pack: { status: "OK", symbols: symCount, as_of: snapAt },
       public_readonly_mode: true,
     },
+  };
+}
+
+/* ============================================================================
+ * 2D Parameter Robustness Plateau Heatmap & Deterministic Monte Carlo Stress
+ * ========================================================================== */
+
+const EDGE_EXECUTION_RISK_PARAMS = new Set([
+  "stop_loss_pct",
+  "take_profit_pct",
+  "trailing_stop_pct",
+  "cooldown_bars",
+  "partial_tp_pct",
+]);
+
+const EDGE_INT_PARAMS = new Set([
+  "fast_period",
+  "slow_period",
+  "trend_period",
+  "rsi_period",
+  "ema_fast",
+  "ema_slow",
+  "confirm_window",
+  "fast_trend",
+  "vol_window",
+  "breakout_period",
+  "exit_period",
+  "lookback_window",
+  "signal_fresh_bars",
+  "htf_trend_period",
+  "ma_filter_period",
+  "mom_period",
+  "mom_window",
+  "quality_window",
+  "fast_mom",
+  "slow_mom",
+  "regime_sma",
+  "squeeze_window",
+  "hold_bars",
+  "flow_window",
+  "cooldown_bars",
+]);
+
+const EDGE_DEFAULT_STRATEGY_GRIDS = {
+  ma_trend_cross: {
+    x_param: "fast_period",
+    x_label: "快线周期 (Fast MA)",
+    x_values: [5, 8, 10, 15, 20],
+    y_param: "slow_period",
+    y_label: "慢线周期 (Slow MA)",
+    y_values: [25, 30, 40, 50, 60],
+  },
+  rsi_reversion: {
+    x_param: "oversold",
+    x_label: "RSI 超卖阈值",
+    x_values: [24, 28, 32, 36, 40],
+    y_param: "overbought",
+    y_label: "RSI 超买止盈阈值",
+    y_values: [60, 65, 70, 75, 80],
+  },
+  rsi_ema_confluence: {
+    x_param: "rsi_oversold",
+    x_label: "RSI 共振超卖线",
+    x_values: [30, 34, 38, 42, 46],
+    y_param: "ema_slow",
+    y_label: "慢速 EMA 周期",
+    y_values: [15, 18, 21, 26, 32],
+  },
+  "3d_multi_factor": {
+    x_param: "fast_trend",
+    x_label: "趋势均线窗口",
+    x_values: [8, 12, 15, 20, 25],
+    y_param: "stop_loss_pct",
+    y_label: "固定止损比例",
+    y_values: [0.04, 0.06, 0.08, 0.1, 0.12],
+  },
+  breakout_momentum: {
+    x_param: "breakout_period",
+    x_label: "突破观察周期",
+    x_values: [10, 15, 20, 25, 30],
+    y_param: "exit_period",
+    y_label: "唐奇安下轨周期",
+    y_values: [5, 8, 10, 14, 18],
+  },
+  chanlun_structure: {
+    x_param: "signal_fresh_bars",
+    x_label: "信号有效确认窗口",
+    x_values: [1, 2, 3, 4, 5],
+    y_param: "stop_loss_pct",
+    y_label: "结构保护止损比例",
+    y_values: [0.04, 0.06, 0.08, 0.1, 0.12],
+  },
+  chanlun_resonance: {
+    x_param: "signal_fresh_bars",
+    x_label: "共振确认窗口",
+    x_values: [1, 2, 3, 4],
+    y_param: "ma_filter_period",
+    y_label: "高周期趋势锚窗口",
+    y_values: [30, 45, 60, 80],
+  },
+  tsmom_vol_target: {
+    x_param: "mom_period",
+    x_label: "时序动量窗口",
+    x_values: [12, 16, 20, 28, 36],
+    y_param: "entry_z",
+    y_label: "波动率缩放入场阈值",
+    y_values: [0.35, 0.45, 0.55, 0.7, 0.85],
+  },
+  multi_factor_alpha_rotation: {
+    x_param: "mom_window",
+    x_label: "多因子动量窗口",
+    x_values: [12, 16, 20, 26, 32],
+    y_param: "entry_score",
+    y_label: "合成因子入场分",
+    y_values: [0.35, 0.45, 0.55, 0.65, 0.8],
+  },
+  etf_dual_momentum_regime: {
+    x_param: "fast_mom",
+    x_label: "短期动量窗口",
+    x_values: [15, 21, 28, 35],
+    y_param: "regime_sma",
+    y_label: "体制防守均线窗口",
+    y_values: [60, 80, 100, 120],
+  },
+  squeeze_volatility_breakout: {
+    x_param: "squeeze_window",
+    x_label: "挤压观察窗口",
+    x_values: [14, 18, 20, 24, 28],
+    y_param: "kc_mult",
+    y_label: "肯特纳通道宽度倍数",
+    y_values: [1.25, 1.4, 1.5, 1.65, 1.8],
+  },
+  pead_earnings_drift: {
+    x_param: "gap_pct",
+    x_label: "催化剂跳空阈值",
+    x_values: [0.01, 0.013, 0.015, 0.018, 0.022],
+    y_param: "hold_bars",
+    y_label: "漂移持有交易日",
+    y_values: [6, 8, 10, 14, 18],
+  },
+  crypto_funding_liquidity: {
+    x_param: "flow_window",
+    x_label: "净流与流动性窗口",
+    x_values: [10, 14, 16, 20, 24],
+    y_param: "entry_z",
+    y_label: "净吸收流 Z 入场线",
+    y_values: [0.4, 0.5, 0.6, 0.75, 0.9],
+  },
+};
+
+function castGridParamValue(name, val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 0;
+  return EDGE_INT_PARAMS.has(name) ? Math.round(num) : Math.round(num * 10000) / 10000;
+}
+
+function isValidGridParamPair(strategyId, params, execKw) {
+  if (strategyId === "ma_trend_cross") {
+    if (Number(params.fast_period ?? 10) >= Number(params.slow_period ?? 30)) return false;
+  } else if (strategyId === "rsi_reversion") {
+    if (Number(params.oversold ?? 32) >= Number(params.overbought ?? 65) - 5) return false;
+  } else if (strategyId === "rsi_ema_confluence") {
+    if (Number(params.ema_fast ?? 9) >= Number(params.ema_slow ?? 21)) return false;
+    if (Number(params.rsi_oversold ?? 38) >= Number(params.rsi_overbought ?? 68) - 5) return false;
+  } else if (strategyId === "breakout_momentum") {
+    if (Number(params.exit_period ?? 10) > Number(params.breakout_period ?? 20)) return false;
+  } else if (strategyId === "etf_dual_momentum_regime") {
+    if (Number(params.fast_mom ?? 21) >= Number(params.slow_mom ?? 63)) return false;
+  } else if (strategyId === "tsmom_vol_target") {
+    if (Number(params.exit_z ?? -0.1) >= Number(params.entry_z ?? 0.55)) return false;
+  } else if (strategyId === "multi_factor_alpha_rotation") {
+    if (Number(params.exit_score ?? -0.15) >= Number(params.entry_score ?? 0.55)) return false;
+  }
+  if (execKw.stop_loss_pct != null && execKw.take_profit_pct != null && Number(execKw.stop_loss_pct) >= Number(execKw.take_profit_pct)) {
+    return false;
+  }
+  return true;
+}
+
+function classifyHeatmapGrid(sharpeGrid, returnGrid, tradesGrid, validMask, oosReturnGrid = null) {
+  const rows = sharpeGrid.length;
+  const cols = rows > 0 ? sharpeGrid[0].length : 0;
+  const clamped = sharpeGrid.map((row) =>
+    row.map((v) => Math.max(-3, Math.min(5, Number.isFinite(v) ? v : 0))),
+  );
+  const plateauScores = Array.from({ length: rows }, () => new Array(cols).fill(null));
+  const neighMeans = Array.from({ length: rows }, () => new Array(cols).fill(null));
+  const neighStds = Array.from({ length: rows }, () => new Array(cols).fill(null));
+  const classes = Array.from({ length: rows }, () => new Array(cols).fill("INVALID_PAIR"));
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!validMask[r][c]) continue;
+      const neighbors = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && validMask[nr][nc]) {
+            neighbors.push(clamped[nr][nc]);
+          }
+        }
+      }
+      const sIj = clamped[r][c];
+      const retIj = returnGrid[r][c];
+      const cntIj = tradesGrid[r][c];
+      const oosRet = oosReturnGrid && Number.isFinite(oosReturnGrid[r][c]) ? oosReturnGrid[r][c] : null;
+
+      let nMu = sIj;
+      let nSd = 0;
+      let posRatio = sIj > 0 ? 1 : 0;
+      if (neighbors.length > 0) {
+        nMu = neighbors.reduce((a, b) => a + b, 0) / neighbors.length;
+        const v = neighbors.reduce((a, b) => a + (b - nMu) ** 2, 0) / neighbors.length;
+        nSd = Math.sqrt(v);
+        posRatio = neighbors.filter((val) => val > 0).length / neighbors.length;
+      }
+
+      let pScore = 0.55 * sIj + 0.45 * nMu - 0.5 * nSd;
+      if (oosRet !== null && oosRet < 0) {
+        pScore -= Math.min(1.0, Math.abs(oosRet) * 0.05);
+      }
+
+      plateauScores[r][c] = Math.round(pScore * 1000) / 1000;
+      neighMeans[r][c] = Math.round(nMu * 1000) / 1000;
+      neighStds[r][c] = Math.round(nSd * 1000) / 1000;
+
+      if (cntIj <= 0 || retIj <= 0 || sIj <= 0) {
+        classes[r][c] = "UNPROFITABLE";
+      } else if (
+        sIj >= 0.6 &&
+        (posRatio < 0.5 || sIj - nMu > Math.max(0.85, 0.55 * sIj) || (oosRet !== null && oosRet < -2.0))
+      ) {
+        classes[r][c] = "ISOLATED_SPIKE";
+      } else if (sIj >= 0.45 && nMu >= 0.35 && posRatio >= 0.7 && (oosRet === null || oosRet >= 0)) {
+        classes[r][c] = "ROBUST_PLATEAU";
+      } else {
+        classes[r][c] = "ACCEPTABLE";
+      }
+    }
+  }
+  return { plateauScores, classes, neighMeans, neighStds };
+}
+
+export function runShowcaseParamHeatmap(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw, req = {}, strategiesCatalog = []) {
+  const meta = inferSymbolMeta(req.symbol || symMetaRaw?.canonical_symbol || "NVDA", symMetaRaw);
+  const strategyId = String(req.strategy_id || req.strategy || "ma_trend_cross");
+  const period = String(req.period || "2y").toLowerCase();
+  const preset = EDGE_DEFAULT_STRATEGY_GRIDS[strategyId] || EDGE_DEFAULT_STRATEGY_GRIDS.ma_trend_cross;
+
+  const xp = String(req.x_param || preset.x_param).trim();
+  const yp = String(req.y_param || preset.y_param).trim();
+  const xvRaw = Array.isArray(req.x_values) && req.x_values.length >= 2 ? req.x_values : preset.x_values;
+  const yvRaw = Array.isArray(req.y_values) && req.y_values.length >= 2 ? req.y_values : preset.y_values;
+  const xv = xvRaw.slice(0, 7).map((v) => castGridParamValue(xp, v));
+  const yv = yvRaw.slice(0, 7).map((v) => castGridParamValue(yp, v));
+
+  const barList = unpackBars(dailyBarsRaw, period, "1d");
+  if (barList.length < 35) {
+    return {
+      success: false,
+      symbol: meta.canonical_symbol,
+      strategy_id: strategyId,
+      period,
+      x_param: xp,
+      x_label: xp === preset.x_param ? preset.x_label : xp,
+      x_values: xv,
+      y_param: yp,
+      y_label: yp === preset.y_param ? preset.y_label : yp,
+      y_values: yv,
+      oos_evaluated: false,
+      counts: { ROBUST_PLATEAU: 0, ACCEPTABLE: 0, ISOLATED_SPIKE: 0, UNPROFITABLE: 0, INVALID_PAIR: xv.length * yv.length },
+      plateau_ratio_pct: 0,
+      verdict: "UNPROFITABLE_SURFACE",
+      verdict_label_zh: `历史日线样本不足（当前 ${barList.length} 根，需 ≥ 35 根）以完成二维参数高原扫描。`,
+      recommended_cell: null,
+      cells: [],
+      completed_at: new Date().toISOString(),
+    };
+  }
+
+  const oosSplitIdx = barList.length >= 110 ? Math.floor(barList.length * 0.7) : null;
+  const hasOos = Boolean(oosSplitIdx && barList.length - oosSplitIdx >= 35 && oosSplitIdx >= 50);
+  const isBars = hasOos ? barList.slice(0, oosSplitIdx) : barList;
+  const oosBars = hasOos ? barList.slice(oosSplitIdx) : null;
+
+  const rows = yv.length;
+  const cols = xv.length;
+  const sharpeGrid = Array.from({ length: rows }, () => new Array(cols).fill(0));
+  const returnGrid = Array.from({ length: rows }, () => new Array(cols).fill(0));
+  const ddGrid = Array.from({ length: rows }, () => new Array(cols).fill(0));
+  const tradesGrid = Array.from({ length: rows }, () => new Array(cols).fill(0));
+  const oosReturnGrid = Array.from({ length: rows }, () => new Array(cols).fill(NaN));
+  const oosSharpeGrid = Array.from({ length: rows }, () => new Array(cols).fill(NaN));
+  const validMask = Array.from({ length: rows }, () => new Array(cols).fill(false));
+
+  const baseParams = req.params && typeof req.params === "object" ? { ...req.params } : {};
+  const baseReq = {
+    symbol: meta.canonical_symbol,
+    strategy_id: strategyId,
+    period: "max",
+    initial_capital: Math.max(1000, Number(req.initial_capital || 100000)),
+    commission: Math.max(0, Number(req.commission ?? 1)),
+    slippage_pct: Math.max(0, Number(req.slippage_pct ?? 0.0005)),
+    stop_loss_pct: req.stop_loss_pct != null ? Number(req.stop_loss_pct) : 0.06,
+    take_profit_pct: req.take_profit_pct != null ? Number(req.take_profit_pct) : 0.15,
+    cooldown_bars: Math.max(0, Math.round(Number(req.cooldown_bars || 0))),
+  };
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const sParams = { ...baseParams };
+      const execKw = {
+        stop_loss_pct: baseReq.stop_loss_pct,
+        take_profit_pct: baseReq.take_profit_pct,
+        cooldown_bars: baseReq.cooldown_bars,
+      };
+      for (const [pname, pval] of [
+        [xp, xv[c]],
+        [yp, yv[r]],
+      ]) {
+        if (EDGE_EXECUTION_RISK_PARAMS.has(pname)) execKw[pname] = pval;
+        else sParams[pname] = pval;
+      }
+      if (!isValidGridParamPair(strategyId, sParams, execKw)) continue;
+      try {
+        const res = runShowcaseBacktest(meta, isBars, benchDailyBarsRaw, { ...baseReq, ...execKw, params: sParams }, strategiesCatalog);
+        if (!res?.success || !res?.metrics) continue;
+        validMask[r][c] = true;
+        sharpeGrid[r][c] = Number(res.metrics.sharpe_ratio || 0);
+        returnGrid[r][c] = Number(res.metrics.total_return_pct || 0);
+        ddGrid[r][c] = Number(res.metrics.max_drawdown_pct || 0);
+        tradesGrid[r][c] = Number(res.metrics.trade_count || 0);
+
+        if (oosBars && oosBars.length >= 20) {
+          const oosRes = runShowcaseBacktest(meta, oosBars, benchDailyBarsRaw, { ...baseReq, ...execKw, params: sParams }, strategiesCatalog);
+          if (oosRes?.success && oosRes?.metrics) {
+            oosReturnGrid[r][c] = Number(oosRes.metrics.total_return_pct || 0);
+            oosSharpeGrid[r][c] = Number(oosRes.metrics.sharpe_ratio || 0);
+          }
+        }
+      } catch {}
+    }
+  }
+
+  const isAudit = classifyHeatmapGrid(sharpeGrid, returnGrid, tradesGrid, validMask, null);
+  const fullAudit = classifyHeatmapGrid(sharpeGrid, returnGrid, tradesGrid, validMask, hasOos ? oosReturnGrid : null);
+
+  const cells = [];
+  const isPlateauCandidates = [];
+  const isAcceptableCandidates = [];
+  const counts = { ROBUST_PLATEAU: 0, ACCEPTABLE: 0, ISOLATED_SPIKE: 0, UNPROFITABLE: 0, INVALID_PAIR: 0 };
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const clsName = fullAudit.classes[r][c];
+      const isClsName = isAudit.classes[r][c];
+      counts[clsName] = (counts[clsName] || 0) + 1;
+      const valid = validMask[r][c];
+      const cell = {
+        row: r,
+        col: c,
+        x_value: xv[c],
+        y_value: yv[r],
+        valid,
+        classification: clsName,
+        is_classification: isClsName,
+        sharpe_ratio: valid ? r2(sharpeGrid[r][c]) : null,
+        total_return_pct: valid ? r2(returnGrid[r][c]) : null,
+        max_drawdown_pct: valid ? r2(ddGrid[r][c]) : null,
+        trade_count: valid ? tradesGrid[r][c] : 0,
+        oos_return_pct: valid && Number.isFinite(oosReturnGrid[r][c]) ? r2(oosReturnGrid[r][c]) : null,
+        oos_sharpe_ratio: valid && Number.isFinite(oosSharpeGrid[r][c]) ? r2(oosSharpeGrid[r][c]) : null,
+        neighbor_mean_sharpe: valid ? fullAudit.neighMeans[r][c] : null,
+        neighbor_std_sharpe: valid ? fullAudit.neighStds[r][c] : null,
+        plateau_score: valid ? fullAudit.plateauScores[r][c] : null,
+        is_plateau_score: valid ? isAudit.plateauScores[r][c] : null,
+      };
+      cells.push(cell);
+      if (isClsName === "ROBUST_PLATEAU") isPlateauCandidates.push(cell);
+      else if (isClsName === "ACCEPTABLE") isAcceptableCandidates.push(cell);
+    }
+  }
+
+  let recommended = null;
+  if (isPlateauCandidates.length > 0) {
+    recommended = isPlateauCandidates.reduce((best, cur) =>
+      (cur.is_plateau_score ?? -999) > (best.is_plateau_score ?? -999) ? cur : best,
+    );
+  } else if (isAcceptableCandidates.length > 0) {
+    recommended = isAcceptableCandidates.reduce((best, cur) =>
+      (cur.is_plateau_score ?? -999) > (best.is_plateau_score ?? -999) ? cur : best,
+    );
+  }
+
+  const validTotal = cells.filter((c) => c.valid).length;
+  const plateauRatioPct = Math.round((counts.ROBUST_PLATEAU / Math.max(1, validTotal)) * 1000) / 10;
+
+  let verdict = "UNPROFITABLE_SURFACE";
+  let verdictZh = "当前标的与策略参数平面整体呈负期望，不建议强行寻优。";
+  if (counts.ROBUST_PLATEAU >= 3) {
+    verdict = "ROBUST_SURFACE";
+    verdictZh = `检测到宽平稳健参数高原（${counts.ROBUST_PLATEAU} 格，占比 ${plateauRatioPct}%），邻域扰动敏感度低。`;
+  } else if (counts.ISOLATED_SPIKE > 0 && counts.ROBUST_PLATEAU === 0) {
+    verdict = "SPIKE_OVERFIT_RISK";
+    verdictZh = `警惕过拟合尖峰：虽存在局部高收益点（${counts.ISOLATED_SPIKE} 格孤立尖峰），但相邻参数迅速失效。`;
+  } else if (counts.ACCEPTABLE > 0 || counts.ROBUST_PLATEAU > 0) {
+    verdict = "NARROW_VIABLE";
+    verdictZh = "存在局部正期望参数区，但稳健高原面积偏窄，建议结合样本外滚动与降仓保护。";
+  }
+
+  return {
+    success: true,
+    symbol: meta.canonical_symbol,
+    strategy_id: strategyId,
+    period,
+    x_param: xp,
+    x_label: xp === preset.x_param ? preset.x_label : xp,
+    x_values: xv,
+    y_param: yp,
+    y_label: yp === preset.y_param ? preset.y_label : yp,
+    y_values: yv,
+    oos_evaluated: hasOos,
+    is_bars_count: isBars.length,
+    oos_bars_count: oosBars ? oosBars.length : 0,
+    valid_trials_count: validTotal,
+    counts,
+    plateau_ratio_pct: plateauRatioPct,
+    verdict,
+    verdict_label_zh: verdictZh,
+    recommended_cell: recommended,
+    cells,
+    completed_at: new Date().toISOString(),
+  };
+}
+
+function makeMulberry32(seed) {
+  let a = (Number(seed) >>> 0) || 42;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function quantileSorted(sorted, q) {
+  if (!sorted.length) return 0;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+export function runShowcaseMonteCarlo(symMetaRaw, dailyBarsRaw, benchDailyBarsRaw, req = {}, strategiesCatalog = []) {
+  const initialCapital = Math.max(1000, Number(req.initial_capital || 100000));
+  const sims = Math.max(50, Math.min(2000, Math.round(Number(req.n_sims || 600))));
+  const slipBps = Math.max(0, Math.min(100, Number(req.slippage_shock_bps ?? 10)));
+  const dropP = Math.max(0, Math.min(0.35, Number(req.skip_prob ?? 0.05)));
+  const ddThresh = Math.max(2, Math.min(80, Number(req.dd_threshold_pct ?? 20)));
+  const seed = Math.round(Number(req.seed || 42));
+  const strategyId = String(req.strategy_id || req.strategy || "tsmom_vol_target");
+  const meta = symMetaRaw ? inferSymbolMeta(req.symbol || symMetaRaw.canonical_symbol || "NVDA", symMetaRaw) : null;
+
+  let trades = Array.isArray(req.trades) ? req.trades : null;
+  if (!trades && meta && Array.isArray(dailyBarsRaw) && dailyBarsRaw.length >= 15) {
+    const bt = runShowcaseBacktest(meta, dailyBarsRaw, benchDailyBarsRaw, {
+      ...req,
+      symbol: meta.canonical_symbol,
+      strategy_id: strategyId,
+      period: req.period || "2y",
+      initial_capital: initialCapital,
+    }, strategiesCatalog);
+    trades = Array.isArray(bt?.trades) ? bt.trades : [];
+  }
+
+  const closedRets = [];
+  for (const tr of trades || []) {
+    if (!tr || typeof tr !== "object") continue;
+    if (tr.pnl_pct === null || tr.pnl_pct === undefined) continue;
+    const f = Number(tr.pnl_pct) / 100;
+    if (Number.isFinite(f)) {
+      closedRets.push(Math.max(-0.95, Math.min(5.0, f)));
+    }
+  }
+
+  const k = closedRets.length;
+  if (k < 3) {
+    return {
+      success: false,
+      symbol: meta?.canonical_symbol || (req.symbol ? normalizeShowcaseSymbol(req.symbol) : null),
+      strategy_id: strategyId,
+      verdict: "INSUFFICIENT_TRADES",
+      verdict_label_zh: `已平仓交易笔数不足（当前 ${k} 笔，至少需 3 笔闭环交易进行蒙特卡洛抽样）。`,
+      trade_count: k,
+      n_sims: sims,
+      stress_params: { slippage_shock_bps: slipBps, skip_prob: dropP, dd_threshold_pct: ddThresh, seed },
+      fan_curve: [],
+      dd_histogram: [],
+      summary: null,
+      completed_at: new Date().toISOString(),
+    };
+  }
+
+  const rand = makeMulberry32(seed);
+  const nextHalfNormal = () => {
+    const u1 = Math.max(1e-12, rand());
+    const u2 = rand();
+    return Math.abs(Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2));
+  };
+
+  // Downsample fan curve to <= 40 steps
+  let stepIndices;
+  if (k + 1 <= 41) {
+    stepIndices = Array.from({ length: k + 1 }, (_, i) => i);
+  } else {
+    const set = new Set([0, k]);
+    for (let i = 0; i < 40; i++) set.add(Math.round((i * k) / 39));
+    stepIndices = Array.from(set).sort((a, b) => a - b);
+  }
+  const stepCols = stepIndices.map(() => new Float64Array(sims));
+  const terminalEqs = new Float64Array(sims);
+  const terminalRets = new Float64Array(sims);
+  const maxDds = new Float64Array(sims);
+  const stepIndexPos = new Map(stepIndices.map((step, idx) => [step, idx]));
+
+  const slipScale = slipBps / 10000;
+  const blockLen = k >= 9 ? 3 : 1;
+
+  for (let s = 0; s < sims; s++) {
+    let eq = initialCapital;
+    let peak = initialCapital;
+    let pathMaxDd = 0;
+    const p0 = stepIndexPos.get(0);
+    if (p0 !== undefined) stepCols[p0][s] = eq;
+
+    let step = 0;
+    while (step < k) {
+      const start = Math.floor(rand() * k);
+      for (let off = 0; off < blockLen && step < k; off++) {
+        let r = closedRets[(start + off) % k];
+        if (slipScale > 0) {
+          r = Math.max(-0.95, r - nextHalfNormal() * slipScale);
+        }
+        if (dropP > 0 && rand() < dropP) {
+          r = 0;
+        }
+        eq = Math.max(1e-6, eq * (1 + r));
+        if (eq > peak) peak = eq;
+        const dd = peak > 0 ? ((peak - eq) / peak) * 100 : 0;
+        if (dd > pathMaxDd) pathMaxDd = dd;
+        step += 1;
+        const pos = stepIndexPos.get(step);
+        if (pos !== undefined) stepCols[pos][s] = eq;
+      }
+    }
+
+    terminalEqs[s] = eq;
+    terminalRets[s] = ((eq / initialCapital) - 1) * 100;
+    maxDds[s] = pathMaxDd;
+  }
+
+  const fanCurve = stepIndices.map((tradeStep, idx) => {
+    const sorted = Array.from(stepCols[idx]).sort((a, b) => a - b);
+    return {
+      trade_step: tradeStep,
+      p5: r2(quantileSorted(sorted, 0.05)),
+      p25: r2(quantileSorted(sorted, 0.25)),
+      p50: r2(quantileSorted(sorted, 0.5)),
+      p75: r2(quantileSorted(sorted, 0.75)),
+      p95: r2(quantileSorted(sorted, 0.95)),
+    };
+  });
+
+  const sortedRets = Array.from(terminalRets).sort((a, b) => a - b);
+  const sortedEqs = Array.from(terminalEqs).sort((a, b) => a - b);
+  const sortedDds = Array.from(maxDds).sort((a, b) => a - b);
+
+  const p5Ret = r2(quantileSorted(sortedRets, 0.05));
+  const p50Ret = r2(quantileSorted(sortedRets, 0.5));
+  const p95Ret = r2(quantileSorted(sortedRets, 0.95));
+  const p50Dd = r2(quantileSorted(sortedDds, 0.5));
+  const p95Dd = r2(quantileSorted(sortedDds, 0.95));
+  const p99Dd = r2(quantileSorted(sortedDds, 0.99));
+
+  let breachCount = 0;
+  let lossCount = 0;
+  for (let s = 0; s < sims; s++) {
+    if (maxDds[s] >= ddThresh) breachCount += 1;
+    if (terminalEqs[s] < initialCapital) lossCount += 1;
+  }
+  const probBreach = r2((breachCount / sims) * 100);
+  const probLoss = r2((lossCount / sims) * 100);
+
+  // 8-bin Max Drawdown histogram
+  const ddMin = sortedDds[0] ?? 0;
+  const ddMax = Math.max(ddMin + 0.5, sortedDds[sortedDds.length - 1] ?? 1);
+  const binCount = 8;
+  const binWidth = (ddMax - ddMin) / binCount;
+  const counts = new Array(binCount).fill(0);
+  for (let s = 0; s < sims; s++) {
+    const idx = Math.min(binCount - 1, Math.max(0, Math.floor((maxDds[s] - ddMin) / binWidth)));
+    counts[idx] += 1;
+  }
+  const ddHistogram = counts.map((cnt, i) => {
+    const low = ddMin + i * binWidth;
+    const high = ddMin + (i + 1) * binWidth;
+    return {
+      bin_label: `${low.toFixed(1)}%–${high.toFixed(1)}%`,
+      dd_low: r2(low),
+      dd_high: r2(high),
+      count: cnt,
+      freq_pct: Math.round((cnt / sims) * 1000) / 10,
+    };
+  });
+
+  let verdict = "FRAGILE";
+  let verdictZh = `路径脆弱警示：亏损概率 ${probLoss.toFixed(1)}%，95% 分位极端回撤达 ${p95Dd.toFixed(1)}%，高度依赖少数顺风交易或零滑点环境。`;
+  if (p5Ret > -8 && probBreach <= 15 && p50Ret > 0) {
+    verdict = "RESILIENT";
+    verdictZh = `尾部抗压稳健：95% 分位最大回撤 ${p95Dd.toFixed(1)}%，回撤越界（≥${ddThresh.toFixed(0)}%）概率仅 ${probBreach.toFixed(1)}%。`;
+  } else if (p50Ret > 0 && probBreach <= 40) {
+    verdict = "MODERATE_TAIL_RISK";
+    verdictZh = `中位数保持正收益（${p50Ret >= 0 ? "+" : ""}${p50Ret.toFixed(1)}%），但顺序打乱与滑点冲击下存在 ${probBreach.toFixed(1)}% 概率触及 ${ddThresh.toFixed(0)}% 回撤线。`;
+  }
+
+  return {
+    success: true,
+    symbol: meta?.canonical_symbol || (req.symbol ? normalizeShowcaseSymbol(req.symbol) : null),
+    strategy_id: strategyId,
+    verdict,
+    verdict_label_zh: verdictZh,
+    trade_count: k,
+    n_sims: sims,
+    stress_params: {
+      slippage_shock_bps: slipBps,
+      skip_prob: dropP,
+      dd_threshold_pct: ddThresh,
+      seed,
+    },
+    summary: {
+      p5_return_pct: p5Ret,
+      p50_return_pct: p50Ret,
+      p95_return_pct: p95Ret,
+      p50_max_dd_pct: p50Dd,
+      p95_max_dd_pct: p95Dd,
+      p99_max_dd_pct: p99Dd,
+      prob_dd_exceeds_threshold_pct: probBreach,
+      prob_loss_pct: probLoss,
+      p5_terminal_equity: r2(quantileSorted(sortedEqs, 0.05)),
+      p50_terminal_equity: r2(quantileSorted(sortedEqs, 0.5)),
+      p95_terminal_equity: r2(quantileSorted(sortedEqs, 0.95)),
+    },
+    fan_curve: fanCurve,
+    dd_histogram: ddHistogram,
+    completed_at: new Date().toISOString(),
   };
 }

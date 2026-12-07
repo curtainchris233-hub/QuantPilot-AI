@@ -49,6 +49,8 @@ import {
   normalizeShowcaseSymbol,
   runShowcaseBacktest,
   runShowcaseBatchValidate,
+  runShowcaseMonteCarlo,
+  runShowcaseParamHeatmap,
   runShowcasePortfolioBacktest,
   runShowcaseWalkForward,
   synthesizeShowcaseCopilot,
@@ -92,6 +94,9 @@ const PUBLIC_STATELESS_POST_PATHS = new Set([
   "backtest/run",
   "backtest/walk-forward",
   "backtest/batch-validate",
+  "backtest/param-heatmap",
+  "backtest/monte-carlo",
+  "engine/backtest/portfolio",
   "engine/portfolio/backtest",
   "engine/copilot/synthesize",
   "engine/patterns/scan",
@@ -698,6 +703,100 @@ async function fetchEdgeLiveCryptoIntraday(norm, interval, fetchImpl = fetch) {
   return null;
 }
 
+function toYahooSymbol(norm) {
+  if (!norm) return "";
+  if (norm.endsWith(".SH")) return norm.replace(/\.SH$/, ".SS");
+  if (!norm.includes(".") && !norm.includes("-")) return norm;
+  if (/^[A-Z]+\.[A-Z]$/.test(norm)) return norm.replace(".", "-");
+  return norm;
+}
+
+function aggregate1hTo4hBars(hourlyRows) {
+  if (!Array.isArray(hourlyRows) || hourlyRows.length < 4) return [];
+  const buckets = new Map();
+  for (const row of hourlyRows) {
+    const ts = String(row[0] || "");
+    const day = ts.slice(0, 10);
+    const hour = Number(ts.slice(11, 13));
+    if (!day || !Number.isFinite(hour)) continue;
+    const bucketIdx = Math.floor(hour / 4);
+    const key = `${day}#${bucketIdx}`;
+    const cur = buckets.get(key);
+    if (!cur) {
+      buckets.set(key, [ts, Number(row[1]), Number(row[2]), Number(row[3]), Number(row[4]), Number(row[5] ?? 0)]);
+    } else {
+      cur[2] = Math.max(cur[2], Number(row[2]));
+      cur[3] = Math.min(cur[3], Number(row[3]));
+      cur[4] = Number(row[4]);
+      cur[5] = Math.round((cur[5] + Number(row[5] ?? 0)) * 100) / 100;
+    }
+  }
+  return Array.from(buckets.values()).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+async function fetchEdgeLiveEquityIntraday(norm, interval, fetchImpl = fetch) {
+  const iv = canonicalizeInterval(interval);
+  if (iv !== "1h" && iv !== "4h") return null;
+  if (!norm || norm.endsWith("-USDT") || norm.endsWith("-USD")) return null;
+  const yahooSym = toYahooSymbol(norm);
+  if (!yahooSym) return null;
+  const sig = () =>
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(5000)
+      : undefined;
+  const nowMs = Date.now();
+  const hosts = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"];
+
+  for (const host of hosts) {
+    try {
+      const resp = await fetchImpl(
+        `https://${host}/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=60d&interval=60m&includePrePost=false`,
+        {
+          headers: {
+            accept: "application/json",
+            "user-agent": "Mozilla/5.0 (compatible; QuantPilotAI/4.6)",
+          },
+          signal: sig(),
+        },
+      );
+      if (!resp.ok) continue;
+      const payload = await resp.json();
+      const result = payload?.chart?.result?.[0];
+      const timestamps = Array.isArray(result?.timestamp) ? result.timestamp : [];
+      const quote = result?.indicators?.quote?.[0];
+      if (!timestamps.length || !quote) continue;
+      const opens = Array.isArray(quote.open) ? quote.open : [];
+      const highs = Array.isArray(quote.high) ? quote.high : [];
+      const lows = Array.isArray(quote.low) ? quote.low : [];
+      const closes = Array.isArray(quote.close) ? quote.close : [];
+      const volumes = Array.isArray(quote.volume) ? quote.volume : [];
+
+      const hourly = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const tsSec = Number(timestamps[i]);
+        const c = Number(closes[i]);
+        if (!Number.isFinite(tsSec) || !Number.isFinite(c) || c <= 0) continue;
+        // Strictly closed 60m bars only (bar end <= now)
+        if ((tsSec + 3600) * 1000 > nowMs) continue;
+        const o = Number.isFinite(Number(opens[i])) && Number(opens[i]) > 0 ? Number(opens[i]) : c;
+        const h = Number.isFinite(Number(highs[i])) && Number(highs[i]) > 0 ? Number(highs[i]) : Math.max(o, c);
+        const l = Number.isFinite(Number(lows[i])) && Number(lows[i]) > 0 ? Number(lows[i]) : Math.min(o, c);
+        const v = Number.isFinite(Number(volumes[i])) && Number(volumes[i]) >= 0 ? Number(volumes[i]) : 0;
+        hourly.push([new Date(tsSec * 1000).toISOString().slice(0, 19) + "Z", o, h, l, c, v]);
+      }
+      if (hourly.length < 10) continue;
+      if (iv === "1h") {
+        return { bars: hourly, source: "yahoo_public_intraday", interval: "1h" };
+      }
+      const bars4h = aggregate1hTo4hBars(hourly);
+      if (bars4h.length >= 6) {
+        return { bars: bars4h, source: "yahoo_public_intraday_4h", interval: "4h" };
+      }
+    } catch {}
+  }
+  return null;
+}
+
 async function resolveShowcaseIntradayBars(request, env, norm, interval, fetchImpl = fetch) {
   const iv = canonicalizeInterval(interval);
   if (!isIntradayInterval(iv)) return null;
@@ -714,6 +813,10 @@ async function resolveShowcaseIntradayBars(request, env, norm, interval, fetchIm
       interval: iv,
       updated_at: symEntry.updated_at || intraPack?.data?.snapshot_generated_at || null,
     };
+  }
+  if (!/^[A-Z0-9]{2,15}-USDT$/.test(norm)) {
+    const liveEquity = await fetchEdgeLiveEquityIntraday(norm, iv, fetchImpl);
+    if (liveEquity?.bars?.length) return liveEquity;
   }
   return null;
 }
@@ -733,7 +836,14 @@ async function ensureEdgeLiveCryptoInPack(request, env, pathStr, method, fetchIm
       break;
     }
   }
-  if (!rawSym && method === "POST" && (pathStr === "backtest/run" || pathStr === "backtest/walk-forward")) {
+  if (
+    !rawSym &&
+    method === "POST" &&
+    (pathStr === "backtest/run" ||
+      pathStr === "backtest/walk-forward" ||
+      pathStr === "backtest/param-heatmap" ||
+      pathStr === "backtest/monte-carlo")
+  ) {
     try {
       const b = await request.clone().json();
       rawSym = String(b?.symbol || "");
@@ -987,6 +1097,159 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
 
   await ensureEdgeLiveCryptoInPack(request, env, pathStr, method, fetchImpl);
 
+  // 2a. Global Symbol Search (`GET /api/search?q=...` & `/api/securities/search`)
+  if (pathStr === "search" || pathStr === "securities/search") {
+    const qRaw = String(sp.get("q") || "").trim();
+    const marketFilter = String(sp.get("market") || "").trim().toUpperCase();
+    const limit = Math.max(1, Math.min(50, Math.round(Number(sp.get("limit") || 20))));
+    const [barsPack, scrPack, quotesPack, catPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.screener),
+      loadJsonPack(request, env, SHOWCASE_KEYS.quotes),
+      loadJsonPack(request, env, SHOWCASE_KEYS.catalog),
+    ]);
+
+    const KNOWN_ETF = new Set([
+      "SOXL", "TQQQ", "SQQQ", "SPY", "QQQ", "VOO", "DIA", "IWM", "SMH", "SGOV", "GLD", "TLT",
+      "XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLU", "XLY", "XLB", "XLC", "XLRE",
+      "2800.HK", "3033.HK", "510300.SH", "512480.SH", "515030.SH", "512880.SH", "512010.SH",
+    ]);
+    const ALIAS_MAP = {
+      AAPL: "苹果 Apple",
+      NVDA: "英伟达 NVIDIA GPU AI芯片",
+      MSFT: "微软 Microsoft",
+      AMZN: "亚马逊 Amazon",
+      GOOGL: "谷歌 Alphabet Google",
+      META: "脸书 Meta",
+      TSLA: "特斯拉 Tesla",
+      AMD: "超威半导体 AMD",
+      AVGO: "博通 Broadcom",
+      TSM: "台积电 TSMC",
+      SOXL: "三倍做多半导体 ETF Semiconductor",
+      SPY: "标普500 ETF S&P 500",
+      QQQ: "纳斯达克100 ETF Nasdaq",
+      "0700.HK": "腾讯控股 Tencent",
+      "9988.HK": "阿里巴巴 Alibaba",
+      "3690.HK": "美团 Meituan",
+      "1810.HK": "小米集团 Xiaomi",
+      "600519.SH": "贵州茅台 Moutai",
+      "300750.SZ": "宁德时代 CATL",
+      "BTC-USDT": "比特币 Bitcoin BTC",
+      "ETH-USDT": "以太坊 Ethereum ETH",
+      "SOL-USDT": "索拉纳 Solana SOL",
+    };
+
+    const normMarketCode = (rawMkt, sym) => {
+      const s = String(sym || "").toUpperCase();
+      if (s.endsWith("-USDT") || s.endsWith("-USD") || s.endsWith("USDT")) return "CRYPTO";
+      if (s.endsWith(".HK") || s === "^HSI") return "HK";
+      if (s.endsWith(".SH") || s.endsWith(".SZ") || s.endsWith(".SS") || s.endsWith(".BJ")) return "CN";
+      const m = String(rawMkt || "").trim().toUpperCase();
+      if (m.startsWith("HK")) return "HK";
+      if (m.startsWith("CN") || m.startsWith("A_SHARE")) return "CN";
+      if (m.startsWith("CRYPTO")) return "CRYPTO";
+      return "US";
+    };
+    const marketLabelZh = (code) =>
+      code === "HK" ? "港股" : code === "CN" ? "A 股" : code === "CRYPTO" ? "加密" : "美股";
+    const inferInstrumentType = (sym, code) => {
+      if (sym.startsWith("^")) return "INDEX";
+      if (code === "CRYPTO") return "CRYPTO";
+      if (KNOWN_ETF.has(sym)) return "ETF";
+      return "EQUITY";
+    };
+
+    const bySym = new Map();
+    const upsert = (rawSym, patch = {}) => {
+      const sym = normalizeShowcaseSymbol(rawSym);
+      if (!sym) return;
+      const cur = bySym.get(sym) || {
+        symbol: sym,
+        canonical_symbol: sym,
+        name: sym,
+        market: normMarketCode(patch.market, sym),
+        currency: inferSymbolMeta(sym).currency,
+        sector: "",
+        industry: "",
+      };
+      const nextName = String(patch.name || patch.name_zh || "").trim();
+      if (nextName && (cur.name === sym || nextName.length > cur.name.length)) cur.name = nextName;
+      if (patch.sector && !cur.sector) cur.sector = String(patch.sector).trim();
+      if (patch.industry && !cur.industry) cur.industry = String(patch.industry).trim();
+      if (patch.currency) cur.currency = String(patch.currency).trim();
+      cur.market = normMarketCode(patch.market || cur.market, sym);
+      bySym.set(sym, cur);
+    };
+
+    for (const [sym, entry] of Object.entries(barsPack?.data?.symbols || {})) {
+      upsert(sym, entry || {});
+    }
+    for (const [sym, qObj] of Object.entries(quotesPack?.data?.quotes || {})) {
+      upsert(sym, qObj || {});
+    }
+    for (const poolObj of Object.values(scrPack?.data?.pools || {})) {
+      const rows = poolObj?.all_items || poolObj?.items || [];
+      for (const row of rows) {
+        upsert(row?.canonical_symbol || row?.symbol, row || {});
+      }
+    }
+    for (const grp of catPack?.data?.engine_universes?.watchlist_groups || []) {
+      for (const sym of grp?.symbols || []) upsert(sym, {});
+    }
+
+    const qLower = qRaw.toLowerCase();
+    const qUpper = qRaw.toUpperCase();
+    const scored = [];
+    for (const item of bySym.values()) {
+      if (marketFilter && item.market !== marketFilter) continue;
+      const alias = ALIAS_MAP[item.symbol] || "";
+      const haystack = `${item.symbol} ${item.canonical_symbol} ${item.name} ${item.sector} ${item.industry} ${item.market} ${marketLabelZh(item.market)} ${alias}`.toLowerCase();
+      let rank = 0;
+      if (!qLower) {
+        rank = 1;
+      } else if (item.symbol === qUpper || item.canonical_symbol === qUpper) {
+        rank = 100;
+      } else if (item.symbol.startsWith(qUpper) || item.canonical_symbol.startsWith(qUpper)) {
+        rank = 80;
+      } else if (item.name.toLowerCase().includes(qLower) || alias.toLowerCase().includes(qLower)) {
+        rank = 60;
+      } else if (haystack.includes(qLower)) {
+        rank = 40;
+      }
+      if (rank > 0) {
+        scored.push({
+          rank,
+          item: {
+            symbol: item.symbol,
+            canonical_symbol: item.canonical_symbol,
+            name: item.name,
+            market: item.market,
+            market_label_zh: marketLabelZh(item.market),
+            currency: item.currency,
+            instrument_type: inferInstrumentType(item.symbol, item.market),
+            sector: item.sector || null,
+            industry: item.industry || null,
+            support_status: "supported",
+            supported: true,
+          },
+        });
+      }
+    }
+    scored.sort((a, b) => b.rank - a.rank || (a.item.symbol < b.item.symbol ? -1 : 1));
+    const items = scored.slice(0, limit).map((x) => x.item);
+    return jsonResp(
+      {
+        query: qRaw,
+        total: scored.length,
+        items,
+        partial: false,
+        warnings: [],
+      },
+      200,
+      edgeHeaders("edge-showcase-search"),
+    );
+  }
+
   // 2. Screener universe & scan
   if (pathStr === "screener/universe") {
     const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.screener);
@@ -1093,7 +1356,22 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
           return jsonResp(unpacked, 200, edgeHeaders(intra.source || "edge-intraday"));
         }
       }
-      return intervalUnavailableResp(norm || rawSym, reqInt);
+      // Strictly NEVER substitute daily bars for intraday requests; return clean HTTP 200 empty structure
+      return jsonResp(
+        {
+          symbol: norm || rawSym,
+          interval: reqInt,
+          requested_interval: reqInt,
+          actual_interval: null,
+          bars: [],
+          count: 0,
+          available: false,
+          code: "INTERVAL_UNAVAILABLE",
+          degraded_reason: "当前标的小时级行情暂不可用（系统严禁以日线冒充小时线），请切换日线查看",
+        },
+        200,
+        { "cache-control": "no-store", "x-quantpilot-edge-fallback": "interval-unavailable" },
+      );
     }
     const pack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
     const entry = pack?.data?.symbols?.[rawSym.toUpperCase()] || pack?.data?.symbols?.[norm];
@@ -1289,7 +1567,38 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
     const result = runShowcaseBatchValidate(barsPack.data, body, catPack?.data?.strategies || []);
     return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
   }
-  if (pathStr === "engine/portfolio/backtest" && method === "POST") {
+  if (pathStr === "backtest/param-heatmap" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const norm = normalizeShowcaseSymbol(body.symbol || "NVDA");
+    const [barsPack, catPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.catalog),
+    ]);
+    const entry = barsPack?.data?.symbols?.[norm];
+    if (!entry?.bars) return notPreloadedSymbolResp(norm);
+    const meta = inferSymbolMeta(norm, entry);
+    const benchSym = meta.market === "hk_equity" ? "2800.HK" : meta.market === "a_share" ? "510300.SH" : meta.market === "crypto" ? "BTC-USDT" : "SPY";
+    const benchEntry = barsPack?.data?.symbols?.[benchSym];
+    const result = runShowcaseParamHeatmap(entry, entry.bars, benchEntry?.bars, body, catPack?.data?.strategies || []);
+    return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "backtest/monte-carlo" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const hasTrades = Array.isArray(body?.trades) && body.trades.length > 0;
+    const norm = normalizeShowcaseSymbol(body.symbol || "NVDA");
+    const [barsPack, catPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.catalog),
+    ]);
+    const entry = barsPack?.data?.symbols?.[norm] || null;
+    if (!hasTrades && !entry?.bars) return notPreloadedSymbolResp(norm);
+    const meta = entry ? inferSymbolMeta(norm, entry) : null;
+    const benchSym = meta?.market === "hk_equity" ? "2800.HK" : meta?.market === "a_share" ? "510300.SH" : meta?.market === "crypto" ? "BTC-USDT" : "SPY";
+    const benchEntry = barsPack?.data?.symbols?.[benchSym];
+    const result = runShowcaseMonteCarlo(entry, entry?.bars || [], benchEntry?.bars, body, catPack?.data?.strategies || []);
+    return jsonResp(result, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if ((pathStr === "engine/backtest/portfolio" || pathStr === "engine/portfolio/backtest") && method === "POST") {
     const body = await request.json().catch(() => ({}));
     const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
     if (!barsPack?.data) return serveOfflineSnapshot(request, env, pathStr, sp);

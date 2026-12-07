@@ -81,19 +81,19 @@ export function ResearchEvidenceSources({
         </div>
       ) : (
         <div className="min-w-0 px-1.5 pb-1">
-          <TableWrap minWidth="min-w-[520px]">
+          <TableWrap minWidth="min-w-0" tableClassName="table-fixed">
             <thead>
               <tr>
-                <th scope="col" className="w-[92px] whitespace-nowrap border-y border-line bg-panelAlt/70 px-2 py-1 text-left text-[11px] font-semibold text-muted">
+                <th scope="col" className="w-[78px] whitespace-nowrap border-y border-line bg-panelAlt/70 px-1.5 py-1 text-left text-[11px] font-semibold text-muted">
                   时间
                 </th>
-                <th scope="col" className="w-[150px] whitespace-nowrap border-y border-line bg-panelAlt/70 px-2 py-1 text-left text-[11px] font-semibold text-muted">
+                <th scope="col" className="w-[84px] whitespace-nowrap border-y border-line bg-panelAlt/70 px-1.5 py-1 text-left text-[11px] font-semibold text-muted">
                   来源
                 </th>
-                <th scope="col" className="border-y border-line bg-panelAlt/70 px-2 py-1 text-left text-[11px] font-semibold text-muted">
+                <th scope="col" className="border-y border-line bg-panelAlt/70 px-1.5 py-1 text-left text-[11px] font-semibold text-muted">
                   标题 / 关键信息
                 </th>
-                <th scope="col" className="w-[34px] border-y border-line bg-panelAlt/70 px-2 py-1" />
+                <th scope="col" className="w-[50px] border-y border-line bg-panelAlt/70 py-1 pl-1 pr-2.5" />
               </tr>
             </thead>
             <tbody>
@@ -111,17 +111,17 @@ export function ResearchEvidenceSources({
                         isActive ? "bg-accentSoft/70" : "hover:bg-panelAlt/80",
                       )}
                     >
-                      <td className="num whitespace-nowrap px-2 py-1 align-middle text-[11px] leading-4 text-inkSoft">
+                      <td className="num whitespace-nowrap px-1.5 py-1 align-middle text-[11px] leading-4 text-inkSoft">
                         {fmtIsoDate(ev.as_of)}
                       </td>
                       <td
-                        className="truncate px-2 py-1 align-middle text-[11px] leading-4 text-inkSoft"
+                        className="truncate px-1.5 py-1 align-middle text-[11px] leading-4 text-inkSoft"
                         title={`${evidenceCategoryZh(ev.category)} · 数据源：${sources.join(" / ") || "后端未标注"}`}
                       >
                         {evidenceCategoryZh(ev.category)}
                       </td>
-                      <td className="max-w-0 px-2 py-1 align-middle">
-                        <span className="flex items-center gap-1.5">
+                      <td className="max-w-0 px-1.5 py-1 align-middle">
+                        <span className="flex items-center gap-1">
                           <span className="min-w-0 flex-1 truncate text-[11.5px] leading-4 text-ink" title={ev.fact}>
                             {ev.fact}
                           </span>
@@ -142,8 +142,8 @@ export function ResearchEvidenceSources({
                           </button>
                         </span>
                       </td>
-                      <td className="px-2 py-1 text-right align-middle">
-                        <span className="num text-[10.5px] font-semibold text-accent">[{ev.id}]</span>
+                      <td className="whitespace-nowrap py-1 pl-1 pr-2.5 text-right align-middle">
+                        <span className="num shrink-0 text-[10.5px] font-semibold text-accent">[{ev.id}]</span>
                       </td>
                     </tr>
                     {isOpen ? (

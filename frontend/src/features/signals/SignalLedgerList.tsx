@@ -250,11 +250,11 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
           <TableWrap minWidth="min-w-[680px]" tableClassName="table-fixed">
             <thead>
               <tr>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[18%]">标的</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[13%]">信号级别</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[15%]">触发时间</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[8%]">方向</Th>
-                <Th className="!px-2 !py-1.5 !text-inkSoft w-[22%]">触发原因</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[17%]">标的</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[12%]">信号级别</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[18%]">触发时间</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[9%]">方向</Th>
+                <Th className="!px-2 !py-1.5 !text-inkSoft w-[20%]">触发原因</Th>
                 <Th className="!px-2 !py-1.5 !text-inkSoft w-[13%]">来源策略</Th>
                 <Th className="!px-2 !py-1.5 !text-inkSoft w-[11%]" align="right">
                   状态
@@ -309,8 +309,8 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
                     <Td className="!px-2 !py-2">
                       <Pill tone={cls.tone}>{cls.label}</Pill>
                     </Td>
-                    <Td className="!px-2 !py-2 whitespace-nowrap text-nano">
-                      <span className="num">
+                    <Td className="!px-2 !py-2 !pr-3 whitespace-nowrap text-nano tabular-nums">
+                      <span className="num tabular-nums">
                         {formatSignalTriggerTime(signal.bar_date, signal.created_at)}
                       </span>
                     </Td>

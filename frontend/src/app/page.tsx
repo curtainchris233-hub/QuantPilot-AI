@@ -87,9 +87,19 @@ function hhmm(iso?: string | null): string | null {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+function explicitMarketOfTicker(sym: string): MarketTab | null {
+  const u = (sym || "").trim().toUpperCase();
+  if (!u) return null;
+  if (u.endsWith("-USDT") || u.endsWith("-USD") || u.endsWith("USDT")) return "crypto";
+  if (u.endsWith(".HK") || u === "^HSI") return "hk";
+  if (u.endsWith(".SH") || u.endsWith(".SZ") || u.endsWith(".SS") || u.endsWith(".BJ")) return "cn";
+  return null;
+}
+
 function marketOfSymbol(item: WatchlistQuote): MarketTab {
+  const explicit = explicitMarketOfTicker(item.canonical_symbol || item.symbol);
+  if (explicit) return explicit;
   const m = (item.market || "").trim().toLowerCase();
-  if (!m) return marketOfTicker(item.canonical_symbol || item.symbol);
   if (m.startsWith("hk")) return "hk";
   if (m.startsWith("a_share") || m.startsWith("cn")) return "cn";
   if (m.startsWith("crypto")) return "crypto";
@@ -98,11 +108,7 @@ function marketOfSymbol(item: WatchlistQuote): MarketTab {
 }
 
 function marketOfTicker(sym: string): MarketTab {
-  const u = (sym || "").trim().toUpperCase();
-  if (u.endsWith("-USDT") || u.endsWith("-USD") || u.endsWith("USDT")) return "crypto";
-  if (u.endsWith(".HK") || u === "^HSI") return "hk";
-  if (u.endsWith(".SH") || u.endsWith(".SZ") || u.endsWith(".SS") || u.endsWith(".BJ")) return "cn";
-  return "us";
+  return explicitMarketOfTicker(sym) ?? "us";
 }
 
 export default function HomeWorkbenchPage() {

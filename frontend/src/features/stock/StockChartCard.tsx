@@ -146,7 +146,7 @@ export function StockChartCard({
 
   const activeTab = CHART_TABS.find((item) => item.id === tab) ?? CHART_TABS[1];
   const period = activeTab.fixedPeriod ?? range;
-  const { bars, loading, error, refetch } = useStockBars(symbol, period, activeTab.interval);
+  const { bars, degradedReason, loading, error, refetch } = useStockBars(symbol, period, activeTab.interval);
 
   const q = quote.data;
   const priceAvailable = Boolean(q && typeof q.price === "number" && q.price > 0);
@@ -265,8 +265,20 @@ export function StockChartCard({
             </button>
           </div>
         ) : bars.length === 0 ? (
-          <div className="flex h-[200px] items-center justify-center text-label text-muted">
-            该标的暂无可用历史 K 线
+          <div className="flex h-[200px] flex-col items-center justify-center gap-2.5 px-4 text-center">
+            <p className="max-w-md text-label text-muted">
+              {degradedReason || "该标的暂无可用历史 K 线"}
+            </p>
+            {tab === "1h" || tab === "4h" ? (
+              <button
+                type="button"
+                onClick={() => changeTab("day")}
+                className="pressable inline-flex items-center gap-1 rounded-control border border-line bg-panelSolid px-3 py-1 text-micro font-medium text-accentStrong hover:border-accent/45 hover:bg-panelAlt focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                切换日线查看
+                <ArrowRight className="h-3 w-3" aria-hidden />
+              </button>
+            ) : null}
           </div>
         ) : (
           <Chart

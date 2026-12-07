@@ -158,14 +158,20 @@ describe("Public showcase deterministic quant engine & Edge Worker routes", () =
     expect(["HEALTHY", "DEGRADED"]).toContain(healthJson.subsystems_v2?.local_engine?.status);
     expect(healthJson.snapshot_generated_at).toBe("2026-12-06T00:00:00Z");
 
-    // QPR-002: equity intraday 1h/4h without intraday pack must strictly return 422 INTERVAL_UNAVAILABLE (never 1d)
+    // QPR-002: equity intraday 1h/4h without intraday pack & offline upstream must return clean HTTP 200 empty bars (never 1d!)
+    const offlineFetch = (async () => new Response("upstream unavailable", { status: 503 })) as unknown as typeof fetch;
     const intradayMissing = await handleFetch(
       new Request("https://quantpilot-web.example.workers.dev/api/market/bars/NVDA?period=1mo&interval=1h"),
       env,
+      offlineFetch,
     );
-    expect(intradayMissing.status).toBe(422);
+    expect(intradayMissing.status).toBe(200);
     const intradayBody = await intradayMissing.json();
-    expect(intradayBody.detail?.code).toBe("INTERVAL_UNAVAILABLE");
+    expect(intradayBody.available).toBe(false);
+    expect(intradayBody.bars).toEqual([]);
+    expect(intradayBody.count).toBe(0);
+    expect(intradayBody.code).toBe("INTERVAL_UNAVAILABLE");
+    expect(typeof intradayBody.degraded_reason).toBe("string");
 
     // QPR-001: symbolRoute prioritizes real browser pathname over static export fallback param
     expect(extractStockSymbolFromPathname("/stock/SOXL")).toBe("SOXL");

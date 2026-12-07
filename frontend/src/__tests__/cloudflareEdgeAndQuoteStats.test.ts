@@ -615,5 +615,154 @@ describe("Cloudflare edge snapshot helpers and quote turnover formatting", () =>
     expect(catalog.counts.free_active).toBeGreaterThanOrEqual(3);
     expect(catalog.counts.unlicensed_paid).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(catalog).toLowerCase()).not.toContain("openbb");
+
+    // 8. Global Symbol Search (`GET /api/search?q=...`) — HTTP 200, never 503
+    const searchAapl = await callGet("/api/search?q=AAPL&limit=20");
+    expect(searchAapl.total).toBeGreaterThanOrEqual(1);
+    expect(searchAapl.items[0].symbol).toBe("AAPL");
+    expect(searchAapl.items[0].support_status).toBe("supported");
+    const searchHk = await callGet("/api/search?q=%E8%85%BE%E8%AE%AF&limit=10");
+    expect(searchHk.items.some((it: { symbol: string }) => it.symbol === "0700.HK")).toBe(true);
+
+    // 9. Portfolio Backtest on canonical `/api/engine/backtest/portfolio` (HTTP 200, never 401)
+    const portBt = await callPost("/api/engine/backtest/portfolio", {
+      universe_ref: "group:02｜半导体与存储",
+      benchmark_symbol: "QQQ",
+      period: "1y",
+      initial_capital: 100000,
+      rebalance: "weekly",
+      top_n: 4,
+      weight_scheme: "equal_weight",
+    });
+    expect(portBt.symbols_evaluated).toBeGreaterThanOrEqual(3);
+    expect(portBt.equity_curve.length).toBeGreaterThan(20);
+    expect(typeof portBt.metrics.total_return_pct).toBe("number");
+    expect(typeof portBt.metrics.sharpe_ratio).toBe("number");
+    expect(portBt.cost_stress_2x).toBeDefined();
+
+    // 10. 2D Parameter Plateau Heatmap (`POST /api/backtest/param-heatmap`) — HTTP 200
+    const hm = await callPost("/api/backtest/param-heatmap", {
+      symbol: "NVDA",
+      strategy_id: "ma_trend_cross",
+      period: "2y",
+      initial_capital: 100000,
+    });
+    expect(hm.success).toBe(true);
+    expect(hm.symbol).toBe("NVDA");
+    expect(hm.x_values.length).toBeGreaterThanOrEqual(3);
+    expect(hm.y_values.length).toBeGreaterThanOrEqual(3);
+    expect(hm.cells.length).toBe(hm.x_values.length * hm.y_values.length);
+    expect(hm.valid_trials_count).toBeGreaterThan(0);
+
+    // 11. Deterministic Monte Carlo Stress (`POST /api/backtest/monte-carlo`) — HTTP 200
+    const mc1 = await callPost("/api/backtest/monte-carlo", {
+      symbol: "NVDA",
+      strategy_id: "ma_trend_cross",
+      period: "2y",
+      initial_capital: 100000,
+      n_sims: 200,
+      slippage_shock_bps: 12,
+      skip_prob: 0.05,
+      dd_threshold_pct: 20,
+      seed: 42,
+    });
+    const mc2 = await callPost("/api/backtest/monte-carlo", {
+      symbol: "NVDA",
+      strategy_id: "ma_trend_cross",
+      period: "2y",
+      initial_capital: 100000,
+      n_sims: 200,
+      slippage_shock_bps: 12,
+      skip_prob: 0.05,
+      dd_threshold_pct: 20,
+      seed: 42,
+    });
+    expect(mc1.success).toBe(true);
+    expect(mc1.trade_count).toBeGreaterThanOrEqual(3);
+    expect(mc1.summary.p50_return_pct).toBe(mc2.summary.p50_return_pct);
+    expect(mc1.summary.p95_max_dd_pct).toBeGreaterThanOrEqual(mc1.summary.p50_max_dd_pct);
+    expect(mc1.fan_curve.length).toBeGreaterThanOrEqual(4);
+    expect(mc1.dd_histogram.length).toBe(8);
+
+    // 12. Walk-Forward folds include `is_range`, `oos_range`, and `oos_max_dd_pct`
+    const wf = await callPost("/api/backtest/walk-forward", {
+      symbol: "NVDA",
+      strategy_id: "ma_trend_cross",
+      period: "2y",
+      n_splits: 3,
+    });
+    expect(wf.success).toBe(true);
+    expect(wf.folds.length).toBeGreaterThanOrEqual(2);
+    expect(wf.folds[0].is_range).toContain("~");
+    expect(wf.folds[0].oos_range).toContain("~");
+    expect(typeof wf.folds[0].oos_max_dd_pct).toBe("number");
+
+    // 13. SOXL 1h & 4h intraday: fetches real Yahoo 60m & aggregates 4h, or cleanly degrades with HTTP 200 empty bars (zero 422, zero daily fake!)
+    const baseTs = Math.floor(Date.UTC(2026, 8, 1, 13, 30) / 1000);
+    const mockYahooTimestamps = Array.from({ length: 40 }, (_, i) => {
+      const day = Math.floor(i / 7);
+      const hr = i % 7;
+      return baseTs + day * 86400 + hr * 3600;
+    });
+    const mockYahooFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                timestamp: mockYahooTimestamps,
+                indicators: {
+                  quote: [
+                    {
+                      open: mockYahooTimestamps.map((_, i) => 40 + i * 0.2),
+                      high: mockYahooTimestamps.map((_, i) => 40.5 + i * 0.2),
+                      low: mockYahooTimestamps.map((_, i) => 39.8 + i * 0.2),
+                      close: mockYahooTimestamps.map((_, i) => 40.2 + i * 0.2),
+                      volume: mockYahooTimestamps.map(() => 1_500_000),
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const soxl1hResp = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/market/bars/SOXL?period=3mo&interval=1h"),
+      realEnv,
+      mockYahooFetch,
+    );
+    expect(soxl1hResp.status).toBe(200);
+    const soxl1h = await soxl1hResp.json();
+    expect(Array.isArray(soxl1h)).toBe(true);
+    expect(soxl1h.length).toBe(40);
+    expect(soxl1h[0].date).toContain("T");
+
+    const soxl4hResp = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/market/bars/SOXL?period=3mo&interval=4h"),
+      realEnv,
+      mockYahooFetch,
+    );
+    expect(soxl4hResp.status).toBe(200);
+    const soxl4h = await soxl4hResp.json();
+    expect(Array.isArray(soxl4h)).toBe(true);
+    expect(soxl4h.length).toBeGreaterThanOrEqual(6);
+    expect(soxl4h.length).toBeLessThan(40);
+    expect(soxl4h[0].date).toContain("T");
+
+    const offlineYahooFetch = (async () => new Response("rate limited", { status: 429 })) as unknown as typeof fetch;
+    const soxlFallbackResp = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/market/bars/SOXL?period=3mo&interval=4h"),
+      realEnv,
+      offlineYahooFetch,
+    );
+    expect(soxlFallbackResp.status).toBe(200);
+    const soxlFallback = await soxlFallbackResp.json();
+    expect(soxlFallback.available).toBe(false);
+    expect(soxlFallback.bars).toEqual([]);
+    expect(soxlFallback.count).toBe(0);
+    expect(soxlFallback.degraded_reason).toContain("严禁以日线冒充小时线");
   });
 });

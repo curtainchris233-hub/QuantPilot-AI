@@ -621,29 +621,48 @@ export function useWorkbenchState() {
     const localExtraItems: WatchlistQuote[] = !canAccessPrivate
       ? localWatchSymbols
           .filter((sym) => !existingKeys.has(sym))
-          .map((sym) => ({
-            symbol: sym,
-            canonical_symbol: sym,
-            name: sym,
-            market: "us_equity",
-            market_timezone: "America/New_York",
-            currency: inferCurrencyFromSymbol(sym),
-            group: "我的关注",
-            note: "",
-            added_at: "",
-            price: null,
-            change: null,
-            change_percent: null,
-            volume: null,
-            pe_ratio: null,
-            market_cap: null,
-            quality_status: "DEFERRED",
-            quote_deferred: true,
-            source: "local_browser",
-            updated_at: null,
-            in_portfolio: false,
-            holding_quantity: 0,
-          }))
+          .map((sym) => {
+            const upper = sym.toUpperCase();
+            const inferredMarket =
+              upper.endsWith("-USDT") || upper.endsWith("-USD") || upper.endsWith("USDT")
+                ? "crypto"
+                : upper.endsWith(".HK") || upper === "^HSI"
+                  ? "hk_equity"
+                  : upper.endsWith(".SH") || upper.endsWith(".SZ") || upper.endsWith(".SS") || upper.endsWith(".BJ")
+                    ? "a_share"
+                    : "us_equity";
+            const inferredTz =
+              inferredMarket === "crypto"
+                ? "UTC"
+                : inferredMarket === "hk_equity"
+                  ? "Asia/Hong_Kong"
+                  : inferredMarket === "a_share"
+                    ? "Asia/Shanghai"
+                    : "America/New_York";
+            return {
+              symbol: sym,
+              canonical_symbol: sym,
+              name: sym,
+              market: inferredMarket,
+              market_timezone: inferredTz,
+              currency: inferCurrencyFromSymbol(sym),
+              group: "我的关注",
+              note: "",
+              added_at: "",
+              price: null,
+              change: null,
+              change_percent: null,
+              volume: null,
+              pe_ratio: null,
+              market_cap: null,
+              quality_status: "DEFERRED",
+              quote_deferred: true,
+              source: "local_browser",
+              updated_at: null,
+              in_portfolio: false,
+              holding_quantity: 0,
+            };
+          })
       : [];
 
     return [...localExtraItems, ...rawWatchItems].map((it) => {

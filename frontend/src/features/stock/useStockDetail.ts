@@ -20,6 +20,7 @@ import {
   fetchQuote,
   fetchScore,
   fetchSymbolGuards,
+  type Bar,
   type EngineFormalSignalItem,
   type FundamentalSnapshot,
   type MarketNewsResponse,
@@ -290,8 +291,19 @@ export function useStockBars(symbol: string, period: string, interval: string, e
     freshness: "standard",
     enabled: Boolean(clean) && enabled,
   });
+  const raw = res.data as
+    | Bar[]
+    | { bars?: Bar[]; available?: boolean; degraded_reason?: string | null }
+    | null
+    | undefined;
+  const bars = Array.isArray(raw) ? raw : Array.isArray(raw?.bars) ? raw.bars : [];
+  const degradedReason =
+    !Array.isArray(raw) && raw && typeof raw.degraded_reason === "string" && raw.degraded_reason.trim()
+      ? raw.degraded_reason.trim()
+      : null;
   return {
-    bars: Array.isArray(res.data) ? res.data : [],
+    bars,
+    degradedReason,
     loading: res.loading,
     refreshing: res.refreshing,
     error: res.errorMessage,
