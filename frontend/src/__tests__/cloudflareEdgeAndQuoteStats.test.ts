@@ -316,4 +316,304 @@ describe("Cloudflare edge snapshot helpers and quote turnover formatting", () =>
       "https://quantpilot-web.example.workers.dev/stock/NVDA?tab=report",
     );
   });
+
+  it("serves all 2nd/3rd-level Cloudflare Edge quant endpoints on real showcase packs with zero 401/503 and finite math", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { handleFetch } = await import("../../cloudflare-edge-worker.mjs");
+
+    const publicDir = path.resolve(process.cwd(), "public");
+    const jsonCache = new Map<string, string>();
+    const readPublicJson = (rel: string): string | null => {
+      if (jsonCache.has(rel)) return jsonCache.get(rel)!;
+      const full = path.join(publicDir, rel.replace(/^\/+/, ""));
+      if (!fs.existsSync(full)) return null;
+      const txt = fs.readFileSync(full, "utf8");
+      jsonCache.set(rel, txt);
+      return txt;
+    };
+
+    const realEnv = {
+      PRIVATE_HOSTNAME: "qp.16150587.xyz",
+      BACKEND_URL: "http://127.0.0.1:8000",
+      ASSETS: {
+        fetch: async (req: Request | string) => {
+          const u = new URL(typeof req === "string" ? req : req.url);
+          const txt = readPublicJson(u.pathname);
+          if (txt != null) {
+            return new Response(txt, {
+              status: 200,
+              headers: { "content-type": "application/json; charset=utf-8" },
+            });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      },
+    };
+
+    const assertFinitePayload = (obj: unknown, label: string) => {
+      const visit = (v: unknown, keyPath: string) => {
+        if (typeof v === "number") {
+          expect(Number.isFinite(v), `${label}.${keyPath} must be finite`).toBe(true);
+        } else if (Array.isArray(v)) {
+          for (let i = 0; i < v.length; i += 1) visit(v[i], `${keyPath}[${i}]`);
+        } else if (v && typeof v === "object") {
+          for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+            expect(val, `${label}.${keyPath}.${k} must not be undefined`).not.toBeUndefined();
+            visit(val, `${keyPath}.${k}`);
+          }
+        }
+      };
+      visit(obj, "root");
+    };
+
+    const callGet = async (p: string) => {
+      const res = await handleFetch(
+        new Request(`https://quantpilot-web.example.workers.dev${p}`, { method: "GET" }),
+        realEnv,
+      );
+      expect(res.status, `GET ${p} status`).toBe(200);
+      const data = await res.json();
+      assertFinitePayload(data, `GET ${p}`);
+      return data;
+    };
+
+    const callPost = async (p: string, body: Record<string, unknown>) => {
+      const res = await handleFetch(
+        new Request(`https://quantpilot-web.example.workers.dev${p}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        realEnv,
+      );
+      expect(res.status, `POST ${p} status`).toBe(200);
+      const data = await res.json();
+      assertFinitePayload(data, `POST ${p}`);
+      return data;
+    };
+
+    // 1. Theme Rotation across 1d / 5d / 20d / 60d
+    for (const h of ["1d", "5d", "20d", "60d"] as const) {
+      const rot = await callGet(`/api/intelligence/rotation?horizon=${h}&include_sectors=true`);
+      expect(rot.horizon).toBe(h);
+      expect(rot.window).toBe(h);
+      expect(Array.isArray(rot.themes)).toBe(true);
+      expect(rot.themes.length).toBeGreaterThanOrEqual(4);
+      expect(rot.themes[0].rank).toBe(1);
+      expect(typeof rot.themes[0].equal_weight_return_pct).toBe("number");
+      expect(Array.isArray(rot.themes[0].leaders)).toBe(true);
+      expect(Array.isArray(rot.themes[0].laggards)).toBe(true);
+      expect(Array.isArray(rot.themes[0].constituents)).toBe(true);
+      expect(Array.isArray(rot.sectors)).toBe(true);
+      expect(rot.sectors.length).toBeGreaterThan(0);
+      expect(rot.breadth.total).toBeGreaterThan(10);
+      expect(Array.isArray(rot.overlap_warnings)).toBe(true);
+    }
+
+    // 2. Pattern Catalog (all 12+ UI required keys), Custom Symbol Scan, Unified Signals & 2Y Backtest
+    const patCat = await callGet("/api/engine/patterns");
+    expect(patCat.total_patterns).toBeGreaterThanOrEqual(36);
+    const allKeys = new Set(
+      patCat.groups.flatMap((g: { patterns: { key: string }[] }) => g.patterns.map((p) => p.key)),
+    );
+    for (const reqKey of [
+      "vol_contraction_squeeze",
+      "bollinger_squeeze_break",
+      "vol_confirmed_breakout",
+      "pullback_ma20_hold",
+      "rsi_oversold_turn",
+      "hammer_reversal",
+      "breakout_20d_high",
+      "price_volume_resonance",
+      "high_vol_stalling",
+      "shooting_star",
+      "supertrend_flip_bear",
+      "ma_bull_stack",
+    ]) {
+      expect(allKeys.has(reqKey), `missing pattern key ${reqKey}`).toBe(true);
+    }
+
+    const patScanCustom = await callPost("/api/engine/patterns/scan", {
+      symbols: ["NVDA", "AAPL", "MSFT", "TSM", "AVGO", "0700.HK"],
+      pattern_keys: ["ma_bull_stack", "vol_contraction_squeeze", "breakout_20d_high"],
+      match_mode: "OR",
+    });
+    expect(patScanCustom.symbols_scanned).toBe(6);
+    expect(Array.isArray(patScanCustom.items)).toBe(true);
+
+    const sigCat = await callGet("/api/engine/signals/catalog");
+    expect(sigCat.count).toBe(6);
+    expect(sigCat.signals.some((s: { signal_id: string }) => s.signal_id === "vol_squeeze")).toBe(true);
+
+    const sigScan = await callPost("/api/engine/signals/scan", {
+      universe_ref: "pool:US",
+      recent_bars: 5,
+      max_symbols: 25,
+    });
+    expect(sigScan.symbols_scanned).toBeGreaterThan(5);
+    expect(Array.isArray(sigScan.hits)).toBe(true);
+
+    const patBt = await callPost("/api/engine/signals/backtest", {
+      pattern_keys: ["vol_contraction_squeeze", "breakout_20d_high", "pullback_ma20_hold"],
+      match_mode: "OR",
+      universe_ref: "pool:US",
+      primary_horizon: 10,
+      period: "2y",
+      max_symbols: 15,
+    });
+    expect(patBt.symbols_evaluated).toBeGreaterThan(5);
+    expect(patBt.total_events).toBeGreaterThan(0);
+    expect(patBt.horizons["5d"]).toBeDefined();
+    expect(patBt.horizons["10d"]).toBeDefined();
+    expect(patBt.horizons["20d"]).toBeDefined();
+    expect(Array.isArray(patBt.recent_events)).toBe(true);
+
+    const sigBt = await callPost("/api/engine/signals/backtest", {
+      signal_id: "momentum_resonance",
+      universe_ref: "pool:US",
+      primary_horizon: 10,
+      period: "2y",
+      max_symbols: 12,
+    });
+    expect(sigBt.signal_id).toBe("momentum_resonance");
+    expect(sigBt.config?.signal_id).toBe("momentum_resonance");
+    expect(sigBt.horizons["10d"].sample_count).toBeGreaterThanOrEqual(0);
+
+    // 3. Stock Orderflow Proxy & Options Wall Graceful 200 Fallback
+    const orderflow = await callGet("/api/orderflow/NVDA?interval=1d&lookback=90&anchor=session");
+    expect(orderflow.available).toBe(true);
+    expect(orderflow.delta_source).toBe("BAR_PROXY");
+    expect(orderflow.delta_source_badge_zh).toContain("OHLCV");
+    expect(orderflow.series.length).toBeGreaterThanOrEqual(60);
+    expect(orderflow.leg_profile.available).toBe(true);
+    expect(typeof orderflow.leg_profile.poc_price).toBe("number");
+    expect(typeof orderflow.leg_profile.vah_price).toBe("number");
+    expect(typeof orderflow.leg_profile.val_price).toBe("number");
+    expect(orderflow.leg_profile.rows.length).toBe(18);
+
+    const optsResp = await callGet("/api/market/options/NVDA");
+    expect(optsResp.available).toBe(false);
+    expect(optsResp.supported).toBe(false);
+    expect(optsResp.reason).toContain("云端公开只读模式");
+
+    // 4. 20-Factor Cross-Sectional Lab
+    const facCat = await callGet("/api/engine/factors/catalog");
+    expect(facCat.count).toBe(20);
+    expect(facCat.factors.some((f: { factor_id: string }) => f.factor_id === "ret_20d")).toBe(true);
+    expect(facCat.factors.some((f: { factor_id: string }) => f.factor_id === "pe_ratio")).toBe(true);
+
+    const facEval = await callPost("/api/engine/factors/evaluate", {
+      factor_ids: ["ret_20d", "volatility_20d", "cmf_20", "pe_ratio"],
+      universe_ref: "pool:US",
+      period: "1y",
+      primary_horizon: 5,
+      quantiles: 5,
+      rebalance_days: 5,
+      max_symbols: 25,
+    });
+    expect(facEval.symbols_evaluated).toBeGreaterThanOrEqual(10);
+    expect(facEval.factors.length).toBe(4);
+    const ret20 = facEval.factors.find((f: { factor_id: string }) => f.factor_id === "ret_20d");
+    expect(typeof ret20.mean_ic_aligned).toBe("number");
+    expect(typeof ret20.ic_ir).toBe("number");
+    expect(typeof ret20.t_stat).toBe("number");
+    expect(ret20.quantile_backtest.buckets.length).toBe(5);
+    expect(ret20.quantile_backtest.equity_curves.length).toBeGreaterThan(5);
+    expect(typeof ret20.quantile_backtest.survives_2x_cost).toBe("boolean");
+    const peFac = facEval.factors.find((f: { factor_id: string }) => f.factor_id === "pe_ratio");
+    expect(peFac.lifecycle_state).toBe("PIT_DATA_REQUIRED");
+    expect(peFac.mean_ic_aligned).toBeNull();
+    expect(facEval.correlation_matrix.length).toBe(4);
+
+    const studies = await callGet("/api/engine/factors/studies");
+    expect(studies).toMatchObject({ count: 0, items: [] });
+    const trials = await callGet("/api/engine/research/trials");
+    expect(trials).toMatchObject({ count: 0, items: [] });
+
+    // 5. Daily Brief, Weekly Digest, Monitor Feed, Calibration, Deployments & Deviation Audit
+    const brief = await callGet("/api/engine/autopilot/daily-brief");
+    expect(brief.available).toBe(true);
+    expect(brief.markdown.length).toBeGreaterThan(50);
+    expect(brief.email_html).toContain("<html");
+
+    const digest = await callGet("/api/signals/weekly-digest?base_currency=USD");
+    expect(digest.display_currency).toBe("USD");
+    expect(digest.multi_fx_views.CNY).toBeDefined();
+    expect(digest.multi_fx_views.USD).toBeDefined();
+    expect(digest.multi_fx_views.HKD).toBeDefined();
+    expect(digest.markdown.length).toBeGreaterThan(50);
+
+    const monitor = await callGet("/api/engine/autopilot/monitor-feed");
+    expect(monitor.available).toBe(true);
+    expect(typeof monitor.active_counts.L1).toBe("number");
+    expect(Array.isArray(monitor.items)).toBe(true);
+
+    const cal = await callGet("/api/signals/calibration?days=180");
+    expect(Array.isArray(cal.bins)).toBe(true);
+    expect(cal.bins.length).toBe(4);
+    expect(cal.downward_scale_factor).toBeLessThanOrEqual(1.0);
+    expect(cal.posterior_stats).toBeDefined();
+
+    const deps = await callGet("/api/engine/deployments");
+    expect(typeof deps.count).toBe("number");
+    expect(Array.isArray(deps.items)).toBe(true);
+
+    const devAudit = await callGet("/api/engine/deployments/deviation-audit");
+    expect(devAudit.virtual_execution_audit).toBeDefined();
+    expect(Array.isArray(devAudit.guardian_alerts)).toBe(true);
+
+    // 6. On-Chain Spot Risk (Public GET assets & POST pretrade-check, while POST assets stays 401)
+    const onchainAssets = await callGet("/api/trading/onchain/assets");
+    expect(onchainAssets.count).toBeGreaterThanOrEqual(6);
+    expect(onchainAssets.items.some((a: { symbol: string }) => a.symbol === "WETH")).toBe(true);
+
+    const pretradePass = await callPost("/api/trading/onchain/pretrade-check", {
+      chain: "ETH",
+      contract_address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      side: "BUY",
+      trade_notional_usd: 5000,
+      max_slippage_bps: 50,
+      leverage: 1.0,
+      unlimited_allowance: false,
+    });
+    expect(pretradePass.allowed).toBe(true);
+    expect(pretradePass.signing_mode).toBe("UNSIGNED_INTENT_ONLY");
+    expect(pretradePass.auto_broadcast).toBe(false);
+    expect(pretradePass.private_key_touched).toBe(false);
+    expect(pretradePass.checks.length).toBe(6);
+    expect(pretradePass.unsigned_intent).toBeTruthy();
+
+    const pretradeBlocked = await callPost("/api/trading/onchain/pretrade-check", {
+      chain: "ETH",
+      contract_address: "0x000000000000000000000000000000000000dEaD",
+      side: "BUY",
+      trade_notional_usd: 5000,
+      max_slippage_bps: 50,
+      leverage: 2.0,
+      unlimited_allowance: true,
+    });
+    expect(pretradeBlocked.allowed).toBe(false);
+    expect(pretradeBlocked.block_reasons).toContain("LEVERAGE_FORBIDDEN_ON_DEX");
+    expect(pretradeBlocked.block_reasons).toContain("HONEYPOT_DETECTED");
+    expect(pretradeBlocked.block_reasons).toContain("UNLIMITED_OR_EXCESS_ALLOWANCE_FORBIDDEN");
+    expect(pretradeBlocked.unsigned_intent).toBeNull();
+
+    // Ensure mutating POST /api/trading/onchain/assets remains strictly 401 in public mode
+    const upsertBlocked = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/api/trading/onchain/assets", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chain: "ETH", symbol: "TEST" }),
+      }),
+      realEnv,
+    );
+    expect(upsertBlocked.status).toBe(401);
+
+    // 7. Data Source Catalog (honest, zero OpenBB internal jargon)
+    const catalog = await callGet("/api/intelligence/data-catalog");
+    expect(catalog.counts.free_active).toBeGreaterThanOrEqual(3);
+    expect(catalog.counts.unlicensed_paid).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(catalog).toLowerCase()).not.toContain("openbb");
+  });
 });

@@ -19,16 +19,33 @@
  */
 
 import {
+  buildEdgeDataSourceCatalog,
+  buildEdgeOptionsFallback,
   buildFallbackScoreAndResearch,
   canonicalizeInterval,
+  computeEdgeDeploymentsList,
+  computeEdgeDeviationAudit,
+  computeEdgeFactorsEvaluate,
+  computeEdgeMonitorFeed,
+  computeEdgeOrderflowAnalysis,
   computeEdgePatternScan,
   computeEdgePortfolioDiagnostics,
+  computeEdgeShadowDailyBrief,
+  computeEdgeSignalBacktest,
+  computeEdgeSignalCalibration,
+  computeEdgeSignalScan,
   computeEdgeSrAnchors,
   computeEdgeSymbolGuards,
+  computeEdgeThemeRotation,
+  computeEdgeWeeklyDigest,
   computeShowcaseTrendAnalysis,
   EDGE_PATTERN_CATALOG,
+  evaluateEdgeDexPretradeRisk,
+  getEdgeFactorsCatalogPayload,
+  getEdgeSignalsCatalogPayload,
   inferSymbolMeta,
   isIntradayInterval,
+  listEdgeOnchainAssets,
   normalizeShowcaseSymbol,
   runShowcaseBacktest,
   runShowcaseBatchValidate,
@@ -78,7 +95,11 @@ const PUBLIC_STATELESS_POST_PATHS = new Set([
   "engine/portfolio/backtest",
   "engine/copilot/synthesize",
   "engine/patterns/scan",
+  "engine/signals/scan",
+  "engine/signals/backtest",
+  "engine/factors/evaluate",
   "trading/portfolio/diagnostics",
+  "trading/onchain/pretrade-check",
 ]);
 
 const PRIVATE_PREFIXES = [
@@ -104,7 +125,13 @@ const packMemCache = new Map();
 
 function isPrivatePath(pathStr) {
   const clean = pathStr.replace(/^\/+|\/+$/g, "").toLowerCase();
-  if (clean === "trading/portfolio/diagnostics") return false;
+  if (
+    clean === "trading/portfolio/diagnostics" ||
+    clean === "trading/onchain/assets" ||
+    clean === "trading/onchain/pretrade-check"
+  ) {
+    return false;
+  }
   return PRIVATE_PREFIXES.some((p) => clean === p || clean.startsWith(p));
 }
 
@@ -1324,9 +1351,25 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
 
   // 7. Theme Rotation, News, Macro, Anomaly Radar, Regime, Guards, S/R, Patterns, Arena & Diagnostics
   if (pathStr === "intelligence/themes/rotation" || pathStr === "intelligence/rotation") {
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    if (barsPack?.data?.symbols) {
+      return jsonResp(
+        computeEdgeThemeRotation(barsPack.data, {
+          horizon: sp.get("horizon") || sp.get("window") || "5d",
+          include_sectors: sp.get("include_sectors") !== "false",
+          symbols: sp.get("symbols") || undefined,
+        }),
+        200,
+        edgeHeaders("edge-showcase-compute"),
+      );
+    }
     const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
     if (cat?.data?.theme_rotation) return jsonResp(cat.data.theme_rotation, 200, edgeHeaders(cat.source));
-    return jsonResp({ items: [], themes: [], as_of: new Date().toISOString() }, 200, edgeHeaders("edge-showcase-compute"));
+    return jsonResp(computeEdgeThemeRotation(null, { horizon: sp.get("horizon") || sp.get("window") || "5d" }), 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "intelligence/data-catalog") {
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    return jsonResp(buildEdgeDataSourceCatalog(barsPack?.data), 200, edgeHeaders("edge-showcase-compute"));
   }
   if (pathStr === "intelligence/news" || pathStr === "news/feed") {
     const cat = await loadJsonPack(request, env, SHOWCASE_KEYS.catalog);
@@ -1477,6 +1520,184 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
     ]);
     return jsonResp(
       computeEdgePatternScan(barsPack?.data, scrPack?.data, body),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/signals/catalog") {
+    return jsonResp(getEdgeSignalsCatalogPayload(), 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/signals/scan" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const [barsPack, scrPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.screener),
+    ]);
+    return jsonResp(
+      computeEdgeSignalScan(barsPack?.data, scrPack?.data, body),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/signals/backtest" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const [barsPack, scrPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.screener),
+    ]);
+    return jsonResp(
+      computeEdgeSignalBacktest(barsPack?.data, scrPack?.data, body),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr.startsWith("orderflow/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("orderflow/".length));
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const reqInt = (sp.get("interval") || "1d").trim().toLowerCase();
+    const wantsIntraday = reqInt === "60m" || reqInt === "1h";
+    const [barsPack, intraPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      wantsIntraday ? loadJsonPack(request, env, SHOWCASE_KEYS.barsIntraday) : Promise.resolve(null),
+    ]);
+    const entry = barsPack?.data?.symbols?.[norm] || null;
+    const intraEntry = intraPack?.data?.symbols?.[norm] || null;
+    const intraBars = intraEntry?.intervals?.["1h"] || intraEntry?.intervals?.["60m"] || intraEntry?.bars || null;
+    return jsonResp(
+      computeEdgeOrderflowAnalysis(entry, entry?.bars || [], {
+        symbol: norm || rawSym,
+        interval: reqInt,
+        lookback: Number(sp.get("lookback") || (wantsIntraday ? 180 : 120)),
+        anchor: sp.get("anchor") || "session",
+        intradayBars: intraBars,
+      }),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr.startsWith("market/options/")) {
+    const rawSym = decodeURIComponent(pathStr.slice("market/options/".length));
+    const norm = normalizeShowcaseSymbol(rawSym);
+    const barsPack = await loadJsonPack(request, env, SHOWCASE_KEYS.bars);
+    const entry = barsPack?.data?.symbols?.[norm] || null;
+    return jsonResp(buildEdgeOptionsFallback(norm || rawSym, entry), 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/factors/catalog") {
+    return jsonResp(getEdgeFactorsCatalogPayload(), 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/factors/evaluate" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const [barsPack, scrPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SHOWCASE_KEYS.screener),
+    ]);
+    return jsonResp(
+      computeEdgeFactorsEvaluate(barsPack?.data, scrPack?.data, body),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/factors/studies") {
+    return jsonResp({ count: 0, items: [] }, 200, edgeHeaders("edge-showcase-compute"));
+  }
+  if (pathStr === "engine/research/trials") {
+    return jsonResp(
+      { count: 0, total_parameter_trials: 0, polluted_count: 0, failed_or_cancelled_count: 0, items: [] },
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/autopilot/daily-brief") {
+    const [barsPack, briefPack, apPack, fsPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SNAPSHOT_MAP["reports/daily/latest"]),
+      loadJsonPack(request, env, SNAPSHOT_MAP["engine/autopilot/status"]),
+      loadJsonPack(request, env, SNAPSHOT_MAP["engine/formal-signals"]),
+    ]);
+    return jsonResp(
+      computeEdgeShadowDailyBrief(barsPack?.data, briefPack?.data, apPack?.data, fsPack?.data),
+      200,
+      edgeHeaders(briefPack?.source || "edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "signals/weekly-digest") {
+    const [barsPack, apPack, ovPack, fsPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SNAPSHOT_MAP["engine/autopilot/status"]),
+      loadJsonPack(request, env, SNAPSHOT_MAP["market/overview"]),
+      loadJsonPack(request, env, SNAPSHOT_MAP["engine/formal-signals"]),
+    ]);
+    return jsonResp(
+      computeEdgeWeeklyDigest(barsPack?.data, apPack?.data, ovPack?.data, fsPack?.data, sp.get("base_currency") || "CNY"),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/autopilot/monitor-feed") {
+    const [barsPack, apPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SNAPSHOT_MAP["engine/autopilot/status"]),
+    ]);
+    return jsonResp(
+      computeEdgeMonitorFeed(barsPack?.data, apPack?.data, {
+        level: sp.get("level") || "ALL",
+        include_anomalies: sp.get("include_anomalies") !== "false",
+      }),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "signals/calibration") {
+    const [barsPack, fsPack] = await Promise.all([
+      loadJsonPack(request, env, SHOWCASE_KEYS.bars),
+      loadJsonPack(request, env, SNAPSHOT_MAP["engine/formal-signals"]),
+    ]);
+    return jsonResp(
+      computeEdgeSignalCalibration(barsPack?.data, fsPack?.data, {
+        days: sp.get("days") ? Number(sp.get("days")) : 180,
+        symbol: sp.get("symbol") || undefined,
+        source: sp.get("source") || undefined,
+        signal_type: sp.get("signal_type") || undefined,
+        min_resolved: sp.get("min_resolved") ? Number(sp.get("min_resolved")) : 20,
+      }),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/deployments") {
+    const apPack = await loadJsonPack(request, env, SNAPSHOT_MAP["engine/autopilot/status"]);
+    return jsonResp(
+      computeEdgeDeploymentsList(apPack?.data, {
+        include_archived: sp.get("include_archived") === "true",
+        status: sp.get("status") || undefined,
+      }),
+      200,
+      edgeHeaders(apPack?.source || "edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "engine/deployments/deviation-audit") {
+    const apPack = await loadJsonPack(request, env, SNAPSHOT_MAP["engine/autopilot/status"]);
+    return jsonResp(
+      computeEdgeDeviationAudit(apPack?.data),
+      200,
+      edgeHeaders(apPack?.source || "edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "trading/onchain/assets" && (method === "GET" || method === "HEAD")) {
+    return jsonResp(
+      listEdgeOnchainAssets({
+        chain: sp.get("chain") || undefined,
+        symbol: sp.get("symbol") || undefined,
+        whitelisted_only: sp.get("whitelisted_only") === "true",
+      }),
+      200,
+      edgeHeaders("edge-showcase-compute"),
+    );
+  }
+  if (pathStr === "trading/onchain/pretrade-check" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    return jsonResp(
+      evaluateEdgeDexPretradeRisk(body),
       200,
       edgeHeaders("edge-showcase-compute"),
     );
