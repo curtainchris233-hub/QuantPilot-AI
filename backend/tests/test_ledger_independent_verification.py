@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import database
-from models.engine_models import EngineDeployment, EngineFormalSignal
+from models.engine_models import EngineDeployment, EngineFormalSignal, EngineVirtualOrder, EngineVirtualPosition
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location(
@@ -134,6 +134,127 @@ def test_signal_claiming_a_fill_without_an_order_is_flagged():
     db = database.SessionLocal()
     try:
         db.query(EngineFormalSignal).filter(EngineFormalSignal.id == sig_id).delete()
+        db.query(EngineDeployment).filter(EngineDeployment.id == dep_id).delete()
+        db.commit()
+    finally:
+        db.close()
+
+
+def _order(order_id: int, side: str, qty: float, price: float, fee: float = 0.0) -> dict:
+    return {
+        "id": order_id,
+        "symbol": "TEST",
+        "side": side,
+        "status": "FILLED",
+        "filled_qty": qty,
+        "fill_price": price,
+        "notional": qty * price,
+        "fee": fee,
+        "filled_bar_date": "2026-12-07",
+        "signal_bar_date": "2026-12-04",
+    }
+
+
+def test_reconstruct_positions_matches_hand_calculation():
+    positions, oversells = ledger.reconstruct_positions(
+        [
+            _order(1, "BUY", 100, 10.0, fee=1.0),
+            _order(2, "SELL", 40, 12.0, fee=0.5),
+        ]
+    )
+    state = positions["TEST"]
+    assert state["qty"] == pytest.approx(60.0)
+    assert state["avg"] == pytest.approx((100 * 10.0 + 1.0) / 100.0)
+    assert state["realized"] == pytest.approx((12.0 - 10.01) * 40 - 0.5)
+    assert oversells == []
+
+
+def test_reconstruct_positions_flags_oversell():
+    positions, oversells = ledger.reconstruct_positions([_order(1, "SELL", 200, 10.0)])
+    assert positions["TEST"]["qty"] == 0.0
+    assert len(oversells) == 1
+    assert oversells[0]["sold_qty"] == 200.0
+    assert oversells[0]["held_qty"] == 0.0
+
+
+def test_position_cost_mismatch_is_flagged():
+    db = database.SessionLocal()
+    try:
+        dep = EngineDeployment(
+            name_zh="账本自检-成本价",
+            version_id=999_003,
+            mode="VIRTUAL_PAPER",
+            universe_ref="custom",
+            benchmark_symbol="QQQ",
+            timeframe="1d",
+            initial_capital=100000.0,
+            cash=98999.0,
+            current_equity=99999.0,
+            peak_equity=100000.0,
+            status="RUNNING",
+            guardian_state="HEALTHY",
+        )
+        db.add(dep)
+        db.commit()
+        db.refresh(dep)
+        dep_id = int(dep.id)
+        db.add(
+            EngineVirtualOrder(
+                order_uid="vord_ledger_selfcheck_1",
+                deployment_id=dep_id,
+                symbol="TEST",
+                market="US",
+                side="BUY",
+                signal_bar_date="2026-12-04",
+                filled_bar_date="2026-12-07",
+                target_weight_pct=1.0,
+                desired_qty=100.0,
+                filled_qty=100.0,
+                reference_close_price=10.0,
+                raw_open_price=10.0,
+                fill_price=10.0,
+                notional=1000.0,
+                fee=1.0,
+                status="FILLED",
+            )
+        )
+        db.add(
+            EngineVirtualPosition(
+                deployment_id=dep_id,
+                symbol="TEST",
+                market="US",
+                currency="USD",
+                quantity=100.0,
+                avg_entry_price=10.01,
+                last_price=10.0,
+                market_value=1000.0,
+                realized_pnl=0.0,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    ok = ledger.verify(deployment_id=dep_id)
+    assert ok["ok"] is True, ok["checks"]
+
+    db = database.SessionLocal()
+    try:
+        pos = db.query(EngineVirtualPosition).filter_by(deployment_id=dep_id, symbol="TEST").one()
+        pos.avg_entry_price = 11.0
+        db.commit()
+    finally:
+        db.close()
+
+    bad = ledger.verify(deployment_id=dep_id)
+    codes = {item["code"] for item in bad["checks"] if item["level"] == "FAIL"}
+    assert "POSITION_AVG_MISMATCH" in codes
+    assert bad["ok"] is False
+
+    db = database.SessionLocal()
+    try:
+        db.query(EngineVirtualPosition).filter_by(deployment_id=dep_id).delete()
+        db.query(EngineVirtualOrder).filter_by(deployment_id=dep_id).delete()
         db.query(EngineDeployment).filter(EngineDeployment.id == dep_id).delete()
         db.commit()
     finally:

@@ -69,6 +69,51 @@ def _close(a: Any, b: Any, *, abs_tol: float = ABS_TOL, rel_tol: float = 1e-4) -
     return abs(left - right) <= max(abs_tol, abs(right) * rel_tol)
 
 
+def reconstruct_positions(
+    orders: List[Dict[str, Any]],
+) -> tuple[Dict[str, Dict[str, float]], List[Dict[str, Any]]]:
+    """按成交逐笔重建持仓：数量、含费成本、已实现盈亏。不调用引擎代码。
+
+    返回 `(positions, oversells)`；卖出数量大于当时持仓会记入 oversells，
+    由调用方报告为 FAIL（引擎会把数量夹到 0，但账户语义上不允许超卖）。
+    """
+    filled = [order for order in orders if str(order["status"]).upper() == "FILLED"]
+    filled.sort(key=lambda order: (str(order.get("filled_bar_date") or order.get("signal_bar_date") or ""), int(order["id"])))
+    positions: Dict[str, Dict[str, float]] = {}
+    oversells: List[Dict[str, Any]] = []
+    for order in filled:
+        symbol = str(order["symbol"])
+        state = positions.setdefault(symbol, {"qty": 0.0, "avg": 0.0, "realized": 0.0})
+        qty = float(order["filled_qty"] or 0.0)
+        price = float(order["fill_price"] or 0.0)
+        notional = float(order["notional"] or 0.0)
+        fee = float(order["fee"] or 0.0)
+        side = str(order["side"]).upper()
+        if side == "BUY":
+            total_qty = state["qty"] + qty
+            if total_qty > 1e-12:
+                # 买入费用计入成本（与引擎一致）
+                state["avg"] = (state["qty"] * state["avg"] + notional + fee) / total_qty
+            state["qty"] = total_qty
+        elif side == "SELL":
+            if qty > state["qty"] + 1e-6:
+                oversells.append(
+                    {
+                        "symbol": symbol,
+                        "order_id": int(order["id"]),
+                        "sold_qty": qty,
+                        "held_qty": state["qty"],
+                    }
+                )
+            matched = min(state["qty"], qty)
+            if matched > 1e-12:
+                state["realized"] += (price - state["avg"]) * matched - fee
+            state["qty"] = max(0.0, state["qty"] - qty)
+            if state["qty"] <= 1e-9:
+                state["avg"] = 0.0
+    return positions, oversells
+
+
 def verify(deployment_id: int | None = None) -> Dict[str, Any]:
     checks: List[Dict[str, Any]] = []
 
@@ -197,6 +242,51 @@ def verify(deployment_id: int | None = None) -> Dict[str, Any]:
             and str(order["status"]).upper() == "PENDING_NEXT_OPEN"
         }
 
+        # 持仓成本与已实现盈亏：用成交逐笔重建后与库里的持仓行对账
+        rebuilt, oversells = reconstruct_positions(orders_by_dep.get(dep_id, []))
+        for item in oversells:
+            add(
+                "FAIL",
+                dep_id,
+                "OVERSELL",
+                f"{item['symbol']} 卖出 {item['sold_qty']} 但当时只持有 {item['held_qty']}（订单 {item['order_id']}）",
+            )
+        db_positions = {str(pos["symbol"]): pos for pos in pos_by_dep.get(dep_id, [])}
+        for symbol, expected in rebuilt.items():
+            row = db_positions.get(symbol)
+            if row is None:
+                if expected["qty"] > 1e-9:
+                    add(
+                        "FAIL",
+                        dep_id,
+                        "MISSING_POSITION_ROW",
+                        f"{symbol} 按成交应有 {expected['qty']} 股持仓，但账本里没有持仓行",
+                    )
+                continue
+            qty = float(row["quantity"] or 0.0)
+            avg = float(row["avg_entry_price"] or 0.0)
+            realized = float(row["realized_pnl"] or 0.0)
+            if abs(qty - expected["qty"]) > 1e-6:
+                add(
+                    "FAIL",
+                    dep_id,
+                    "POSITION_QTY_MISMATCH",
+                    f"{symbol} 持仓数量 {qty} != 按成交重建 {expected['qty']}",
+                )
+            if expected["qty"] > 1e-9 and abs(avg - expected["avg"]) > max(1e-4, abs(expected["avg"]) * 1e-5):
+                add(
+                    "FAIL",
+                    dep_id,
+                    "POSITION_AVG_MISMATCH",
+                    f"{symbol} 成本价 {avg:.6f} != 按成交重建 {expected['avg']:.6f}",
+                )
+            if abs(realized - expected["realized"]) > 0.05:
+                add(
+                    "FAIL",
+                    dep_id,
+                    "POSITION_REALIZED_MISMATCH",
+                    f"{symbol} 已实现盈亏 {realized:.4f} != 按成交重建 {expected['realized']:.4f}",
+                )
         duplicate_sig = {sid: cnt for sid, cnt in seen_signals.items() if cnt > 1}
         if duplicate_sig:
             add(
