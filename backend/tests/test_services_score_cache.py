@@ -1,0 +1,149 @@
+"""评分缓存与启动预热：让首屏 /api/signals/active 从 25 秒降到"打开就有"。
+
+这里验证四件事：
+1. 缓存只保留未过期条目，且条目数有硬上限（内存可预期）；
+2. 预热按股票池逐个算、单个失败不中断、成功的写缓存；
+3. 已有未过期缓存时预热不重复调用评估器；
+4. `/api/signals/active` 默认读缓存并如实返回 hits/misses/warmup，`refresh=true` 强制重算。
+"""
+
+from __future__ import annotations
+
+import time
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import database
+from api import signals as signals_api
+from main import app
+from services import score_cache
+
+
+@pytest.fixture()
+def client(monkeypatch) -> TestClient:
+    database.init_db()
+    score_cache.clear()
+    monkeypatch.setattr(signals_api, "_get_account", lambda db: SimpleNamespace(cash=100_000.0))
+    yield TestClient(app)
+    score_cache.clear()
+
+
+def _fake_scores(symbol: str) -> dict:
+    return {
+        "symbol": symbol,
+        "name": f"{symbol} Inc.",
+        "price": 100.0,
+        "change_percent": 0.5,
+        "price_as_of": "2026-12-08T20:00:00+00:00",
+        "data_quality": {"score_status": "OK", "quote_source": "test", "quote_quality": "DELAYED"},
+        "investment_score": 60.0,
+        "timing_score": 60.0,
+        "risk_score": 40.0,
+        "composite_score": 62.0,
+    }
+
+
+def test_put_get_roundtrip_and_ttl():
+    score_cache.put_score("nvda", {"a": 1})
+    assert score_cache.get_score("NVDA") == {"a": 1}
+
+    score_cache.put_score("NVDA", {"a": 2}, stored_at=time.time() - 10_000)
+    assert score_cache.get_score("NVDA", max_age_seconds=60) is None
+    # 过期条目会被移除，不会在后续请求里"复活"。
+    assert score_cache.size() == 0
+
+
+def test_cache_is_bounded(monkeypatch):
+    monkeypatch.setattr(score_cache, "MAX_ENTRIES", 3)
+    base = time.time()
+    for index in range(5):
+        score_cache.put_score(f"S{index}", {"i": index}, stored_at=base + index)
+    assert score_cache.size() == 3
+    assert score_cache.get_score("S0") is None
+    assert score_cache.get_score("S4") == {"i": 4}
+
+
+def test_warm_scores_fills_cache_and_reports_progress():
+    seen = []
+
+    def fake(symbol: str) -> dict:
+        seen.append(symbol)
+        return {"symbol": symbol}
+
+    state = score_cache.warm_scores(["A", "b", "A"], evaluator=fake)
+    assert seen == ["A", "B"]
+    assert state["total"] == 2 and state["done"] == 2 and state["failed"] == 0
+    assert state["running"] is False and state["finished_at"] is not None
+    assert score_cache.get_score("A") == {"symbol": "A"}
+
+    seen.clear()
+    again = score_cache.warm_scores(["A", "B"], evaluator=fake)
+    assert seen == []  # 未过期缓存直接命中，不重复计算
+    assert again["done"] == 2
+
+
+def test_warm_scores_counts_failures_without_stopping():
+    def fake(symbol: str) -> dict:
+        if symbol == "BAD":
+            raise RuntimeError("provider down")
+        return {"symbol": symbol}
+
+    state = score_cache.warm_scores(["BAD", "GOOD"], evaluator=fake)
+    assert state["failed"] == 1 and state["done"] == 2
+    assert score_cache.get_score("BAD") is None  # 失败不缓存
+    assert score_cache.get_score("GOOD") == {"symbol": "GOOD"}
+    assert state["last_error"].startswith("BAD:")
+
+
+def test_active_signals_serves_cached_scores_and_reports_hits(client, monkeypatch):
+    calls = {"n": 0}
+
+    def fake_eval(symbol: str, **kwargs):
+        calls["n"] += 1
+        return _fake_scores(symbol)
+
+    monkeypatch.setattr(
+        signals_api.ScoreFusionEngine, "evaluate_symbol", staticmethod(fake_eval)
+    )
+    monkeypatch.setattr(
+        signals_api.DecisionMatrixEngine,
+        "evaluate",
+        staticmethod(
+            lambda symbol, scores: {
+                "level": "L3",
+                "type": "DAILY_OBSERVATION",
+                "title": f"观察 · {symbol}",
+                "rationale": "测试用固定决策",
+                "action_required": "HOLD_OR_OBSERVE",
+                "urgency": "LOW",
+            }
+        ),
+    )
+
+    first = client.get("/api/signals/active")
+    assert first.status_code == 200, first.text
+    body = first.json()
+    total = body["total_count"]
+    assert total >= 1
+    assert body["cache"]["misses"] == total
+    assert body["cache"]["hits"] == 0
+    assert body["cache"]["forced_refresh"] is False
+    assert "warmup" in body["cache"]
+    computed = calls["n"]
+    assert computed == total
+
+    second = client.get("/api/signals/active")
+    assert second.status_code == 200
+    cached = second.json()
+    assert cached["cache"]["hits"] == total
+    assert cached["cache"]["misses"] == 0
+    assert calls["n"] == computed  # 没有重复计算
+
+    forced = client.get("/api/signals/active?refresh=true")
+    assert forced.status_code == 200
+    refreshed = forced.json()
+    assert refreshed["cache"]["forced_refresh"] is True
+    assert refreshed["cache"]["misses"] == total
+    assert calls["n"] == computed * 2

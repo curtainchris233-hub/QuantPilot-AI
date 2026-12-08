@@ -26,6 +26,18 @@
             ],
             "title": "As Of"
           },
+          "cache": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache"
+          },
           "errors": {
             "default": [],
             "items": {
@@ -34147,8 +34159,22 @@
     },
     "/api/signals/active": {
       "get": {
-        "description": "Returns active signals categorized into L1 Risk Exits, L2 Trade Setups,\nand L3 Watchlist.\n\nEvaluation failures are reported explicitly: `failed_count` and `errors`.\nThe UI must not render \"no risk alerts\" when evaluation itself failed.",
+        "description": "Returns active signals categorized into L1 Risk Exits, L2 Trade Setups,\nand L3 Watchlist.\n\nEvaluation failures are reported explicitly: `failed_count` and `errors`.\nThe UI must not render \"no risk alerts\" when evaluation itself failed.\n\nScores come from the process-local cache filled by the startup warmup; the first\ncold request used to take ~25s. `refresh=true` forces a full recompute.",
         "operationId": "get_active_signals_api_signals_active_get",
+        "parameters": [
+          {
+            "description": "跳过进程内评分缓存，强制对全池重算（首屏默认用缓存/预热门结果）",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "跳过进程内评分缓存，强制对全池重算（首屏默认用缓存/预热门结果）",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -34159,6 +34185,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Active Signals",

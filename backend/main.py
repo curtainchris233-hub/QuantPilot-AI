@@ -108,6 +108,25 @@ def _run_startup_quote_warmup() -> None:
     except Exception as exc:
         logger.debug("Startup quote warmup skipped: %s", exc)
 
+    # 报价预热完再预热"信号评分"：首屏 /api/signals/active 冷启动实测 25 秒，
+    # 根因是没人提前算过，不是算法慢。这里在后台把默认股票池算一遍放进进程缓存。
+    try:
+        from services.score_cache import warm_scores
+
+        from config import settings as _settings
+        from runtime_config import get_runtime_config
+
+        universe = list(get_runtime_config().get("default_universe") or _settings.DEFAULT_UNIVERSE)
+        state = warm_scores(universe)
+        logger.info(
+            "Startup score warmup finished (%s/%s evaluated, %s failed).",
+            state.get("done", 0),
+            state.get("total", 0),
+            state.get("failed", 0),
+        )
+    except Exception as exc:
+        logger.debug("Startup score warmup skipped: %s", exc)
+
 
 def _should_run_startup_warmup() -> bool:
     if os.environ.get("PYTEST_CURRENT_TEST"):

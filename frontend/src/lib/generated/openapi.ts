@@ -12,6 +12,7 @@ export interface components {
     ActiveSignalsResponse: {
       account_equity?: number | null;
       as_of?: string | null;
+      cache?: Record<string, unknown> | null;
       errors?: Array<Record<string, unknown>>;
       evaluated_count?: number;
       failed_count?: number;
@@ -6675,7 +6676,9 @@ export interface operations {
   get_active_signals_api_signals_active_get: {
     parameters: {
       path?: never;
-      query?: never;
+      query?: {
+        refresh?: boolean;
+      };
       header?: never;
     };
     requestBody?: never;
@@ -6683,6 +6686,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ActiveSignalsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

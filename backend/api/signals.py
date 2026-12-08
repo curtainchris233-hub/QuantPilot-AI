@@ -105,13 +105,21 @@ def _get_account(db) -> SimulatedAccount:
     response_model=ActiveSignalsResponse,
     response_model_exclude_unset=True,
 )
-def get_active_signals():
+def get_active_signals(
+    refresh: bool = Query(
+        False,
+        description="跳过进程内评分缓存，强制对全池重算（首屏默认用缓存/预热门结果）",
+    ),
+):
     """
     Returns active signals categorized into L1 Risk Exits, L2 Trade Setups,
     and L3 Watchlist.
 
     Evaluation failures are reported explicitly: `failed_count` and `errors`.
     The UI must not render "no risk alerts" when evaluation itself failed.
+
+    Scores come from the process-local cache filled by the startup warmup; the first
+    cold request used to take ~25s. `refresh=true` forces a full recompute.
     """
     l1: List[Dict[str, Any]] = []
     l2: List[Dict[str, Any]] = []
@@ -134,11 +142,21 @@ def get_active_signals():
         db.close()
 
     from runtime_config import get_runtime_config
+    from services.score_cache import DEFAULT_TTL_SECONDS, get_score, put_score, warmup_state
+
     universe = get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE
+    cache_hits = 0
+    cache_misses = 0
 
     for sym in universe:
         try:
-            scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
+            scores = None if refresh else get_score(sym, max_age_seconds=DEFAULT_TTL_SECONDS)
+            if scores is not None:
+                cache_hits += 1
+            else:
+                scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
+                put_score(sym, scores)
+                cache_misses += 1
             if scores["data_quality"]["score_status"] == "UNAVAILABLE":
                 errors.append({"symbol": sym, "message": "行情不可用，未参与评估"})
                 continue
@@ -189,6 +207,14 @@ def get_active_signals():
         "errors": errors,
         "account_equity": round(equity, 2) if equity is not None else None,
         "as_of": datetime.now(timezone.utc).isoformat(),
+        # 缓存与预热状态：让"为什么这次很快/还在预热"可解释，而不是神秘延迟。
+        "cache": {
+            "hits": cache_hits,
+            "misses": cache_misses,
+            "ttl_seconds": DEFAULT_TTL_SECONDS,
+            "forced_refresh": bool(refresh),
+            "warmup": warmup_state(),
+        },
     }
 
 

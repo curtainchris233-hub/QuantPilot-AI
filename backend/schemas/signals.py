@@ -28,6 +28,8 @@ class ActiveSignalsResponse(FlexibleSchema):
     errors: List[Dict[str, Any]] = []
     account_equity: Optional[float] = None
     as_of: Optional[str] = None
+    #: 进程内评分缓存命中与启动预热进度（hits / misses / ttl_seconds / warmup）。
+    cache: Optional[Dict[str, Any]] = None
 
 
 class DailyBriefResponse(FlexibleSchema):
