@@ -98,6 +98,12 @@ ACTIVE_BACKEND_PREFIXES = (
     "adapters",
     "research",
     "models",
+    # 这些包里的模块也会在 import 时捕获 SessionLocal；不重绑的话，
+    # e2e 隔离库只对 API 生效，后台服务仍读写真实库（已实际踩到）。
+    "trading",
+    "services",
+    "sentinel",
+    "engine",
 )
 
 
