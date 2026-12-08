@@ -6434,6 +6434,18 @@
             "title": "Cash Weight",
             "type": "number"
           },
+          "consistency": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consistency"
+          },
           "diagnostics": {
             "anyOf": [
               {
@@ -6445,6 +6457,18 @@
               }
             ],
             "title": "Diagnostics"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution"
           },
           "gross_exposure": {
             "default": 0.0,

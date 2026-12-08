@@ -1023,7 +1023,9 @@ export interface components {
     EnginePortfolioTargetPreviewResponse: {
       as_of: string;
       cash_weight?: number;
+      consistency?: Record<string, unknown> | null;
       diagnostics?: Record<string, unknown> | null;
+      execution?: Record<string, unknown> | null;
       gross_exposure?: number;
       inputs?: Record<string, unknown> | null;
       notes?: Array<string>;

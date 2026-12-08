@@ -118,6 +118,13 @@ def test_negative_weight_is_rejected():
         )
 
 
+def test_weights_summing_over_one_are_rejected_with_a_clear_message():
+    with pytest.raises(ValueError, match="超过 1.0"):
+        preview_portfolio_target(
+            {"as_of": "2026-12-08", "weights": {"A": 0.8, "B": 0.5}}
+        )
+
+
 def test_missing_as_of_is_rejected():
     with pytest.raises(ValueError, match="as_of"):
         preview_portfolio_target({"weights": {"NVDA": 0.5}})
@@ -146,3 +153,68 @@ def test_api_rejects_invalid_payload_with_explicit_code(client):
     )
     assert r.status_code == 400
     assert r.json()["detail"]["code"] == "INVALID_PORTFOLIO_PREVIEW"
+
+
+def test_execution_block_is_the_same_function_the_order_path_uses():
+    """预览里的执行口径必须与部署实际调用的函数逐位一致。"""
+    import random
+
+    from engine.portfolio_backtester import _apply_weight_cap
+
+    rng = random.Random(20261209)
+    for _ in range(30):
+        n = rng.randint(1, 6)
+        raw = {f"S{i}": rng.uniform(0.01, 1.0) for i in range(n)}
+        scale = sum(raw.values()) / rng.uniform(0.5, 1.0)
+        raw = {key: value / scale for key, value in raw.items()}
+        cap = rng.choice([0.1, 0.2, 0.35, 0.5, 1.0])
+        res = preview_portfolio_target(
+            {"as_of": "2026-12-08", "weights": raw, "spec": {"max_symbol_weight": cap}}
+        )
+        execution = {item["symbol"]: item["weight"] for item in res["execution"]["weights"]}
+        assert execution == _apply_weight_cap(raw, cap)
+
+
+def test_consistency_flags_redistribution_instead_of_hiding_it():
+    res = preview_portfolio_target(
+        {
+            "as_of": "2026-12-08",
+            "weights": {"A": 0.8, "B": 0.1, "C": 0.1},
+            "spec": {"max_symbol_weight": 0.35},
+        }
+    )
+    chain = {item["symbol"]: item["weight"] for item in res["weights"]}
+    execution = {item["symbol"]: item["weight"] for item in res["execution"]["weights"]}
+    assert chain == {"A": 0.35, "B": 0.1, "C": 0.1}
+    assert res["cash_weight"] == pytest.approx(0.45)
+    assert execution == {"A": 0.35, "B": 0.325, "C": 0.325}
+    assert res["consistency"]["same"] is False
+    diffs = {item["symbol"]: item for item in res["consistency"]["differences"]}
+    assert diffs["B"]["constraint_chain"] == 0.1
+    assert diffs["B"]["execution"] == 0.325
+
+
+def test_consistency_is_true_when_both_paths_agree():
+    res = preview_portfolio_target(
+        {
+            "as_of": "2026-12-08",
+            "weights": {"A": 0.3, "B": 0.3, "C": 0.4},
+            "spec": {"max_symbol_weight": 0.5},
+        }
+    )
+    assert res["consistency"]["same"] is True
+    assert res["consistency"]["differences"] == []
+
+
+def test_consistency_flags_normalization_when_input_does_not_sum_to_one():
+    res = preview_portfolio_target(
+        {
+            "as_of": "2026-12-08",
+            "weights": {"A": 0.3, "B": 0.3},
+            "spec": {"max_symbol_weight": 1.0},
+        }
+    )
+    execution = {item["symbol"]: item["weight"] for item in res["execution"]["weights"]}
+    assert execution == {"A": 0.5, "B": 0.5}
+    assert res["consistency"]["same"] is False
+    assert res["consistency"]["max_abs_weight_diff"] > 0

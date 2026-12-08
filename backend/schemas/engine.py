@@ -772,6 +772,9 @@ class EnginePortfolioTargetPreviewResponse(FlexibleSchema):
     trading_unit: Optional[Dict[str, Any]] = None
     notes: List[str] = []
     inputs: Optional[Dict[str, Any]] = None
+    #: 部署实际下单口径（归一 + 超限回补）与两套口径的差异对照。
+    execution: Optional[Dict[str, Any]] = None
+    consistency: Optional[Dict[str, Any]] = None
 
 
 class EngineReplayParityResponse(FlexibleSchema):

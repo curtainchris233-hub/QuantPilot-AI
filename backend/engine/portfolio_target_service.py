@@ -116,6 +116,14 @@ def preview_portfolio_target(payload: Mapping[str, Any]) -> Dict[str, Any]:
         raise ValueError("as_of 不能为空（例如 2026-12-08）")
 
     weights = _normalize_weights(payload.get("weights"))
+    total_weight = sum(abs(value) for value in weights.values())
+    if total_weight > 1.0 + 1e-9:
+        # 组合契约要求调用方先归一化，不允许"组合层悄悄裁剪"。执行口径会自动归一，
+        # 两套口径在这里就会出现分歧，所以直接拒绝并说清楚。
+        raise ValueError(
+            f"weights 合计 {total_weight:.6f} 超过 1.0；请先归一化再预览"
+            "（部署执行口径会自动归一，但约束链不会悄悄裁剪）。"
+        )
     notes: list[str] = []
 
     prices_raw = payload.get("prices") or {}
@@ -191,5 +199,55 @@ def preview_portfolio_target(payload: Mapping[str, Any]) -> Dict[str, Any]:
         "equity": equity,
         "prices_given": bool(prices),
         "current_weights_given": bool(current_weights),
+    }
+
+    # 执行口径对照：部署下单走的是 normalize_and_cap_weights（归一 + 单标的上限，
+    # 超限部分回补其它标的），与上面的"只减不增"约束链不是同一套语义。
+    # 这里把两者并排给出并明确标出差异，避免"预览一套、执行另一套"却无人知晓。
+    from quant_core.portfolio import normalize_and_cap_weights
+
+    execution_weights = normalize_and_cap_weights(weights, float(max_symbol_weight))
+    execution_gross = round(sum(execution_weights.values()), 6)
+    chain_map = {str(item["symbol"]): float(item["weight"]) for item in result["weights"]}
+    symbols = sorted(set(chain_map) | set(execution_weights))
+    differences = []
+    for symbol in symbols:
+        chain_value = round(chain_map.get(symbol, 0.0), 6)
+        exec_value = round(execution_weights.get(symbol, 0.0), 6)
+        if abs(chain_value - exec_value) > 1e-6:
+            differences.append(
+                {
+                    "symbol": symbol,
+                    "constraint_chain": chain_value,
+                    "execution": exec_value,
+                    "abs_diff": round(abs(chain_value - exec_value), 6),
+                }
+            )
+    result["execution"] = {
+        "model": "normalize_and_cap_weights",
+        "weights": [
+            {"symbol": symbol, "weight": float(weight)}
+            for symbol, weight in sorted(execution_weights.items())
+        ],
+        "gross_exposure": execution_gross,
+        "cash_weight": round(max(0.0, 1.0 - execution_gross), 6),
+        "redistributes_excess": True,
+        "applies_other_constraints": False,
+        "note_zh": (
+            "部署实际下单口径：只做归一 + 单标的上限裁剪，超限部分回补其它标的；"
+            "不应用现金缓冲、换手阈值、整手取整与最小名义额。"
+        ),
+    }
+    result["consistency"] = {
+        "same": not differences,
+        "max_abs_weight_diff": max((item["abs_diff"] for item in differences), default=0.0),
+        "differences": differences,
+        "note_zh": (
+            "完全一致。"
+            if not differences
+            else "两套口径在本组权重上给出不同结果：约束链把输入当作绝对权重"
+            "（未用满的部分留作现金、超限只减不增），执行口径会先归一化，并把超限"
+            "部分回补给其它标的。切换执行口径前以本对照为准。"
+        ),
     }
     return result
