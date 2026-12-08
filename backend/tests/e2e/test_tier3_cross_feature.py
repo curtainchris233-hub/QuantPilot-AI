@@ -603,6 +603,34 @@ def test_t3_18e_signals_portfolio_and_trading_overview_agree(client, provider_ha
             db.close()
 
 
+def test_t3_18f_po3_levels_expose_only_real_structure(client, provider_harness, e2e_helpers):
+    """PO3 结构位必须来自真实 K 线；样本不足或标的非法时如实失败。"""
+    e2e_helpers.clear_runtime_caches()
+    resp = client.get("/api/market/po3-levels/NVDA")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["available"] is True, body
+    assert body["levels"], body
+    assert body["disclaimer_zh"] and "不是预测" in body["disclaimer_zh"]
+    assert body["as_of"] and body["bars_used"] >= 30
+
+    bars = client.get("/api/market/bars/NVDA", params={"interval": "1d", "period": "1y"}).json()
+    assert isinstance(bars, list) and bars
+    highs = [float(bar["high"]) for bar in bars]
+    lows = [float(bar["low"]) for bar in bars]
+    closes = [float(bar["close"]) for bar in bars]
+
+    for level in body["levels"]:
+        price = float(level["price"])
+        assert price > 0
+        assert level["role"] in ("support", "resistance", "pivot")
+        assert 0 <= int(level["strength"]) <= 100
+        assert any(abs(price - value) <= 0.05 for value in highs + lows + closes), level
+
+    bad = client.get("/api/market/po3-levels/NOT_A_SYMBOL")
+    assert bad.status_code in (400, 422), bad.text
+
+
 def test_t3_19_f14_x_f16_config_llm_resolution_and_mask_secret_isolation(client, monkeypatch, provider_harness, e2e_helpers):
     from config import mask_secret
 

@@ -12,12 +12,14 @@
  * - 后端没有的字段（成交额、换手率）显示「不可用」并说明原因，不用现价 × 成交量估算冒充。
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import clsx from "clsx";
 import { ArrowRight, Info } from "lucide-react";
 import { Pill, SegmentedTabs } from "@/components/ui";
-import type { Quote } from "@/lib/api";
+import { fetchPo3Levels, type Quote, type Po3LevelsResponse } from "@/lib/api";
+import { selectChartLevels } from "@/lib/po3Levels";
+import { usePreferences } from "@/lib/preferences";
 import type { StockDetail } from "./useStockDetail";
 import { useStockBars } from "./useStockDetail";
 import {
@@ -130,7 +132,30 @@ export function StockChartCard({
 }) {
   const { symbol, marketCode, currency, quote } = detail;
   const [innerTab, setInnerTab] = useState<ChartTab>("day");
+  const { isDark } = usePreferences();
+  const [po3, setPo3] = useState<Po3LevelsResponse | null>(null);
   const tab = controlledTab ?? innerTab;
+
+  /** PO3 结构位只作图表参考线；取不到就什么都不画，不编造价位。 */
+  useEffect(() => {
+    let alive = true;
+    setPo3(null);
+    fetchPo3Levels(symbol)
+      .then((data) => {
+        if (alive) setPo3(data);
+      })
+      .catch(() => {
+        if (alive) setPo3(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [symbol]);
+
+  const srLevels = useMemo(() => {
+    if (!po3?.available || !po3.levels?.length) return [];
+    return selectChartLevels(po3.levels, po3.reference_close, { isDark });
+  }, [po3, isDark]);
   const [range, setRange] = useState<string>(() => {
     const valid = RANGES.some((r) => r.id === initialPeriod);
     return valid && initialPeriod ? initialPeriod : "6mo";
@@ -285,6 +310,7 @@ export function StockChartCard({
             bars={bars}
             symbol={symbol}
             currency={currency}
+            srLevels={srLevels}
             intervalLabel={INTERVAL_LABEL[activeTab.interval] || "日线"}
             height={height}
           />

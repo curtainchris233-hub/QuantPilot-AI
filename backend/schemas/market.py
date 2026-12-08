@@ -337,6 +337,28 @@ class SrAnchorsResponse(FlexibleSchema):
     bottom_fishing_suppressed: Optional[bool] = None
 
 
+class Po3LevelsResponse(FlexibleSchema):
+    """PO3（Power of Three / AMD）结构位：只给真实结构与扫单事实，不预测阶段。"""
+
+    symbol: str
+    market: Optional[str] = None
+    currency: Optional[str] = None
+    available: bool = False
+    reason: Optional[str] = None
+    as_of: Optional[str] = None
+    bars_used: Optional[int] = None
+    reference_close: Optional[float] = None
+    atr_14: Optional[float] = None
+    tolerance: Optional[float] = None
+    range_20d: Optional[Dict[str, Any]] = None
+    levels: List[Dict[str, Any]] = []
+    recent_sweeps: List[Dict[str, Any]] = []
+    context_zh: Optional[str] = None
+    lens_zh: Optional[str] = None
+    disclaimer_zh: Optional[str] = None
+    provenance: Optional[Dict[str, Any]] = None
+
+
 class MarketTemperatureResponse(FlexibleSchema):
     available: Optional[bool] = None
     temperature_score: Optional[float] = None

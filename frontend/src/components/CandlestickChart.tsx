@@ -9,6 +9,7 @@ import {
   type CandlestickData,
   type HistogramData,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type LineData,
   type Time,
@@ -35,6 +36,7 @@ import {
 } from "@/lib/indicators";
 import { usePreferences } from "@/lib/preferences";
 import { Badge, EmptyBlock, Pill, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import type { ChartSrLine } from "@/lib/po3Levels";
 
 const ACTIVE_VIEWPORT_WINDOW = 2000;
 const MAX_PAN_HISTORY_WINDOW = 10000;
@@ -199,6 +201,7 @@ export function CandlestickChart({
   replayMode = false,
   replayCutoffLabel = null,
   linkedCrosshairTime = null,
+  srLevels = [],
   onCrosshairTimeChange,
   onRequestMoreHistory,
 }: {
@@ -210,6 +213,8 @@ export function CandlestickChart({
   replayMode?: boolean;
   replayCutoffLabel?: string | null;
   linkedCrosshairTime?: Time | null;
+  /** PO3 结构位（来自真实 K 线）；只画最近的几条，不改变图表布局。 */
+  srLevels?: ChartSrLine[];
   onCrosshairTimeChange?: (time: Time | null) => void;
   onRequestMoreHistory?: (requestedWindowBars: number) => void;
 }) {
@@ -306,6 +311,8 @@ export function CandlestickChart({
   const bollUpRef = useRef<ISeriesApi<"Line"> | null>(null);
   const bollLoRef = useRef<ISeriesApi<"Line"> | null>(null);
   const renderedBarsRef = useRef<Bar[]>([]);
+  const srLinesRef = useRef<IPriceLine[]>([]);
+  const [chartGeneration, setChartGeneration] = useState(0);
   const barMapRef = useRef<Map<string, { bar: Bar; prev: Bar | null }>>(new Map());
   const isIntradayRef = useRef(isIntraday);
   isIntradayRef.current = isIntraday;
@@ -534,6 +541,8 @@ export function CandlestickChart({
     });
     ro.observe(el);
 
+    setChartGeneration((value) => value + 1);
+
     return () => {
       if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
       ro.disconnect();
@@ -552,6 +561,38 @@ export function CandlestickChart({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasEnoughBars, effectiveHeight, isIntraday]);
+
+  // PO3 结构位：画成价格线（canvas 内），不新增 DOM、不改变布局与像素基线。
+  // 依赖 chartGeneration：主题/高度切换会重建图表，重建后需要把线补回去。
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    for (const line of srLinesRef.current) {
+      try {
+        series.removePriceLine(line);
+      } catch {
+        // chart 已被重建/销毁，旧句柄失效即可
+      }
+    }
+    srLinesRef.current = [];
+    for (const level of srLevels) {
+      if (!Number.isFinite(level.price) || level.price <= 0) continue;
+      try {
+        srLinesRef.current.push(
+          series.createPriceLine({
+            price: level.price,
+            color: level.color,
+            lineWidth: level.lineWidth,
+            lineStyle: level.lineStyle,
+            axisLabelVisible: true,
+            title: level.title,
+          }),
+        );
+      } catch {
+        // 单条线绘制失败不影响图表
+      }
+    }
+  }, [srLevels, chartGeneration]);
 
   // Incremental series.update() on live bar tick/append vs full setData() on symbol/window reset
   useEffect(() => {

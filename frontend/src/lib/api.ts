@@ -459,3 +459,48 @@ export function fetchFundamentals(
   });
 }
 
+
+
+export type Po3Level = {
+  kind: string;
+  label_zh?: string;
+  price: number;
+  role?: "support" | "resistance" | "pivot" | string;
+  liquidity_side?: string | null;
+  touches?: number | null;
+  last_touch?: string | null;
+  formed_at?: string | null;
+  swept_at?: string | null;
+  sweep_direction?: string | null;
+  strength?: number | null;
+};
+
+export type Po3LevelsResponse = {
+  symbol: string;
+  market?: string | null;
+  currency?: string | null;
+  available: boolean;
+  reason?: string | null;
+  as_of?: string | null;
+  bars_used?: number | null;
+  reference_close?: number | null;
+  atr_14?: number | null;
+  tolerance?: number | null;
+  range_20d?: { low?: number | null; high?: number | null } | null;
+  levels: Po3Level[];
+  recent_sweeps?: Po3Level[];
+  context_zh?: string | null;
+  lens_zh?: string | null;
+  disclaimer_zh?: string | null;
+  provenance?: Record<string, unknown> | null;
+};
+
+/**
+ * PO3 结构性支撑/阻力（真实 K 线高低点 + 等高/等低 + 扫单事实）。
+ * 只用于图表参考位，不参与评级、评分或仓位。
+ */
+export function fetchPo3Levels(symbol: string): Promise<Po3LevelsResponse> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  return request<Po3LevelsResponse>(`/api/market/po3-levels/${sym}`, { timeoutMs: 30_000 });
+}
+

@@ -2028,6 +2028,26 @@ export interface components {
       zhongshu_count?: number;
       [key: string]: unknown;
     };
+    Po3LevelsResponse: {
+      as_of?: string | null;
+      atr_14?: number | null;
+      available?: boolean;
+      bars_used?: number | null;
+      context_zh?: string | null;
+      currency?: string | null;
+      disclaimer_zh?: string | null;
+      lens_zh?: string | null;
+      levels?: Array<Record<string, unknown>>;
+      market?: string | null;
+      provenance?: Record<string, unknown> | null;
+      range_20d?: Record<string, unknown> | null;
+      reason?: string | null;
+      recent_sweeps?: Array<Record<string, unknown>>;
+      reference_close?: number | null;
+      symbol: string;
+      tolerance?: number | null;
+      [key: string]: unknown;
+    };
     PortfolioDiagnosticsResponse: {
       aligned_days?: number | null;
       alignment_mode?: string | null;
@@ -3879,6 +3899,7 @@ export type OrderflowAnalysisResponse = components["schemas"]["OrderflowAnalysis
 export type OrdersReconcileResponse = components["schemas"]["OrdersReconcileResponse"];
 export type ParamHeatmapResponse = components["schemas"]["ParamHeatmapResponse"];
 export type PineScriptExportResponse = components["schemas"]["PineScriptExportResponse"];
+export type Po3LevelsResponse = components["schemas"]["Po3LevelsResponse"];
 export type PortfolioDiagnosticsResponse = components["schemas"]["PortfolioDiagnosticsResponse"];
 export type PredictionsRadarResponse = components["schemas"]["PredictionsRadarResponse"];
 export type PredictionsTrainResponse = components["schemas"]["PredictionsTrainResponse"];
@@ -8184,6 +8205,32 @@ export interface operations {
       };
     };
   };
+  get_symbol_po3_levels_api_market_po3_levels__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        interval?: string;
+        period?: string;
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["Po3LevelsResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_symbol_prediction_api_predictions__symbol__get: {
     parameters: {
       path: {
@@ -11106,6 +11153,9 @@ export interface paths {
   };
   "/api/market/overview": {
     get: operations["get_market_overview_api_market_overview_get"];
+  };
+  "/api/market/po3-levels/{symbol}": {
+    get: operations["get_symbol_po3_levels_api_market_po3_levels__symbol__get"];
   };
   "/api/market/providers/catalog": {
     get: operations["get_market_providers_catalog_api_market_providers_catalog_get"];

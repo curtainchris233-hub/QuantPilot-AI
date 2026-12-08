@@ -37,6 +37,7 @@ from schemas.market import (
     MarketSyncResponse,
     MarketTemperatureResponse,
     OptionsWallResponse,
+    Po3LevelsResponse,
     ProviderCatalogResponse,
     QuoteResponse,
     SecHoldings13FResponse,
@@ -691,6 +692,29 @@ def get_symbol_sr_anchors(
         return get_or_lock_daily_sr_anchors(symbol, force_recompute=refresh)
     except InvalidSymbolError as exc:
         raise _invalid_symbol_http(exc)
+
+
+@router.get(
+    "/po3-levels/{symbol}",
+    response_model=Po3LevelsResponse,
+    response_model_exclude_unset=True,
+)
+def get_symbol_po3_levels(
+    symbol: str,
+    period: str = Query("1y", description="历史区间，默认 1 年日线"),
+    interval: str = Query("1d", description="仅支持日线/周线（1d / 1wk）"),
+    refresh: bool = Query(False, description="跳过缓存重新计算"),
+):
+    """PO3 结构性支撑/阻力：前日高低收、20 日区间、已确认摆动点、等高/等低、
+    以及"扫过又收回"的事实。不判定 accumulation/manipulation/distribution 阶段。"""
+    from services.po3_levels import PO3_DISCLAIMER_ZH, get_po3_levels
+
+    try:
+        return get_po3_levels(symbol, period=period, interval=interval, force_refresh=refresh)
+    except InvalidSymbolError as exc:
+        raise _invalid_symbol_http(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_INTERVAL", "message": str(exc)})
 
 
 @router.get(

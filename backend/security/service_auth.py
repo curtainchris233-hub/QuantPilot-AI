@@ -33,6 +33,7 @@ PUBLIC_READ_ROUTES = {
     "/api/market/regime",
     "/api/market/temperature",
     "/api/market/sr-anchors/{symbol}",
+    "/api/market/po3-levels/{symbol}",
     "/api/market/options/{symbol}",
     "/api/market/macro-calendar",
     "/api/market/guards/{symbol}",

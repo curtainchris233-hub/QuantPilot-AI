@@ -13172,6 +13172,189 @@
         "title": "PineScriptExportResponse",
         "type": "object"
       },
+      "Po3LevelsResponse": {
+        "additionalProperties": true,
+        "description": "PO3（Power of Three / AMD）结构位：只给真实结构与扫单事实，不预测阶段。",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "atr_14": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr 14"
+          },
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bars_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bars Used"
+          },
+          "context_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Zh"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "disclaimer_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disclaimer Zh"
+          },
+          "lens_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lens Zh"
+          },
+          "levels": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "range_20d": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range 20D"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recent_sweeps": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recent Sweeps",
+            "type": "array"
+          },
+          "reference_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Close"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "tolerance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tolerance"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "Po3LevelsResponse",
+        "type": "object"
+      },
       "PortfolioDiagnosticsResponse": {
         "additionalProperties": true,
         "properties": {
@@ -30956,6 +31139,85 @@
           }
         },
         "summary": "Get Market Overview",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/market/po3-levels/{symbol}": {
+      "get": {
+        "description": "PO3 结构性支撑/阻力：前日高低收、20 日区间、已确认摆动点、等高/等低、\n以及\"扫过又收回\"的事实。不判定 accumulation/manipulation/distribution 阶段。",
+        "operationId": "get_symbol_po3_levels_api_market_po3_levels__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "description": "历史区间，默认 1 年日线",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "1y",
+              "description": "历史区间，默认 1 年日线",
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "description": "仅支持日线/周线（1d / 1wk）",
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "description": "仅支持日线/周线（1d / 1wk）",
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "description": "跳过缓存重新计算",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "跳过缓存重新计算",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Po3LevelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Symbol Po3 Levels",
         "tags": [
           "Market Data"
         ]
