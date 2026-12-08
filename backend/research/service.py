@@ -18,9 +18,12 @@ Enforces non-negotiable data-honesty & security invariants:
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import re
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -371,7 +374,100 @@ def _signal_consistency(
     }
 
 
+#: 研究简报缓存：同一标的 + 同一 as_of 在 TTL 内复用同一份结果。
+#: 目的不是省算力，而是让"个股研究 / 交易机会 / 日报"看到同一份结论，
+#: 避免同一时刻两个页面各算一遍、结论还不一致。价格与数据时间随简报返回，
+#: 缓存块如实写出 hit / stored_at，不伪装成实时。
+RESEARCH_CACHE_TTL_SECONDS = 120.0
+RESEARCH_CACHE_MAX_ENTRIES = 128
+
+_RESEARCH_CACHE: Dict[str, Dict[str, Any]] = {}
+_RESEARCH_CACHE_LOCK = threading.Lock()
+
+
+def clear_research_cache() -> None:
+    with _RESEARCH_CACHE_LOCK:
+        _RESEARCH_CACHE.clear()
+
+
+def _research_cache_key(canonical: str, as_of_utc: Optional[str]) -> str:
+    return f"{canonical}|{(as_of_utc or '').strip()}"
+
+
+def _research_cache_get(key: str) -> Optional[tuple[Dict[str, Any], float]]:
+    """返回 `(payload, stored_at)`；命中时 stored_at 必须是写入时间，不能取当前时间。"""
+    with _RESEARCH_CACHE_LOCK:
+        entry = _RESEARCH_CACHE.get(key)
+        if entry is None:
+            return None
+        stored_at = float(entry.get("stored_at") or 0.0)
+        if time.time() - stored_at > RESEARCH_CACHE_TTL_SECONDS:
+            _RESEARCH_CACHE.pop(key, None)
+            return None
+        payload = entry.get("payload")
+        if not isinstance(payload, dict):
+            return None
+        return copy.deepcopy(payload), stored_at
+
+
+def _research_cache_put(key: str, payload: Dict[str, Any], stored_at: float) -> None:
+    with _RESEARCH_CACHE_LOCK:
+        if len(_RESEARCH_CACHE) >= RESEARCH_CACHE_MAX_ENTRIES and key not in _RESEARCH_CACHE:
+            oldest = min(
+                _RESEARCH_CACHE.items(), key=lambda item: item[1].get("stored_at", 0.0)
+            )[0]
+            _RESEARCH_CACHE.pop(oldest, None)
+        _RESEARCH_CACHE[key] = {"stored_at": stored_at, "payload": copy.deepcopy(payload)}
+
+
+def _with_cache_meta(
+    payload: Dict[str, Any], *, hit: bool, stored_at: Optional[float] = None
+) -> Dict[str, Any]:
+    result = copy.deepcopy(payload)
+    stamp = stored_at if stored_at is not None else time.time()
+    result["cache"] = {
+        "hit": bool(hit),
+        "ttl_seconds": RESEARCH_CACHE_TTL_SECONDS,
+        "stored_at": datetime.fromtimestamp(stamp, tz=timezone.utc).isoformat(),
+        "note_zh": (
+            "命中进程内缓存：结论与上次生成时完全一致；价格与数据时间见 provenance。"
+            if hit
+            else "本次重新计算并写入缓存（120 秒内同标的同切点复用）。"
+        ),
+    }
+    return result
+
+
 def generate_research_brief(
+    raw_symbol: str,
+    force_refresh: bool = False,
+    as_of_utc: Optional[str] = None,
+) -> Dict[str, Any]:
+    """对外入口：先查研究缓存，未命中再计算；`force_refresh=True` 跳过缓存。"""
+    ident = resolve_symbol_identity(raw_symbol)
+    # 历史切点（as_of_utc）不缓存：PIT 请求的全部意义就是"按当时可见的数据重算"，
+    # 上游一旦失败或补齐，缓存会把错误的历史结论再端出去 2 分钟。宁可慢，不可错。
+    is_pit_request = bool(str(as_of_utc or "").strip())
+    key = _research_cache_key(ident["canonical"], as_of_utc)
+    if not is_pit_request and not force_refresh:
+        cached = _research_cache_get(key)
+        if cached is not None:
+            cached_payload, cached_at = cached
+            return _with_cache_meta(cached_payload, hit=True, stored_at=cached_at)
+    payload = _build_research_brief(
+        raw_symbol, force_refresh=force_refresh, as_of_utc=as_of_utc
+    )
+    stored_at = time.time()
+    if is_pit_request:
+        result = _with_cache_meta(payload, hit=False, stored_at=stored_at)
+        result["cache"]["note_zh"] = "历史切点（as_of_utc）不缓存：每次都按当时可见数据重算。"
+        result["cache"]["ttl_seconds"] = 0.0
+        return result
+    _research_cache_put(key, payload, stored_at)
+    return _with_cache_meta(payload, hit=False, stored_at=stored_at)
+
+
+def _build_research_brief(
     raw_symbol: str,
     force_refresh: bool = False,
     as_of_utc: Optional[str] = None,

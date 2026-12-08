@@ -62,6 +62,29 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _clear_process_level_caches() -> None:
+    """每个用例都从干净的进程内缓存开始。
+
+    研究简报缓存（120 秒）与评分预热缓存是**进程级**的：上一个用例注册的行情、
+    配置的 LLM 密钥、失败的数据源，会以"缓存命中"的形式泄漏到下一个用例，
+    造成"同样代码在单跑与全量跑结果不同"。缓存本身由专门的用例验证（同一用例内
+    连续调用），这里只保证用例之间互不影响。
+    """
+    try:
+        from research.service import clear_research_cache
+
+        clear_research_cache()
+    except Exception:
+        pass
+    try:
+        from services.score_cache import clear as clear_score_cache
+
+        clear_score_cache()
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _isolate_outbound_notification_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     try:
         from config import settings

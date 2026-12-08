@@ -2271,6 +2271,7 @@ export interface components {
     ResearchBriefResponse: {
       ai_interpretation?: Record<string, unknown> | null;
       asset_class?: string | null;
+      cache?: Record<string, unknown> | null;
       canonical_symbol?: string | null;
       currency?: string | null;
       facts?: Array<Record<string, unknown>>;

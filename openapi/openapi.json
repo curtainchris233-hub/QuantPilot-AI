@@ -14875,6 +14875,18 @@
             ],
             "title": "Asset Class"
           },
+          "cache": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache"
+          },
           "canonical_symbol": {
             "anyOf": [
               {
