@@ -1086,7 +1086,11 @@ def list_broker_accounts() -> Dict[str, Any]:
         for acct in accounts:
             try:
                 snap = latest_snap_by_acct.get(int(acct.id))
-                if snap is None and acct.broker == "local_paper" and not read_only_guard:
+                if (
+                    (snap is None or _local_paper_snapshot_is_stale(db, acct, snap))
+                    and acct.broker == "local_paper"
+                    and not read_only_guard
+                ):
                     adapter = _build_adapter(acct)
                     snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
             except Exception as exc:
@@ -1266,6 +1270,30 @@ def test_broker_account(account_id: int) -> Dict[str, Any]:
         db.close()
 
 
+def _local_paper_snapshot_is_stale(db, acct, snap) -> bool:
+    """本地模拟盘的快照是否落后于账本（账户现金或持仓有过更新）。
+
+    `confirm-order` 写的是 `simulated_account` / `portfolio_holdings`，而交易页读的是
+    `account_snapshots` 的最近一条。没有这个判断，用户刚成交完切到交易页会看到旧权益。
+    """
+    if acct.broker != "local_paper" or snap is None:
+        return snap is None
+    from sqlalchemy import func
+
+    from models.trade import PortfolioHolding, SimulatedAccount
+
+    latest = None
+    acct_row = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
+    if acct_row is not None and acct_row.updated_at is not None:
+        latest = acct_row.updated_at
+    holding_latest = db.query(func.max(PortfolioHolding.updated_at)).scalar()
+    if holding_latest is not None and (latest is None or holding_latest > latest):
+        latest = holding_latest
+    if latest is None or snap.synced_at is None:
+        return False
+    return latest > snap.synced_at
+
+
 def sync_broker_account(account_id: int) -> Dict[str, Any]:
     ensure_trading_tables()
     db = SessionLocal()
@@ -1314,7 +1342,9 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
                     .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
                     .first()
                 )
-                if snap is None and acct.broker == "local_paper":
+                if acct.broker == "local_paper" and (
+                    snap is None or _local_paper_snapshot_is_stale(db, acct, snap)
+                ):
                     adapter = _build_adapter(acct)
                     snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
             except Exception as exc:
