@@ -114,6 +114,72 @@ def reconstruct_positions(
     return positions, oversells
 
 
+def check_fill_costs(order: Dict[str, Any], *, realistic_costs: bool) -> List[Dict[str, str]]:
+    """逐笔检查成交价格、滑点与费用是否自洽（不依赖市场费率常数）。"""
+    findings: List[Dict[str, str]] = []
+    side = str(order["side"]).upper()
+    qty = float(order["filled_qty"] or 0.0)
+    price = float(order["fill_price"] or 0.0)
+    raw = float(order["raw_open_price"] or 0.0)
+    ref = float(order["reference_close_price"] or 0.0)
+    notional = float(order["notional"] or 0.0)
+    fee = float(order["fee"] or 0.0)
+    slip_bps = order.get("slippage_bps")
+    gap_bps = order.get("gap_plus_slip_bps")
+    slip_cost = order.get("slippage_cost")
+
+    if raw > 0 and price > 0:
+        if side == "BUY" and price < raw - 1e-9:
+            findings.append(
+                {"code": "SLIPPAGE_DIRECTION", "message": f"买单成交价 {price} 低于原始开盘价 {raw}"}
+            )
+        if side == "SELL" and price > raw + 1e-9:
+            findings.append(
+                {"code": "SLIPPAGE_DIRECTION", "message": f"卖单成交价 {price} 高于原始开盘价 {raw}"}
+            )
+        expected_slip = abs(price - raw) / raw * 10000.0
+        if slip_bps is not None and abs(float(slip_bps) - expected_slip) > 0.05:
+            findings.append(
+                {
+                    "code": "SLIPPAGE_BPS_MISMATCH",
+                    "message": f"记录滑点 {slip_bps} bps 与成交价推算 {expected_slip:.2f} bps 不一致",
+                }
+            )
+        if slip_cost is not None and abs(float(slip_cost) - abs(price - raw) * qty) > 0.05:
+            findings.append(
+                {
+                    "code": "SLIPPAGE_COST_MISMATCH",
+                    "message": f"记录滑点成本 {slip_cost} 与 |成交价-开盘价|×数量 不一致",
+                }
+            )
+
+    if ref > 0 and price > 0:
+        expected_gap = (
+            (price - ref) / ref * 10000.0 if side == "BUY" else (ref - price) / ref * 10000.0
+        )
+        if gap_bps is not None and abs(float(gap_bps) - expected_gap) > 0.05:
+            findings.append(
+                {
+                    "code": "GAP_BPS_MISMATCH",
+                    "message": f"记录含跳空成本 {gap_bps} bps 与推算 {expected_gap:.2f} bps 不一致",
+                }
+            )
+
+    if realistic_costs and notional > 0:
+        if fee <= 0:
+            findings.append(
+                {"code": "ZERO_FEE_ON_REALISTIC", "message": f"名义额 {notional:.2f} 却记录 0 费用"}
+            )
+        elif fee / notional > 0.03:
+            findings.append(
+                {
+                    "code": "FEE_OUT_OF_RANGE",
+                    "message": f"费用率 {fee / notional * 10000:.2f} bps 超过 300 bps",
+                }
+            )
+    return findings
+
+
 def verify(deployment_id: int | None = None) -> Dict[str, Any]:
     checks: List[Dict[str, Any]] = []
 
@@ -218,6 +284,15 @@ def verify(deployment_id: int | None = None) -> Dict[str, Any]:
                 expected_cash += notional - fee
             else:
                 add("FAIL", dep_id, "BAD_SIDE", f"订单 {order['order_uid']} 方向非法：{side}")
+            for finding in check_fill_costs(
+                order, realistic_costs=bool(dep.get("realistic_costs", 1))
+            ):
+                add(
+                    "FAIL",
+                    dep_id,
+                    finding["code"],
+                    f"订单 {order['order_uid']}: {finding['message']}",
+                )
             sig_id = order["signal_id"]
             if sig_id is not None:
                 seen_signals[int(sig_id)] += 1

@@ -259,3 +259,61 @@ def test_position_cost_mismatch_is_flagged():
         db.commit()
     finally:
         db.close()
+
+
+def _fill_order(**overrides) -> dict:
+    qty = overrides.pop("qty", 10.0)
+    raw = overrides.pop("raw", 100.0)
+    fill = overrides.pop("fill", 100.05)
+    ref = overrides.pop("ref", 99.0)
+    fee = overrides.pop("fee", 0.5)
+    side = overrides.pop("side", "BUY")
+    return {
+        "side": side,
+        "filled_qty": qty,
+        "fill_price": fill,
+        "raw_open_price": raw,
+        "reference_close_price": ref,
+        "notional": qty * fill,
+        "fee": fee,
+        "slippage_cost": abs(fill - raw) * qty,
+        "slippage_bps": abs(fill - raw) / raw * 10000.0,
+        "gap_plus_slip_bps": (
+            (fill - ref) / ref * 10000.0 if side == "BUY" else (ref - fill) / ref * 10000.0
+        ),
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+def test_fill_costs_accept_consistent_buy_and_sell(side):
+    fill = 100.05 if side == "BUY" else 99.95
+    assert ledger.check_fill_costs(_fill_order(side=side, fill=fill), realistic_costs=True) == []
+
+
+def test_fill_cost_direction_is_enforced():
+    bad_buy = ledger.check_fill_costs(_fill_order(fill=99.9), realistic_costs=True)
+    assert [item["code"] for item in bad_buy] == ["SLIPPAGE_DIRECTION"]
+    bad_sell = ledger.check_fill_costs(
+        _fill_order(side="SELL", fill=100.05), realistic_costs=True
+    )
+    assert "SLIPPAGE_DIRECTION" in [item["code"] for item in bad_sell]
+
+
+def test_slippage_and_gap_bookkeeping_must_match_the_fill():
+    order = _fill_order()
+    order["slippage_bps"] = 99.0
+    order["gap_plus_slip_bps"] = 999.0
+    codes = {item["code"] for item in ledger.check_fill_costs(order, realistic_costs=True)}
+    assert {"SLIPPAGE_BPS_MISMATCH", "GAP_BPS_MISMATCH"} <= codes
+
+
+def test_realistic_costs_must_charge_a_plausible_fee():
+    zero = ledger.check_fill_costs(_fill_order(fee=0.0), realistic_costs=True)
+    assert [item["code"] for item in zero] == ["ZERO_FEE_ON_REALISTIC"]
+    # 非真实成本模式允许自定义费用为 0
+    assert ledger.check_fill_costs(_fill_order(fee=0.0), realistic_costs=False) == []
+    too_high = ledger.check_fill_costs(
+        _fill_order(qty=1.0, fill=100.0, fee=10.0), realistic_costs=True
+    )
+    assert "FEE_OUT_OF_RANGE" in [item["code"] for item in too_high]
