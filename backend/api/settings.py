@@ -621,6 +621,23 @@ def _build_subsystems_v2(
         )
         df_next = None
         df_blocks = False
+    # 行情基准新鲜度：源在线 ≠ 数据是新的。这里把"最新日线停在哪一天"也纳入健康判断。
+    md_health = (prefetched or {}).get("market_data_health") or {}
+    md_stale = list(md_health.get("stale_markets") or [])
+    md_missing = list(md_health.get("missing_markets") or [])
+    if db_ok and df_status == "healthy" and (md_stale or md_missing):
+        from services.market_data_health import describe_staleness
+
+        df_status = "degraded"
+        df_fresh = "stale"
+        df_label = (
+            f"行情缓存落后：{describe_staleness(md_health)}"
+            if md_stale
+            else "行情基准数据缺失，无法确认数据新鲜度"
+        )
+        df_next = "运行一次行情同步任务后复查；落后期间评级与信号只使用已收盘的旧数据。"
+        df_blocks = False
+
     data_feeds_entry = {
         "key": "data_feeds",
         "status": df_status,
@@ -641,6 +658,7 @@ def _build_subsystems_v2(
             "cooldown_providers": cooldown_cnt,
             "redis_configured": bool(redis_info.get("redis_configured")),
             "redis_connected": redis_info.get("redis_connected"),
+            "bar_freshness": md_health,
         },
     }
 
@@ -1073,6 +1091,14 @@ def _prefetch_health_db_snapshot(runtime_mode: str) -> Dict[str, Any]:
                 out["data_source_health_rows"] = db.query(DataSourceHealth).all()
             except Exception:
                 pass
+
+            # 行情新鲜度：直接看基准标的最新日线，避免"接口返回 200 但数据停在几天前"。
+            try:
+                from services.market_data_health import load_market_data_health
+
+                out["market_data_health"] = load_market_data_health(db=db)
+            except Exception as exc:  # 健康检查自身不能因为新鲜度查询失败而崩
+                out["market_data_health"] = {"ok": None, "error": type(exc).__name__}
 
             if runtime_mode != "local_research":
                 try:
