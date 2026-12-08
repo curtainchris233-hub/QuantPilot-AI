@@ -62,6 +62,7 @@ from engine.portfolio_backtester import (
     prepare_portfolio_data,
     run_portfolio_backtest,
 )
+from quant_core.portfolio import NORMALIZATION_MODEL
 from engine.risk_overlay import (
     RiskOverlayConfig,
     apply_cash_parking_overlay,
@@ -175,6 +176,28 @@ def _fetch_bars_parallel(symbols: Sequence[str], *, period: str = "1y") -> Dict[
     return out
 
 
+def build_construction_record(
+    *,
+    symbol: str,
+    raw_weights: Dict[str, float],
+    max_symbol_weight: float,
+    regime_scale: float = 1.0,
+) -> Dict[str, Any]:
+    """记录"这个目标仓位是怎么来的"：口径版本、上限、原始权重、是否回补。
+
+    只有调用方真的拿到归一化之前的原始权重时才写 raw_weight_pct；拿不到就写 null，
+    不做推测。换算法时必须同步改 NORMALIZATION_MODEL，否则历史信号会被错误归因。
+    """
+    raw = raw_weights.get(symbol)
+    return {
+        "model": NORMALIZATION_MODEL,
+        "max_symbol_weight_pct": round(float(max_symbol_weight) * 100.0, 4),
+        "regime_scale": round(float(regime_scale), 6),
+        "redistributes_excess": True,
+        "raw_weight_pct": round(float(raw) * 100.0, 4) if raw is not None else None,
+    }
+
+
 def build_signal_5part_detail(
     sig: EngineFormalSignal,
     ver: Optional[EngineStrategyVersion],
@@ -193,9 +216,20 @@ def build_signal_5part_detail(
         "EXIT": f"跌出持仓条件或调仓替换（原仓位 {sig.prev_weight_pct:.1f}% → 清零）",
         "RISK_STOP": "触发预设风险保护或止损退出条件",
     }
+    construction = extra.get("construction") or {}
+    if construction.get("model"):
+        raw_pct = construction.get("raw_weight_pct")
+        raw_txt = f"{float(raw_pct):.2f}%" if raw_pct is not None else "未记录原始权重"
+        construction_txt = (
+            f"组合构造：{construction.get('model')}（原始 {raw_txt} → 目标 {sig.target_weight_pct:.2f}%；"
+            f"单标的上限 {construction.get('max_symbol_weight_pct')}%，超限回补）"
+        )
+    else:
+        construction_txt = "组合构造：历史信号未记录口径（当时未保存原始权重，无法事后精确重建）"
+
     why_zh = (
         f"基于 {sig.bar_date} 收盘确认行情：{sig.reason_zh}（{action_map.get(sig.action, sig.action)}；"
-        f"收盘参考价 {sig.reference_price:.2f}，非盘中实时成交报价）。"
+        f"收盘参考价 {sig.reference_price:.2f}，非盘中实时成交报价）。{construction_txt}。"
     )
 
     # 2. Is this strategy reliable? (Never cite In-Sample as proof!)
@@ -306,6 +340,7 @@ def serialize_formal_signal(
         "mfe_20d_pct": round(float(sig.mfe_20d_pct), 2) if sig.mfe_20d_pct is not None else None,
         "mae_20d_pct": round(float(sig.mae_20d_pct), 2) if sig.mae_20d_pct is not None else None,
         "reason_zh": sig.reason_zh,
+        "construction": (_parse_json(sig.detail_json, {}) or {}).get("construction"),
         "detail_5part": build_signal_5part_detail(sig, ver, dep),
         "created_at": _iso_utc(sig.created_at),
         "updated_at": _iso_utc(sig.updated_at),
@@ -1304,6 +1339,9 @@ def step_deployment(
             # 4) Close Signal Evaluation (Shared RiskOverlay + Dedupe Watermark)
             # ------------------------------------------------------------------
             desired_weights_pct: Optional[Dict[str, float]] = None
+            # 本轮调仓"归一化之前"的原始权重（按标的小数）。只在能拿到时记录，
+            # 拿不到就如实写 null；历史信号没有这项，事后也无法精确重建。
+            rebalance_raw_weights: Dict[str, float] = {}
             reason_by_sym: Dict[str, str] = {}
             risk_stop_syms: set[str] = set()
             parking_sym_cfg = overlay_cfg.cash_parking_symbol
@@ -1331,6 +1369,7 @@ def step_deployment(
                             it["symbol"]: float(it.get("target_weight_pct") or 0.0) / 100.0
                             for it in (eval_res.get("selected") or [])
                         }
+                        rebalance_raw_weights = dict(raw_w)
                         capped = _apply_weight_cap(raw_w, eff_max_single_w)
                         desired_weights_pct = {
                             s: round(w * 100.0 * regime_scale, 2) for s, w in capped.items()
@@ -1349,6 +1388,9 @@ def step_deployment(
                         symbols,
                         max_single_weight_pct=eff_max_single_w * 100.0,
                     )
+                    rebalance_raw_weights = {
+                        str(key): float(value) / 100.0 for key, value in (raw_pct or {}).items()
+                    }
                     if regime_scale < 1.0:
                         desired_weights_pct = {
                             s: round(w * regime_scale, 2) for s, w in raw_pct.items()
@@ -1568,6 +1610,14 @@ def step_deployment(
                                     "estimated_qty": est_qty,
                                     "estimated_notional": round(est_notional, 2),
                                     "rebalance": eff_rebalance,
+                                    # 组合构造口径：这个目标仓位是怎么算出来的、上限多少、
+                                    # 有没有把超限部分回补给其它标的。历史信号没有这块 → 页面会说"未记录"。
+                                    "construction": build_construction_record(
+                                        symbol=sym,
+                                        raw_weights=rebalance_raw_weights,
+                                        max_symbol_weight=eff_max_single_w,
+                                        regime_scale=regime_scale,
+                                    ),
                                 },
                                 ensure_ascii=False,
                             ),

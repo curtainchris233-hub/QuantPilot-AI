@@ -81,6 +81,11 @@ CONSTRAINT_ORDER: tuple[str, ...] = (
 
 BOOK_SCOPE = "__portfolio__"
 
+#: 组合权重规范化模型标识。部署下单走 `normalize_and_cap_weights`（归一 + 超限回补），
+#: 每条信号把该标识与上限写进 detail_json，事后可以回答"这个仓位是按哪套口径算的"。
+#: 换算法必须同时改这个版本号，否则历史信号会被错误归因。
+NORMALIZATION_MODEL = "normalize_and_cap_weights.v1"
+
 
 # ---------------------------------------------------------------------------
 # 基础工具
@@ -1264,5 +1269,6 @@ __all__ = [
     "rank_proportional",
     "score_proportional",
     "normalize_and_cap_weights",
+    "NORMALIZATION_MODEL",
     "build_portfolio_target",
 ]

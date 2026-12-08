@@ -190,6 +190,13 @@ def test_c12_eligibility_gate_and_c08_replay_idempotency_and_virtual_ledger():
     assert sigs_data["count"] >= 2
     assert all(s["classification"] == "FORMAL" for s in sigs_data["items"])
     first_sig = sigs_data["items"][0]
+    # 新信号必须记录组合构造口径（模型版本、上限、是否回补），页面文案要写明
+    from quant_core.portfolio import NORMALIZATION_MODEL
+
+    assert first_sig["construction"]["model"] == NORMALIZATION_MODEL
+    assert first_sig["construction"]["max_symbol_weight_pct"] > 0
+    assert first_sig["construction"]["redistributes_excess"] is True
+    assert "组合构造" in first_sig["detail_5part"]["why_triggered_zh"]
     for part_key in (
         "why_triggered_zh",
         "reliability_zh",
