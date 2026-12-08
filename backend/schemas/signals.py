@@ -96,6 +96,10 @@ class SimulatedOrderResultResponse(FlexibleSchema):
     slippage: Optional[float] = None
     cash_before: Optional[float] = None
     cash_after: Optional[float] = None
+    #: 现金与换算后名义额使用的账户基础货币（例如 USD），notional 仍是标的计价货币。
+    cash_currency: Optional[str] = None
+    notional_base: Optional[float] = None
+    fx_rate_to_base: Optional[float] = None
     executed_at: Optional[str] = None
     message: Optional[str] = None
 

@@ -19323,6 +19323,17 @@
             ],
             "title": "Cash Before"
           },
+          "cash_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Currency"
+          },
           "commission": {
             "anyOf": [
               {
@@ -19372,6 +19383,17 @@
             ],
             "title": "Filled Price"
           },
+          "fx_rate_to_base": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Rate To Base"
+          },
           "message": {
             "anyOf": [
               {
@@ -19393,6 +19415,17 @@
               }
             ],
             "title": "Notional"
+          },
+          "notional_base": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notional Base"
           },
           "order_id": {
             "title": "Order Id",

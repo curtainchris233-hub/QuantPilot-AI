@@ -2891,13 +2891,16 @@ export interface components {
     SimulatedOrderResultResponse: {
       cash_after?: number | null;
       cash_before?: number | null;
+      cash_currency?: string | null;
       commission?: number | null;
       currency?: string | null;
       duplicate?: boolean;
       executed_at?: string | null;
       filled_price?: number | null;
+      fx_rate_to_base?: number | null;
       message?: string | null;
       notional?: number | null;
+      notional_base?: number | null;
       order_id: number;
       shares: number;
       side: string;

@@ -671,9 +671,12 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             "slippage": round(slippage_cost, 2),
             "cash_before": round(cash, 2),
             "cash_after": round(cash_after, 2),
+            "cash_currency": base_ccy,
+            "notional_base": round(notional_base, 2),
+            "fx_rate_to_base": round(float(fx_to_base), 8),
             "executed_at": order.executed_at.isoformat() if order.executed_at else None,
             "message": (
-                f"模拟成交：{side} {shares:g} 股 {symbol} @ ${price:,.2f}"
+                f"模拟成交：{side} {shares:g} 股 {symbol} @ {price:,.2f} {native_ccy}"
                 + ("（成交价来自服务端报价）" if price_provenance.startswith("SERVER:") else "（成交价未经服务端校验）")
             ),
             "price_provenance": price_provenance,

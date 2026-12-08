@@ -95,6 +95,12 @@ def test_buy_hkd_deducts_base_currency_cash(client, monkeypatch):
     commission = 1.0
     required_base = (notional_native + slippage_native) / 7.8 + commission
     assert body["cash_after"] == pytest.approx(100_000.0 - required_base, abs=0.02)
+    assert body["cash_currency"] == "USD"
+    assert body["notional_base"] == pytest.approx(notional_native / 7.8, abs=0.02)
+    assert body["fx_rate_to_base"] == pytest.approx(1.0 / 7.8, abs=1e-8)
+    # 文案必须写清是港币，不能给港股标美元符号
+    assert "HKD" in body["message"]
+    assert "$" not in body["message"]
 
     db = database.SessionLocal()
     try:
