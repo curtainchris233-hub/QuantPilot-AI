@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { Code2, CopyPlus, Play, Search, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react";
 import {
@@ -9,6 +9,7 @@ import {
   deleteEngineSource,
   fetchEngineLibrary,
   fetchEngineSources,
+  fetchStrategies,
   previewEngineIndicator,
   type EngineIndicatorPreviewResponse,
   type EngineLibraryItem,
@@ -68,13 +69,24 @@ function kindMeta(kind: string): { label: string; tone: "accent" | "neutral" | "
   return { label: "择时策略模板", tone: "neutral" };
 }
 
-function inferSingleStrategyId(item: EngineLibraryItem): string {
-  const id = (item.id || "").toLowerCase();
-  if (id.includes("chanlun") || id.includes("hub") || id.includes("structure")) return "chanlun_structure";
-  if (id.includes("rsi")) return "rsi_ema_scorecard";
-  if (id.includes("boll") || id.includes("squeeze") || id.includes("mean")) return "bollinger_mean_reversion";
-  if (id.includes("momentum") || id.includes("tsmom") || id.includes("vol")) return "tsmom_vol_target";
-  return "ma_trend_cross";
+/**
+ * 只接受"后端确实注册过的策略 ID"，不再靠名字猜。
+ *
+ * 2026-12 审计修复：原来的 inferSingleStrategyId 会按 id 子串猜出
+ * rsi_ema_scorecard / bollinger_mean_reversion（后端注册表里根本没有），
+ * 猜不到就一律回落 ma_trend_cross —— 用户点的是 A 模板，跑的是 B 策略。
+ * 现在只做**精确匹配**：模板 id / 保存源码的 template_id 必须等于
+ * /api/backtest/strategies 返回的真实 id；匹配不上就明确提示并停止自动运行。
+ */
+function resolveRegisteredStrategyId(
+  candidates: Array<string | number | null | undefined>,
+  registeredIds: Set<string>,
+): string | null {
+  for (const candidate of candidates) {
+    const id = String(candidate ?? "").trim();
+    if (id && registeredIds.has(id)) return id;
+  }
+  return null;
 }
 
 export function UnifiedStrategyStudioPanel({
@@ -104,6 +116,20 @@ export function UnifiedStrategyStudioPanel({
   const [indicatorPreview, setIndicatorPreview] = useState<EngineIndicatorPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [savingSource, setSavingSource] = useState(false);
+  const registeredStrategyIdsRef = useRef<Set<string> | null>(null);
+
+  /** 懒加载后端已注册策略 ID（失败时抛出，由调用方明确报错而不是瞎猜）。 */
+  const loadRegisteredStrategyIds = useCallback(async (): Promise<Set<string>> => {
+    if (registeredStrategyIdsRef.current) return registeredStrategyIdsRef.current;
+    const list = await fetchStrategies();
+    const ids = new Set(
+      (Array.isArray(list) ? list : [])
+        .map((item) => String(item?.id || "").trim())
+        .filter((id) => id.length > 0),
+    );
+    registeredStrategyIdsRef.current = ids;
+    return ids;
+  }, []);
 
   const loadSources = () => {
     if (!canMutate) return;
@@ -192,16 +218,45 @@ export function UnifiedStrategyStudioPanel({
     setIndicatorPreview(null);
   };
 
-  const handleBacktestTemplate = (item: EngineLibraryItem, overrideParams?: Record<string, number | boolean | string>) => {
+  const handleBacktestTemplate = async (
+    item: EngineLibraryItem,
+    overrideParams?: Record<string, number | boolean | string>,
+  ) => {
     const activeParams = overrideParams ?? paramValues;
     if (item.kind === "indicator_v2") {
-      if (onSendToSingleBacktest) {
-        onSendToSingleBacktest({
-          symbol: previewSymbol.trim().toUpperCase() || defaultSymbol,
-          strategyId: inferSingleStrategyId(item),
-          params: activeParams,
+      if (!onSendToSingleBacktest) return;
+      const symbol = previewSymbol.trim().toUpperCase() || defaultSymbol;
+      let registeredIds: Set<string>;
+      try {
+        registeredIds = await loadRegisteredStrategyIds();
+      } catch (error) {
+        toast({
+          tone: "danger",
+          title: "无法核验回测策略注册表",
+          description:
+            (error as ApiError)?.message ||
+            "读取 /api/backtest/strategies 失败，已停止跳转，避免跑错策略。",
         });
-        toast({ tone: "info", title: `已携带「${item.name_zh}」参数前往单股回测` });
+        return;
+      }
+      const resolved = resolveRegisteredStrategyId([item.id], registeredIds);
+      onSendToSingleBacktest({
+        symbol,
+        params: activeParams,
+        ...(resolved ? { strategyId: resolved } : {}),
+      });
+      if (resolved) {
+        toast({
+          tone: "info",
+          title: `已携带「${item.name_zh}」参数前往单股回测`,
+          description: `使用已注册策略 ${resolved}。`,
+        });
+      } else {
+        toast({
+          tone: "warn",
+          title: "该模板没有同名的已注册回测策略",
+          description: `「${item.name_zh}」的模板 id 不在服务端策略注册表中，已带入标的与参数；请在「单股回测」手动选择策略后再运行（系统不会替你猜）。`,
+        });
       }
       return;
     }
@@ -224,12 +279,48 @@ export function UnifiedStrategyStudioPanel({
     }
   };
 
-  const handleBacktestSavedSource = (src: EngineSourceItem) => {
+  const handleBacktestSavedSource = async (src: EngineSourceItem) => {
     if (src.kind === "indicator_v2") {
-      if (onSendToSingleBacktest) {
-        onSendToSingleBacktest({
-          symbol: previewSymbol.trim().toUpperCase() || defaultSymbol,
-          strategyId: "ma_trend_cross",
+      if (!onSendToSingleBacktest) return;
+      const symbol = previewSymbol.trim().toUpperCase() || defaultSymbol;
+      let registeredIds: Set<string>;
+      try {
+        registeredIds = await loadRegisteredStrategyIds();
+      } catch (error) {
+        toast({
+          tone: "danger",
+          title: "无法核验回测策略注册表",
+          description:
+            (error as ApiError)?.message ||
+            "读取 /api/backtest/strategies 失败，已停止跳转，避免跑错策略。",
+        });
+        return;
+      }
+      // 自定义指标源码不是策略：只有它显式声明了已注册的策略 ID 才允许带 ID 进回测。
+      const resolved = resolveRegisteredStrategyId([src.template_id], registeredIds);
+      const sourceParams: Record<string, string | number | boolean> = {};
+      for (const [key, value] of Object.entries(src.params || {})) {
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+          sourceParams[key] = value;
+        }
+      }
+      onSendToSingleBacktest({
+        symbol,
+        params: sourceParams,
+        ...(resolved ? { strategyId: resolved } : {}),
+      });
+      if (resolved) {
+        toast({
+          tone: "info",
+          title: `已携带「${src.name_zh}」前往单股回测`,
+          description: `使用已注册策略 ${resolved}。`,
+        });
+      } else {
+        toast({
+          tone: "warn",
+          title: "自定义指标源码不能直接在单股回测中运行",
+          description:
+            "回测只接受服务端已注册的策略 ID；已带入标的与参数，请在「单股回测」选择策略后再运行（不会用 MA 均线策略顶替）。",
         });
       }
       return;
@@ -421,7 +512,7 @@ export function UnifiedStrategyStudioPanel({
                             item.params.forEach((p) => {
                               initParams[p.name] = p.default;
                             });
-                            handleBacktestTemplate(item, isSelected ? paramValues : initParams);
+                            void handleBacktestTemplate(item, isSelected ? paramValues : initParams);
                           }}
                           className="pressable mt-0.5 shrink-0 rounded-control border border-accent/35 bg-panelSolid px-2 py-1 text-nano font-medium text-accentStrong hover:bg-accent hover:text-onAccent"
                         >
@@ -469,7 +560,7 @@ export function UnifiedStrategyStudioPanel({
                             item.params.forEach((p) => {
                               initParams[p.name] = p.default;
                             });
-                            handleBacktestTemplate(item, isSelected ? paramValues : initParams);
+                            void handleBacktestTemplate(item, isSelected ? paramValues : initParams);
                           }}
                           className="pressable mt-0.5 shrink-0 rounded-control border border-accent/35 bg-panelSolid px-2 py-1 text-nano font-medium text-accentStrong hover:bg-accent hover:text-onAccent"
                         >
@@ -527,7 +618,7 @@ export function UnifiedStrategyStudioPanel({
                             <Button
                               size="sm"
                               variant="secondary"
-                              onClick={() => handleBacktestSavedSource(src)}
+                              onClick={() => void handleBacktestSavedSource(src)}
                               icon={<Play className="h-3 w-3" aria-hidden />}
                             >
                               带参数去回测
@@ -594,7 +685,7 @@ export function UnifiedStrategyStudioPanel({
                       <Button
                         size="sm"
                         variant="primary"
-                        onClick={() => handleBacktestTemplate(selectedItem)}
+                        onClick={() => void handleBacktestTemplate(selectedItem)}
                         icon={<Play className="h-3.5 w-3.5" aria-hidden />}
                       >
                         带参数去回测
@@ -815,7 +906,7 @@ export function UnifiedStrategyStudioPanel({
                       <Button
                         size="sm"
                         variant="primary"
-                        onClick={() => handleBacktestSavedSource(selectedSource)}
+                        onClick={() => void handleBacktestSavedSource(selectedSource)}
                         icon={<Play className="h-3.5 w-3.5" aria-hidden />}
                       >
                         带参数去回测

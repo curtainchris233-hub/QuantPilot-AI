@@ -1,4 +1,6 @@
 import logging
+from contextlib import contextmanager
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from config import settings
 from data_gateway.gateway import gateway
@@ -7,7 +9,67 @@ logger = logging.getLogger(__name__)
 
 scheduler = BackgroundScheduler()
 
+MARKET_SYNC_LEASE_NAME = "worker:market_sync"
+MARKET_SYNC_LEASE_TTL_SECONDS = 900
+
+
+@contextmanager
+def _market_sync_lease():
+    """Yield True when this process owns the market-sync slot.
+
+    Prevents API replicas and the worker daemon from running the same universe
+    sync at the same time. If the lease backend is unavailable we fail open to
+    the historical behaviour (run the sync) instead of silently stopping refresh.
+    """
+    try:
+        from sentinel.lease_lock import acquire_worker_lease, release_worker_lease
+    except Exception as exc:  # lease module missing -> legacy behaviour
+        logger.warning("Market sync lease unavailable (%s); running unguarded.", exc)
+        yield True
+        return
+
+    claim = None
+    try:
+        claim = acquire_worker_lease(
+            lease_name=MARKET_SYNC_LEASE_NAME,
+            ttl_seconds=MARKET_SYNC_LEASE_TTL_SECONDS,
+        )
+    except Exception as exc:
+        logger.warning("Market sync lease acquisition failed (%s); running unguarded.", exc)
+        yield True
+        return
+
+    if not claim.get("acquired"):
+        holder = claim.get("holder") or {}
+        logger.info(
+            "Market sync skipped: lease %s held by %s until %s",
+            MARKET_SYNC_LEASE_NAME,
+            holder.get("owner_id", "another-worker"),
+            holder.get("expires_at", "unknown"),
+        )
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        try:
+            release_worker_lease(
+                lease_name=MARKET_SYNC_LEASE_NAME,
+                owner_id=claim.get("owner_id") or "",
+            )
+        except Exception as exc:
+            logger.warning("Market sync lease release failed: %s", exc)
+
+
 def sync_market_data_job():
+    """Single-responsibility market sync entrypoint (lease-guarded, no new scheduler)."""
+    with _market_sync_lease() as acquired:
+        if not acquired:
+            return {"skipped": True, "reason": "market_sync_lease_held"}
+        return _run_market_sync_body()
+
+
+def _run_market_sync_body():
     from datetime import datetime, timezone
 
     logger.info("Executing scheduled market data sync job...")
@@ -175,6 +237,8 @@ def start_scheduler():
             minutes=settings.DATA_CACHE_TTL_MINUTES,
             id="market_data_sync",
             replace_existing=True,
+            max_instances=1,
+            coalesce=True,
         )
         scheduler.add_job(
             shadow_autopilot_job,

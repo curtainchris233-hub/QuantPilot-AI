@@ -8,7 +8,9 @@
  */
 
 import type { MarketSessionClock } from "@/lib/marketSession";
-import { fmtPct, type PillTone } from "@/components/ui";
+import type { PillTone } from "@/components/ui";
+import { fmtPct } from "@/lib/numbers";
+import { scoreBandOf, scoreBandOfRisk } from "@/lib/scoreBands";
 
 export type StockMarketCode = "US" | "HK" | "CN" | "CRYPTO";
 
@@ -303,29 +305,19 @@ export function scoreBand(
   value: number | null,
   invert = false,
 ): { tone: PillTone; boxClass: string; textClass: string } {
-  if (value === null) {
-    return { tone: "neutral", boxClass: "bg-panelAlt", textClass: "text-muted" };
+  const band = invert ? scoreBandOfRisk(value) : scoreBandOf(value);
+  switch (band) {
+    case "strong":
+      return { tone: "positive", boxClass: "bg-positiveSoft/70", textClass: "text-positive" };
+    case "healthy":
+      return { tone: "accent", boxClass: "bg-accentSoft/70", textClass: "text-accentStrong" };
+    case "neutral":
+      return { tone: "neutral", boxClass: "bg-panelAlt", textClass: "text-muted" };
+    case "weak":
+      return { tone: "caution", boxClass: "bg-cautionSoft/70", textClass: "text-caution" };
+    default:
+      return { tone: "neutral", boxClass: "bg-panelAlt", textClass: "text-muted" };
   }
-  const v = invert ? 100 - value : value;
-  if (v >= 70) {
-    return {
-      tone: "positive",
-      boxClass: "bg-positiveSoft/70",
-      textClass: "text-positive",
-    };
-  }
-  if (v >= 45) {
-    return {
-      tone: "accent",
-      boxClass: "bg-accentSoft/70",
-      textClass: "text-accentStrong",
-    };
-  }
-  return {
-    tone: "caution",
-    boxClass: "bg-cautionSoft/70",
-    textClass: "text-caution",
-  };
 }
 
 /** 把「缺失字段」翻成一句人话，避免界面出现裸字段名。 */

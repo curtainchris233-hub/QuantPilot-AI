@@ -35,6 +35,55 @@ router = APIRouter(prefix="/api/signals", tags=["Signals & Trade Plans"])
 
 COMMISSION_PER_ORDER = 1.0
 SLIPPAGE_PCT = 0.0005
+# Phase 0 风控：单笔名义额与单标仓位上限（占账户权益比例）。旧接口完全没有这类约束。
+MAX_ORDER_NOTIONAL_PCT = 0.25
+MAX_POSITION_WEIGHT_PCT = 0.50
+# 服务端报价与客户端报价的最大允许偏离（超过则拒绝，防止用离谱价格成交）
+MAX_PRICE_DEVIATION_PCT = 0.02
+# 服务端报价的新鲜度上限（分钟），超过即视为"无法验证"
+MAX_QUOTE_AGE_MINUTES = 30
+
+
+def _fresh_server_quote(symbol: str) -> Optional[Dict[str, Any]]:
+    """Read the persisted server-side quote for `symbol` if it is fresh enough.
+
+    Never triggers a network fetch: this endpoint must stay fast and must not be able to
+    hang on a slow upstream. A stale/missing quote simply means "cannot verify".
+    """
+    try:
+        from models.market import StockQuote  # local import to avoid import cycles
+    except Exception:
+        return None
+    db = SessionLocal()
+    try:
+        row = db.query(StockQuote).filter(StockQuote.symbol == symbol).first()
+        if row is None:
+            return None
+        updated = getattr(row, "updated_at", None)
+        if updated is None:
+            return None
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        age_min = (now - updated).total_seconds() / 60.0
+        if age_min < 0 or age_min > MAX_QUOTE_AGE_MINUTES:
+            return None
+        price = float(row.price or 0.0)
+        if price <= 0:
+            return None
+        return {"price": price, "source": str(getattr(row, "source", "") or "stock_quotes"), "age_minutes": age_min}
+    except Exception:
+        return None
+    finally:
+        db.close()
+
+
+def _account_equity(account, db) -> float:
+    equity = float(account.cash or 0.0)
+    for holding in db.query(PortfolioHolding).all():
+        try:
+            equity += float(holding.quantity or 0.0) * float(holding.current_price or 0.0)
+        except (TypeError, ValueError):
+            continue
+    return equity
 
 
 def _get_account(db) -> SimulatedAccount:
@@ -323,10 +372,33 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
 
     shares = float(int(shares))
 
+    # Phase 0：成交价不能只由客户端决定。优先用服务端持久化的新鲜报价校验并作为成交价；
+    # 拿不到新鲜报价时，明确标记为"客户端未校验"，不把它伪装成真实成交价。
+    price_provenance = "CLIENT_UNVERIFIED"
+    server_quote = _fresh_server_quote(symbol)
+    if server_quote is not None:
+        deviation = abs(price - float(server_quote["price"])) / float(server_quote["price"])
+        if deviation > MAX_PRICE_DEVIATION_PCT:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "PRICE_DEVIATION",
+                    "message": (
+                        f"委托价 {price:,.4f} 与服务端报价 {server_quote['price']:,.4f} 偏离 "
+                        f"{deviation * 100:.2f}%，超过 {MAX_PRICE_DEVIATION_PCT * 100:.0f}% 限制，已拒绝成交。"
+                    ),
+                    "server_price": round(float(server_quote["price"]), 4),
+                    "deviation_pct": round(deviation * 100.0, 2),
+                },
+            )
+        price = float(server_quote["price"])
+        price_provenance = f"SERVER:{server_quote['source']}"
+
     db = SessionLocal()
     try:
         account = _get_account(db)
         cash = float(account.cash)
+        equity_for_limits = _account_equity(account, db)
 
         # Idempotency: a duplicate submit returns the original order, not a new fill.
         if idem:
@@ -378,6 +450,38 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
                 )
             cash_after = cash - required
             holding = db.query(PortfolioHolding).filter_by(symbol=symbol).first()
+            # Phase 0 风控：单笔名义额与单标仓位上限（旧接口完全没有这些约束）。
+            if equity_for_limits > 0:
+                if notional > equity_for_limits * MAX_ORDER_NOTIONAL_PCT + 1e-6:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "code": "ORDER_NOTIONAL_LIMIT",
+                            "message": (
+                                f"单笔名义额 ${notional:,.2f} 超过账户权益 ${equity_for_limits:,.2f} 的 "
+                                f"{MAX_ORDER_NOTIONAL_PCT * 100:.0f}%，已拒绝。"
+                            ),
+                            "notional": round(notional, 2),
+                            "limit": round(equity_for_limits * MAX_ORDER_NOTIONAL_PCT, 2),
+                        },
+                    )
+                existing_value = (
+                    float(holding.quantity or 0.0) * float(holding.current_price or price) if holding else 0.0
+                )
+                projected_weight = (existing_value + notional) / equity_for_limits
+                if projected_weight > MAX_POSITION_WEIGHT_PCT + 1e-9:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "code": "POSITION_WEIGHT_LIMIT",
+                            "message": (
+                                f"买入后 {symbol} 仓位将达权益的 {projected_weight * 100:.1f}%，"
+                                f"超过 {MAX_POSITION_WEIGHT_PCT * 100:.0f}% 上限，已拒绝。"
+                            ),
+                            "projected_weight_pct": round(projected_weight * 100.0, 2),
+                            "limit_pct": round(MAX_POSITION_WEIGHT_PCT * 100.0, 2),
+                        },
+                    )
             if not holding:
                 holding = PortfolioHolding(
                     symbol=symbol,
@@ -459,7 +563,7 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             currency=native_ccy,
             entry_fx_json=fx_anchor_str,
             idempotency_key=idem,
-            note=order_payload.get("note"),
+            note=f"{order_payload.get('note') or ''} | price={price_provenance}"[:255],
         )
         db.add(order)
         account.cash = round(cash_after, 4)
@@ -481,7 +585,11 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             "cash_before": round(cash, 2),
             "cash_after": round(cash_after, 2),
             "executed_at": order.executed_at.isoformat() if order.executed_at else None,
-            "message": f"模拟成交：{side} {shares:g} 股 {symbol} @ ${price:,.2f}",
+            "message": (
+                f"模拟成交：{side} {shares:g} 股 {symbol} @ ${price:,.2f}"
+                + ("（成交价来自服务端报价）" if price_provenance.startswith("SERVER:") else "（成交价未经服务端校验）")
+            ),
+            "price_provenance": price_provenance,
         }
     except IntegrityError:
         db.rollback()

@@ -110,13 +110,10 @@ export const RESEARCH_HUB_TABS: readonly ResearchHubTab[] = [
     desc: "核心结论 · 财报估值 · 证据追溯",
     href: "/predictions?view=report",
   },
-  {
-    id: "ml_5y",
-    label: "5 年概率与情景",
-    shortLabel: "概率情景",
-    desc: "历史校准胜率 · 未来 15 日情景",
-    href: "/predictions?tab=ml_5y",
-  },
+  // ml_5y（5 年概率与情景）暂不提供入口：
+  // features/predictions/Ml5YearWorkbenchPanel.tsx 仍保留（文件未删），但它没有任何挂载点，
+  // 其 href 也没人能真正渲染，属于"点进去落错页"的死链，故不放进可点击入口。
+  // 待把该面板接入 /stock/[symbol] 后，再连同 id 一起加回来。
 ] as const;
 
 export function isNavHrefActive(pathname: string, href: string): boolean {

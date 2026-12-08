@@ -28,6 +28,11 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
+import pandas as pd
+
+from quant_core import indicators as QI
+
 
 @dataclass(frozen=True)
 class ChanlunConfig:
@@ -195,48 +200,49 @@ def _clean_bars_with_macd(
     return bars
 
 
+def _bars_to_ohlc_df(bars: Sequence[Dict[str, Any]]) -> pd.DataFrame:
+    """Minimal OHLC frame for the canonical indicator library (缺列就当缺数据)."""
+    return pd.DataFrame(
+        {
+            "high": pd.to_numeric(pd.Series([b.get("high") for b in bars]), errors="coerce").astype(float),
+            "low": pd.to_numeric(pd.Series([b.get("low") for b in bars]), errors="coerce").astype(float),
+            "close": pd.to_numeric(pd.Series([b.get("close") for b in bars]), errors="coerce").astype(float),
+        }
+    )
+
+
 def _compute_causal_atr_series(bars: List[Dict[str, Any]], period: int = 14) -> List[float]:
-    """Compute Wilder ATR strictly causally at every bar index."""
+    """Causal Wilder ATR at every bar index, delegated to `quant_core.indicators.atr`.
+
+    2026-12 重构：本模块原先是第三份 ATR 实现（前 period 根用"扩张均值"，并把每根 TR
+    的下限写成 close×0.001 / 首根 close×0.005），与全平台的 Wilder 定义最大相差 18.63%。
+    现在直接使用唯一真源；预热期如实返回 `NaN`（消费方必须经 `_causal_atr_at` 读取，
+    不允许把 NaN 当成 0 或常量参与止损计算）。
+    """
     if not bars:
         return []
-    p = max(2, int(period))
-    trs: List[float] = []
-    for i, b in enumerate(bars):
-        if i == 0:
-            trs.append(max(b["high"] - b["low"], b["close"] * 0.005))
-        else:
-            prev_c = bars[i - 1]["close"]
-            tr = max(b["high"] - b["low"], abs(b["high"] - prev_c), abs(b["low"] - prev_c))
-            trs.append(max(tr, b["close"] * 0.001))
+    df = _bars_to_ohlc_df(bars)
+    return [float(v) for v in QI.atr(df, max(2, int(period))).to_numpy(dtype=np.float64)]
 
-    atrs: List[float] = []
-    running = 0.0
-    for i, tr in enumerate(trs):
-        if i < p:
-            running += tr
-            atrs.append(running / (i + 1))
-        else:
-            prev_atr = atrs[-1]
-            atrs.append((prev_atr * (p - 1) + tr) / p)
-    return atrs
+
+def _causal_atr_at(atrs: Sequence[float], idx: int) -> Optional[float]:
+    """Return the causal ATR at `idx`, or `None` while the Wilder chain is still warming up."""
+    if 0 <= idx < len(atrs):
+        v = float(atrs[idx])
+        if math.isfinite(v) and v > 0.0:
+            return v
+    return None
 
 
 def _compute_causal_sma_series(bars: List[Dict[str, Any]], period: int = 60) -> List[Optional[float]]:
-    """Compute causal simple moving average at every bar index (`None` before warmup)."""
+    """Causal SMA at every bar index (`None` before warmup), delegated to `quant_core.indicators.sma`."""
     if not bars:
         return []
-    p = max(2, int(period))
-    out: List[Optional[float]] = []
-    acc = 0.0
-    for i, b in enumerate(bars):
-        acc += b["close"]
-        if i >= p:
-            acc -= bars[i - p]["close"]
-        if i + 1 >= p:
-            out.append(acc / p)
-        else:
-            out.append(None)
-    return out
+    closes = pd.Series(
+        pd.to_numeric(pd.Series([b.get("close") for b in bars]), errors="coerce").astype(float)
+    )
+    sma_series = QI.sma(closes, max(2, int(period)))
+    return [None if not math.isfinite(float(v)) else float(v) for v in sma_series.to_numpy(dtype=np.float64)]
 
 
 def _merge_contained_bars(bars: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -836,7 +842,13 @@ def _compute_signal_stop_and_quality(
     """Attach causal per-signal reference stop and 0–100 quality breakdown."""
     bar_idx = max(0, min(int(sig["bar_idx"]), len(bars) - 1))
     px = float(sig["price"])
-    atr_val = atrs[bar_idx] if bar_idx < len(atrs) else max(px * 0.015, 1e-4)
+    atr_val = _causal_atr_at(atrs, bar_idx)
+    atr_basis = "wilder_atr(quant_core)"
+    if atr_val is None:
+        # ATR 仍未预热（序列前 period 根）：不编造波动率，退回配置的最小止损百分比，
+        # 并把 `stop_basis` 写进信号，前端/审计能看出这条止损不是 ATR 推出来的。
+        atr_val = max(px * cfg.stop_min_pct, 1e-4)
+        atr_basis = "atr_warmup_fallback(stop_min_pct)"
     cushion = max(atr_val * cfg.stop_atr_mult, px * cfg.stop_min_pct)
 
     code = sig["code"]
@@ -919,6 +931,7 @@ def _compute_signal_stop_and_quality(
         "stop_distance_pct": stop_dist_pct,
         "stop_price_delta_pct": stop_price_delta_pct,
         "stop_direction_label_zh": stop_direction_label_zh,
+        "stop_basis": atr_basis,
         "quality_score": total_score,
         "quality_tier": tier,
         "quality_breakdown": {
@@ -1323,7 +1336,9 @@ def predict_pending_signals(
     last_bar = bars[-1]
     cur_px = float(last_bar["close"])
     cur_idx = int(last_bar["idx"])
-    atr_now = atrs[-1] if atrs else max(cur_px * 0.015, 1e-4)
+    atr_now = _causal_atr_at(atrs, len(atrs) - 1) if atrs else None
+    if atr_now is None:
+        atr_now = max(cur_px * cfg.stop_min_pct, 1e-4)
     cushion = max(atr_now * cfg.stop_atr_mult, cur_px * cfg.stop_min_pct)
     last_zs = zhongshu_list[-1] if zhongshu_list else None
     recent_sig_codes = {s["code"] for s in signals if (cur_idx - int(s["bar_idx"])) <= 3}
@@ -1620,6 +1635,12 @@ def _build_diagnostics(
             "strokes_chronological": strokes_chronological,
             "zhongshu_valid": zhongshu_valid,
             "all_passed": bool(strokes_alternate and strokes_chronological and zhongshu_valid),
+        },
+        "indicator_conventions": {
+            "atr": "wilder, quant_core.indicators.atr, warmup→NaN (stop_basis 标注是否退回 stop_min_pct)",
+            "sma": "quant_core.indicators.sma, warmup→None",
+            "macd": "dif/dea 与 quant_core.indicators.macd 同值；macd_hist = 2×(dif-dea)（国内行情软件展示口径）",
+            "macd_hist_convention": "2*(dif-dea)",
         },
     }
 

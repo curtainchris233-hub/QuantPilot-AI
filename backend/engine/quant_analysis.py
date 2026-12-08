@@ -1,5 +1,13 @@
 """Production Multi-Dimensional Quantitative Analysis & Direct Shadow-Deployment Engine (V6.1).
 
+**评级口径说明（2026-12 统一）**：本模块的 6 维 `composite_score` 是"研究视图"，不是平台评级。
+平台的唯一评级入口是 `GET /api/scoring/evaluate/{symbol}`（`scoring.fusion.ScoreFusionEngine`：
+投资价值 / 交易时机 / 风险三维 + 风险惩罚）。两者公式不同，禁止互相替代或混用：
+- 评级（对用户说"这票好不好"）→ `scoring.fusion`；
+- 研究（解释"为什么、看哪几根 K 线"）→ 本模块。
+响应里已带 `score_kind="research_only"` / `canonical_score_api` / `deprecated_for_rating=true`，
+供前端与审计区分。
+
 Clean-room synthesis inspired by the best practical workflows of OpenByteInc/QuantDinger
 (Apache-2.0) and henrylin99/quantitative_analysis (100% clean-room):
 1. Computes a transparent, strictly causal 6-Dimension Quant Scorecard (0..100) for any
@@ -441,10 +449,32 @@ def _analyze_bars_dataframe(
         "bars_count": len(df),
         "last_close": close,
         "composite_score": composite_score,
+        # 3D 与 6D 曾是两个互不相干的"总分"。这里显式声明本分数不是评级：
+        "score_kind": "research_only",
+        "deprecated_for_rating": True,
+        "canonical_score_api": "/api/scoring/evaluate/{symbol}",
+        "score_convention": (
+            "composite = 0.28*trend + 0.22*momentum + 0.20*flow + 0.15*risk + 0.15*resonance（研究视图）；"
+            "评级请用 /api/scoring/evaluate（3D 融合：投资 / 时机 / 风险 + 风险惩罚）"
+        ),
         "regime_label_zh": regime_label_zh,
         "action_verdict": action_verdict,
         "action_verdict_label_zh": action_verdict_label_zh,
         "dimensions": dimensions,
+        "dimension_inputs_missing": [
+            name
+            for name, value in (
+                ("rsi_14", rsi14),
+                ("adx_14", adx14),
+                ("atr_14", atr14),
+                ("cmf_20", cmf20),
+                ("volume_ratio_5_20", vr_5_20),
+                ("volatility_20d", vol_20d),
+                ("drawdown_60d", dd_60d),
+                ("sma_200", sma200),
+            )
+            if value is None
+        ],
         "indicators": {
             "close": close,
             "sma_20": sma20,
@@ -463,6 +493,9 @@ def _analyze_bars_dataframe(
             "annualized_vol_pct": round(vol_20d * 100.0, 1) if vol_20d is not None else None,
             "drawdown_60d_pct": round(dd_60d * 100.0, 1) if dd_60d is not None else None,
             "bb_pct_b": bb_pct_b,
+            "macd_hist": macd_hist,
+            "indicator_source": "quant_core.indicators (via engine.indicators_builtin.extract_causal_feature_panel)",
+            "macd_hist_convention": "hist=dif-dea (x1, canonical); 国内行情软件 2 倍柱仅用于展示",
         },
         "observation_plan": {
             "entry_low": entry_low,
@@ -471,6 +504,7 @@ def _analyze_bars_dataframe(
             "target_1_price": target_1,
             "target_2_price": target_2,
             "risk_reward_ratio": rr_ratio,
+            "atr_basis": "atr_14(quant_core)" if (atr14 and atr14 > 0) else "fallback_2.5pct_of_price（ATR 不可用）",
             "plan_note_zh": (
                 f"基于 14 日真实波幅 ATR（{eff_atr:.2f}）自动标定：回踩关注带 {entry_low:.2f}–{entry_high:.2f}，"
                 f"防守失效参考 {stop_loss:.2f}，第一目标 {target_1:.2f}（盈亏比 {rr_ratio:.2f}:1）。仅供量化观察与回测参考。"

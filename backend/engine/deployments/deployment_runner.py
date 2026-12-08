@@ -49,6 +49,7 @@ from backtest.execution_model import (
     round_sell_quantity,
 )
 from data_gateway.gateway import gateway
+from engine.strategy_verdict import evaluate_version_row
 from engine.builtin_portfolio_adapters import (
     BuiltinPortfolioEvaluator,
     compile_builtin_portfolio_spec,
@@ -327,8 +328,13 @@ def serialize_deployment(
         "code_hash": ver.code_hash if ver else None,
         "kind": ver.kind if ver else None,
         "mode": dep.mode,
+        # Phase 0：分级以服务端复核的证据为准，不信任库里可能被客户端写过的 verdict。
         "classification": "FORMAL"
-        if (ver is not None and ver.verdict == "PASS" and dep.mode in ("FORMAL_NOTIFY", "VIRTUAL_PAPER"))
+        if (
+            ver is not None
+            and dep.mode in ("FORMAL_NOTIFY", "VIRTUAL_PAPER")
+            and evaluate_version_row(ver)["formal_eligible"]
+        )
         else "RESEARCH_OBSERVE",
         "universe_ref": dep.universe_ref,
         "benchmark_symbol": dep.benchmark_symbol,
@@ -381,6 +387,14 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
                 f"准入拦截：版本 {ver.name_zh} ({ver.version_tag}) 的防过拟合评级为 {ver.verdict}，未达到 PASS 准入标准，"
                 "不能开启「正式信号通知 (FORMAL_NOTIFY)」。请改选「虚拟模拟观察 (VIRTUAL_PAPER)」或「研究观察 (RESEARCH_OBSERVE)」。"
             )
+        # Phase 0 修复：verdict 可能来自历史客户端写入，正式通知必须再由服务端按已固化指标复核一次。
+        if mode == "FORMAL_NOTIFY":
+            evidence = evaluate_version_row(ver)
+            if not evidence["formal_eligible"]:
+                raise ValueError(
+                    f"准入拦截：服务端复核该版本证据不足（{evidence['summary_zh']}），"
+                    "不能开启「正式信号通知 (FORMAL_NOTIFY)」。请改选「虚拟模拟观察 (VIRTUAL_PAPER)」或「研究观察 (RESEARCH_OBSERVE)」。"
+                )
 
         init_cap = max(1000.0, float(payload.get("initial_capital") or 100000.0))
         max_dd = min(80.0, max(3.0, float(payload.get("max_allowed_dd_pct") or 20.0)))
@@ -920,9 +934,12 @@ def step_deployment(
                 max_date=target_dates[-1],
             )
 
+        # Phase 0 修复：正式信号分级必须由服务端按已固化指标复核，不能只看库里那个可能被
+        # 客户端写过的 verdict。证据不足的版本即使库里写着 PASS，也只能是研究观察。
+        formal_eligible = evaluate_version_row(ver)["formal_eligible"]
         classification = (
             "FORMAL"
-            if (ver.verdict == "PASS" and dep.mode in ("FORMAL_NOTIFY", "VIRTUAL_PAPER"))
+            if (formal_eligible and dep.mode in ("FORMAL_NOTIFY", "VIRTUAL_PAPER"))
             else "RESEARCH_OBSERVE"
         )
 

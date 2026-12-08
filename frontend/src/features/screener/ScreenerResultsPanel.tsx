@@ -380,7 +380,6 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                           max_risk_score: "",
                           min_composite_score: "",
                           max_pe: "",
-                          max_pb: "",
                         })
                       }
                       className="pressable rounded-control border border-lineStrong bg-panelSolid px-3 py-1.5 text-micro font-semibold text-accentStrong"

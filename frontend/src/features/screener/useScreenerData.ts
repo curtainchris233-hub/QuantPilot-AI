@@ -339,7 +339,6 @@ export function useScreenerData() {
           max_risk_score: formRef.current.max_risk_score,
           min_composite_score: formRef.current.min_composite_score,
           max_pe: formRef.current.max_pe,
-          max_pb: formRef.current.max_pb,
           complete_analysis_only: formRef.current.complete_analysis_only,
           sort_by: formRef.current.sort_by,
           sort_desc: formRef.current.sort_desc,
@@ -653,7 +652,6 @@ export function useScreenerData() {
     if (applied.min_timing_score) parts.push(`时机 ≥ ${applied.min_timing_score}`);
     if (applied.max_risk_score) parts.push(`风险 ≤ ${applied.max_risk_score}`);
     if (applied.max_pe) parts.push(`PE ≤ ${applied.max_pe}`);
-    if (applied.max_pb) parts.push(`PB ≤ ${applied.max_pb}`);
     if (applied.complete_analysis_only) parts.push("仅完整分析");
     return parts.length ? parts.join(" · ") : "无门槛（全量横截面）";
   }, [applied]);

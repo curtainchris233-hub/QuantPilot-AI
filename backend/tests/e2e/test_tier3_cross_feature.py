@@ -442,6 +442,33 @@ def test_t3_18_f14_x_f11_single_pass_measured_v2_evaluation_in_research(client, 
         )
 
 
+def test_t3_18b_research_scores_equal_the_canonical_rating_api(client, provider_harness, e2e_helpers):
+    """同一标的、同一时刻：研究页与评级接口必须是同一个数（Phase-1 单一真源）。
+
+    Regression: /api/research passed prefetched bars (including today's forming bar)
+    into the fusion engine, while /api/scoring/evaluate dropped unclosed bars, so the
+    same symbol showed timing 85.8 on one page and 84.7 on another.
+    """
+    e2e_helpers.clear_runtime_caches()
+    research = client.get("/api/research/NVDA").json()
+    ev = client.get("/api/scoring/evaluate/NVDA").json()
+    for key in ("investment_score", "timing_score", "risk_score", "composite_score"):
+        assert research["scores"][key] == ev[key], (
+            key,
+            research["scores"][key],
+            ev[key],
+        )
+    assert ev["data_quality"]["bar_window"] == "closed_only"
+    assert ev["data_quality"]["unclosed_bars_dropped"] >= 0
+    assert ev["score_kind"] == "rating"
+    # 6D research view must not claim to be the rating.
+    qa = client.get("/api/engine/quant-analysis/NVDA")
+    if qa.status_code == 200:
+        body = qa.json()
+        assert body.get("score_kind") == "research_only"
+        assert body.get("deprecated_for_rating") is True
+
+
 def test_t3_19_f14_x_f16_config_llm_resolution_and_mask_secret_isolation(client, monkeypatch, provider_harness, e2e_helpers):
     from config import mask_secret
 

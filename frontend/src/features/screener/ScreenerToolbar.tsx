@@ -165,7 +165,6 @@ export function ScreenerToolbar({
     form.min_timing_score,
     form.max_risk_score,
     form.max_pe,
-    form.max_pb,
   ].filter((v) => v !== "" && v !== null && v !== undefined).length;
 
   return (
@@ -404,15 +403,18 @@ export function ScreenerToolbar({
             />
           </label>
           <label className="space-y-1 text-nano text-muted">
-            <span>最高市净率 PB</span>
+            <span>最高市净率 PB（暂不支持）</span>
+            {/* 后端 /api/screener/scan 没有 max_pb 参数：以前发过去会被静默丢弃。
+                现在禁用并写明原因，不放"看着能填、其实不生效"的输入框。 */}
             <input
               type="number"
-              min={0}
-              step="0.5"
-              placeholder="如 6"
-              value={form.max_pb}
-              onChange={(e) => patchThresholds({ max_pb: e.target.value })}
-              className="num h-8 w-full rounded-control border border-line bg-panelSolid px-2.5 text-micro text-ink focus:border-accent focus:outline-none"
+              disabled
+              readOnly
+              aria-disabled
+              title="后端筛股接口暂未提供 PB 上限参数；为避免「以为筛了其实没筛」，该筛选已禁用，待后端支持后恢复。"
+              placeholder="暂不支持"
+              value=""
+              className="num h-8 w-full cursor-not-allowed rounded-control border border-line bg-panelAlt px-2.5 text-micro text-muted"
             />
           </label>
         </div>

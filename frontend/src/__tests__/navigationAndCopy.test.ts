@@ -76,7 +76,8 @@ describe("Flat 5+1 IA Navigation & Unified Stock Research", () => {
     expect(isNavItemActive("/predictions", marketNav!)).toBe(true);
     expect(isNavItemActive("/research", marketNav!)).toBe(true);
     expect(isNavItemActive("/trend", marketNav!)).toBe(true);
-    expect(RESEARCH_HUB_TABS.map((t) => t.id)).toEqual(["quant", "research", "ml_5y"]);
+    // ml_5y 面板没有挂载点，已从可点击入口移除，避免"点进去落错页"的死链
+    expect(RESEARCH_HUB_TABS.map((t) => t.id)).toEqual(["quant", "research"]);
   });
 
   it("resolves accurate page contexts across all routes including /stock/[symbol]", () => {

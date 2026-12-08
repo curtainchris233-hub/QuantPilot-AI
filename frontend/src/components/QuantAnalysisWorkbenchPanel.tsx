@@ -28,6 +28,7 @@ import {
   type EngineQuantSymbolAnalysisResponse,
 } from "@/lib/api";
 import { inferCurrencyFromSymbol, isValidNavigableSymbol } from "@/lib/format";
+import { scoreBandOf, type ScoreBand } from "@/lib/scoreBands";
 import { useViewer } from "@/lib/viewer";
 import { saveVisitorShadowStrategy } from "@/lib/visitorSandbox";
 import { InfoTip, MotionBar, useToast } from "@/components/motion";
@@ -82,19 +83,20 @@ function verdictTone(verdict?: string | null): PillTone {
 }
 
 function scoreToneClass(score: number | null): string {
-  if (score === null) return "text-ink";
-  if (score >= 68) return "text-positive";
-  if (score >= 54) return "text-accentStrong";
-  if (score <= 42) return "text-negative";
+  const band: ScoreBand | null = scoreBandOf(score);
+  if (band === "strong") return "text-positive";
+  if (band === "healthy") return "text-accentStrong";
+  if (band === "weak") return "text-negative";
   return "text-ink";
 }
 
 function scoreBarClass(score: number | null): string {
-  if (score === null) return "bg-line";
-  if (score >= 68) return "bg-gradient-to-r from-[#26C9BF] to-[#13834F]";
-  if (score >= 54) return "bg-gradient-to-r from-[#45B9F5] to-[#2474E9]";
-  if (score <= 42) return "bg-gradient-to-r from-[#F59E0B] to-[#C73249]";
-  return "bg-gradient-to-r from-[#7B9BBF] to-[#4F7299]";
+  const band: ScoreBand | null = scoreBandOf(score);
+  if (band === "strong") return "bg-gradient-to-r from-[#26C9BF] to-[#13834F]";
+  if (band === "healthy") return "bg-gradient-to-r from-[#45B9F5] to-[#2474E9]";
+  if (band === "weak") return "bg-gradient-to-r from-[#F59E0B] to-[#C73249]";
+  if (band === "neutral") return "bg-gradient-to-r from-[#7B9BBF] to-[#4F7299]";
+  return "bg-line";
 }
 
 export function QuantAnalysisWorkbenchPanel({

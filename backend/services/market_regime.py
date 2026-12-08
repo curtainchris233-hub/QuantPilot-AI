@@ -794,24 +794,34 @@ def get_defensive_flight(force_refresh: bool = False, session_code: Optional[str
 
 
 def _compute_atr_pct(bars: Sequence[Dict[str, Any]], period: int = 14) -> float:
-    """Compute ATR% over the trailing `period` daily bars (fallback 3.0% if short)."""
+    """ATR% over the trailing bars, using the platform's canonical Wilder ATR.
+
+    Historically this function averaged the last `period` true ranges, which is a
+    different statistic from the Wilder ATR used everywhere else (different crash-halt
+    thresholds for the same market). It now delegates to `quant_core.indicators.atr`.
+    """
     if len(bars) < 3:
         return 3.0
-    trs: List[float] = []
-    for i in range(1, len(bars)):
-        hi = _safe_float(bars[i].get("high"))
-        lo = _safe_float(bars[i].get("low"))
-        pc = _safe_float(bars[i - 1].get("close"))
-        if hi is None or lo is None or pc is None or pc <= 0:
-            continue
-        tr = max(hi - lo, abs(hi - pc), abs(lo - pc))
-        trs.append(tr)
+    import pandas as pd
+
+    from quant_core.indicators import atr as canonical_atr
+
+    rows = [
+        {
+            "high": _safe_float(b.get("high")),
+            "low": _safe_float(b.get("low")),
+            "close": _safe_float(b.get("close")),
+        }
+        for b in bars
+    ]
+    frame = pd.DataFrame(rows).dropna()
     last_close = _safe_float(bars[-1].get("close"))
-    if not trs or last_close is None or last_close <= 0:
+    if len(frame) < max(3, int(period)) or last_close is None or last_close <= 0:
         return 3.0
-    tail = trs[-period:]
-    atr = sum(tail) / len(tail)
-    return round(max(0.5, min(20.0, (atr / last_close) * 100.0)), 3)
+    atr_value = canonical_atr(frame, period).iloc[-1]
+    if not math.isfinite(float(atr_value)):
+        return 3.0
+    return round(max(0.5, min(20.0, (float(atr_value) / last_close) * 100.0)), 3)
 
 
 def evaluate_crash_halt(

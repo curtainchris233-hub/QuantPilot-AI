@@ -31,6 +31,7 @@ import {
   fmtPct,
 } from "@/components/ui";
 import { fmtRiskReward } from "@/lib/format";
+import { atrSeries, rsiSeries } from "@/lib/indicators";
 import TradePlanModal from "@/components/TradePlanModal";
 import type { ChartTab } from "./StockChartCard";
 import type { StockDetail } from "./useStockDetail";
@@ -85,20 +86,15 @@ function sanitizeBars(bars: Bar[]): Bar[] {
   return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/**
+ * ATR(14)：走 @/lib/indicators 的 Wilder 口径（与后端 quant_core 同一定义）。
+ * 此前这里是「最近 14 根 TR 的算术平均」，属于另一种 ATR；同一只股票在
+ * 仓位测算器与其它页面会得到不同的止损距离。
+ */
 function computeAtr14(bars: Bar[]): number | null {
-  if (bars.length < 15) return null;
-  let trSum = 0;
-  for (let i = bars.length - 14; i < bars.length; i += 1) {
-    const cur = bars[i];
-    const prev = bars[i - 1];
-    trSum += Math.max(
-      cur.high - cur.low,
-      Math.abs(cur.high - prev.close),
-      Math.abs(cur.low - prev.close),
-    );
-  }
-  const val = trSum / 14;
-  return Number.isFinite(val) && val > 0 ? val : null;
+  const series = atrSeries(bars, 14);
+  const last = series.length > 0 ? series[series.length - 1] : null;
+  return typeof last === "number" && Number.isFinite(last) && last > 0 ? last : null;
 }
 
 function extractTechnicalStructurePoints(bars: Bar[]): StructureRefPoint[] {
@@ -113,16 +109,12 @@ function extractTechnicalStructurePoints(bars: Bar[]): StructureRefPoint[] {
     return s / win;
   };
 
+  // RSI(14)：与后端/其它页面同一份 Wilder 实现（此前是 14 根涨跌幅的简单平均）。
+  const rsiSeries14 = rsiSeries(closes, 14);
   const rsi14At = (idx: number): number | null => {
-    if (idx < 14) return null;
-    let gains = 0;
-    let losses = 0;
-    for (let j = idx - 13; j <= idx; j += 1) {
-      const diff = closes[j] - closes[j - 1];
-      if (diff > 0) gains += diff;
-      else losses -= diff;
-    }
-    return losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
+    if (idx < 0) return null;
+    const value = rsiSeries14[idx];
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
   };
 
   const events: StructureRefPoint[] = [];

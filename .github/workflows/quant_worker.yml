@@ -96,7 +96,7 @@ jobs:
               MODE="both"
             elif [ "${{ github.event.schedule }}" = "0 1 * * 6" ]; then
               MODE="weekly-digest"
-            elif [ "${{ github.event.schedule }}" = "15 21 * * 1-5" ]; then
+            elif [ "${{ github.event.schedule }}" = "15 21 * * 5" ]; then
               MODE="train-ml"
             else
               MODE="sync"

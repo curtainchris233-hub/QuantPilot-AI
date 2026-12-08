@@ -18,6 +18,8 @@ from typing import Any, Dict, List, Literal, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from quant_core import indicators as QI
+
 AnchorMode = Literal["session", "continuous"]
 
 
@@ -30,29 +32,23 @@ def _session_key(bar: Dict[str, Any], is_intraday: bool) -> str:
 
 
 def _compute_causal_atr(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int = 14) -> np.ndarray:
+    """Causal Wilder ATR (single source: `quant_core.indicators.atr`).
+
+    2026-12 重构：本模块原先是 `trend/chanlun.py` 同一份 ATR 的逐行拷贝（扩张均值预热 +
+    TR 下限 close×0.001），与全平台 Wilder 定义最大相差 18.63%。现在直接用唯一真源；
+    预热期返回 NaN，调用方必须显式判断有限性，不得用常量顶替。
+    """
     n = len(closes)
     if n == 0:
         return np.zeros(0, dtype=np.float64)
-    trs = np.empty(n, dtype=np.float64)
-    trs[0] = max(highs[0] - lows[0], closes[0] * 0.005)
-    for i in range(1, n):
-        tr = max(
-            highs[i] - lows[i],
-            abs(highs[i] - closes[i - 1]),
-            abs(lows[i] - closes[i - 1]),
-        )
-        trs[i] = max(tr, closes[i] * 0.001)
-
-    atr = np.empty(n, dtype=np.float64)
-    p = max(2, int(period))
-    acc = 0.0
-    for i in range(n):
-        if i < p:
-            acc += trs[i]
-            atr[i] = acc / (i + 1)
-        else:
-            atr[i] = (atr[i - 1] * (p - 1) + trs[i]) / p
-    return atr
+    df = pd.DataFrame(
+        {
+            "high": np.asarray(highs, dtype=np.float64),
+            "low": np.asarray(lows, dtype=np.float64),
+            "close": np.asarray(closes, dtype=np.float64),
+        }
+    )
+    return QI.atr(df, max(2, int(period))).to_numpy(dtype=np.float64)
 
 
 def compute_cvd_and_divergences(
@@ -207,7 +203,11 @@ def compute_cvd_and_divergences(
         if not math.isfinite(drift_z):
             continue
         px_drift = float(closes[i] - closes[i - win])
-        atr_ref = max(float(atrs[i]), float(closes[i]) * 0.005)
+        atr_i = float(atrs[i])
+        if not math.isfinite(atr_i) or atr_i <= 0.0:
+            # ATR 未预热：该根不参与吸筹判定（不编造波动率阈值）。
+            continue
+        atr_ref = max(atr_i, float(closes[i]) * 0.005)
         min_move = absorption_min_atr_mult * atr_ref
 
         if (

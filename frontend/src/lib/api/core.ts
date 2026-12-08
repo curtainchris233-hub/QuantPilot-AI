@@ -517,7 +517,6 @@ export type ScreenerFilters = {
   max_risk_score?: number;
   min_composite_score?: number;
   max_pe?: number;
-  max_pb?: number;
   complete_analysis_only?: boolean;
   sort_by?: string;
   sort_desc?: boolean;

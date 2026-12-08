@@ -6,6 +6,7 @@ import type {
   SymbolPredictionResponse,
 } from "@/lib/api";
 import { classifyPe } from "@/lib/financialSemantics";
+import { scoreBandOf } from "@/lib/scoreBands";
 
 /* ----------------------------------------------------------------------------
  * 03 投研分析 · 纯函数派生口径
@@ -37,11 +38,13 @@ function clamp100(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-function statusOf(score: number | null): DimensionStatus | null {
-  if (score === null) return null;
-  if (score >= 75) return "strong";
-  if (score >= 55) return "mid";
-  return "weak";
+/** 单维分数 → 档位（阈值来自 lib/scoreBands，与其余页面同一张表）。 */
+export function dimensionStatusOf(score: number | null): DimensionStatus | null {
+  const band = scoreBandOf(score);
+  if (band === null) return null;
+  if (band === "strong") return "strong";
+  if (band === "weak") return "weak";
+  return "mid";
 }
 
 /** 单因子取值：缺失即 null（不补 0）。 */
@@ -79,7 +82,7 @@ export function deriveFiveDimensions(
     }
     return row.value === null
       ? row
-      : { ...row, value: Math.round(row.value * 10) / 10, status: statusOf(row.value) };
+      : { ...row, value: Math.round(row.value * 10) / 10, status: dimensionStatusOf(row.value) };
   });
 }
 

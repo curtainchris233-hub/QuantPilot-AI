@@ -135,6 +135,7 @@ class RiskGuard:
         today_order_count: int = 0,
         already_confirmed: bool = False,
         held_symbols: Optional[List[str]] = None,
+        prices_unreliable: bool = False,
     ) -> RiskEvaluationResult:
         checks: List[RiskCheckItem] = []
         clamps: List[Dict[str, Any]] = []
@@ -266,6 +267,23 @@ class RiskGuard:
                     label="交易所手数/T+1/最小额校验",
                     passed=mkt_ok,
                     detail=mkt_detail,
+                )
+            )
+
+        # 4c. Valuation trust gate (P0-1): never size NEW exposure on stale/unavailable marks.
+        # Closing orders stay allowed so risk can always be reduced.
+        if prices_unreliable:
+            checks.append(
+                RiskCheckItem(
+                    rule="market_data_freshness",
+                    label="持仓估值数据可用性",
+                    passed=is_closing,
+                    severity="INFO" if is_closing else "HARD",
+                    detail=(
+                        "账户存在无法取得可信最新价格的持仓，净值不可信；仅允许减仓/平仓，禁止新开仓。"
+                        if not is_closing
+                        else "账户存在无法取得可信最新价格的持仓，但本单为减仓/平仓，予以放行。"
+                    ),
                 )
             )
 

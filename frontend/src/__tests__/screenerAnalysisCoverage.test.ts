@@ -96,7 +96,6 @@ describe("QP-017 screener analysis completeness", () => {
       max_risk_score: "60",
       min_composite_score: "55",
       max_pe: "35",
-      max_pb: "",
       sort_by: "investment_score",
       sort_desc: true,
     });

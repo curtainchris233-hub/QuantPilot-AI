@@ -23,6 +23,16 @@ import {
   computeNextExpandedWindowSize,
   sliceActiveChartWindow,
 } from "@/lib/chartWindow";
+import {
+  atrSeries,
+  bollingerSeries,
+  emaSeries,
+  kdjSeries,
+  macdSeries,
+  rsiSeries,
+  smaSeries,
+  toFiniteNumber,
+} from "@/lib/indicators";
 import { usePreferences } from "@/lib/preferences";
 import { Badge, EmptyBlock, Pill, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
 
@@ -57,34 +67,34 @@ function formatHoverDate(raw: string, isIntraday: boolean): string {
   return raw.replace("T", " ").replace(/Z$/, "").slice(0, 16);
 }
 
+/**
+ * K 线叠加指标统一走 @/lib/indicators（与 backend/quant_core/indicators.py 同口径），
+ * 本文件只负责把数值序列映射成 lightweight-charts 的 LineData。
+ * 口径变更记录：RSI/ATR 改为 Wilder（此前是简单均值，横盘会被算成 RSI=100 超买）；
+ * MACD 柱改为 dif-dea（此前 ×2），与后端 hist 字段一致。
+ */
+function toCloseSeries(bars: Bar[]): (number | null)[] {
+  return bars.map((bar) => toFiniteNumber(bar.close));
+}
+
 function computeSma(bars: Bar[], windowSize: number, isIntraday: boolean): LineData<Time>[] {
   const out: LineData<Time>[] = [];
-  if (bars.length < windowSize) return out;
-  let sum = 0;
-  for (let i = 0; i < bars.length; i += 1) {
-    sum += bars[i].close;
-    if (i >= windowSize) {
-      sum -= bars[i - windowSize].close;
-    }
-    if (i >= windowSize - 1) {
-      out.push({
-        time: toChartTime(bars[i].date, isIntraday),
-        value: Number((sum / windowSize).toFixed(4)),
-      });
-    }
+  const values = smaSeries(toCloseSeries(bars), windowSize);
+  for (let i = windowSize - 1; i < bars.length; i += 1) {
+    const value = toFiniteNumber(values[i]);
+    if (value === null) continue;
+    out.push({ time: toChartTime(bars[i].date, isIntraday), value: Number(value.toFixed(4)) });
   }
   return out;
 }
 
 function computeEma(bars: Bar[], period: number, isIntraday: boolean): LineData<Time>[] {
   const out: LineData<Time>[] = [];
-  if (bars.length < period) return out;
-  const k = 2 / (period + 1);
-  let ema = bars.slice(0, period).reduce((s, b) => s + b.close, 0) / period;
-  out.push({ time: toChartTime(bars[period - 1].date, isIntraday), value: Number(ema.toFixed(4)) });
-  for (let i = period; i < bars.length; i += 1) {
-    ema = bars[i].close * k + ema * (1 - k);
-    out.push({ time: toChartTime(bars[i].date, isIntraday), value: Number(ema.toFixed(4)) });
+  const values = emaSeries(toCloseSeries(bars), period);
+  for (let i = period - 1; i < bars.length; i += 1) {
+    const value = toFiniteNumber(values[i]);
+    if (value === null) continue;
+    out.push({ time: toChartTime(bars[i].date, isIntraday), value: Number(value.toFixed(4)) });
   }
   return out;
 }
@@ -97,98 +107,52 @@ function computeBollinger(
 ): { upper: LineData<Time>[]; lower: LineData<Time>[] } {
   const upper: LineData<Time>[] = [];
   const lower: LineData<Time>[] = [];
-  if (bars.length < windowSize) return { upper, lower };
+  const bands = bollingerSeries(toCloseSeries(bars), windowSize, mult);
   for (let i = windowSize - 1; i < bars.length; i += 1) {
-    let sum = 0;
-    for (let j = i - windowSize + 1; j <= i; j += 1) sum += bars[j].close;
-    const mean = sum / windowSize;
-    let varSum = 0;
-    for (let j = i - windowSize + 1; j <= i; j += 1) {
-      const d = bars[j].close - mean;
-      varSum += d * d;
-    }
-    const sd = Math.sqrt(varSum / windowSize);
-    const t = toChartTime(bars[i].date, isIntraday);
-    upper.push({ time: t, value: Number((mean + mult * sd).toFixed(4)) });
-    lower.push({ time: t, value: Number(Math.max(0.0001, mean - mult * sd).toFixed(4)) });
+    const up = toFiniteNumber(bands.upper[i]);
+    const lo = toFiniteNumber(bands.lower[i]);
+    if (up === null || lo === null) continue;
+    const time = toChartTime(bars[i].date, isIntraday);
+    upper.push({ time, value: Number(up.toFixed(4)) });
+    lower.push({ time, value: Number(Math.max(0.0001, lo).toFixed(4)) });
   }
   return { upper, lower };
 }
 
 function computeTailSmaPoint(bars: Bar[], windowSize: number, isIntraday: boolean): LineData<Time> | null {
   if (bars.length < windowSize) return null;
-  let sum = 0;
-  for (let i = bars.length - windowSize; i < bars.length; i += 1) {
-    sum += bars[i].close;
-  }
+  const values = smaSeries(toCloseSeries(bars), windowSize);
+  const value = toFiniteNumber(values[bars.length - 1]);
+  if (value === null) return null;
   return {
     time: toChartTime(bars[bars.length - 1].date, isIntraday),
-    value: Number((sum / windowSize).toFixed(4)),
+    value: Number(value.toFixed(4)),
   };
 }
 
+/**
+ * 指标读数快照：全部来自 @/lib/indicators（后端同口径），取"最后一根 K 线"的值。
+ * 预热不足时返回 null（界面显示「—」），绝不用 0 / 50 / 简单均值凑一个数字。
+ */
 function computeOscillatorSnapshot(bars: Bar[]) {
   const n = bars.length;
   if (n < 15) return null;
-  const closes = bars.map((b) => b.close);
-  // RSI(14)
-  let gains = 0;
-  let losses = 0;
-  for (let i = n - 14; i < n; i += 1) {
-    const diff = closes[i] - closes[i - 1];
-    if (diff > 0) gains += diff;
-    else losses -= diff;
-  }
-  const rsi14 = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
-  // ATR(14)
-  let trSum = 0;
-  for (let i = n - 14; i < n; i += 1) {
-    const cur = bars[i];
-    const prev = bars[i - 1];
-    trSum += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
-  }
-  const atr14 = trSum / 14;
-  // MACD(12,26,9)
-  let macd: number | null = null;
-  let signal: number | null = null;
-  let hist: number | null = null;
-  if (n >= 35) {
-    const emaSeries = (p: number) => {
-      const k = 2 / (p + 1);
-      const arr: number[] = [];
-      let v = closes[0];
-      for (let i = 0; i < n; i += 1) {
-        v = i === 0 ? closes[0] : closes[i] * k + v * (1 - k);
-        arr.push(v);
-      }
-      return arr;
-    };
-    const e12 = emaSeries(12);
-    const e26 = emaSeries(26);
-    const dif = e12.map((v, i) => v - e26[i]);
-    const k9 = 2 / 10;
-    let dea = dif[0];
-    for (let i = 1; i < n; i += 1) dea = dif[i] * k9 + dea * (1 - k9);
-    macd = dif[n - 1];
-    signal = dea;
-    hist = (macd - signal) * 2;
-  }
-  // KDJ(9,3,3)
-  let kVal = 50;
-  let dVal = 50;
-  for (let i = Math.max(8, n - 40); i < n; i += 1) {
-    let lo9 = Infinity;
-    let hi9 = -Infinity;
-    for (let j = i - 8; j <= i; j += 1) {
-      if (bars[j].low < lo9) lo9 = bars[j].low;
-      if (bars[j].high > hi9) hi9 = bars[j].high;
-    }
-    const rsv = hi9 > lo9 ? ((bars[i].close - lo9) / (hi9 - lo9)) * 100 : 50;
-    kVal = (2 * kVal + rsv) / 3;
-    dVal = (2 * dVal + kVal) / 3;
-  }
-  const jVal = 3 * kVal - 2 * dVal;
-  return { rsi14, atr14, macd, signal, hist, kVal, dVal, jVal };
+  const closes = toCloseSeries(bars);
+  const rsi = rsiSeries(closes, 14);
+  const atr = atrSeries(bars, 14);
+  const macd = macdSeries(closes, 12, 26, 9);
+  const kdj = kdjSeries(bars, 9, 3, 3);
+  const atLast = (series: (number | null)[]) => toFiniteNumber(series[n - 1]);
+  return {
+    rsi14: atLast(rsi),
+    atr14: atLast(atr),
+    macd: atLast(macd.dif),
+    signal: atLast(macd.dea),
+    hist: atLast(macd.hist),
+    kVal: atLast(kdj.k),
+    dVal: atLast(kdj.d),
+    jVal: atLast(kdj.j),
+  };
 }
 
 function computeSafeBottomMargin(minLow: number, maxHigh: number, topMargin = 0.08, defaultBottom = 0.22): number {
@@ -891,7 +855,17 @@ export function CandlestickChart({
           <span className="font-medium text-muted">技术指标</span>
           <span className="num text-inkSoft">
             RSI(14){" "}
-            <strong className={oscillators.rsi14 >= 70 ? "text-down" : oscillators.rsi14 <= 30 ? "text-up" : "text-ink"}>
+            <strong
+              className={
+                oscillators.rsi14 === null
+                  ? "text-ink"
+                  : oscillators.rsi14 >= 70
+                    ? "text-down"
+                    : oscillators.rsi14 <= 30
+                      ? "text-up"
+                      : "text-ink"
+              }
+            >
               {fmtNumber(oscillators.rsi14, 1)}
             </strong>
           </span>

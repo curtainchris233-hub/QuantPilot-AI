@@ -2181,7 +2181,14 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     if (isMobile) {
       const mobileMenuBtn = page.getByRole("button", { name: "打开导航菜单" });
       await expect(mobileMenuBtn).toBeVisible();
-      await mobileMenuBtn.click();
+      // 点击必须发生在 hydration 之后，否则 React 还没接管、抽屉不会打开。
+      // aria-expanded 是产品真实状态，用它判断"已经打开"而不是固定 sleep。
+      await expect(async () => {
+        if ((await mobileMenuBtn.getAttribute("aria-expanded")) !== "true") {
+          await mobileMenuBtn.click();
+        }
+        expect(await mobileMenuBtn.getAttribute("aria-expanded")).toBe("true");
+      }).toPass({ timeout: 10_000 });
     }
 
     await expect(page.getByText(/本地研究|Local Research/).filter({ visible: true }).first()).toBeVisible();
@@ -2829,7 +2836,10 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     viewerIsAdmin = true;
     await page.goto("/settings", { waitUntil: "load" });
     await page.getByRole("tab", { name: "邮件与提醒" }).click();
-    await expect(page.getByText("推送策略与防打扰设置")).toBeVisible();
+    // 审计修复：无服务端支持的「推送频率/免打扰/频道开关」已移除，改为诚实说明 + 只展示真实回执
+    await expect(page.getByText("推送节奏与防打扰（服务端当前为固定策略）")).toBeVisible();
+    await expect(page.getByText("这里没有可保存的推送偏好")).toBeVisible();
+    await expect(page.getByRole("button", { name: "保存推送策略" })).toHaveCount(0);
     await expect(page.getByTestId("resend-vault-form")).toHaveCount(0);
     await page.getByRole("button", { name: "前往服务接入配置密钥" }).click();
     const vaultForm = page.getByTestId("resend-vault-form");

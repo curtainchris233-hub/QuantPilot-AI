@@ -101,7 +101,14 @@ class TimingScorer:
         rsi14 = tech.get("rsi_14")
         macd_dif_pct = tech.get("macd_dif_pct")
         macd_dea_pct = tech.get("macd_dea_pct")
-        macd_hist_pct = tech.get("macd_hist_pct")
+        macd_hist_pct_canonical = tech.get("macd_hist_pct")
+        # 口径换算只在公式边界做一次：
+        # - 数据层（scoring.indicators / quant_core）是标准口径 hist = dif - dea（×1）；
+        # - 本评分的权重与分档最初标定在国内行情软件口径 2×(dif-dea) 上；
+        # 因此这里显式 ×2，保证指标统一到 quant_core 后 timing 分逐位不变。
+        macd_hist_pct = (
+            None if macd_hist_pct_canonical is None else macd_hist_pct_canonical * 2.0
+        )
         macd_bullish = tech.get("macd_bullish")
         vol_ratio = tech.get("volume_ratio_20d")
         dist_52w = tech.get("dist_from_52w_high")
@@ -235,6 +242,7 @@ class TimingScorer:
             ("macd_dif_pct", macd_dif_pct),
             ("macd_dea_pct", macd_dea_pct),
             ("macd_hist_pct", macd_hist_pct),
+            ("macd_hist_pct_canonical", macd_hist_pct_canonical),
             ("macd_bullish", macd_bullish),
             ("volume_ratio_20d", vol_ratio),
             ("return_20d", r20),
@@ -256,6 +264,8 @@ class TimingScorer:
             "macd_dif_pct": macd_dif_pct,
             "macd_dea_pct": macd_dea_pct,
             "macd_hist_pct": macd_hist_pct,
+            "macd_hist_pct_canonical": macd_hist_pct_canonical,
+            "macd_hist_pct_convention": "macd_hist_pct=2*(dif-dea)/close（展示口径，公式标定用）；macd_hist_pct_canonical=(dif-dea)/close（quant_core 数据口径）",
             "macd_bullish": macd_bullish,
             "volume_ratio_20d": vol_ratio,
             "ret_20d_pct": round(r20 * 100.0, 2) if r20 is not None else None,

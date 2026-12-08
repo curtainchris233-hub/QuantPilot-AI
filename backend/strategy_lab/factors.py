@@ -873,14 +873,26 @@ def _pl_ts_rank(s_expr: pl.Expr, d: int = 5) -> pl.Expr:
 
 
 def _pl_causal_atr(period: int = 14) -> pl.Expr:
+    """Wilder ATR built from `_tr`, seeded by the SMA of the first `period` values.
+
+    TA-Lib / TradingView rma semantics, matching quant_core.indicators.atr exactly:
+    the first output is the arithmetic mean of the first window, then
+    y_t = (y_(t-1) * (n-1) + x_t) / n. The plain `ewm_mean(alpha=1/n)` that was
+    used before starts from the first observation and never converges back,
+    which is why the polars and pandas factor panels disagreed.
+    """
     p = max(2, int(period or 14))
-    prev_close = pl.col("close").shift(1).over("symbol")
-    tr = pl.max_horizontal(
-        (pl.col("high") - pl.col("low")).abs(),
-        (pl.col("high") - prev_close).abs(),
-        (pl.col("low") - prev_close).abs(),
+    idx = pl.col("row_nr")
+    seeded = (
+        pl.when(idx == p - 1)
+        .then(pl.col("_tr").rolling_mean(window_size=p, min_samples=p).over("symbol"))
+        .when(idx > p - 1)
+        .then(pl.col("_tr"))
+        .otherwise(None)
     )
-    return tr.ewm_mean(alpha=1.0 / float(p), adjust=False, min_samples=p, ignore_nulls=False).over("symbol")
+    return seeded.ewm_mean(
+        alpha=1.0 / float(p), adjust=False, min_samples=1, ignore_nulls=True
+    ).over("symbol")
 
 
 def _pl_exact_lag_zscore(col_name: str, d: int = 30, clip: float = 4.0) -> pl.Expr:
@@ -1020,7 +1032,7 @@ def _attach_polars_factors_staged(
         v_sum = vol_c.rolling_sum(window_size=5, min_samples=3).over("symbol")
         tp_mean = tp.rolling_mean(window_size=5, min_samples=3).over("symbol")
         vwap_5 = pl.when(v_sum > 0.0).then(pv_sum / v_sum).otherwise(tp_mean)
-        atr_14 = pl.col("_tr").ewm_mean(alpha=1.0 / 14.0, adjust=False, min_samples=14, ignore_nulls=False).over("symbol")
+        atr_14 = _pl_causal_atr(14)
         s2.append(
             _pl_clean_float(
                 pl.when(atr_14.is_not_null() & (atr_14 != 0.0))
@@ -1033,7 +1045,7 @@ def _attach_polars_factors_staged(
         illiq = pl.when((dvol > 0.0) & pl.col("_ret1").is_not_null()).then(pl.col("_ret1").abs() / (dvol + 1e-6)).otherwise(None)
         s2.append(illiq.forward_fill().over("symbol").alias("_amihud_ff"))
     if "alpha_vol_squeeze_ratio" in sel:
-        atr_20 = pl.col("_tr").ewm_mean(alpha=1.0 / 20.0, adjust=False, min_samples=20, ignore_nulls=False).over("symbol")
+        atr_20 = _pl_causal_atr(20)
         kc_half = 1.5 * atr_20
         comp = pl.when(kc_half.is_not_null() & (kc_half != 0.0)).then(1.0 - ((2.0 * pl.col("_sq_std20")) / kc_half)).otherwise(None)
         s2.append(_pl_clean_float((comp * pl.col("_sq_mdir")).clip(-3.0, 3.0)).alias("alpha_vol_squeeze_ratio"))

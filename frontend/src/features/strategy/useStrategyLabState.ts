@@ -45,6 +45,14 @@ import {
   type StrategyForm,
 } from "./strategyHelpers";
 
+/**
+ * 影子盘服务端默认风控（与 backend/trading/shadow_engine.py:205,209-210 一致）。
+ * 表单留空时服务端就用这三个值，因此界面必须把它们当作"实际生效值"显示，不能写"无硬止损"。
+ */
+export const SHADOW_DEFAULT_STOP_LOSS_PCT = 6;
+export const SHADOW_DEFAULT_TAKE_PROFIT_PCT = 15;
+export const SHADOW_DEFAULT_MAX_DD_PCT = 12;
+
 function parseCreateMode(raw: string | null | undefined): StrategyCreateMode | null {
   const v = (raw || "").trim().toLowerCase();
   if (v === "nl" || v === "dsl" || v === "sandbox") return v;
@@ -314,31 +322,64 @@ export function useStrategyLabState() {
     [form, formParams, commonExecPayload],
   );
 
+  /**
+   * 从外部（策略模板/已保存源码）带参进入单股回测。
+   *
+   * 诚实规则（2026-12 审计修复）：**永不替用户猜策略**。
+   * - 明确给了 strategy_id 且该策略已注册且适配该市场 → 才自动运行；
+   * - 给了 strategy_id 但注册表里没有/不适配 → 只带入标的，停下让用户自己选，并明确报警；
+   *   此前这里会回落到"当前选中或第一个可用策略"并立刻跑，用户看到的回测其实不是他点的那个模板；
+   * - 完全没给 strategy_id（模板没有同名回测策略）→ 带入标的与参数但不自动运行。
+   */
   const launchSingleBacktest = useCallback(
     (prefill: SingleBacktestPrefill) => {
       const nextSym = prefill.symbol ? normalizeSymbolInput(prefill.symbol) : form.symbol;
       const avail = strategies.state === "ready" ? strategies.data : [];
       const symMarket = inferMarketCode(nextSym);
-      const requestedStrat = prefill.strategyId
-        ? avail.find((s) => s.id === prefill.strategyId && isStrategyApplicableToMarket(s, symMarket))
-        : undefined;
-      const fallbackStrat =
-        avail.find((s) => s.id === form.strategy_id && isStrategyApplicableToMarket(s, symMarket)) ||
-        avail.find((s) => isStrategyApplicableToMarket(s, symMarket));
-      const nextStrategyId = requestedStrat?.id || fallbackStrat?.id || form.strategy_id;
+      const requestedId = (prefill.strategyId || "").trim();
+      const nextParams = prefill.params || {};
+
+      if (!requestedId) {
+        setForm({ ...form, symbol: nextSym });
+        setFormParams(nextParams);
+        handleTabChange("single");
+        toast({
+          tone: "info",
+          title: "已带入标的与参数，请手动选择回测策略",
+          description:
+            "这条模板在服务端没有同名的已注册回测策略，系统不会替你猜一个，请在下拉框选定策略后再点「运行回测」。",
+        });
+        return;
+      }
+
+      const requestedStrat = avail.find(
+        (s) => s.id === requestedId && isStrategyApplicableToMarket(s, symMarket),
+      );
+      if (!requestedStrat) {
+        setForm({ ...form, symbol: nextSym });
+        setFormParams(nextParams);
+        handleTabChange("single");
+        toast({
+          tone: "warn",
+          title: "该策略无法用于当前标的，已停止自动回测",
+          description:
+            `「${requestedId}」未在服务端已注册策略表中，或不适配 ${nextSym} 的市场；请手动选择策略后再运行。`,
+        });
+        return;
+      }
+
       const nextForm: StrategyForm = {
         ...form,
         symbol: nextSym,
-        strategy_id: nextStrategyId,
+        strategy_id: requestedStrat.id,
       };
-      const nextParams = prefill.params || {};
       setForm(nextForm);
       setFormParams(nextParams);
       autoRanRef.current = true;
       handleTabChange("single");
       void runSingle(nextForm, nextParams);
     },
-    [form, strategies, handleTabChange, runSingle],
+    [form, strategies, handleTabChange, runSingle, toast],
   );
 
   useEffect(() => {
@@ -501,24 +542,35 @@ export function useStrategyLabState() {
     if (!sym) return;
     setDeployingShadow(true);
     const exec = commonExecPayload();
+    // 影子盘服务端默认风控（backend/trading/shadow_engine.py:205,209-210）：
+    // 表单留空时服务端会强制 止损 6% / 止盈 15% / 淘汰线 12%，因此这里把"实际生效值"
+    // 明确算出来并写进成功提示，避免界面说"无硬止损"而请求里其实带了 6%。
+    const effectiveStopPct = exec.stop_loss_pct ?? SHADOW_DEFAULT_STOP_LOSS_PCT / 100;
+    const effectiveTakeProfitPct = exec.take_profit_pct ?? SHADOW_DEFAULT_TAKE_PROFIT_PCT / 100;
     try {
       const res = await createShadowSession({
         symbol: sym,
         strategy_id: form.strategy_id,
         interval: "1d",
         initial_capital: exec.initial_capital,
-        stop_loss_pct: exec.stop_loss_pct ?? 0.06,
-        take_profit_pct: exec.take_profit_pct ?? 0.15,
+        stop_loss_pct: effectiveStopPct,
+        take_profit_pct: effectiveTakeProfitPct,
         trailing_stop_pct: exec.trailing_stop_pct,
         partial_tp_pct: exec.partial_tp_pct,
         cooldown_bars: exec.cooldown_bars,
         closed_bars_only: exec.closed_bars_only,
-        max_allowed_dd_pct: 12.0,
       });
+      const stopText = (effectiveStopPct * 100).toFixed(0);
+      const tpText = (effectiveTakeProfitPct * 100).toFixed(0);
       toast({
         tone: "success",
         title: `已送入研究探索沙盒影子盘「${res.session.name}」`,
-        description: "研究探索沙盒独立记录前向模拟表现，不计入正式实盘准入。",
+        description:
+          `实际生效风控：止损 ${stopText}% · 止盈 ${tpText}% · 淘汰线 ${SHADOW_DEFAULT_MAX_DD_PCT}%` +
+          (exec.stop_loss_pct === null || exec.take_profit_pct === null
+            ? "（留空项按服务端默认值生效）"
+            : "") +
+          "；影子盘独立记录前向模拟表现，不计入正式实盘准入。",
         action: { label: "查看影子盘 →", href: "/trading?tab=shadow" },
       });
     } catch (e) {
@@ -571,8 +623,12 @@ export function useStrategyLabState() {
     strategies.state === "ready" ? strategies.data.find((s) => s.id === form.strategy_id) : undefined;
 
   const advancedSummary = [
-    form.stop_loss_pct ? `止损 ${form.stop_loss_pct}%` : "无硬止损",
-    form.take_profit_pct ? `止盈 ${form.take_profit_pct}%` : "无硬止盈",
+    form.stop_loss_pct
+      ? `止损 ${form.stop_loss_pct}%`
+      : `止损留空（回测不设硬止损；影子盘按服务端默认 ${SHADOW_DEFAULT_STOP_LOSS_PCT}%）`,
+    form.take_profit_pct
+      ? `止盈 ${form.take_profit_pct}%`
+      : `止盈留空（回测不设；影子盘按服务端默认 ${SHADOW_DEFAULT_TAKE_PROFIT_PCT}%）`,
     form.trailing_stop_pct ? `追踪 ${form.trailing_stop_pct}%` : null,
     form.partial_tp_pct ? `T1 分批 ${form.partial_tp_pct}%` : null,
     `冷静期 ${form.cooldown_bars || 0} 根`,

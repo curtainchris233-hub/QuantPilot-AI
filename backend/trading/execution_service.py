@@ -872,14 +872,20 @@ def _apply_order_fill_delta_to_strategy_position(db, order_row: ExecutionOrder) 
 
     old_qty = max(0.0, float(pos.quantity or 0.0))
     old_avg = max(0.0, float(pos.avg_entry_price or 0.0))
+    # Fee attributable to this fill delta. Both sides now share one cost basis:
+    # BUY folds its commission into avg_entry_price, SELL deducts its own commission
+    # from realized PnL. Net round-trip PnL therefore equals cash change, matching
+    # backend/trading/journal.py:219-223 and the engine virtual ledger.
+    fee_share = float(order_row.fee or 0.0) * (delta_qty / max(total_filled, 1e-9))
     if order_row.side.upper() == "BUY":
         new_qty = old_qty + delta_qty
-        pos.avg_entry_price = round(((old_qty * old_avg) + (delta_qty * fill_px)) / max(new_qty, 1e-9), 6)
+        pos.avg_entry_price = round(
+            ((old_qty * old_avg) + (delta_qty * fill_px) + fee_share) / max(new_qty, 1e-9), 6
+        )
         pos.quantity = round(new_qty, 6)
     else:
         matched = min(old_qty, delta_qty)
         if matched > 1e-9 and fill_px > 0 and old_avg > 0:
-            fee_share = float(order_row.fee or 0.0) * (delta_qty / max(total_filled, 1e-9))
             pos.realized_pnl = round(float(pos.realized_pnl or 0.0) + (fill_px - old_avg) * matched - fee_share, 4)
         rem = max(0.0, old_qty - delta_qty)
         pos.quantity = round(rem, 6)
@@ -1659,12 +1665,56 @@ def set_kill_switch(
         db.close()
 
 
+def _resolve_mark_price(canonical: str) -> tuple[float, str, bool]:
+    """Resolve a trustworthy *current* mark price for risk valuation.
+
+    Preference: realtime quote -> last closed daily bar. A cached fill price is never
+    returned here, because that is exactly what let a -50% move keep reporting the old
+    equity. Returns `(0.0, "UNAVAILABLE", True)` when nothing trustworthy exists, and
+    callers must then fail closed on new exposure.
+    """
+    try:
+        quote = gateway.get_quote(canonical)
+    except Exception:
+        quote = None
+    if isinstance(quote, dict):
+        quality = str(quote.get("quality_status") or "").strip().upper()
+        contract_status = str(quote.get("status") or "").strip().upper()
+        try:
+            price = float(quote.get("price") or 0.0)
+        except (TypeError, ValueError):
+            price = 0.0
+        if (
+            price > 0.0
+            and quality not in ("STALE", "UNAVAILABLE")
+            and contract_status not in ("STALE", "UNAVAILABLE")
+        ):
+            return price, f"QUOTE_{quality or 'LIVE'}", False
+    try:
+        bars = gateway.get_historical_bars(canonical, period="5d", interval="1d", closed_only=True) or []
+    except Exception:
+        bars = []
+    for bar in reversed(bars):
+        try:
+            close = float(bar.get("close") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if close > 0.0:
+            return close, "CLOSED_BAR", False
+    return 0.0, "UNAVAILABLE", True
+
+
 def _load_account_risk_context(
     db,
     account: BrokerAccount,
     symbol: str,
 ) -> Dict[str, Any]:
-    """Gather current equity, existing symbol exposure, day-start equity, peak equity & today's orders."""
+    """Gather current equity, existing symbol exposure, day-start equity, peak equity & today's orders.
+
+    P0-1 fix: holdings are re-marked to the freshest trustworthy market price on every
+    call instead of reusing the snapshot's fill-time mark. If any holding cannot be
+    priced, `equity_unreliable` becomes True and RiskGuard fails closed on new exposure.
+    """
     snap = (
         db.query(AccountSnapshot)
         .filter_by(account_id=account.id)
@@ -1680,6 +1730,9 @@ def _load_account_risk_context(
     existing_qty = 0.0
     existing_val = 0.0
     held_symbols: List[str] = []
+    repriced_holdings_value = 0.0
+    unpriced_symbols: List[str] = []
+    mark_prices: Dict[str, Dict[str, Any]] = {}
     if snap is not None:
         snap_base = "USD" if (snap.base_currency or "USD").upper() in ("USD", "USDT", "USDC") else (snap.base_currency or "USD").upper()
         fx_rates_cache = None
@@ -1688,18 +1741,48 @@ def _load_account_risk_context(
             p_qty = float(p.get("quantity") or 0.0)
             if p_sym and p_qty > 1e-9 and p_sym not in held_symbols:
                 held_symbols.append(p_sym)
+            if not p_sym or p_qty <= 1e-9:
+                continue
+
+            raw_mv = float(p.get("market_value") or 0.0)
+            mark = mark_prices.get(p_sym)
+            if mark is None:
+                price_val, price_src, price_stale = _resolve_mark_price(p_sym)
+                mark = {"price": price_val, "source": price_src, "stale": price_stale}
+                mark_prices[p_sym] = mark
+            if float(mark["price"]) > 0.0 and not bool(mark["stale"]):
+                fresh_mv = p_qty * float(mark["price"])
+                mark_stale = False
+            else:
+                # Keep the last recorded value only so the number stays explainable,
+                # but record that it is NOT trustworthy.
+                fresh_mv = raw_mv
+                mark_stale = True
+            if mark_stale and p_sym not in unpriced_symbols:
+                unpriced_symbols.append(p_sym)
+
+            p_ccy_raw = str(p.get("currency") or snap_base).upper()
+            p_ccy = "USD" if p_ccy_raw in ("USD", "USDT", "USDC") else p_ccy_raw
+            if p_ccy != snap_base and fresh_mv != 0.0:
+                from services.fx_rates import cross_rate, get_units_per_usd_snapshot
+
+                if fx_rates_cache is None:
+                    fx_rates_cache = get_units_per_usd_snapshot()["rates_per_usd"]
+                fresh_mv = fresh_mv * cross_rate(p_ccy, snap_base, fx_rates_cache)
+            repriced_holdings_value += fresh_mv
+
             if p_sym == symbol.upper():
                 existing_qty += p_qty
-                raw_mv = float(p.get("market_value") or 0.0)
-                p_ccy_raw = str(p.get("currency") or snap_base).upper()
-                p_ccy = "USD" if p_ccy_raw in ("USD", "USDT", "USDC") else p_ccy_raw
-                if p_ccy != snap_base and raw_mv != 0.0:
-                    from services.fx_rates import cross_rate, get_units_per_usd_snapshot
+                existing_val += fresh_mv
 
-                    if fx_rates_cache is None:
-                        fx_rates_cache = get_units_per_usd_snapshot()["rates_per_usd"]
-                    raw_mv = raw_mv * cross_rate(p_ccy, snap_base, fx_rates_cache)
-                existing_val += raw_mv
+    if snap is not None:
+        # Only the holdings component is re-marked; the cash/other component of the
+        # snapshot equity is preserved so this stays a valuation fix, not a cash rewrite.
+        current_equity = max(
+            0.0,
+            float(current_equity) - float(total_holdings_value) + float(repriced_holdings_value),
+        )
+        total_holdings_value = float(repriced_holdings_value)
 
     now = _utcnow_naive()
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1751,6 +1834,13 @@ def _load_account_risk_context(
         "day_start_equity": day_start_equity,
         "peak_equity": peak_equity,
         "today_order_count": today_orders,
+        # P0-1: provenance of the marks used to derive `current_equity`. Truthy
+        # `equity_unreliable` means at least one holding had no trustworthy price and
+        # the equity number must not be used to authorise new exposure.
+        "equity_unreliable": bool(unpriced_symbols),
+        "unpriced_symbols": list(unpriced_symbols),
+        "holdings_mark_value": round(float(repriced_holdings_value), 4),
+        "mark_prices": mark_prices,
     }
 
 
@@ -2268,6 +2358,7 @@ def _submit_order_intent_impl(payload: Dict[str, Any], client_order_id: str) -> 
             today_order_count=ctx["today_order_count"],
             already_confirmed=False,
             held_symbols=ctx["held_symbols"],
+            prices_unreliable=bool(ctx.get("equity_unreliable")),
         )
 
         # Apply non-redistributing graduated drawdown halving (non-compounding with prior 0.5x cut)
@@ -2755,6 +2846,7 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
             today_order_count=ctx["today_order_count"],
             already_confirmed=True,
             held_symbols=ctx["held_symbols"],
+            prices_unreliable=bool(ctx.get("equity_unreliable")),
         )
         order_row.risk_check_json = json.dumps(risk_eval.to_dict(), ensure_ascii=False)
         if not risk_eval.allowed:

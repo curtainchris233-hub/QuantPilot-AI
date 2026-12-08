@@ -6,7 +6,9 @@ effective parameters as live scanning ("Define Once, Consume Three Ways").
 
 Execution realism:
 - Entry assumes next-bar open (`NEXT_OPEN`) after signal bar close (zero same-bar lookahead).
-- Applies conservative round-trip friction (default 10 bps total commission + slippage).
+- Charges the SAME round-trip fees and slippage as the backtest engine
+  (`backtest.execution_model`): CN ~0.27%, US ~0.14%, HK ~0.68%, CRYPTO ~0.32%,
+  never a flat 10 bps that understates HK by ~6.8x.
 - Computes forward `1D / 5D / 10D / 20D` hit rates, average & median returns,
   profit factor, Maximum Favorable Excursion (MFE), Maximum Adverse Excursion (MAE),
   and a plain-language Chinese verdict ("有正期望优势 / 样本不足 / 暂不建议单独使用").
@@ -24,7 +26,27 @@ from engine.signals.pattern_matrix import PATTERN_META_BY_KEY, evaluate_pattern_
 from engine.signals.signal_registry import evaluate_signal_series, get_effective_signal_config
 
 DEFAULT_HORIZONS: Tuple[int, ...] = (1, 5, 10, 20)
-DEFAULT_ROUND_TRIP_COST_PCT = 0.0010  # 10 bps round-trip friction (5 bps entry + 5 bps exit)
+#: Fallback only for callers that pass an explicit cost or an unknown symbol.
+#: Real runs use backtest.execution_model.round_trip_cost_ratio(symbol) so the
+#: signal verifier charges the same fees/slippage as the backtest engine.
+DEFAULT_ROUND_TRIP_COST_PCT = 0.0010
+
+
+def _round_trip_cost_for_symbol(symbol: str) -> Dict[str, Any]:
+    """Per-market round-trip cost (CN 0.27% / US 0.14% / HK 0.68% / CRYPTO 0.32%)."""
+    from backtest.execution_model import round_trip_cost_ratio
+
+    try:
+        meta = round_trip_cost_ratio(symbol)
+    except Exception:
+        meta = {
+            "symbol": symbol,
+            "market": "UNKNOWN",
+            "round_trip_pct": DEFAULT_ROUND_TRIP_COST_PCT,
+            "model": "fallback_flat_10bps",
+        }
+    ratio = float(meta.get("round_trip_pct") or DEFAULT_ROUND_TRIP_COST_PCT)
+    return {**meta, "round_trip_pct": ratio}
 
 
 def _bars_to_df(bars: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
@@ -53,7 +75,7 @@ def _evaluate_events_on_df(
     direction: str = "BUY",
     horizons: Sequence[int] = DEFAULT_HORIZONS,
     cooldown_bars: int = 5,
-    round_trip_cost: float = DEFAULT_ROUND_TRIP_COST_PCT,
+    round_trip_cost: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """Extract non-overlapping causal signal events and measure NEXT_OPEN forward returns."""
     n = len(df)
@@ -68,6 +90,11 @@ def _evaluate_events_on_df(
     flags = mask.fillna(False).to_numpy(dtype=bool)
 
     sign = -1.0 if str(direction).upper() in ("SELL", "EXIT_RISK") else 1.0
+    cost = (
+        float(round_trip_cost)
+        if round_trip_cost is not None
+        else float(_round_trip_cost_for_symbol(symbol)["round_trip_pct"])
+    )
     events: List[Dict[str, Any]] = []
     last_trigger_idx = -99999
 
@@ -99,7 +126,7 @@ def _evaluate_events_on_df(
             if exit_idx < n:
                 exit_px = float(closes[exit_idx])
                 if math.isfinite(exit_px) and exit_px > 0:
-                    raw_ret = sign * ((exit_px / entry_px) - 1.0) - round_trip_cost
+                    raw_ret = sign * ((exit_px / entry_px) - 1.0) - cost
                     row_evt["returns"][f"{h}d"] = round(raw_ret * 100.0, 3)
 
         # 10-bar MFE / MAE excursion analysis
@@ -228,6 +255,7 @@ def backtest_signal_on_bars_map(
     """Run historical signal backtest across a pre-fetched `{symbol: bars}` mapping."""
     all_events: List[Dict[str, Any]] = []
     symbols_evaluated = 0
+    cost_model: Dict[str, Dict[str, Any]] = {}
     config_meta: Optional[Dict[str, Any]] = None
     direction = "BUY"
     rule_label_zh = ""
@@ -243,6 +271,8 @@ def backtest_signal_on_bars_map(
             if len(df) < 35:
                 continue
             symbols_evaluated += 1
+            cost = _round_trip_cost_for_symbol(sym)
+            cost_model[sym] = cost
             mask, _ = evaluate_signal_series(signal_id, df, param_overrides=param_overrides)
             all_events.extend(
                 _evaluate_events_on_df(
@@ -251,6 +281,7 @@ def backtest_signal_on_bars_map(
                     mask,
                     direction=direction,
                     cooldown_bars=cooldown_bars,
+                    round_trip_cost=float(cost["round_trip_pct"]),
                 )
             )
     elif pattern_keys:
@@ -267,6 +298,8 @@ def backtest_signal_on_bars_map(
             if len(df) < 35:
                 continue
             symbols_evaluated += 1
+            cost = _round_trip_cost_for_symbol(sym)
+            cost_model[sym] = cost
             mask = evaluate_pattern_combo(df, valid_keys, match_mode=match_mode)
             all_events.extend(
                 _evaluate_events_on_df(
@@ -275,12 +308,31 @@ def backtest_signal_on_bars_map(
                     mask,
                     direction=direction,
                     cooldown_bars=cooldown_bars,
+                    round_trip_cost=float(cost["round_trip_pct"]),
                 )
             )
     else:
         raise ValueError("必须指定 `signal_id` 或 `pattern_keys`。")
 
     summary = summarize_signal_events(all_events, primary_horizon=primary_horizon)
+
+    # 用户能看到的结论必须带上成本口径，否则"为什么不赚钱"无法解释。
+    cost_pcts = [
+        float(meta.get("round_trip_pct") or 0.0)
+        for meta in cost_model.values()
+        if meta.get("round_trip_pct") is not None
+    ]
+    if cost_pcts:
+        lo, hi = min(cost_pcts), max(cost_pcts)
+        cost_note_zh = (
+            f"已按市场真实费率扣费（往返 {lo * 100:.2f}%）"
+            if abs(hi - lo) < 1e-9
+            else f"已按市场真实费率扣费（各标的往返 {lo * 100:.2f}%–{hi * 100:.2f}%）"
+        )
+        summary["verdict_plain_zh"] = f"{summary['verdict_plain_zh']}{cost_note_zh}。"
+    else:
+        cost_note_zh = "未取得成本模型，收益未扣费，仅作方向参考。"
+
     return {
         "signal_id": signal_id,
         "pattern_keys": list(pattern_keys or ()),
@@ -290,5 +342,10 @@ def backtest_signal_on_bars_map(
         "config": config_meta,
         "symbols_requested": len(bars_map),
         "symbols_evaluated": symbols_evaluated,
+        "cost_model": {
+            "source": "backtest.execution_model.round_trip_cost_ratio",
+            "note_zh": cost_note_zh,
+            "by_symbol": cost_model,
+        },
         **summary,
     }

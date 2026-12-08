@@ -337,6 +337,67 @@ def compute_leg_execution(
     }
 
 
+
+
+def round_trip_cost_ratio(
+    symbol: str,
+    *,
+    cost_multiplier: float = 1.0,
+    notional: float = 10_000.0,
+    price: float = 100.0,
+) -> Dict[str, Any]:
+    """Return the round-trip trading cost as a fraction of notional for one symbol.
+
+    Single source of truth for 'how expensive is a round trip'. It reuses the same
+    market spec and leg computation as the backtest engine, so signal verification,
+    strategy backtests and the shadow account cannot disagree about costs
+    (the old signal verifier charged a flat 10 bps: 1.4x too low for US, 6.8x for HK).
+    """
+    spec = resolve_market_execution_spec(symbol, cost_multiplier=cost_multiplier)
+    px = max(0.01, float(price))
+    base_notional = max(float(spec.min_notional), float(notional))
+    buy_qty = round_buy_quantity(base_notional / px, spec)
+    if buy_qty <= 0:
+        return {
+            "symbol": symbol,
+            "market": spec.market,
+            "round_trip_pct": 0.0,
+            "buy_pct": 0.0,
+            "sell_pct": 0.0,
+            "min_commission_share_pct": 0.0,
+            "model": "backtest.execution_model",
+        }
+    buy = compute_leg_execution(
+        side="BUY",
+        desired_qty=buy_qty,
+        raw_exec_price=px,
+        bar_volume=0.0,
+        spec=spec,
+        enforce_volume_cap=False,
+    )
+    sell = compute_leg_execution(
+        side="SELL",
+        desired_qty=buy["qty"],
+        raw_exec_price=px,
+        bar_volume=0.0,
+        spec=spec,
+        enforce_volume_cap=False,
+    )
+    traded = float(buy["notional"]) or base_notional
+    buy_cost = float(buy["fee"]) + float(buy["slippage_cost"])
+    sell_cost = float(sell["fee"]) + float(sell["slippage_cost"])
+    return {
+        "symbol": symbol,
+        "market": spec.market,
+        "round_trip_pct": round((buy_cost + sell_cost) / traded, 8),
+        "buy_pct": round(buy_cost / traded, 8),
+        "sell_pct": round(sell_cost / traded, 8),
+        "min_commission_share_pct": round(
+            (spec.min_commission * 2) / traded, 8
+        ),
+        "model": "backtest.execution_model",
+    }
+
 def resolve_intrabar_stop_and_target(
     *,
     open_price: float,

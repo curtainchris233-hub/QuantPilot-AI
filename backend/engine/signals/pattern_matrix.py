@@ -10,6 +10,14 @@ Chinese categories:
 All computations are 100% strictly causal (zero look-ahead) and work identically for:
 - Single-symbol full-history boolean masks (Signal Backtesting & Chart Overlay)
 - Multi-symbol latest-bar cross-sectional scanning across the 708-stock / 19-group Watchlist.
+
+指标口径（2026-12 统一，唯一真源 `quant_core.indicators`）：
+- 所有 SMA / RSI / BOLL / Donchian / TTM Squeeze / SuperTrend / MACD / CMF / 量比 都来自
+  `engine.indicators_builtin`（它已改为 re-export `quant_core.indicators`），本文件不含任何
+  自写指标公式。
+- **MACD 柱口径**：`hist = dif - dea`（×1，canonical）。国内行情软件展示习惯的 2 倍柱只在
+  展示层出现（见 `MACD_HIST_CONVENTION` 与 `scoring.indicators.macd_hist_display`）。
+  本文件的 `macd_zero_golden` 只用 dif/signal 的交叉与 dif 的符号，与柱的倍数无关。
 """
 
 from __future__ import annotations
@@ -20,6 +28,9 @@ import numpy as np
 import pandas as pd
 
 from engine import indicators_builtin as ind
+
+#: MACD 柱的权威口径（数据层）。任何"柱"的数值都必须按此定义，展示层的 2 倍柱需显式换算。
+MACD_HIST_CONVENTION = "hist=dif-dea (x1, quant_core.indicators.macd)"
 
 PATTERN_GROUPS: List[Dict[str, Any]] = [
     {
@@ -99,6 +110,11 @@ def get_pattern_catalog() -> Dict[str, Any]:
     return {
         "total_patterns": len(PATTERN_META_BY_KEY),
         "groups": PATTERN_GROUPS,
+        "conventions": {
+            "indicator_source": "quant_core.indicators (via engine.indicators_builtin)",
+            "macd_hist": MACD_HIST_CONVENTION,
+            "macd_display_hist": "2*(dif-dea)，仅展示层使用，不参与形态判定",
+        },
     }
 
 
@@ -151,7 +167,9 @@ def compute_pattern_matrix(df: pd.DataFrame) -> pd.DataFrame:
     macd_m = ind.macd(c, 12, 26, 9)
     vr_1_20 = ind.volume_ratio(df, 1, 20).fillna(1.0)
     vr_5_20 = ind.volume_ratio(df, 5, 20).fillna(1.0)
-    cmf20 = ind.cmf(df, 20).fillna(0.0)
+    # 预热期保持 NaN（原来 fillna(0.0) 会把"还没算出来"当成"资金流为零"）：
+    # 布尔比较对 NaN 自然为 False，不会被当成真实观测。
+    cmf20 = ind.cmf(df, 20)
 
     # 1. Single candle (12)
     big_bull_bar = is_bull & (pct_chg >= 0.035) & (body_ratio >= 0.65)
@@ -196,11 +214,13 @@ def compute_pattern_matrix(df: pd.DataFrame) -> pd.DataFrame:
     macd_zero_golden = ind.cross_up(macd_m["macd"], macd_m["signal"]) & (macd_m["macd"] > 0.0)
 
     # 4. Volume & Momentum (6)
-    vol_contraction_squeeze = (c > ma50) & (vr_5_20 <= 0.85) & (pct_5d.fillna(0.0).between(-0.04, 0.08)) & (bb["width"] <= bb["width"].rolling(60, min_periods=20).quantile(0.35))
+    vol_contraction_squeeze = (c > ma50) & (vr_5_20 <= 0.85) & (pct_5d.between(-0.04, 0.08)) & (bb["width"] <= bb["width"].rolling(60, min_periods=20).quantile(0.35))
     vol_confirmed_breakout = breakout_20d_high & (vr_1_20 >= 1.4)
     price_volume_resonance = is_bull & (vr_1_20 >= 1.2) & (cmf20 > 0.0) & (c > ma20)
     high_vol_stalling = (pct_10d >= 0.08) & (vr_1_20 >= 1.6) & (is_bear | ((upper_shadow / bar_range) >= 0.45))
-    rsi_oversold_turn = (rsi14.shift(1) <= 35.0) & (rsi14 > rsi14.shift(1)) & is_bull & (c > ma200.fillna(0.0))
+    # 原写法 `c > ma200.fillna(0.0)` 在 MA200 预热期把均线当成 0，条件恒为真 →
+    # 前 199 根会凭空产生"超卖反弹"形态。改为直接比较：NaN 参与比较为 False（如实：还不能判断）。
+    rsi_oversold_turn = (rsi14.shift(1) <= 35.0) & (rsi14 > rsi14.shift(1)) & is_bull & (c > ma200)
     rolling_low_15 = l.rolling(15, min_periods=15).min().shift(1)
     rolling_rsi_min_15 = rsi14.rolling(15, min_periods=15).min().shift(1)
     bullish_rsi_div_hint = (l <= rolling_low_15) & (rsi14 > rolling_rsi_min_15 + 2.5) & (rolling_rsi_min_15 <= 40.0) & is_bull

@@ -8,6 +8,10 @@ can still opt in to mock-tested configurations using ``monkeypatch.setattr(setti
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
+from pathlib import Path
+
 import pytest
 
 _OUTBOUND_SECRET_VARS = (
@@ -27,7 +31,30 @@ _OUTBOUND_SECRET_VARS = (
 )
 
 
+def _isolate_database_for_tests() -> None:
+    """Never let the test suite write into the repository's real SQLite database.
+
+    The audit found test-generated rows in the production database (fake 4h bars with
+    `source="test_4h"`, orphan execution fills). Copy the current DB into a per-session
+    temp directory so tests that rely on pre-existing rows still see them, then point
+    `DATABASE_URL` at the copy.
+    """
+    if os.environ.get("QUANTPILOT_TEST_DB_ISOLATED") == "1":
+        return
+    repo_db = Path(__file__).resolve().parents[1] / "data" / "quantpilot.db"
+    tmpdir = Path(tempfile.mkdtemp(prefix="qp_pytest_db_"))
+    target = tmpdir / "quantpilot.db"
+    try:
+        if repo_db.exists():
+            shutil.copy2(repo_db, target)
+    except OSError:
+        pass
+    os.environ["DATABASE_URL"] = f"sqlite:///{target.as_posix()}"
+    os.environ["QUANTPILOT_TEST_DB_ISOLATED"] = "1"
+
+
 def pytest_configure(config: pytest.Config) -> None:
+    _isolate_database_for_tests()
     for key in _OUTBOUND_SECRET_VARS:
         os.environ[key] = ""
     os.environ["EMAIL_PROVIDER"] = "auto"

@@ -78,6 +78,22 @@ function syncStockTabUrl(nextTab: StockTab) {
   }
 }
 
+/** 信号周期：只翻译后端真实字段，缺失就写「未标注」，不再一律显示「日线」。 */
+function signalTimeframeZh(raw?: string | null): string {
+  const key = String(raw || "").trim().toLowerCase();
+  if (!key) return "未标注";
+  const map: Record<string, string> = {
+    "1d": "日线",
+    "4h": "4小时",
+    "60m": "1小时",
+    "1h": "1小时",
+    "1wk": "周线",
+    "1w": "周线",
+    "1mo": "月线",
+  };
+  return map[key] || "未标注";
+}
+
 function parseInitialTab(raw: string | null): StockTab {
   const s = (raw || "").trim().toLowerCase();
   if (s === "quant" || s === "overview") return "quant";
@@ -305,7 +321,7 @@ function StockResearchInner() {
                         {(detail.signals.data?.items || []).slice(0, 6).map((sig) => (
                           <tr key={sig.id}>
                             <td className="num py-2 pr-2 text-micro text-muted">{sig.bar_date || "—"}</td>
-                            <td className="py-2 pr-2 text-micro text-inkSoft">日线</td>
+                            <td className="py-2 pr-2 text-micro text-inkSoft">{signalTimeframeZh(sig.timeframe)}</td>
                             <td className="py-2 pr-2">
                               <Pill tone={sig.action === "ENTRY" || sig.action === "INCREASE" ? "positive" : "negative"}>
                                 {sig.action === "ENTRY" || sig.action === "INCREASE" ? "趋势增强" : "防守退出"}
@@ -338,15 +354,47 @@ function StockResearchInner() {
                       id: "day" as ChartTab,
                       title: "日线趋势",
                       sub: `综合评分 ${score?.composite_score != null ? Math.round(score.composite_score) : "—"}`,
-                      badge: (score?.timing_score ?? 50) >= 60 ? "偏多结构" : (score?.timing_score ?? 50) <= 40 ? "偏弱整理" : "区间震荡",
-                      tone: ((score?.timing_score ?? 50) >= 60 ? "positive" : (score?.timing_score ?? 50) <= 40 ? "negative" : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                      // 评分缺失时必须写「评分未就绪」，不能拿 50 分兜底说成"区间震荡"（那是编结论）
+                      badge:
+                        score?.timing_score == null
+                          ? "评分未就绪"
+                          : score.timing_score >= 60
+                            ? "偏多结构"
+                            : score.timing_score <= 40
+                              ? "偏弱整理"
+                              : "区间震荡",
+                      tone: (score?.timing_score == null
+                        ? "neutral"
+                        : score.timing_score >= 60
+                          ? "positive"
+                          : score.timing_score <= 40
+                            ? "negative"
+                            : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                      disabled: false,
                     },
                     {
                       id: "4h" as ChartTab,
                       title: "4小时结构",
-                      sub: "点击切换 4 小时闭合 K 线与短波段节奏",
-                      badge: chartTab === "4h" ? "当前查看" : "切换",
-                      tone: (chartTab === "4h" ? "accent" : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                      // 数据能力必须如实说明：美股/加密是真正的 4 小时桶；A 股每天只有 4 小时
+                      // 连续交易，4h 必然等于当日全天一根；港股午休让 4h 桶跨段，暂不提供。
+                      sub:
+                        detail.marketCode === "CN"
+                          ? "A股每日连续交易 4 小时，4 小时线=当日全天一根"
+                          : detail.marketCode === "HK"
+                            ? "港股午休无法组成完整 4 小时桶，暂不提供"
+                            : "点击切换 4 小时闭合 K 线与短波段节奏",
+                      badge:
+                        detail.marketCode === "HK"
+                          ? "不可用"
+                          : chartTab === "4h"
+                            ? "当前查看"
+                            : "切换",
+                      tone: (detail.marketCode === "HK"
+                        ? "neutral"
+                        : chartTab === "4h"
+                          ? "accent"
+                          : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                      disabled: detail.marketCode === "HK",
                     },
                     {
                       id: "1h" as ChartTab,
@@ -354,13 +402,20 @@ function StockResearchInner() {
                       sub: "点击切换 1 小时真实闭合 K 线",
                       badge: chartTab === "1h" ? "当前查看" : "切换",
                       tone: (chartTab === "1h" ? "accent" : "neutral") as "positive" | "negative" | "neutral" | "accent",
+                      disabled: false,
                     },
                   ].map((item) => (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => setChartTab(item.id)}
-                      className={`pressable flex w-full items-center justify-between rounded-subcard border px-3 py-2 text-left transition-colors ${
+                      disabled={item.disabled}
+                      aria-disabled={item.disabled}
+                      className={`flex w-full items-center justify-between rounded-subcard border px-3 py-2 text-left transition-colors ${
+                        item.disabled
+                          ? "cursor-not-allowed border-line/50 bg-panelAlt/40 opacity-70"
+                          : "pressable"
+                      } ${
                         chartTab === item.id
                           ? "border-accent/55 bg-accentSoft/40"
                           : "border-line/70 bg-panelSolid/70 hover:border-accent/40"

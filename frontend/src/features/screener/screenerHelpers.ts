@@ -5,6 +5,7 @@ import type {
   ScreenerPoolSpec,
   ScreenerResult,
 } from "@/lib/api";
+import { scoreToneOf } from "@/lib/scoreBands";
 
 export type LoadState =
   | { state: "idle" }
@@ -132,7 +133,6 @@ export type ThresholdState = {
   max_risk_score: string;
   min_composite_score: string;
   max_pe: string;
-  max_pb: string;
   complete_analysis_only: boolean;
   sort_by: string;
   sort_desc: boolean;
@@ -159,7 +159,6 @@ export const DEFAULT_THRESHOLDS: ThresholdState = {
   max_risk_score: "",
   min_composite_score: "",
   max_pe: "",
-  max_pb: "",
   complete_analysis_only: false,
   sort_by: "composite_score",
   sort_desc: true,
@@ -191,7 +190,6 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       max_risk_score: "",
       min_composite_score: "",
       max_pe: "",
-      max_pb: "",
       complete_analysis_only: false,
       sort_by: "composite_score",
       sort_desc: true,
@@ -207,7 +205,6 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       max_risk_score: "60",
       min_composite_score: "55",
       max_pe: "35",
-      max_pb: "",
       complete_analysis_only: false,
       sort_by: "investment_score",
       sort_desc: true,
@@ -223,7 +220,6 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       max_risk_score: "75",
       min_composite_score: "55",
       max_pe: "",
-      max_pb: "",
       complete_analysis_only: false,
       sort_by: "timing_score",
       sort_desc: true,
@@ -239,7 +235,6 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       max_risk_score: "50",
       min_composite_score: "",
       max_pe: "",
-      max_pb: "",
       complete_analysis_only: false,
       sort_by: "risk_score",
       sort_desc: false,
@@ -255,7 +250,6 @@ export const PRESETS: { id: string; label: string; desc: string; thresholds: Thr
       max_risk_score: "",
       min_composite_score: "",
       max_pe: "",
-      max_pb: "",
       complete_analysis_only: true,
       sort_by: "composite_score",
       sort_desc: true,
@@ -298,7 +292,6 @@ export function buildFilters(form: FormState): ScreenerFilters {
     max_risk_score: num(form.max_risk_score),
     min_composite_score: num(form.min_composite_score),
     max_pe: num(form.max_pe),
-    max_pb: num(form.max_pb),
     complete_analysis_only: form.complete_analysis_only,
     sort_by: form.sort_by,
     sort_desc: form.sort_desc,
@@ -362,8 +355,8 @@ export function evaluateClientFilters(
   const maxRisk = num(f.max_risk_score);
   const minComp = num(f.min_composite_score);
   const maxPe = num(f.max_pe);
-  const maxPb = num(f.max_pb);
-
+  // PB 上限暂时没有后端参数（api/screener.py 的 scan 只读 max_pe），
+  // 控件已禁用并标注"暂不支持"；这里不再做本地 PB 过滤，避免"以为筛了其实只在本页筛"。
   const matched: ScreenerItem[] = [];
   const excluded: Record<string, number> = {};
   const candidates: ScreenerNearMissItem[] = [];
@@ -416,18 +409,6 @@ export function evaluateClientFilters(
         excluded.pe = (excluded.pe || 0) + 1;
       }
     }
-    if (maxPb !== undefined) {
-      if (item.valuation_applicable === false) {
-        gap += 20;
-        reasons.push("加密资产不适用 PB 门槛");
-        excluded.pb = (excluded.pb || 0) + 1;
-      } else if (item.pb_ratio == null || item.pb_ratio <= 0 || item.pb_ratio > maxPb) {
-        const diff = item.pb_ratio && item.pb_ratio > maxPb ? item.pb_ratio - maxPb : 8;
-        gap += diff;
-        reasons.push(item.pb_ratio && item.pb_ratio > maxPb ? `PB 超上限 ${diff.toFixed(1)}` : "缺少正数 PB");
-        excluded.pb = (excluded.pb || 0) + 1;
-      }
-    }
 
     if (reasons.length === 0) {
       matched.push(item);
@@ -453,11 +434,8 @@ export function averageOf(values: (number | null | undefined)[]): number | null 
 
 /** 评分分档（只用于配色，不改变展示数值）。 */
 export function scoreTone(score: number | null | undefined): "positive" | "accent" | "caution" | "neutral" {
-  if (typeof score !== "number" || !Number.isFinite(score)) return "neutral";
-  if (score >= 80) return "positive";
-  if (score >= 55) return "accent";
-  if (score >= 35) return "neutral";
-  return "caution";
+  const tone = scoreToneOf(score);
+  return tone === "negative" ? "caution" : tone;
 }
 
 /** 后端状态码翻成人话：界面不出现裸状态码/英文缩写。 */

@@ -228,15 +228,17 @@ export function ScreenerFilterPanel({ data, className }: { data: ScreenerData; c
               </label>
               <label className="block min-w-0 space-y-1">
                 <span className="flex items-baseline justify-between gap-1 text-micro font-medium text-inkSoft">
-                  最高市净率 PB
-                  <InfoTip text="加密现货没有公司财报，PE/PB 显式标记为不适用，不会被估算填充。" />
+                  最高市净率 PB（暂不支持）
+                  <InfoTip text="后端筛股接口 /api/screener/scan 目前不读取 PB 上限参数，所以该筛选项已禁用：不提供「看着能填、其实不生效」的控件，待后端支持后恢复。" />
                 </span>
                 <input
-                  className={INPUT_CLS}
-                  inputMode="decimal"
-                  placeholder="不限"
-                  value={form.max_pb}
-                  onChange={(e) => patchThresholds({ max_pb: e.target.value })}
+                  className={`${INPUT_CLS} cursor-not-allowed bg-panelAlt text-muted`}
+                  disabled
+                  readOnly
+                  aria-disabled
+                  title="后端暂未提供 PB 上限筛选参数，已禁用；加密现货的 PE/PB 仍显式标记为不适用，不会被估算填充。"
+                  placeholder="暂不支持"
+                  value=""
                 />
               </label>
             </div>

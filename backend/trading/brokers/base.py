@@ -83,6 +83,11 @@ class BrokerPosition:
     market_value: float
     unrealized_pnl: float
     pnl_percent: float
+    # P0 mark-to-market provenance: never let a cached fill price masquerade as
+    # the current market value. `price_stale=True` means no trustworthy fresh
+    # price existed, so downstream risk logic must fail closed on new exposure.
+    price_stale: bool = False
+    price_source: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

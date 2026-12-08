@@ -29,6 +29,7 @@ from data_gateway.bar_validation import (
     validate_bar_series,
 )
 from data_gateway.contracts import normalize_data_time
+from data_gateway.freshness import assess_bar_freshness, infer_interval_from_bars
 from data_gateway.providers import (
     BarFetchResult,
     MARKET_BAR_PROVIDERS,
@@ -196,6 +197,7 @@ def _attach_provenance_contract(
     currency: str,
     data_time: Any = None,
     status: Optional[str] = None,
+    interval: Optional[str] = None,
 ) -> Dict[str, Any]:
     out = dict(provenance)
     out["market"] = out.get("market") or market
@@ -207,6 +209,25 @@ def _attach_provenance_contract(
         if data_time is not None
         else (_data_time_from_bars(bars) or out.get("data_time"))
     )
+    fresh_interval = interval or out.get("interval") or (
+        infer_interval_from_bars(bars) if bars else None
+    )
+    freshness: Optional[Dict[str, Any]] = None
+    if fresh_interval:
+        try:
+            freshness = assess_bar_freshness(
+                bars,
+                market=out.get("market") or market,
+                interval=fresh_interval,
+            )
+        except Exception:  # freshness must never break a data response
+            freshness = None
+    if freshness is not None:
+        out["interval"] = fresh_interval
+        out["is_stale"] = bool(freshness.get("is_stale"))
+        out["expected_latest"] = freshness.get("expected_latest")
+        out["actual_latest"] = freshness.get("actual_latest")
+        out["freshness"] = freshness
     if status is None:
         if not bars:
             status = "UNAVAILABLE"
@@ -214,6 +235,30 @@ def _attach_provenance_contract(
             status = _contract_status_for_quality(out.get("quality_status"))
     out["status"] = status
     return out
+
+
+def _downgrade_stale_quality(
+    provenance: Dict[str, Any],
+    bars: List[Dict[str, Any]],
+    *,
+    market: str,
+    interval: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Mark a cached/derived series STALE when it is older than the last closed bar.
+
+    Only called on paths that serve previously persisted data, so a live response
+    keeps its own quality label.
+    """
+    if not bars:
+        return provenance
+    try:
+        verdict = assess_bar_freshness(bars, market=market, interval=interval)
+    except Exception:
+        return provenance
+    if verdict.get("is_stale"):
+        provenance["quality_status"] = QualityStatus.STALE
+        provenance["status"] = "STALE"
+    return provenance
 
 
 def _strict_gateway_bars(
@@ -1956,17 +2001,24 @@ class MarketDataGateway:
                     "currency": ident["currency"],
                     "adjustment_mode": plan["db_mode"],
                 }
+                provenance = _downgrade_stale_quality(
+                    provenance, resampled, market=ident["market"], interval=norm_interval
+                )
                 self.cache.set(
                     cache_key,
                     {"bars": resampled, "provenance": provenance},
                     ttl_seconds=TTL_KLINE,
                 )
+                base_status = existing_status if existing_validation["rejected_count"] else "OK"
+                if provenance.get("quality_status") == QualityStatus.STALE:
+                    base_status = "STALE"
                 return resampled, _attach_provenance_contract(
                     provenance,
                     bars=resampled,
                     market=ident["market"],
                     currency=ident["currency"],
-                    status=existing_status if existing_validation["rejected_count"] else "OK",
+                    status=base_status,
+                    interval=norm_interval,
                 )
 
         # Live provider chain fetch
@@ -2537,6 +2589,40 @@ class MarketDataGateway:
                                 days_back=days_map.get(range_str, 31),
                                 interval="60m" if target_iv == "4h" else target_iv,
                                 adjusted=True,
+                            )
+                        ),
+                    )
+                )
+
+            # Native 60m feeds are the only source that can prove a complete equity
+            # session: Yahoo's hourly grid leaves the 13:00 A-share / lunch HK slots
+            # empty, so a 4h bucket built from it is refused as UNSUPPORTED.  Keep the
+            # Tencent 60m feed as an always-on fallback (free public S2 source) so
+            # A-share / HK 1h+4h do not silently disappear outside toolkits_v2.
+            _candidate_names = {name for name, _fn in intraday_candidates}
+            if ident["market"] == "a_share" and "tencent_cn_toolkit" not in _candidate_names:
+                intraday_candidates.append(
+                    (
+                        "tencent_cn_toolkit",
+                        lambda: _from_60m_if_needed(
+                            fetch_cn_tencent_kline(
+                                ident,
+                                interval=provider_interval,
+                                count=320,
+                                adjust="",
+                            )
+                        ),
+                    )
+                )
+            elif ident["market"] == "hk_equity" and "tencent_hk_toolkit" not in _candidate_names:
+                intraday_candidates.append(
+                    (
+                        "tencent_hk_toolkit",
+                        lambda: _from_60m_if_needed(
+                            fetch_tencent_hk_bars(
+                                ident,
+                                interval=provider_interval,
+                                count=320,
                             )
                         ),
                     )

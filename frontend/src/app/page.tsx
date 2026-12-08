@@ -212,7 +212,8 @@ export default function HomeWorkbenchPage() {
           symbol: item.symbol,
           name: item.symbol_name || item.strategy_name_zh || item.symbol,
           interval: item.timeframe || "日线",
-          reason: item.reason_zh || (isLong ? "趋势突破并满足策略规则" : "纳入策略跟踪观察"),
+          // 后端没给理由就写「未提供理由」，不替它编一句"趋势突破"
+          reason: item.reason_zh || "后端未提供理由",
           statusLabel: item.classification === "FORMAL" ? "买入信号" : "策略观察",
           statusTone: item.classification === "FORMAL" ? "positive" : "accent",
           inActiveMarket: marketOfTicker(symKey) === market,
@@ -829,7 +830,7 @@ export default function HomeWorkbenchPage() {
                 </span>
               </div>
               <span className="num shrink-0 text-nano text-muted">
-                {hhmm(latestBriefItem.generated_at) || "08:00"}
+                {hhmm(latestBriefItem.generated_at) || "时间未记录"}
               </span>
             </Link>
           ) : null}

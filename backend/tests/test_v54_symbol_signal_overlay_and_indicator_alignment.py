@@ -136,8 +136,23 @@ def test_formal_signals_symbol_filter_and_replay_cutoff_isolation():
             "kind": "dsl_cross_section",
             "name_zh": "V54图表信号叠加测试策略",
             "source_code": dsl_code,
-            "verdict": "PASS",
-            "verdict_summary_zh": "盲测通过",
+            # Phase 0：正式提醒要求服务端可复核的完整证据。
+            "metrics_oos": {
+                "total_return_pct": 18.4,
+                "sharpe_ratio": 1.25,
+                "max_drawdown_pct": 9.2,
+                "trade_count": 42,
+                "dsr_pct": 95.0,
+                "pbo": 0.21,
+                "stress_2x_return_pct": 4.6,
+                "lookahead_flips": 0,
+            },
+            "metrics_holdout": {
+                "total_return_pct": 7.6,
+                "sharpe_ratio": 1.05,
+                "max_drawdown_pct": 5.4,
+                "trade_count": 22,
+            },
         },
     )
     assert r_ver.status_code == 200, r_ver.text

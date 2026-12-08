@@ -105,10 +105,23 @@ def test_c12_eligibility_gate_and_c08_replay_idempotency_and_virtual_ledger():
             "kind": "dsl_cross_section",
             "name_zh": "通过盲测半导体轮动",
             "source_code": SAMPLE_ROTATION_DSL,
-            "verdict": "PASS",
-            "metrics_oos": {"total_return_pct": 18.4, "sharpe_ratio": 1.25, "max_drawdown_pct": 9.2},
-            "metrics_holdout": {"total_return_pct": 7.6, "sharpe_ratio": 1.05, "max_drawdown_pct": 5.4},
-            "verdict_summary_zh": "通过三段盲测",
+            # Phase 0：PASS 由服务端按完整证据重算（客户端 verdict 不再可信）。
+            "metrics_oos": {
+                "total_return_pct": 18.4,
+                "sharpe_ratio": 1.25,
+                "max_drawdown_pct": 9.2,
+                "trade_count": 42,
+                "dsr_pct": 95.0,
+                "pbo": 0.21,
+                "stress_2x_return_pct": 4.6,
+                "lookahead_flips": 0,
+            },
+            "metrics_holdout": {
+                "total_return_pct": 7.6,
+                "sharpe_ratio": 1.05,
+                "max_drawdown_pct": 5.4,
+                "trade_count": 22,
+            },
         },
     )
     assert r_pass_ver.status_code == 200

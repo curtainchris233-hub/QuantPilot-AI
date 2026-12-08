@@ -107,6 +107,24 @@ def safe_str(val: Any) -> Optional[str]:
     return cleaned if cleaned else None
 
 
+def _intraday_minute_stamp(raw: str) -> Optional[str]:
+    """Return 'YYYY-MM-DD HH:MM' for a timestamp that carries a clock time, else None."""
+    text = raw.strip().replace("T", " ")
+    if len(text) < 16:
+        return None
+    date_part = text[:10]
+    clock_part = text[11:]
+    hh = clock_part[:2]
+    mm = clock_part[3:5]
+    if len(clock_part) < 5 or clock_part[2] != ":" or not (hh.isdigit() and mm.isdigit()):
+        return None
+    hour = int(hh)
+    minute = int(mm)
+    if hour > 23 or minute > 59:
+        return None
+    return f"{date_part} {hour:02d}:{minute:02d}"
+
+
 def sanitize_ohlcv_bar(
     date_str: Any,
     open_val: Any,
@@ -119,17 +137,31 @@ def sanitize_ohlcv_bar(
     price_decimals: int = 8,
     volume_decimals: int = 8,
     min_price: float = 5e-5,
+    intraday: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Validate and sanitize a single OHLCV bar across all providers while preserving float64 precision."""
+    """Validate and sanitize a single OHLCV bar across all providers while preserving float64 precision.
+
+    ``intraday=False`` (default) keeps the legacy daily contract: the timestamp is
+    truncated to ``YYYY-MM-DD``.  ``intraday=True`` preserves the clock time as
+    ``YYYY-MM-DD HH:MM`` (seconds dropped) so minute/hour bars keep the timestamp
+    that :func:`data_gateway.bar_validation.validate_bar_series` requires; without
+    it every 60m bar from Tencent/CN/HK feeds is rejected as MISSING_BAR_TIME.
+    """
     if not isinstance(date_str, str):
         return None
-    d_clean = date_str.strip()[:10]
+    raw_clean = date_str.strip()
+    d_clean = raw_clean[:10]
     if len(d_clean) != 10 or d_clean[4] != "-" or d_clean[7] != "-":
         return None
     try:
         date.fromisoformat(d_clean)
     except ValueError:
         return None
+    if intraday:
+        intraday_stamp = _intraday_minute_stamp(raw_clean)
+        if intraday_stamp is None:
+            return None
+        d_clean = intraday_stamp
 
     o = safe_float(open_val)
     h = safe_float(high_val)

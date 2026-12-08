@@ -335,7 +335,18 @@ def _parse_tencent_cn_rows(
             d_str = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]} {raw_dt[8:10]}:{raw_dt[10:12]}"
         else:
             d_str = raw_dt[:10]
-        bar = sanitize_ohlcv_bar(d_str, r[1], r[3], r[4], r[2], r[5], volume_multiplier=vol_mult)
+        # Intraday rows must keep their clock time: bar_validation rejects date-only
+        # 60m bars as MISSING_BAR_TIME (see data_gateway.bar_validation).
+        bar = sanitize_ohlcv_bar(
+            d_str,
+            r[1],
+            r[3],
+            r[4],
+            r[2],
+            r[5],
+            volume_multiplier=vol_mult,
+            intraday=intraday,
+        )
         if bar is None:
             continue
         if len(r) > 8:

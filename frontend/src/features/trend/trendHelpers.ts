@@ -1,6 +1,7 @@
 import type { ChanlunBar, ChanlunPreset, ReplayOutcome } from "@/lib/api";
 import type { ChanlunLayerToggles } from "@/components/ChanlunChart";
 import type { PillTone } from "@/components/ui";
+import { atrSeries, bollingerSeries, emaSeries, kdjSeries, rsiSeries, smaSeries } from "@/lib/indicators";
 
 export type LeftTab = "radar" | "alerts";
 
@@ -123,29 +124,10 @@ export function fmtSigned(value?: number | null, digits = 2): string {
 /* 技术指标：全部由后端返回的真实 K 线收盘价本地计算，口径写在界面文案里      */
 /* ====================================================================== */
 
+/** 简单移动平均：统一走 @/lib/indicators（窗口未满 = null，绝不用 0 填充）。 */
 export function computeMaSeries(values: (number | null)[], period: number): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (period <= 0) return out;
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < values.length; i += 1) {
-    const v = values[i];
-    if (isFiniteNumber(v)) {
-      sum += v;
-      count += 1;
-    }
-    if (i >= period) {
-      const drop = values[i - period];
-      if (isFiniteNumber(drop)) {
-        sum -= drop;
-        count -= 1;
-      }
-    }
-    if (i >= period - 1 && count === period) {
-      out[i] = sum / period;
-    }
-  }
-  return out;
+  if (period <= 0) return new Array(values.length).fill(null);
+  return smaSeries(values, period);
 }
 
 export type MaSnapshot = {
@@ -185,30 +167,13 @@ export function describeMaAlignment(latest: Record<number, number | null>): {
   return { label: "均线交织（方向未明）", tone: "neutral" };
 }
 
-/** EMA(period) 指数移动均线；不足 period 根返回空值（绝不前视）。 */
+/**
+ * EMA(period)：与后端一致 = ewm(span=period, adjust=False, min_periods=period)，
+ * 即递归从首根开始、预热满 period 根才输出（此前是"前 period 根算术均值"播种，与后端不同）。
+ */
 export function computeEmaSeries(closes: (number | null)[], period: number): (number | null)[] {
-  const out: (number | null)[] = new Array(closes.length).fill(null);
-  if (period <= 0) return out;
-  const k = 2 / (period + 1);
-  let ema: number | null = null;
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < closes.length; i += 1) {
-    const v = closes[i];
-    if (!isFiniteNumber(v)) continue;
-    if (ema === null) {
-      sum += v;
-      count += 1;
-      if (count === period) {
-        ema = sum / period;
-        out[i] = ema;
-      }
-    } else {
-      ema = v * k + ema * (1 - k);
-      out[i] = ema;
-    }
-  }
-  return out;
+  if (period <= 0) return new Array(closes.length).fill(null);
+  return emaSeries(closes, period);
 }
 
 export type BollingerSeries = {
@@ -217,40 +182,18 @@ export type BollingerSeries = {
   lower: (number | null)[];
 };
 
-/** BOLL(period, mult) 布林带；不足 period 根返回空值。 */
+/** BOLL(period, mult)：标准差用总体标准差 ddof=0，与后端 bollinger_bands 一致。 */
 export function computeBollingerSeries(
   closes: (number | null)[],
   period = 20,
   mult = 2,
 ): BollingerSeries {
-  const mid: (number | null)[] = new Array(closes.length).fill(null);
-  const upper: (number | null)[] = new Array(closes.length).fill(null);
-  const lower: (number | null)[] = new Array(closes.length).fill(null);
-  if (period <= 1) return { mid, upper, lower };
-  for (let i = period - 1; i < closes.length; i += 1) {
-    let sum = 0;
-    let valid = true;
-    for (let j = i - period + 1; j <= i; j += 1) {
-      const v = closes[j];
-      if (!isFiniteNumber(v)) {
-        valid = false;
-        break;
-      }
-      sum += v;
-    }
-    if (!valid) continue;
-    const mean = sum / period;
-    let sq = 0;
-    for (let j = i - period + 1; j <= i; j += 1) {
-      const d = (closes[j] as number) - mean;
-      sq += d * d;
-    }
-    const std = Math.sqrt(sq / period);
-    mid[i] = mean;
-    upper[i] = mean + mult * std;
-    lower[i] = mean - mult * std;
+  if (period <= 1) {
+    const empty: (number | null)[] = new Array(closes.length).fill(null);
+    return { mid: empty, upper: [...empty], lower: [...empty] };
   }
-  return { mid, upper, lower };
+  const bands = bollingerSeries(closes, period, mult);
+  return { mid: bands.mid, upper: bands.upper, lower: bands.lower };
 }
 
 export type KdjSeries = {
@@ -259,113 +202,31 @@ export type KdjSeries = {
   j: (number | null)[];
 };
 
-/** 逐根 KDJ(n, kSmooth, dSmooth) 序列，供副图真实绘制。 */
+/**
+ * 逐根 KDJ(n, kSmooth, dSmooth) 序列：统一走 @/lib/indicators（与后端 kdj 同口径）。
+ * 一字板导致 rsv 分母为 0 时该根为 null（不用 50 冒充中性值），K/D 按 pandas ewm 语义延续。
+ */
 export function computeKdjSeries(
   bars: ChanlunBar[],
   n = 9,
   kSmooth = 3,
   dSmooth = 3,
 ): KdjSeries {
-  const kArr: (number | null)[] = new Array(bars.length).fill(null);
-  const dArr: (number | null)[] = new Array(bars.length).fill(null);
-  const jArr: (number | null)[] = new Array(bars.length).fill(null);
-  if (bars.length < n) return { k: kArr, d: dArr, j: jArr };
-  let k = 50;
-  let d = 50;
-  const alphaK = 1 / kSmooth;
-  const alphaD = 1 / dSmooth;
-  for (let i = n - 1; i < bars.length; i += 1) {
-    let highN = -Infinity;
-    let lowN = Infinity;
-    for (let j = i - n + 1; j <= i; j += 1) {
-      const b = bars[j];
-      if (isFiniteNumber(b.high)) highN = Math.max(highN, b.high);
-      if (isFiniteNumber(b.low)) lowN = Math.min(lowN, b.low);
-    }
-    const close = bars[i].close;
-    if (!Number.isFinite(highN) || !Number.isFinite(lowN) || !isFiniteNumber(close)) continue;
-    const span = highN - lowN;
-    const rsv = span > 0 ? ((close - lowN) / span) * 100 : 50;
-    k = (1 - alphaK) * k + alphaK * rsv;
-    d = (1 - alphaD) * d + alphaD * k;
-    kArr[i] = k;
-    dArr[i] = d;
-    jArr[i] = 3 * k - 2 * d;
-  }
-  return { k: kArr, d: dArr, j: jArr };
+  const kdj = kdjSeries(bars, n, kSmooth, dSmooth);
+  return { k: kdj.k, d: kdj.d, j: kdj.j };
 }
 
-/** 逐根 ATR(period) Wilder 真实波幅序列，供副图真实绘制。 */
+/** 逐根 ATR(period)：Wilder 平滑 + SMA 播种，与后端 atr 一致（此前首根 TR 被跳过）。 */
 export function computeAtrSeries(bars: ChanlunBar[], period = 14): (number | null)[] {
-  const out: (number | null)[] = new Array(bars.length).fill(null);
-  if (bars.length < period + 1) return out;
-  let trSum = 0;
-  let atr: number | null = null;
-  let validCount = 0;
-  for (let i = 1; i < bars.length; i += 1) {
-    const cur = bars[i];
-    const prevClose = bars[i - 1]?.close;
-    if (!isFiniteNumber(cur.high) || !isFiniteNumber(cur.low) || !isFiniteNumber(prevClose)) {
-      continue;
-    }
-    const tr = Math.max(
-      cur.high - cur.low,
-      Math.abs(cur.high - prevClose),
-      Math.abs(cur.low - prevClose),
-    );
-    if (atr === null) {
-      trSum += tr;
-      validCount += 1;
-      if (validCount === period) {
-        atr = trSum / period;
-        out[i] = atr;
-      }
-    } else {
-      atr = (atr * (period - 1) + tr) / period;
-      out[i] = atr;
-    }
-  }
-  return out;
+  return atrSeries(bars, period);
 }
 
-/** RSI(period)，Wilder 平滑；不足 period+1 根返回空值。 */
+/**
+ * RSI(period)：Wilder 平滑，与后端一致 = ewm(alpha=1/period, adjust=False, min_periods=period)。
+ * 退化行情按后端约定：横盘 → 50（不是超买 100）、纯涨 → 100、纯跌 → 0。
+ */
 export function computeRsiSeries(closes: (number | null)[], period = 14): (number | null)[] {
-  const out: (number | null)[] = new Array(closes.length).fill(null);
-  let avgGain = 0;
-  let avgLoss = 0;
-  let seeded = false;
-  let gainSum = 0;
-  let lossSum = 0;
-  for (let i = 1; i < closes.length; i += 1) {
-    const prev = closes[i - 1];
-    const cur = closes[i];
-    if (!isFiniteNumber(prev) || !isFiniteNumber(cur)) continue;
-    const diff = cur - prev;
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-    if (!seeded) {
-      gainSum += gain;
-      lossSum += loss;
-      if (i >= period) {
-        avgGain = gainSum / period;
-        avgLoss = lossSum / period;
-        seeded = true;
-        out[i] = rsiFrom(avgGain, avgLoss);
-      }
-      continue;
-    }
-    avgGain = (avgGain * (period - 1) + gain) / period;
-    avgLoss = (avgLoss * (period - 1) + loss) / period;
-    out[i] = rsiFrom(avgGain, avgLoss);
-  }
-  return out;
-}
-
-function rsiFrom(avgGain: number, avgLoss: number): number {
-  if (avgLoss === 0 && avgGain === 0) return 50;
-  if (avgLoss === 0) return 100;
-  const rs = avgGain / avgLoss;
-  return 100 - 100 / (1 + rs);
+  return rsiSeries(closes, period);
 }
 
 export type KdjSnapshot = {
@@ -375,38 +236,26 @@ export type KdjSnapshot = {
   kPrev: number | null;
 };
 
-/** KDJ(n, kSmooth, dSmooth)，经典 2/3 平滑口径；不足 n 根返回空值。 */
+/**
+ * KDJ 读数快照：与 computeKdjSeries 同一序列，取"最后一根 K 线"的值（预热期 = null）。
+ * 修正点：不再用 K/D 初值 50 伪造前 16 根，也不再把一字板 rsv 当 50。
+ */
 export function computeKdjSnapshot(
   bars: ChanlunBar[],
   n = 9,
   kSmooth = 3,
   dSmooth = 3,
 ): KdjSnapshot {
-  if (bars.length < n + 1) return { k: null, d: null, j: null, kPrev: null };
-  let k = 50;
-  let d = 50;
-  let prevK: number | null = null;
-  const alphaK = 1 / kSmooth;
-  const alphaD = 1 / dSmooth;
-  for (let i = n - 1; i < bars.length; i += 1) {
-    let highN = -Infinity;
-    let lowN = Infinity;
-    for (let j = i - n + 1; j <= i; j += 1) {
-      const b = bars[j];
-      if (isFiniteNumber(b.high)) highN = Math.max(highN, b.high);
-      if (isFiniteNumber(b.low)) lowN = Math.min(lowN, b.low);
-    }
-    const close = bars[i].close;
-    if (!Number.isFinite(highN) || !Number.isFinite(lowN) || !isFiniteNumber(close)) continue;
-    const span = highN - lowN;
-    const rsv = span > 0 ? ((close - lowN) / span) * 100 : 50;
-    prevK = k;
-    k = (1 - alphaK) * k + alphaK * rsv;
-    d = (1 - alphaD) * d + alphaD * k;
-  }
+  if (bars.length === 0) return { k: null, d: null, j: null, kPrev: null };
+  const kdj = kdjSeries(bars, n, kSmooth, dSmooth);
   const last = bars.length - 1;
-  if (last < n - 1) return { k: null, d: null, j: null, kPrev: null };
-  return { k, d, j: 3 * k - 2 * d, kPrev: prevK };
+  const prev = last - 1;
+  return {
+    k: isFiniteNumber(kdj.k[last]) ? kdj.k[last] : null,
+    d: isFiniteNumber(kdj.d[last]) ? kdj.d[last] : null,
+    j: isFiniteNumber(kdj.j[last]) ? kdj.j[last] : null,
+    kPrev: prev >= 0 && isFiniteNumber(kdj.k[prev]) ? kdj.k[prev] : null,
+  };
 }
 
 export function momentumMeta(rsi: number | null): { label: string; tone: PillTone } {

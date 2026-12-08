@@ -51,6 +51,7 @@ from engine.signals.signal_registry import (
     reset_signal_config,
     save_effective_signal_config,
 )
+from engine.strategy_verdict import evaluate_strategy_evidence, evaluate_version_row
 from engine.deployments.deployment_runner import (
     create_deployment,
     get_virtual_account_detail,
@@ -1008,7 +1009,7 @@ def run_engine_strategy_evolution(payload: Dict[str, Any] = Body(default={})):
 # 8. Immutable Frozen Strategy Versions (Phase 3 -> Phase 4 Deployment Bridge)
 # =============================================================================
 
-_ALLOWED_VERSION_LIFECYCLE = frozenset({"VALIDATED", "SIGNAL_TRACKING", "PAPER", "LIVE", "RETIRED"})
+_ALLOWED_VERSION_LIFECYCLE = frozenset({"DRAFT", "VALIDATED", "SIGNAL_TRACKING", "PAPER", "LIVE", "RETIRED"})
 _ALLOWED_VERSION_VERDICTS = frozenset({"PASS", "WARN", "REJECT"})
 
 
@@ -1095,9 +1096,17 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
         except SandboxValidationError as exc:
             raise HTTPException(status_code=400, detail={"code": "SANDBOX_VALIDATION_ERROR", "message": str(exc)}) from exc
 
-    verdict = str(payload.get("verdict") or "WARN").strip().upper()
-    if verdict not in _ALLOWED_VERSION_VERDICTS:
-        verdict = "WARN"
+    # Phase 0 修复：客户端提交的 verdict 一律忽略（产品红线）。评级只能由服务端
+    # 根据已固化的 IS/OOS/Holdout/全样本指标重新计算，证据不足就只能是 DRAFT/WARN。
+    evidence = evaluate_strategy_evidence(
+        metrics_is=payload.get("metrics_is"),
+        metrics_oos=payload.get("metrics_oos"),
+        metrics_holdout=payload.get("metrics_holdout"),
+        metrics_full=payload.get("metrics_full"),
+        interval=str(resolved.get("interval") or "1d"),
+    )
+    verdict = evidence["verdict"]
+    server_summary_zh = evidence["summary_zh"]
 
     database.ensure_engine_tables()
     db = database.SessionLocal()
@@ -1136,8 +1145,8 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
             if payload.get("metrics_full") is not None
             else None,
             verdict=verdict,
-            verdict_summary_zh=str(payload.get("verdict_summary_zh") or "").strip() or None,
-            lifecycle_status="VALIDATED",
+            verdict_summary_zh=server_summary_zh,
+            lifecycle_status="VALIDATED" if evidence["formal_eligible"] else "DRAFT",
             note_zh=str(payload.get("note_zh") or "").strip() or None,
             is_archived=False,
         )
@@ -1190,6 +1199,19 @@ def patch_engine_strategy_version(version_id: int, payload: Dict[str, Any] = Bod
                     status_code=400,
                     detail={"code": "INVALID_LIFECYCLE_STATUS", "message": f"不支持的生命周期状态：{status_val}"},
                 )
+            # Phase 0 修复：不允许客户端把证据不足的版本直接抬成"已验证/正式"。
+            # 注意：SIGNAL_TRACKING / PAPER 属于研究跟踪态，不构成正式准入（正式分级由部署与
+            # 信号生成时的服务端复核决定），因此允许自由设置；VALIDATED / LIVE 必须证据通过。
+            if status_val in {"VALIDATED", "LIVE"}:
+                evidence = evaluate_version_row(row)
+                if not evidence["formal_eligible"]:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "code": "LIFECYCLE_EVIDENCE_REQUIRED",
+                            "message": f"服务端复核未通过，不能设为 {status_val}：{evidence['summary_zh']}",
+                        },
+                    )
             row.lifecycle_status = status_val
         db.commit()
         db.refresh(row)

@@ -439,11 +439,16 @@ export function useWorkbenchState() {
           .catch(() => {});
       }
       await loadPulse(true);
-      const totalItems = res.watchlist?.count ?? res.watchlist?.items?.length ?? 708;
-      const totalGroups = res.groups?.groups?.length ?? 19;
+      // 真实计数才写进提示：接口没返回总数时不编一个 708/19，只说本次新增多少。
+      const totalItems = res.watchlist?.count ?? res.watchlist?.items?.length ?? null;
+      const totalGroups = res.groups?.groups?.length ?? null;
+      const scopeText =
+        totalItems !== null && totalGroups !== null
+          ? `，当前共 ${totalItems} 只标的 · ${totalGroups} 个分组`
+          : "";
       toast({
         tone: "success",
-        title: `已补齐全部长桥自选（共 ${totalItems} 只标的 · ${totalGroups} 个分组）`,
+        title: `已补齐长桥自选清单${scopeText}`,
         description: `本次新增 ${res.added_symbols} 只股票与 ${res.added_groups} 个分组，原有个人自选已保留。`,
         durationMs: 4200,
       });

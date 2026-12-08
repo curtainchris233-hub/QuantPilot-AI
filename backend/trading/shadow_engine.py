@@ -362,10 +362,34 @@ def step_shadow_session(
             eval_bars = raw_bars[:-1]
         else:
             eval_bars = raw_bars
-        latest_bar = eval_bars[-1]
-        bar_label = str(latest_bar.get("label") or latest_bar.get("date") or "")
-        close_p = float(latest_bar["close"])
-        high_p = float(latest_bar["high"])
+        # ------------------------------------------------------------------
+        # NEXT_OPEN 契约（与 backtest.execution_model 一致）：
+        # 信号由「最后一根已闭合决策 bar」的收盘产生，成交只能发生在「下一根执行 bar
+        # 的开盘价」，绝不允许用产生信号的那根 bar 自己的收盘价成交。
+        # ------------------------------------------------------------------
+        exec_bar = eval_bars[-1]
+        decision_bars = eval_bars[:-1]
+        if len(decision_bars) < 2:
+            sess.last_checked_at = _utcnow_naive()
+            sess.last_note = "可用决策 K 线不足 2 根，本轮跳过（NEXT_OPEN 需要至少一根前序 bar）。"
+            db.commit()
+            return {
+                "stepped": False,
+                "reason": sess.last_note,
+                "session": _serialize_session(sess, trades, include_trades=True),
+            }
+
+        exec_label = str(exec_bar.get("label") or exec_bar.get("date") or "")
+        decision_bar = decision_bars[-1]
+        decision_label = str(decision_bar.get("label") or decision_bar.get("date") or "")
+        exec_open_p = float(exec_bar["open"])
+        exec_close_p = float(exec_bar["close"])
+        sig_close_p = float(decision_bar["close"])
+        sig_high_p = float(decision_bar["high"])
+        # Trades are stamped with the bar they actually filled on (the execution bar).
+        bar_label = exec_label
+        # Valuation marks to the latest closed bar close (known at end of that bar).
+        close_p = exec_close_p
 
         # Normalize DataFrame for strategy (preserve full timestamp label for 60m!)
         from strategy_lab.indicators import normalize_market_code, periods_per_year_for
@@ -381,7 +405,7 @@ def step_shadow_session(
                     "close": float(b["close"]),
                     "volume": float(b.get("volume", 0.0) or 0.0),
                 }
-                for b in eval_bars
+                for b in decision_bars
             ]
         )
         df.attrs["market"] = mkt_code
@@ -395,19 +419,24 @@ def step_shadow_session(
         sig_series = strategy.generate_signals(df)
         raw_sig = int(sig_series.iloc[-1]) if len(sig_series) > 0 else 0
 
-        is_new_bar = bar_label != sess.last_bar_label
+        is_new_bar = exec_label != sess.last_bar_label
         is_crypto = sess.market == "crypto"
         now = _utcnow_naive()
-        event_note = f"已巡检闭合 K 线 {bar_label}（收盘 {close_p:.4f}，信号 {raw_sig}）"
+        event_note = (
+            f"执行 bar {exec_label}（开盘 {exec_open_p:.4f}）/ 决策 bar {decision_label}"
+            f"（收盘 {sig_close_p:.4f}，信号 {raw_sig}）"
+        )
 
         if is_new_bar and sess.cooldown_remaining > 0 and sess.position_qty <= 0:
             sess.cooldown_remaining = max(0, int(sess.cooldown_remaining) - 1)
 
-        # Position mark-to-market & exit/partial checks
-        if sess.position_qty > 0:
-            sess.peak_since_entry = max(float(sess.peak_since_entry or 0.0), high_p, close_p)
-            unrealized_pct = (close_p - float(sess.avg_entry_price)) / max(float(sess.avg_entry_price), 1e-9)
-            dd_from_peak = (float(sess.peak_since_entry) - close_p) / max(float(sess.peak_since_entry), 1e-9)
+        # Position mark-to-market & exit/partial checks.
+        # Triggers are decided on the DECISION bar close (完全已知), fills happen at the
+        # EXECUTION bar open, so no fill can ever use its own bar's close.
+        if is_new_bar and sess.position_qty > 0:
+            sess.peak_since_entry = max(float(sess.peak_since_entry or 0.0), sig_high_p, sig_close_p)
+            unrealized_pct = (sig_close_p - float(sess.avg_entry_price)) / max(float(sess.avg_entry_price), 1e-9)
+            dd_from_peak = (float(sess.peak_since_entry) - sig_close_p) / max(float(sess.peak_since_entry), 1e-9)
 
             # T1 partial take-profit
             if (
@@ -417,7 +446,7 @@ def step_shadow_session(
             ):
                 sell_qty = round(float(sess.position_qty) * 0.5, 6) if is_crypto else float(int(sess.position_qty * 0.5))
                 if sell_qty > 0 and (float(sess.position_qty) - sell_qty) > (1e-6 if is_crypto else 0.99):
-                    fill_p = round(close_p * (1.0 - SLIPPAGE_PCT), 6)
+                    fill_p = round(exec_open_p * (1.0 - SLIPPAGE_PCT), 6)
                     rev = sell_qty * fill_p
                     fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
                     pnl = rev - (sell_qty * float(sess.avg_entry_price)) - fee
@@ -447,7 +476,7 @@ def step_shadow_session(
 
             exit_action: Optional[str] = None
             exit_reason: Optional[str] = None
-            if sess.breakeven_stop_active and close_p <= float(sess.avg_entry_price):
+            if sess.breakeven_stop_active and sig_close_p <= float(sess.avg_entry_price):
                 exit_action, exit_reason = "SELL_STOP", "触发保本止损位"
             elif sess.stop_loss_pct and unrealized_pct <= -float(sess.stop_loss_pct):
                 exit_action, exit_reason = "SELL_STOP", f"触发硬止损（-{float(sess.stop_loss_pct)*100:.1f}%）"
@@ -460,7 +489,7 @@ def step_shadow_session(
 
             if exit_action:
                 qty = float(sess.position_qty)
-                fill_p = round(close_p * (1.0 - SLIPPAGE_PCT), 6)
+                fill_p = round(exec_open_p * (1.0 - SLIPPAGE_PCT), 6)
                 rev = qty * fill_p
                 fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
                 pnl = rev - (qty * float(sess.avg_entry_price)) - fee
@@ -491,9 +520,9 @@ def step_shadow_session(
                 trades.append(t_row)
                 event_note = f"影子盘 {bar_label} 平仓：{exit_reason}（盈亏 {pnl:+.2f}）"
 
-        # Entry check when flat
+        # Entry check when flat: signal from the decision bar close, fill at exec bar open
         elif raw_sig == 1 and is_new_bar and int(sess.cooldown_remaining) == 0:
-            fill_p = round(close_p * (1.0 + SLIPPAGE_PCT), 6)
+            fill_p = round(exec_open_p * (1.0 + SLIPPAGE_PCT), 6)
             alloc = float(sess.cash) * 0.95
             qty = round(alloc / fill_p, 6) if is_crypto else float(int(alloc / fill_p))
             if qty > 0:
@@ -502,7 +531,9 @@ def step_shadow_session(
                 if float(sess.cash) >= cost + fee:
                     sess.cash = round(float(sess.cash) - cost - fee, 4)
                     sess.position_qty = qty
-                    sess.avg_entry_price = fill_p
+                    # Cost basis includes the BUY commission so a later round-trip PnL
+                    # is net of both fees (same convention as journal.py:219-223).
+                    sess.avg_entry_price = round((cost + fee) / max(qty, 1e-9), 8)
                     sess.peak_since_entry = fill_p
                     sess.partial_taken = False
                     sess.breakeven_stop_active = False
@@ -536,7 +567,12 @@ def step_shadow_session(
         sess.last_checked_at = now
         sess.last_note = event_note[:250]
 
-        # Non-negotiable Mortality Engineering check
+        # Non-negotiable Mortality Engineering check.
+        # NOTE (deliberate exception to NEXT_OPEN): the mortality ceiling is measured on the
+        # execution bar close, and the forced liquidation is booked at that same close with
+        # slippage. This is an operational kill, not a strategy signal, and the engine has no
+        # further bar available in this step. It is pessimistic-neutral vs. the previous
+        # behaviour and never creates an entry at an already-known future price.
         killed = False
         if float(sess.max_drawdown_pct) >= float(sess.max_allowed_dd_pct):
             killed = True

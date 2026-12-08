@@ -1,71 +1,70 @@
-"""Shared strictly-causal indicator & market annualization library (`v4.1`).
+"""兼容层：指标的唯一实现已迁移到 `quant_core.indicators`。
 
-Eliminates duplicated and divergent RSI/ATR/MACD/annualization implementations across
-backtest, shadow trading, bot runner, scoring, and ML feature builders.
+历史问题（本次重构修复）：本模块原先自己实现了一份 RSI/ATR/MACD，其中 RSI 把首根
+bar 的 NaN 差分当成 0 参与 Wilder 递推，导致与 `engine.indicators_builtin.rsi`
+在序列早期最大相差 13.47 个点（mean 0.51）。同一标的在"策略回测"与"信号扫描"
+两条链路上因此会得到不同 RSI，进而不同信号。
 
-Guarantees:
-1. Strict causality: output at index `t` depends exclusively on `0..t`.
-2. Flat-price honesty: `gain == 0` and `loss == 0` yields `RSI = 50.0` (never `0.0` or `100.0`).
-3. Accurate frequency scaling across daily (`252`/`365`), hourly (`60m`), weekly (`52`), and monthly (`12`).
+现在所有数值都来自 quant_core，本模块只保留历史函数名与 `method` 参数兼容，
+不再包含任何独立计算逻辑。
 """
 
 from __future__ import annotations
 
-from typing import Tuple
-
 import numpy as np
 import pandas as pd
 
+from quant_core.indicators import atr as _canonical_atr
+from quant_core.indicators import macd as _canonical_macd
+from quant_core.indicators import rsi as _canonical_rsi
+from quant_core.indicators import true_range as _canonical_true_range
+from quant_core.markets import (  # noqa: F401  (re-exported public API)
+    normalize_market_code,
+    periods_per_year_for,
+    risk_free_rate_for,
+)
+
+
+def _s(values: pd.Series) -> pd.Series:
+    return pd.to_numeric(values, errors="coerce").astype(float)
+
+
+def _rsi_from_avgs(avg_gain: pd.Series, avg_loss: pd.Series, index) -> pd.Series:
+    g = avg_gain.to_numpy(dtype=np.float64)
+    l = avg_loss.to_numpy(dtype=np.float64)
+    out = np.full(len(g), np.nan, dtype=np.float64)
+    valid = np.isfinite(g) & np.isfinite(l)
+    flat = valid & (g <= 1e-12) & (l <= 1e-12)
+    pure_up = valid & (g > 1e-12) & (l <= 1e-12)
+    normal = valid & (l > 1e-12)
+    out[flat] = 50.0
+    out[pure_up] = 100.0
+    out[normal] = 100.0 - (100.0 / (1.0 + np.divide(g[normal], l[normal])))
+    return pd.Series(out, index=index, dtype=float)
+
 
 def causal_rsi(closes: pd.Series, period: int = 14, method: str = "wilder") -> pd.Series:
-    """Compute strictly causal RSI with flat-price `50.0` guard (never `0.0` on zero movement)."""
+    """Wilder RSI (default) or SMA-smoothed RSI (`method="sma"`)."""
     p = max(2, int(period or 14))
-    s = pd.to_numeric(closes, errors="coerce").astype(float)
-    delta = s.diff()
-    gain = delta.where(delta > 0.0, 0.0)
-    loss = (-delta).where(delta < 0.0, 0.0)
-
-    if method == "sma":
-        avg_gain = gain.rolling(window=p, min_periods=p).mean()
-        avg_loss = loss.rolling(window=p, min_periods=p).mean()
-    else:
-        avg_gain = gain.ewm(alpha=1.0 / p, min_periods=p, adjust=False).mean()
-        avg_loss = loss.ewm(alpha=1.0 / p, min_periods=p, adjust=False).mean()
-
-    both_zero = (avg_gain <= 1e-12) & (avg_loss <= 1e-12)
-    only_loss_zero = (~both_zero) & (avg_loss <= 1e-12)
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        rs = avg_gain / np.where(avg_loss > 1e-12, avg_loss, np.nan)
-        rsi = 100.0 - (100.0 / (1.0 + rs))
-
-    rsi = pd.Series(rsi, index=s.index, dtype=float)
-    rsi = rsi.mask(only_loss_zero, 100.0)
-    rsi = rsi.mask(both_zero & avg_gain.notna(), 50.0)
-    rsi.iloc[:p] = np.nan
-    return rsi
+    if str(method).lower() == "sma":
+        s = _s(closes)
+        delta = s.diff()
+        gain = delta.clip(lower=0.0)
+        loss = (-delta).clip(lower=0.0)
+        return _rsi_from_avgs(
+            gain.rolling(window=p, min_periods=p).mean(),
+            loss.rolling(window=p, min_periods=p).mean(),
+            s.index,
+        )
+    return _canonical_rsi(closes, p)
 
 
 def causal_atr(df: pd.DataFrame, period: int = 14, method: str = "wilder") -> pd.Series:
-    """Compute strictly causal Average True Range (`ATR`)."""
+    """Wilder ATR (default) or SMA-smoothed ATR (`method="sma"`)."""
     p = max(2, int(period or 14))
-    high = pd.to_numeric(df["high"], errors="coerce").astype(float)
-    low = pd.to_numeric(df["low"], errors="coerce").astype(float)
-    close = pd.to_numeric(df["close"], errors="coerce").astype(float)
-    prev_close = close.shift(1)
-
-    tr = pd.concat(
-        [
-            (high - low).abs(),
-            (high - prev_close).abs(),
-            (low - prev_close).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-
-    if method == "sma":
-        return tr.rolling(window=p, min_periods=p).mean()
-    return tr.ewm(alpha=1.0 / p, min_periods=p, adjust=False).mean()
+    if str(method).lower() == "sma":
+        return _canonical_true_range(df).rolling(window=p, min_periods=p).mean()
+    return _canonical_atr(df, p)
 
 
 def causal_macd(
@@ -73,72 +72,17 @@ def causal_macd(
     fast: int = 12,
     slow: int = 26,
     signal: int = 9,
-) -> Tuple[pd.Series, pd.Series, pd.Series]:
-    """Return `(dif, dea, hist)` using standard causal EMA recursion."""
-    s = pd.to_numeric(closes, errors="coerce").astype(float)
-    ema_fast = s.ewm(span=max(2, int(fast)), adjust=False).mean()
-    ema_slow = s.ewm(span=max(3, int(slow)), adjust=False).mean()
-    dif = ema_fast - ema_slow
-    dea = dif.ewm(span=max(2, int(signal)), adjust=False).mean()
-    hist = (dif - dea) * 2.0
-    return dif, dea, hist
+):
+    """Return `(dif, dea, hist)`; `hist = dif - dea` (standard convention)."""
+    out = _canonical_macd(closes, fast, slow, signal)
+    return out["macd"], out["signal"], out["hist"]
 
 
-def normalize_market_code(market_or_symbol: str, market_hint: str | None = None) -> str:
-    """Normalize arbitrary market tags or ticker strings into `CN | HK | US | CRYPTO`."""
-    for candidate in (market_or_symbol, market_hint):
-        raw = str(candidate or "").strip()
-        if not raw:
-            continue
-        up = raw.upper()
-        low = raw.lower()
-        if low in ("crypto", "cex_crypto", "onchain") or up == "CRYPTO":
-            return "CRYPTO"
-        if low in ("a_share", "cn_equity", "cn") or up == "CN":
-            return "CN"
-        if low in ("hk_equity", "hk") or up == "HK":
-            return "HK"
-        if low in ("us_equity", "us") or up == "US":
-            return "US"
-        if up.endswith((".SH", ".SZ", ".BJ", ".SS")):
-            return "CN"
-        if up.endswith(".HK"):
-            return "HK"
-        if up.endswith(("-USDT", "-USDC", "-USD")) and len(up) >= 6:
-            return "CRYPTO"
-    return "US"
-
-
-def periods_per_year_for(market_or_symbol: str, interval: str = "1d") -> int:
-    """Return accurate annual bar count for `(market, interval)`."""
-    mkt = normalize_market_code(market_or_symbol)
-    iv = str(interval or "1d").strip().lower()
-    if iv in ("1wk", "1w"):
-        return 52
-    if iv in ("1mo", "1m_bar"):
-        return 12
-    if iv in ("60m", "1h"):
-        if mkt == "CRYPTO":
-            return 365 * 24
-        if mkt == "CN":
-            return 252 * 4
-        if mkt == "HK":
-            return 252 * 6
-        return 252 * 7
-    if iv in ("30m",):
-        return periods_per_year_for(mkt, "60m") * 2
-    if iv in ("15m",):
-        return periods_per_year_for(mkt, "60m") * 4
-    return 365 if mkt == "CRYPTO" else 252
-
-
-def risk_free_rate_for(market_or_symbol: str) -> float:
-    """Return realistic annualized risk-free benchmark rate by market currency."""
-    mkt = normalize_market_code(market_or_symbol)
-    if mkt == "CN":
-        return 0.018
-    if mkt == "HK":
-        return 0.035
-    if mkt == "CRYPTO":
-        return 0.04
-    return 0.04
+__all__ = [
+    "causal_rsi",
+    "causal_atr",
+    "causal_macd",
+    "normalize_market_code",
+    "periods_per_year_for",
+    "risk_free_rate_for",
+]

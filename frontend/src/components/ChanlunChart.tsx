@@ -44,6 +44,7 @@ import {
   computeKdjSeries,
   computeRsiSeries,
 } from "@/features/trend/trendHelpers";
+import { smaSeries } from "@/lib/indicators";
 import { usePreferences } from "@/lib/preferences";
 
 const ACTIVE_VIEWPORT_WINDOW = 2000;
@@ -104,29 +105,10 @@ export type ChartPriceLine = {
   labelBorder?: string;
 };
 
+/** 主图均线统一走 @/lib/indicators（与后端/其余页面同一份 SMA，不再各写一套）。 */
 function movingAverageSeries(values: (number | null)[], period: number): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (period <= 0) return out;
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < values.length; i += 1) {
-    const v = values[i];
-    if (typeof v === "number" && Number.isFinite(v)) {
-      sum += v;
-      count += 1;
-    }
-    if (i >= period) {
-      const drop = values[i - period];
-      if (typeof drop === "number" && Number.isFinite(drop)) {
-        sum -= drop;
-        count -= 1;
-      }
-    }
-    if (i >= period - 1 && count === period) {
-      out[i] = sum / period;
-    }
-  }
-  return out;
+  if (period <= 0) return new Array(values.length).fill(null);
+  return smaSeries(values, period);
 }
 
 /** 缺失数据统一显示「不可用」，不填 0、不插值。 */

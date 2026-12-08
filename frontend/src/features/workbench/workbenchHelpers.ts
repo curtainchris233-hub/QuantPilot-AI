@@ -1,5 +1,7 @@
 import type { Bar, PulseCard } from "@/lib/api";
-import { fmtMoney, fmtNumber, type PillTone } from "@/components/ui";
+import type { PillTone } from "@/components/ui";
+import { fmtMoney, fmtNumber } from "@/lib/numbers";
+import { scoreToneOf } from "@/lib/scoreBands";
 
 export type LoadState<T> =
   | { state: "loading" }
@@ -61,11 +63,7 @@ export function formatPulsePrice(card: PulseCard): string {
 }
 
 export function scoreBadgeTone(score?: number | null): PillTone {
-  if (score === null || score === undefined) return "neutral";
-  if (score >= 75) return "positive";
-  if (score >= 55) return "accent";
-  if (score >= 40) return "caution";
-  return "negative";
+  return scoreToneOf(score);
 }
 
 export function signalLevelMeta(level?: string): { text: string; tone: PillTone } {

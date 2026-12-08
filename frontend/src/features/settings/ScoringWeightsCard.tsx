@@ -201,10 +201,12 @@ export function ScoringWeightsCard({
     if (!canAccessPrivate) {
       setSavedTick(true);
       window.setTimeout(() => setSavedTick(false), 1400);
+      // 评分由服务端计算，本机权重不会被任何页面读取；这里只能说"存了草稿"，不能说"已应用"。
       toast({
-        tone: "success",
-        title: "3D 综合评分权重偏好已保存",
-        description: "已写入本机浏览器偏好，立即应用于个人选股与个股研究排序。",
+        tone: "info",
+        title: "已保存本机草稿（不改变评分）",
+        description:
+          "综合评分由服务端计算；游客保存的权重仅作本机记录用于自测对照，不会改变选股雷达或个股研究的任何评分。",
       });
       return;
     }
@@ -227,10 +229,14 @@ export function ScoringWeightsCard({
       onConfigUpdated({ config: res.config, persisted: res.persisted });
       setSavedTick(true);
       window.setTimeout(() => setSavedTick(false), 1400);
+      // 只有后端确认写入持久化存储才说"生效"；否则如实告知重启会丢，避免乐观提示。
+      const stored = res.persisted === true;
       toast({
-        tone: "success",
-        title: "3D 综合评分权重与阈值已保存生效",
-        description: res.message || "已同步更新服务端评分融合权重与决策红线。",
+        tone: stored ? "success" : "warn",
+        title: stored ? "3D 综合评分权重与阈值已保存生效" : "权重已提交，但服务端未持久化",
+        description: stored
+          ? res.message || "已同步更新服务端评分融合权重与决策红线。"
+          : "后端报告未能写入持久化存储：本次仅在当前进程内生效，重启后会恢复旧值。请检查后端写盘/数据库状态。",
       });
     } catch (e) {
       const err = e as ApiError;
@@ -259,12 +265,12 @@ export function ScoringWeightsCard({
                 {persisted ? "已云端持久化" : "服务端默认"}
               </Pill>
             ) : (
-              <Pill tone="neutral">本机偏好</Pill>
+              <Pill tone="neutral">本机草稿 · 不参与评分</Pill>
             )}
             <InfoTip text="用于控制选股雷达与个股研究中的三维综合评分融合：估值（投资价值）、趋势（交易时机）、动量（景气与量价）三项权重建议合计为 1.00，风险扣减系数用于惩罚高波动或高回撤标的。" />
           </span>
         }
-        description="自定义估值、趋势、动量与风控扣减权重，调整综合评分偏好并支持一键重置默认。"
+        description="管理员：写入服务端评分融合权重与决策红线；游客：仅保存本机草稿用于对照，评分始终由服务端计算。"
         aside={
           <div className="flex items-center gap-1.5">
             <Button

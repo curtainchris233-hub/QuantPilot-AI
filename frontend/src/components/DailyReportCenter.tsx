@@ -49,6 +49,11 @@ import { useToast } from "@/components/motion";
 
 const CARD_HEAD = "border-b border-line";
 
+/** 只把真实有限数值当数字；缺失/NaN/非数值一律 null（界面显示「—」）。 */
+function numOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 function deliveryTone(
   stageOrStatus: string,
 ): "positive" | "negative" | "caution" | "neutral" | "accent" {
@@ -653,7 +658,15 @@ function PublicShadowDailyBriefPanel() {
       : brief.stance === "DEFENSIVE"
         ? "caution"
         : "accent";
+  // 真实字段优先：后端没给的数字一律显示「—」，绝不用常量冒充资产规模/组合数量。
   const fs = brief.fleet_summary || {};
+  const fleetRunning = numOrNull(fs.running_count);
+  const fleetTotal = numOrNull(fs.fleet_count);
+  const equityCny = numOrNull(fs.total_equity_cny);
+  const equityUsd = numOrNull(fs.total_equity_usd);
+  const fleetReturnPct = numOrNull(fs.total_return_pct);
+  const fleetWorstDd = numOrNull(fs.worst_drawdown_pct);
+  const fleetTrades = numOrNull(fs.total_virtual_trades);
   const delivRaw = brief.email_delivery?.status || "NOT_CONFIGURED";
   const delivStage = labelDeliveryStageZh(delivRaw);
 
@@ -722,17 +735,21 @@ function PublicShadowDailyBriefPanel() {
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
               <div className="text-nano text-muted">运行中跨市场模拟组合</div>
               <div className="num mt-1 text-title font-bold text-ink">
-                {fs.running_count ?? 5}/{fs.fleet_count ?? 5} 套
+                {fleetRunning !== null && fleetTotal !== null ? fleetRunning + "/" + fleetTotal + " 套" : "—"}
               </div>
-              <div className="mt-0.5 text-nano text-muted">美股 50% · 港/A股 30% · 加密 20%</div>
+              <div className="mt-0.5 text-nano text-muted">
+                {fleetRunning !== null && fleetTotal !== null ? "后端返回的真实组合计数" : "后端未返回组合计数"}
+              </div>
             </div>
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
               <div className="text-nano text-muted">模拟总资产（人民币 / 美元）</div>
               <div className="num mt-1 text-body font-bold text-ink">
-                {fmtPrivateMoney(fs.total_equity_cny ?? 3600000, 0, "CNY", privacyMasked)}
+                {equityCny !== null ? fmtPrivateMoney(equityCny, 0, "CNY", privacyMasked) : "—"}
               </div>
               <div className="num mt-0.5 text-nano text-muted">
-                约 {fmtPrivateMoney(fs.total_equity_usd ?? 500000, 0, "USD", privacyMasked)}
+                {equityUsd !== null
+                  ? "约 " + fmtPrivateMoney(equityUsd, 0, "USD", privacyMasked)
+                  : "美元口径未返回"}
               </div>
             </div>
             <div className="rounded-subcard border border-line bg-panelSolid p-3">
@@ -740,14 +757,17 @@ function PublicShadowDailyBriefPanel() {
               <div
                 className={clsx(
                   "num mt-1 text-title font-bold",
-                  (fs.total_return_pct ?? 0) >= 0 ? "text-up" : "text-down",
+                  fleetReturnPct === null ? "text-muted" : fleetReturnPct >= 0 ? "text-up" : "text-down",
                 )}
               >
-                {(fs.total_return_pct ?? 0) >= 0 ? "+" : ""}
-                {(fs.total_return_pct ?? 0).toFixed(2)}%
+                {fleetReturnPct === null
+                  ? "—"
+                  : (fleetReturnPct >= 0 ? "+" : "") + fleetReturnPct.toFixed(2) + "%"}
               </div>
               <div className="num mt-0.5 text-nano text-muted">
-                单策略最深回撤 -{(fs.worst_drawdown_pct ?? 0).toFixed(1)}% · 模拟成交 {fs.total_virtual_trades ?? 0} 笔
+                {fleetWorstDd === null ? "最深回撤未返回" : "单策略最深回撤 -" + Math.abs(fleetWorstDd).toFixed(1) + "%"}
+                {" · "}
+                {fleetTrades === null ? "成交笔数未返回" : "模拟成交 " + fleetTrades + " 笔"}
               </div>
             </div>
             <div className="rounded-subcard border border-line bg-panelSolid p-3">

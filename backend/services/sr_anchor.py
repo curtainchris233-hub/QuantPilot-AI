@@ -133,17 +133,24 @@ def _normalize_settled_bars(
 
 
 def _settled_atr_14(settled: Sequence[Dict[str, Any]], ref_close: float) -> float:
-    trs: List[float] = []
-    for i in range(1, len(settled)):
-        hi = settled[i]["high"]
-        lo = settled[i]["low"]
-        pc = settled[i - 1]["close"]
-        trs.append(max(hi - lo, abs(hi - pc), abs(lo - pc)))
-    if not trs:
+    """Canonical Wilder ATR(14) over settled bars, clipped to a sane band.
+
+    Previously averaged the last 14 true ranges (a different statistic), so support /
+    resistance ladders and stop distances disagreed with the backtest engine.
+    """
+    import pandas as pd
+
+    from quant_core.indicators import atr as canonical_atr
+
+    if len(settled) < 15:
         return max(ref_close * 0.022, 1e-4)
-    tail = trs[-14:]
-    raw_atr = float(sum(tail) / len(tail))
-    return float(np.clip(raw_atr, ref_close * 0.008, ref_close * 0.12))
+    frame = pd.DataFrame(
+        [{"high": float(b["high"]), "low": float(b["low"]), "close": float(b["close"])} for b in settled]
+    )
+    raw_atr = canonical_atr(frame, 14).iloc[-1]
+    if not np.isfinite(raw_atr):
+        return max(ref_close * 0.022, 1e-4)
+    return float(np.clip(float(raw_atr), ref_close * 0.008, ref_close * 0.12))
 
 
 def _extract_volume_profile_candidates(

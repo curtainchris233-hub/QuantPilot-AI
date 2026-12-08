@@ -16,6 +16,7 @@ from backtest.execution_model import (
     round_buy_quantity,
 )
 from backtest.gate import BacktestGate
+from quant_core.quality import validate_bars
 from backtest.metrics import BacktestMetricsCalculator
 from backtest.strategies import BaseStrategy, get_available_strategies
 from strategy_lab.indicators import (
@@ -218,6 +219,25 @@ class BacktestEngine:
             if _prepared_slice is not None
             else _select_closed_bars(bars, closed_bars_only)
         )
+
+        # Phase 0/1：先过数据质量闸门再计算。脏数据（重复时间戳、乱序、非正价格、
+        # 未收盘 bar 混入）会让回测结果整体失真，必须 fail-closed 而不是"算完再说"。
+        data_quality = validate_bars(eval_bars, interval=interval, require_closed=closed_bars_only)
+        if data_quality.errors:
+            return {
+                "success": False,
+                "gate_error": {
+                    "passed": False,
+                    "reason": data_quality.summary_zh(),
+                    "remedy": "请先修复行情数据（去重、按时间排序、剔除未收盘 bar 或无效价格）后重试。",
+                    "plan_summary": {},
+                    "data_quality": data_quality.to_dict(),
+                },
+                "metrics": None,
+                "equity_curve": [],
+                "trades": [],
+                "data_quality": data_quality.to_dict(),
+            }
 
         if strategy_instance is not None:
             strategy: BaseStrategy = strategy_instance
@@ -991,4 +1011,5 @@ class BacktestEngine:
             "metrics": metrics,
             "equity_curve": equity_series,
             "trades": trades,
+            "data_quality": data_quality.to_dict(),
         }

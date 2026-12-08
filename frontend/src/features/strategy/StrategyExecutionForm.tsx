@@ -360,7 +360,10 @@ export function StrategyExecutionForm({
                   />
                 </div>
               </Field>
-              <Field label="硬止损 / T2 止盈%" hint="留空关闭">
+              <Field
+                label="硬止损 / T2 止盈%"
+                hint="留空=回测不设硬止损；部署影子盘时按服务端默认 6% / 15% 生效"
+              >
                 <div className={narrow ? "grid grid-cols-1 gap-1" : "grid grid-cols-2 gap-1"}>
                   <input
                     className={INPUT_CLS}

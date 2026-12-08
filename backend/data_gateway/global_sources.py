@@ -537,7 +537,17 @@ def fetch_tencent_hk_bars(
             raw_dt = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]} {raw_dt[8:10]}:{raw_dt[10:12]}"
         else:
             raw_dt = raw_dt[:10]
-        bar = sanitize_ohlcv_bar(raw_dt, r[1], r[3], r[4], r[2], r[5], volume_multiplier=1.0)
+        intraday_row = len(raw_dt) > 10
+        bar = sanitize_ohlcv_bar(
+            raw_dt,
+            r[1],
+            r[3],
+            r[4],
+            r[2],
+            r[5],
+            volume_multiplier=1.0,
+            intraday=intraday_row,
+        )
         if bar is not None:
             if len(r) > 8:
                 raw_amt = safe_float(r[8])

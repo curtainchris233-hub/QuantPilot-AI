@@ -31,14 +31,24 @@ VALID_SMA_PERIODS = frozenset({20, 50, 100, 200})
 
 
 def compute_sma(closes: Sequence[float], period: int) -> Optional[float]:
-    """Compute simple moving average over the most recent `period` finite positive closes."""
+    """Simple moving average over the most recent `period` finite positive closes.
+
+    Delegates the arithmetic to `quant_core.indicators.sma` so the alert path cannot
+    drift from the research path.
+    """
     if period <= 0:
         return None
     valid = [float(c) for c in closes if isinstance(c, (int, float)) and math.isfinite(float(c)) and float(c) > 0]
     if len(valid) < period:
         return None
-    window = valid[-period:]
-    return round(sum(window) / float(period), 4)
+    import pandas as pd
+
+    from quant_core.indicators import sma as canonical_sma
+
+    value = canonical_sma(pd.Series(valid[-period:]), period).iloc[-1]
+    if not math.isfinite(float(value)):
+        return None
+    return round(float(value), 4)
 
 
 def side_of(price: float, level: float) -> str:

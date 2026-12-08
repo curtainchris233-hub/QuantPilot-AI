@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 from adapters.uzi_skill_adapter import uzi_skill_adapter
 from adapters.vibe_research_adapter import vibe_research_adapter
 from data_gateway.gateway import gateway
+from data_gateway.gateway import _is_bar_closed_for_market
 from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal
 from models.score import ScoreRecord
@@ -40,6 +41,46 @@ def _market_benchmark_symbol(market: str) -> str:
     if market == "a_share":
         return "000300.SH"
     return "SPY"
+
+
+def filter_closed_bars(
+    bars: Optional[List[Dict[str, Any]]],
+    market: Optional[str],
+    now_utc: Optional[datetime] = None,
+) -> tuple[List[Dict[str, Any]], int]:
+    """Drop still-forming (unclosed) daily bars, reusing the gateway's own session rule.
+
+    Why: `get_bars_with_provenance` returns whatever the provider gave, including the
+    in-progress daily bar. Feeding it into indicators makes the same symbol report two
+    different RSI/ATR values depending on which API path asked (measured 7% ATR gap on a
+    real BTC-USDT row set). Rating therefore defaults to closed bars only; callers that
+    explicitly want an intraday estimate must opt in via `include_unclosed_bars=True`.
+
+    Returns `(closed_bars, dropped_count)`.
+    """
+    raw = list(bars or [])
+    if not raw:
+        return [], 0
+    kept: List[Dict[str, Any]] = []
+    for bar in raw:
+        closed = bar.get("closed") if "closed" in bar else bar.get("is_closed")
+        if closed is not None:
+            if bool(closed):
+                kept.append(bar)
+            continue
+        if _is_bar_closed_for_market(str(bar.get("date") or ""), market, now_utc):
+            kept.append({**bar, "is_closed": True, "closed": True})
+    return kept, len(raw) - len(kept)
+
+
+#: 指标口径（评级对外承诺的唯一口径），随响应返回，便于前端与审计核对。
+INDICATOR_CONVENTIONS: Dict[str, str] = {
+    "source": "quant_core.indicators (SMA/EMA/RSI/ATR/MACD/ADX/BOLL/OBV 唯一实现)",
+    "rsi_14": "Wilder 平滑（不是滚动 SMA/Cutler）",
+    "atr_14": "Wilder ATR（SMA 种子），atr_pct = atr_14 / close",
+    "macd_hist": "hist = dif - dea（×1 canonical）；2 倍柱仅用于展示，不参与评分",
+    "bar_window": "默认只用已收盘日线（closed_only）；`include_unclosed_bars=True` 时才含进行中 bar",
+}
 
 
 def build_score_cache_key(
@@ -65,6 +106,7 @@ class ScoreFusionEngine:
         _prefetched: Optional[Dict[str, Any]] = None,
         as_of_utc: Optional[str] = None,
         asset_class_override: Optional[str] = None,
+        include_unclosed_bars: bool = False,
     ) -> Dict[str, Any]:
         from data_gateway.pit_fundamentals import apply_fundamentals_pit_guard, validate_as_of_utc
 
@@ -82,6 +124,7 @@ class ScoreFusionEngine:
 
         bars = pre.get("bars")
         bar_prov = pre.get("bar_provenance")
+        bars_from_caller = bars is not None
         if bars is None:
             if hasattr(gateway, "get_bars_with_provenance"):
                 try:
@@ -95,6 +138,13 @@ class ScoreFusionEngine:
                 bars = gateway.get_historical_bars(canonical, period="6mo")
                 bar_prov = {}
 
+        # 评级一律只用已收盘 bar —— 无论数据来自网关还是调用方预取。曾按"调用方传入即信任"
+        # 放行，导致 /api/research 与 /api/scoring/evaluate 对同一标的给出不同时机分
+        # （实测 85.8 vs 84.7）；评级口径必须与入口无关。
+        unclosed_dropped = 0
+        if not include_unclosed_bars:
+            bars, unclosed_dropped = filter_closed_bars(bars, market)
+
         bench_bars = pre.get("benchmark_bars")
         bench_sym = _market_benchmark_symbol(market)
         if bench_bars is None and canonical != bench_sym:
@@ -107,6 +157,11 @@ class ScoreFusionEngine:
                     bench_bars = gateway.get_historical_bars(bench_sym, period="1y")
             except Exception:
                 bench_bars = []
+        # 基准同样必须过滤：预取的基准若含当天未收盘 bar，相对强度会与自取路径不同，
+        # 而相对强度会进入时机分。
+        bench_unclosed_dropped = 0
+        if not include_unclosed_bars and bench_bars:
+            bench_bars, bench_unclosed_dropped = filter_closed_bars(bench_bars, market)
 
         fundamentals = pre.get("fundamentals")
         if fundamentals is None and "fundamentals" not in pre:
@@ -180,7 +235,9 @@ class ScoreFusionEngine:
         vix: Optional[float] = float(raw_vix) if vix_available else None
 
         indicators = pre.get("indicators")
-        if indicators is None:
+        # 预取指标若是在含未收盘 bar 的原始序列上算的，过滤后必须重算，否则同一标的
+        # 仍会因入口不同得出不同时机分（指标与 bar 窗口必须来自同一份输入）。
+        if indicators is None or unclosed_dropped > 0 or bench_unclosed_dropped > 0:
             indicators = compute_technical_indicators(bars, benchmark_bars=bench_bars)
 
         consensus = uzi_skill_adapter.evaluate_consensus(
@@ -328,6 +385,13 @@ class ScoreFusionEngine:
             "timing_score": tim_score,
             "risk_score": rsk_score,
             "composite_score": composite_score,
+            # 3D（本引擎）是平台唯一评级；6D `/api/engine/quant-analysis` 标注为 research_only。
+            "score_kind": "rating",
+            "canonical_rating": True,
+            "rating_note_zh": (
+                "平台唯一评级口径：投资价值 / 交易时机 / 风险 三维融合 + 风险惩罚。"
+                "研究视图的 6 维综合分不参与评级。"
+            ),
             "breakdown": {
                 "investment": inv["breakdown"],
                 "timing": tim["breakdown"],
@@ -346,12 +410,18 @@ class ScoreFusionEngine:
                 "uzi_skill": consensus,
                 "vibe_research": {"valuation_digestion": digestion},
             },
+            "indicator_conventions": INDICATOR_CONVENTIONS,
             "data_quality": {
                 "quote_quality": quote_quality,
                 "quote_source": quote.get("source"),
                 "quote_updated_at": quote.get("updated_at"),
                 "bars_count": len(bars or []),
                 "bars_source": (bar_prov or {}).get("source"),
+                "bar_window": "closed_only" if not include_unclosed_bars else "include_unclosed",
+                "unclosed_bars_dropped": unclosed_dropped,
+                "benchmark_unclosed_bars_dropped": bench_unclosed_dropped,
+                "bars_from_caller": bars_from_caller,
+                "indicator_source": INDICATOR_CONVENTIONS["source"],
                 "fundamentals_quality": fund_prov.get("quality_status"),
                 "fundamentals_source": fund_prov.get("source"),
                 "vix_available": vix_available,

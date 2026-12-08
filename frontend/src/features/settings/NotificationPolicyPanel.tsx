@@ -1,17 +1,17 @@
 "use client";
 
+/**
+ * 07 系统设置 · 通知与提醒
+ *
+ * 诚实边界（2026-12 审计修复）：
+ * 后端目前**没有**“按用户设置推送频率 / 免打扰时段 / 频道开关”的写入接口
+ * （backend/api/monitor.py 只有 status / events / deliveries / notify-test）。
+ * 这些开关此前只写浏览器 localStorage，却在保存时提示“已更新”，属于撒谎式设置项，
+ * 现已整体移除：本页只展示服务端真实生效的通道状态与投递回执，不再提供任何无效开关。
+ */
+
 import { useCallback, useEffect, useState } from "react";
-import clsx from "clsx";
-import {
-  ArrowRight,
-  Bell,
-  History,
-  KeyRound,
-  Mail,
-  Moon,
-  RefreshCw,
-  Save,
-} from "lucide-react";
+import { ArrowRight, History, KeyRound, Mail, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   fetchShadowAutopilotStatus,
   fetchUnifiedDeliveries,
@@ -19,7 +19,7 @@ import {
   type UnifiedNotificationDelivery,
 } from "@/lib/api";
 import { DailyReportSettingsCard } from "@/components/DailyReportSettingsCard";
-import { InfoTip, useToast } from "@/components/motion";
+import { InfoTip } from "@/components/motion";
 import {
   Badge,
   Button,
@@ -27,6 +27,7 @@ import {
   CardHeader,
   EmptyBlock,
   LoadingBlock,
+  Notice,
   Pill,
   TableWrap,
   Td,
@@ -34,82 +35,6 @@ import {
   formatDateTime,
   type PillTone,
 } from "@/components/ui";
-
-export type NotificationFrequency = "realtime_plus_daily" | "daily_only" | "risk_only";
-
-export type LocalNotificationPolicy = {
-  frequency: NotificationFrequency;
-  quietHoursEnabled: boolean;
-  quietStart: string;
-  quietEnd: string;
-  dailyBriefEnabled: boolean;
-  formalSignalsEnabled: boolean;
-  riskStopEnabled: boolean;
-  weeklyDigestEnabled: boolean;
-};
-
-const POLICY_STORAGE_KEY = "qp.notificationPolicy.v1";
-
-const DEFAULT_POLICY: LocalNotificationPolicy = {
-  frequency: "realtime_plus_daily",
-  quietHoursEnabled: true,
-  quietStart: "23:00",
-  quietEnd: "07:30",
-  dailyBriefEnabled: true,
-  formalSignalsEnabled: true,
-  riskStopEnabled: true,
-  weeklyDigestEnabled: true,
-};
-
-function readPolicy(): LocalNotificationPolicy {
-  if (typeof window === "undefined") return DEFAULT_POLICY;
-  try {
-    const raw = window.localStorage.getItem(POLICY_STORAGE_KEY);
-    if (!raw) return DEFAULT_POLICY;
-    const parsed = JSON.parse(raw) as Partial<LocalNotificationPolicy>;
-    return {
-      frequency:
-        parsed.frequency === "daily_only" ||
-        parsed.frequency === "risk_only" ||
-        parsed.frequency === "realtime_plus_daily"
-          ? parsed.frequency
-          : DEFAULT_POLICY.frequency,
-      quietHoursEnabled:
-        typeof parsed.quietHoursEnabled === "boolean"
-          ? parsed.quietHoursEnabled
-          : DEFAULT_POLICY.quietHoursEnabled,
-      quietStart: typeof parsed.quietStart === "string" ? parsed.quietStart : DEFAULT_POLICY.quietStart,
-      quietEnd: typeof parsed.quietEnd === "string" ? parsed.quietEnd : DEFAULT_POLICY.quietEnd,
-      dailyBriefEnabled:
-        typeof parsed.dailyBriefEnabled === "boolean"
-          ? parsed.dailyBriefEnabled
-          : DEFAULT_POLICY.dailyBriefEnabled,
-      formalSignalsEnabled:
-        typeof parsed.formalSignalsEnabled === "boolean"
-          ? parsed.formalSignalsEnabled
-          : DEFAULT_POLICY.formalSignalsEnabled,
-      riskStopEnabled:
-        typeof parsed.riskStopEnabled === "boolean"
-          ? parsed.riskStopEnabled
-          : DEFAULT_POLICY.riskStopEnabled,
-      weeklyDigestEnabled:
-        typeof parsed.weeklyDigestEnabled === "boolean"
-          ? parsed.weeklyDigestEnabled
-          : DEFAULT_POLICY.weeklyDigestEnabled,
-    };
-  } catch {
-    return DEFAULT_POLICY;
-  }
-}
-
-function savePolicy(policy: LocalNotificationPolicy) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(POLICY_STORAGE_KEY, JSON.stringify(policy));
-  } catch {
-    /* ignore */
-  }
-}
 
 function deliveryStatusMeta(raw?: string | null): { label: string; tone: PillTone } {
   const s = String(raw || "").toUpperCase();
@@ -127,17 +52,9 @@ export function NotificationPolicyPanel({
   canAccessPrivate: boolean;
   onGoToIntegrations: () => void;
 }) {
-  const { toast } = useToast();
-  const [policy, setPolicy] = useState<LocalNotificationPolicy>(DEFAULT_POLICY);
-  const [savedTick, setSavedTick] = useState(false);
-
   const [autopilot, setAutopilot] = useState<EngineAutopilotStatusResponse | null>(null);
   const [deliveries, setDeliveries] = useState<UnifiedNotificationDelivery[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-
-  useEffect(() => {
-    setPolicy(readPolicy());
-  }, []);
 
   const loadChannelAndHistory = useCallback(async () => {
     setLoadingHistory(true);
@@ -161,20 +78,10 @@ export function NotificationPolicyPanel({
     void loadChannelAndHistory();
   }, [loadChannelAndHistory]);
 
-  const handleSavePolicy = () => {
-    savePolicy(policy);
-    setSavedTick(true);
-    window.setTimeout(() => setSavedTick(false), 1400);
-    toast({
-      tone: "success",
-      title: "提醒推送策略已保存",
-      description: "发送频率、免打扰时段与早报/风控开关已更新。",
-    });
-  };
-
   const email = autopilot?.email_status;
   const emailReady = Boolean(email?.ready_to_send);
   const emailConfigured = Boolean(email?.configured);
+  const emailRecipients = email?.recipients_masked?.length ?? 0;
 
   return (
     <div className="space-y-3">
@@ -194,7 +101,7 @@ export function NotificationPolicyPanel({
             {email?.recipients_masked && email.recipients_masked.length > 0 ? (
               <Badge tone="neutral">收件人 {email.recipients_masked[0]}</Badge>
             ) : null}
-            <InfoTip text="所有发信 API Key 与外部 Webhook 密钥统一在「服务接入」页签加密保管，本页仅管理推送频率、免打扰时段与开关策略，避免多处重复配置。" />
+            <InfoTip text="所有发信 API Key 与外部 Webhook 密钥统一在「服务接入」页签加密保管；本页只展示服务端真实生效的通道状态与投递回执，不再提供不会生效的开关。" />
           </div>
           <Button
             size="sm"
@@ -207,159 +114,50 @@ export function NotificationPolicyPanel({
         </div>
       </Card>
 
-      {/* 推送策略表单（频率 / 免打扰时段 / 早报与风控开关） */}
+      {/* 推送节奏：服务端未接入用户偏好，因此只陈述真实行为，不放无效开关 */}
       <Card>
         <CardHeader
           title={
             <span className="flex flex-wrap items-center gap-2 text-body">
-              <Bell className="h-4 w-4 text-accent" aria-hidden />
-              <span>推送策略与防打扰设置</span>
+              <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
+              <span>推送节奏与防打扰（服务端当前为固定策略）</span>
             </span>
           }
-          description="控制站内与邮件提醒的推送节奏；极端止损风控预警始终优先送达。"
-          aside={
-            <Button
-              size="sm"
-              variant="primary"
-              success={savedTick}
-              icon={<Save className="h-3.5 w-3.5" aria-hidden />}
-              onClick={handleSavePolicy}
-            >
-              保存推送策略
-            </Button>
-          }
+          description="只陈述服务端真实生效的行为；本页不提供任何“看起来生效、其实不生效”的开关。"
+          aside={<Badge tone="caution">暂不支持按用户配置</Badge>}
         />
+        <div className="space-y-3 border-t border-line p-4 text-micro">
+          <Notice tone="warn" title="这里没有可保存的推送偏好">
+            后端尚未提供“推送频率 / 免打扰时段 / 频道开关”的写入接口，站内与邮件通知由后台固定策略触发。
+            此前这一区域的开关只写浏览器本地、不会改变实际发送，为避免“以为关掉了其实还在发”，已全部移除（宁缺勿假）。
+            要停发邮件，请在「服务接入」关闭邮件通道或清空收件人；要减少打扰，可只在「信号与提醒 · 每日早报」页签内查看。
+          </Notice>
 
-        <div className="space-y-4 border-t border-line p-4 text-micro">
-          {/* 发送频率 */}
-          <div className="space-y-2">
-            <div className="text-label font-semibold text-ink">发送频率</div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(
-                [
-                  {
-                    id: "realtime_plus_daily" as const,
-                    title: "精选实时 + 每日早报",
-                    desc: "高优止损/正式信号实时通知，其余汇总至 08:00 早报",
-                  },
-                  {
-                    id: "daily_only" as const,
-                    title: "仅每日 08:00 汇总",
-                    desc: "减少盘中打扰，每天早盘前一次完整查收",
-                  },
-                  {
-                    id: "risk_only" as const,
-                    title: "仅风控止损急报",
-                    desc: "只推送持仓止损红线与回撤守护告警",
-                  },
-                ]
-              ).map((opt) => {
-                const selected = policy.frequency === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setPolicy((p) => ({ ...p, frequency: opt.id }))}
-                    className={clsx(
-                      "pressable rounded-subcard border p-3 text-left transition-colors",
-                      selected
-                        ? "border-accent bg-accentSoft/50"
-                        : "border-line bg-panelSolid hover:border-accent/40",
-                    )}
-                  >
-                    <div className="font-semibold text-ink">{opt.title}</div>
-                    <div className="mt-0.5 text-nano text-muted">{opt.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 免打扰时段 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-subcard border border-line bg-panelAlt/40 px-3.5 py-2.5">
-            <div className="flex items-center gap-2">
-              <Moon className="h-4 w-4 text-accent" aria-hidden />
-              <div>
-                <div className="font-semibold text-ink">夜间免打扰时段</div>
-                <div className="text-nano text-muted">
-                  免打扰期间暂停常规机会推送，但持仓止损红线仍允许穿透提醒。
-                </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="rounded-subcard border border-line bg-panelSolid px-3.5 py-2.5">
+              <div className="font-semibold text-ink">站内提醒</div>
+              <div className="mt-0.5 text-nano text-muted">
+                每日早报与风险流由后台定时生成，站内始终可见，不受本页影响。
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-micro text-inkSoft">
-                <input
-                  type="checkbox"
-                  checked={policy.quietHoursEnabled}
-                  onChange={(e) =>
-                    setPolicy((p) => ({ ...p, quietHoursEnabled: e.target.checked }))
-                  }
-                  className="h-4 w-4 accent-accent"
-                />
-                <span>开启</span>
-              </label>
-              <input
-                type="time"
-                aria-label="免打扰开始时间"
-                value={policy.quietStart}
-                disabled={!policy.quietHoursEnabled}
-                onChange={(e) => setPolicy((p) => ({ ...p, quietStart: e.target.value }))}
-                className="num rounded-control border border-lineStrong bg-panelSolid px-2 py-1 text-micro text-ink disabled:opacity-50"
-              />
-              <span className="text-muted">至</span>
-              <input
-                type="time"
-                aria-label="免打扰结束时间"
-                value={policy.quietEnd}
-                disabled={!policy.quietHoursEnabled}
-                onChange={(e) => setPolicy((p) => ({ ...p, quietEnd: e.target.value }))}
-                className="num rounded-control border border-lineStrong bg-panelSolid px-2 py-1 text-micro text-ink disabled:opacity-50"
-              />
+            <div className="rounded-subcard border border-line bg-panelSolid px-3.5 py-2.5">
+              <div className="font-semibold text-ink">邮件外发</div>
+              <div className="mt-0.5 text-nano text-muted">
+                {emailReady
+                  ? "通道已就绪：后台命中策略时会按固定规则外发。"
+                  : emailConfigured
+                    ? emailRecipients > 0
+                      ? "已配置密钥与收件人，但通道未就绪，暂不会外发。"
+                      : "已配置密钥但未填收件人，不会外发。"
+                    : "未配置 Resend 密钥，不会外发任何邮件。"}
+              </div>
             </div>
-          </div>
-
-          {/* 开关矩阵 */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {(
-              [
-                {
-                  key: "dailyBriefEnabled" as const,
-                  title: "每日 08:00 实战早报",
-                  desc: "市场定调、跨市场模拟盘与精选关注标的汇总",
-                },
-                {
-                  key: "riskStopEnabled" as const,
-                  title: "持仓风控与止损预警",
-                  desc: "触发止损位、回撤守护红线或极端波动时第一时间提醒",
-                },
-                {
-                  key: "formalSignalsEnabled" as const,
-                  title: "正式交易机会提醒",
-                  desc: "通过策略回测与样本核验的正式信号触发时通知",
-                },
-                {
-                  key: "weeklyDigestEnabled" as const,
-                  title: "每周复盘归因周报",
-                  desc: "周度多币种净值归因、信号校准与下周宏观前瞻",
-                },
-              ]
-            ).map((sw) => (
-              <label
-                key={sw.key}
-                className="flex cursor-pointer items-start justify-between gap-3 rounded-subcard border border-line bg-panelSolid px-3.5 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold text-ink">{sw.title}</div>
-                  <div className="mt-0.5 text-nano text-muted">{sw.desc}</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={policy[sw.key]}
-                  onChange={(e) => setPolicy((p) => ({ ...p, [sw.key]: e.target.checked }))}
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
-                />
-              </label>
-            ))}
+            <div className="rounded-subcard border border-line bg-panelSolid px-3.5 py-2.5">
+              <div className="font-semibold text-ink">极端风控</div>
+              <div className="mt-0.5 text-nano text-muted">
+                止损/回撤红线由后台硬风控独立判定，不经由本页任何设置。
+              </div>
+            </div>
           </div>
         </div>
       </Card>

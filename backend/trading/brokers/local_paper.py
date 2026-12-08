@@ -11,7 +11,7 @@ import math
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from data_gateway.gateway import gateway
 from data_gateway.symbols import resolve_symbol_identity
@@ -76,11 +76,61 @@ class LocalPaperAdapter(BaseBrokerAdapter):
         finally:
             db.close()
 
+    MARK_PRICE_BAR_PERIOD = "5d"
+
+    @classmethod
+    def _resolve_mark_price(cls, symbol: str) -> Tuple[float, str, bool]:
+        """Resolve the freshest trustworthy mark price for one holding.
+
+        Returns `(price, source, is_stale)`. A cached fill price is NEVER treated as the
+        current market price: when both the realtime quote and the last closed bar are
+        missing, this returns `(0.0, "UNAVAILABLE", True)` so callers fail closed.
+        """
+        try:
+            quote = gateway.get_quote(symbol) or {}
+        except Exception:
+            quote = {}
+        if isinstance(quote, dict):
+            quality = str(quote.get("quality_status") or "").strip().upper()
+            contract_status = str(quote.get("status") or "").strip().upper()
+            try:
+                q_price = float(quote.get("price") or 0.0)
+            except (TypeError, ValueError):
+                q_price = 0.0
+            if (
+                q_price > 0.0
+                and quality not in ("STALE", "UNAVAILABLE")
+                and contract_status not in ("STALE", "UNAVAILABLE")
+            ):
+                return q_price, f"QUOTE_{quality or 'LIVE'}", False
+        try:
+            bars = (
+                gateway.get_historical_bars(
+                    symbol,
+                    period=cls.MARK_PRICE_BAR_PERIOD,
+                    interval="1d",
+                    closed_only=True,
+                )
+                or []
+            )
+        except Exception:
+            bars = []
+        for bar in reversed(bars):
+            try:
+                close = float(bar.get("close") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if close > 0.0:
+                return close, "CLOSED_BAR", False
+        return 0.0, "UNAVAILABLE", True
+
     def fetch_positions(self) -> List[BrokerPosition]:
+        """Return holdings marked at the freshest trustworthy price (never a stale fill price)."""
         db = SessionLocal()
         try:
             rows = db.query(PortfolioHolding).all()
             out: List[BrokerPosition] = []
+            marks_dirty = False
             for h in rows:
                 if h.quantity <= 0:
                     continue
@@ -92,21 +142,29 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                     market = "us_equity"
                     ccy = "USD"
 
-                live_price = float(h.current_price or 0.0)
-                if live_price <= 0:
-                    try:
-                        q = gateway.get_quote(h.symbol)
-                        if q and (q.get("price") or 0) > 0:
-                            live_price = float(q["price"])
-                    except Exception:
-                        pass
-                if live_price <= 0:
-                    live_price = float(h.avg_cost)
+                mark_price, mark_source, stale = self._resolve_mark_price(h.symbol)
+                if mark_price <= 0.0:
+                    # Nothing trustworthy available: keep the last recorded number so it
+                    # stays explainable, but flag it stale so risk logic fails closed.
+                    mark_price = float(h.current_price or 0.0) or float(h.avg_cost or 0.0)
+                    stale = True
 
-                mv = round(live_price * float(h.quantity), 4)
+                mv = round(mark_price * float(h.quantity), 4)
                 cost_basis = float(h.avg_cost) * float(h.quantity)
                 upnl = round(mv - cost_basis, 4)
                 pnl_pct = round((upnl / cost_basis) * 100.0, 2) if cost_basis > 0 else 0.0
+                if not stale and (
+                    abs(float(h.current_price or 0.0) - mark_price) > 1e-12
+                    or abs(float(h.market_value or 0.0) - mv) > 1e-9
+                ):
+                    # Persist the refreshed mark so a later snapshot read cannot resurrect
+                    # the fill-time price as if it were current.
+                    h.current_price = mark_price
+                    h.market_value = mv
+                    h.unrealized_pnl = upnl
+                    h.pnl_percent = pnl_pct
+                    h.price_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                    marks_dirty = True
                 out.append(
                     BrokerPosition(
                         symbol=h.symbol,
@@ -114,12 +172,19 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                         currency=ccy,
                         quantity=round(float(h.quantity), 6),
                         avg_cost=round(float(h.avg_cost), 4),
-                        market_price=round(live_price, 4),
+                        market_price=round(mark_price, 4),
                         market_value=mv,
                         unrealized_pnl=upnl,
                         pnl_percent=pnl_pct,
+                        price_stale=stale,
+                        price_source=mark_source,
                     )
                 )
+            if marks_dirty:
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
             return out
         finally:
             db.close()
@@ -316,24 +381,28 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                         code="INSUFFICIENT_CASH",
                     )
                 acct.cash = round(float(acct.cash) - total_cost, 4)
+                # Cost basis includes the BUY commission so that a later
+                # realized/unrealized PnL never silently omits entry fees.
+                # This matches backend/trading/journal.py:219-223 (round-trip net).
+                unit_cost_incl_fee = (notional + fee) / max(exec_qty, 1e-9)
                 if holding is None:
                     holding = PortfolioHolding(
                         symbol=req.symbol,
                         currency=native_ccy,
                         entry_fx_json=fx_anchor_str,
                         quantity=exec_qty,
-                        avg_cost=fill_price,
+                        avg_cost=round(unit_cost_incl_fee, 6),
                         current_price=fill_price,
                         market_value=notional,
-                        unrealized_pnl=0.0,
-                        pnl_percent=0.0,
+                        unrealized_pnl=round(notional - (notional + fee), 4),
+                        pnl_percent=round((fee / max(notional + fee, 1e-9)) * -100.0, 4),
                         price_updated_at=now_naive,
                     )
                     db.add(holding)
                 else:
                     new_qty = float(holding.quantity) + exec_qty
                     new_cost = (
-                        (float(holding.quantity) * float(holding.avg_cost)) + notional
+                        (float(holding.quantity) * float(holding.avg_cost)) + notional + fee
                     ) / new_qty
                     holding.currency = holding.currency or native_ccy
                     holding.entry_fx_json = holding.entry_fx_json or fx_anchor_str

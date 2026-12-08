@@ -322,7 +322,11 @@ class BreakoutMomentumStrategy(BaseStrategy):
 
 
 class VolatilitySqueezeBreakoutStrategy(BaseStrategy):
-    """Bollinger-inside-Keltner Volatility Squeeze + Volume Surge Breakout (`squeeze_volatility_breakout`)."""
+    """Bollinger-inside-Keltner Volatility Squeeze + Volume Surge Breakout (`squeeze_volatility_breakout`).
+
+    ATR 口径：Wilder（与全平台止损/仓位/评级同一口径）。此前这里用 SMA 平滑的 ATR，
+    同一个"波动率挤压"在同一份行情上会比其它链路晚/早 1–2 根触发。
+    """
 
     def __init__(self, squeeze_window: int = 20, kc_mult: float = 1.5, vol_mult: float = 1.15):
         super().__init__(
@@ -340,7 +344,7 @@ class VolatilitySqueezeBreakoutStrategy(BaseStrategy):
 
         mid = close.rolling(w, min_periods=w).mean()
         bb_std = close.rolling(w, min_periods=w).std(ddof=1)
-        atr = causal_atr(df, period=w, method="sma")
+        atr = causal_atr(df, period=w)
 
         in_squeeze = (2.0 * bb_std) <= (self.kc_mult * atr * 1.10)
         recent_squeeze = in_squeeze.shift(1).rolling(6, min_periods=1).max() > 0
@@ -362,7 +366,12 @@ class VolatilitySqueezeBreakoutStrategy(BaseStrategy):
 
 
 class RsiReversionStrategy(BaseStrategy):
-    """RSI Mean Reversion Strategy (`rsi_reversion`)."""
+    """RSI Mean Reversion Strategy (`rsi_reversion`).
+
+    RSI 口径：Wilder（与信号库 `rsi_oversold_rebound`、评分与前端同一实现）。
+    此前这里用 SMA/Cutler 平滑，同一个 30 阈值在两套 RSI 上含义不同（实测同一根
+    K 线 29.04 vs 13.60），回测结论与站内信号因此无法互相印证。
+    """
 
     def __init__(self, rsi_period: int = 14, oversold: float = 32.0, overbought: float = 65.0):
         super().__init__(
@@ -374,7 +383,7 @@ class RsiReversionStrategy(BaseStrategy):
         self.overbought = float(overbought)
 
     def generate_signals(self, df: pd.DataFrame) -> pd.Series:
-        rsi = causal_rsi(df["close"], period=self.rsi_period, method="sma")
+        rsi = causal_rsi(df["close"], period=self.rsi_period)
 
         signals = pd.Series(0, index=df.index, dtype=int)
         buy_cond = (rsi < self.oversold) & (rsi.shift(1) >= self.oversold)

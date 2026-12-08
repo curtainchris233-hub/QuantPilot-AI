@@ -14,6 +14,15 @@
 - 保留 `backend/tests/e2e_v45/` 中的行为、隔离与安全测试。测试失败时修复原因并复验。
 - 提交前运行 `python3 scripts/security_scan.py`。密钥、私有环境文件、个人路径和临时代理目录保存在仓库之外。
 
+## 计算口径硬规则（2026-12 审计后新增，评审必查）
+
+1. **一个指标只有一份实现**：唯一数学在 `backend/quant_core/indicators.py`，前端唯一在 `frontend/src/lib/indicators.ts`。业务模块只允许 import，不允许再内联 `avgGain/avgLoss`、`trSum/period`、`ewm(alpha=...)` 这类公式；新增指标先加真源再写测试。
+2. **策略必须明示口径**：任何策略/信号使用非默认平滑（如 `method="sma"`）必须在代码与界面写明，否则一律用 Wilder。RSI 超卖、ATR 止损在两个页面上必须是同一个数。
+3. **评级与撮合只有一个入口**：对用户说"好不好"只能用 `GET /api/scoring/evaluate/{symbol}`（3D 融合）；`/api/engine/quant-analysis` 的 6D 分只能标 `research_only`。任何收益/胜率/夏普必须走 `backend/backtest/execution_model.py`，禁止自定义 bps 常数。
+4. **预热期只给空值**：样本不足返回 `null`/`NaN`，禁止用 0、50、1.0 等中性常量冒充"算出来的值"。
+5. **评分档位只有一张表**：前端 `frontend/src/lib/scoreBands.ts`（≥75 强 / ≥55 较好 / ≥40 中性 / <40 偏弱），任何页面不得再写 `>=70`、`>=80` 之类分界。
+6. **未收盘 K 线不参与评级**：评级/信号默认只用已收盘 bar（`filter_closed_bars`），盘中估算只能用独立字段标注，不得覆盖同一个 `rsi_14`。
+
 ## 提交前检查
 
 在仓库根目录运行以下命令。先按 [快速开始](README.md#快速开始) 安装前后端依赖。
