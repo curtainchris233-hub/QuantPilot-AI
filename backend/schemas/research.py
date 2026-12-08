@@ -26,6 +26,8 @@ class ResearchBriefResponse(FlexibleSchema):
     falsification_conditions: List[Any] = []
     #: 研究立场与策略账本的一致性（五态 + 正式/观察区分 + 人话解释）。
     signal_consistency: Optional[Dict[str, Any]] = None
+    #: 六维研究角色（独立判断 + 冲突清单）。
+    research_roles: Optional[Dict[str, Any]] = None
     #: 进程内研究缓存状态（hit / ttl_seconds / stored_at）。
     cache: Optional[Dict[str, Any]] = None
     ten_dimensions: Optional[List[Dict[str, Any]]] = None

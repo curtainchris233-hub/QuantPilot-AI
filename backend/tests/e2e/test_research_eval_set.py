@@ -105,6 +105,24 @@ def test_research_eval_strong_vs_weak_scores_actually_discriminate(
     _assert_evidence_integrity(weak)
     summary = strong["executive_summary"]
     assert summary["opportunity_drivers"] or summary["key_risks"]
+
+    # 六维角色必须齐、方向必须合法，并且写进第 7 维（页面直接可见）
+    roles = strong["research_roles"]["roles"]
+    assert len(roles) == 6
+    assert {role["role"] for role in roles} == {
+        "fundamentals",
+        "valuation",
+        "trend",
+        "volume",
+        "events",
+        "volatility",
+    }
+    for role in roles:
+        assert role["stance"] in {"BULLISH", "NEUTRAL", "BEARISH"}
+        assert role["confidence"] in {"HIGH", "MEDIUM", "LOW"}
+        assert role["label_zh"]
+    jury_dim = next(d for d in strong["ten_dimensions"] if d["index"] == 7)
+    assert "六维角色" in jury_dim["content"]
     assert strong["signal_consistency"]["status"] in {
         "NO_FORMAL_SIGNAL",
         "ALIGNED",

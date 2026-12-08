@@ -2287,6 +2287,7 @@ export interface components {
       market?: string | null;
       market_timezone?: string | null;
       name?: string | null;
+      research_roles?: Record<string, unknown> | null;
       signal_consistency?: Record<string, unknown> | null;
       symbol: string;
       ten_dimensions?: Array<Record<string, unknown>> | null;
