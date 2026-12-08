@@ -501,6 +501,25 @@ def test_t3_18b_research_scores_equal_the_canonical_rating_api(client, provider_
         assert body.get("deprecated_for_rating") is True
 
 
+def test_t3_18c_screener_scores_equal_the_rating_api(client, provider_harness, e2e_helpers):
+    """选股雷达与评级接口对同一标的必须给出同一组分数（跨页一致性）。"""
+    e2e_helpers.clear_runtime_caches()
+    scan = client.post("/api/screener/scan", json={"custom_symbols": ["NVDA"]})
+    assert scan.status_code == 200, scan.text
+    body = scan.json()
+    rows = body.get("items") or body.get("results") or []
+    assert rows, body
+    row = next(item for item in rows if str(item.get("symbol", "")).upper() == "NVDA")
+
+    ev = client.get("/api/scoring/evaluate/NVDA").json()
+    for key in ("investment_score", "timing_score", "risk_score", "composite_score"):
+        assert float(row[key]) == pytest.approx(float(ev[key]), abs=1e-6), (
+            key,
+            row.get(key),
+            ev.get(key),
+        )
+
+
 def test_t3_19_f14_x_f16_config_llm_resolution_and_mask_secret_isolation(client, monkeypatch, provider_harness, e2e_helpers):
     from config import mask_secret
 
