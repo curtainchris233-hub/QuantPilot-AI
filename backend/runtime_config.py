@@ -32,6 +32,7 @@ _table_init_lock = threading.Lock()
 _table_ready_engine_id: Optional[int] = None
 
 _cache_lock = threading.RLock()
+_load_lock = threading.Lock()
 _runtime_config_cache: Dict[Tuple[int, str], Tuple[float, Dict[str, Any], bool]] = {}
 
 DEFAULT_SCORING_WEIGHTS: Dict[str, float] = {
@@ -156,8 +157,9 @@ def _merge_stored(raw: Dict[str, Any]) -> Dict[str, Any]:
 def load_runtime_config(*, force_refresh: bool = False) -> Tuple[Dict[str, Any], bool]:
     """Return `(config_dict, persisted)` from the database with a 60s per-engine cache.
 
-    Falls back to defaults with `persisted=False` only if the database is
-    unreachable.
+    Uses a single-flight lock so concurrent cold callers never stampede the database
+    with duplicate connection handshakes. Falls back to defaults with `persisted=False`
+    only if the database is unreachable.
     """
     key = _cache_key()
     now_mono = time.monotonic()
@@ -167,34 +169,53 @@ def load_runtime_config(*, force_refresh: bool = False) -> Tuple[Dict[str, Any],
             if hit is not None and hit[0] > now_mono:
                 return copy.deepcopy(hit[1]), hit[2]
 
-    _ensure_table()
-    db = _active_session_factory()()
-    try:
-        row = db.query(AppSetting).filter_by(key=CONFIG_ROW_KEY).first()
-        if row and row.value_json:
-            stored = json.loads(row.value_json)
-            if isinstance(stored, dict):
-                merged = _merge_stored(stored)
-                with _cache_lock:
-                    _runtime_config_cache[key] = (
-                        time.monotonic() + RUNTIME_CONFIG_CACHE_TTL_SECONDS,
-                        copy.deepcopy(merged),
-                        True,
-                    )
-                return merged, True
-        cfg = _default_config()
-        with _cache_lock:
-            _runtime_config_cache[key] = (
-                time.monotonic() + RUNTIME_CONFIG_CACHE_TTL_SECONDS,
-                copy.deepcopy(cfg),
-                True,
-            )
-        return cfg, True
-    except Exception as exc:
-        logger.warning("Failed to load persisted runtime_config: %s", exc)
-        return _default_config(), False
-    finally:
-        db.close()
+    with _load_lock:
+        if not force_refresh:
+            now_mono = time.monotonic()
+            with _cache_lock:
+                hit = _runtime_config_cache.get(key)
+                if hit is not None and hit[0] > now_mono:
+                    return copy.deepcopy(hit[1]), hit[2]
+
+        _ensure_table()
+        db = _active_session_factory()()
+        try:
+            row = db.query(AppSetting).filter_by(key=CONFIG_ROW_KEY).first()
+            if row and row.value_json:
+                stored = json.loads(row.value_json)
+                if isinstance(stored, dict):
+                    merged = _merge_stored(stored)
+                    with _cache_lock:
+                        _runtime_config_cache[key] = (
+                            time.monotonic() + RUNTIME_CONFIG_CACHE_TTL_SECONDS,
+                            copy.deepcopy(merged),
+                            True,
+                        )
+                    return merged, True
+            cfg = _default_config()
+            with _cache_lock:
+                _runtime_config_cache[key] = (
+                    time.monotonic() + RUNTIME_CONFIG_CACHE_TTL_SECONDS,
+                    copy.deepcopy(cfg),
+                    True,
+                )
+            return cfg, True
+        except Exception as exc:
+            logger.warning("Failed to load persisted runtime_config: %s", exc)
+            return _default_config(), False
+        finally:
+            db.close()
+
+
+def get_cached_runtime_config() -> Optional[Dict[str, Any]]:
+    """Non-blocking cache-only read of runtime_config (returns None on cold miss without DB I/O)."""
+    key = _cache_key()
+    now_mono = time.monotonic()
+    with _cache_lock:
+        hit = _runtime_config_cache.get(key)
+        if hit is not None and hit[0] > now_mono:
+            return copy.deepcopy(hit[1])
+    return None
 
 
 def get_runtime_config() -> Dict[str, Any]:

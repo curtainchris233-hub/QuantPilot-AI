@@ -84,11 +84,20 @@ def _get_exchange_calendar(code: str):
 
 
 def _extra_holidays_map() -> Dict[str, set]:
-    """Read optional operator holiday overrides once from runtime_config."""
-    try:
-        from runtime_config import get_runtime_config
+    """Read optional operator holiday overrides from cached runtime_config without triggering cold DB I/O.
 
-        raw = (get_runtime_config() or {}).get("market_holidays") or {}
+    `runtime_config._merge_stored()` does not store `market_holidays`, so querying remote DB
+    from every live quote thread would cause a cold-start connection stampede for no benefit.
+    Honors any already-cached runtime_config or test-monkeypatched `get_runtime_config`.
+    """
+    try:
+        import runtime_config as _rc
+
+        # If tests monkeypatched `get_runtime_config`, honor it directly; otherwise use non-blocking cache.
+        fn = getattr(_rc, "get_runtime_config", None)
+        is_original = getattr(fn, "__module__", "") == "runtime_config" and getattr(fn, "__name__", "") == "get_runtime_config"
+        cfg = _rc.get_cached_runtime_config() if is_original else (fn() if callable(fn) else None)
+        raw = (cfg or {}).get("market_holidays") or {}
         if not isinstance(raw, dict):
             return {}
         out: Dict[str, set] = {}

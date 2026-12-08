@@ -104,13 +104,26 @@ CN_SECTOR_ETFS: List[Dict[str, str]] = [
 DEFAULT_CRYPTO_UNIVERSE = ["BTC-USDT", "ETH-USDT"]
 
 
+_daily_report_tables_ready_engine_id: Optional[int] = None
+
+
 def ensure_daily_report_tables(target_engine=None) -> None:
-    eng = target_engine or engine
+    global _daily_report_tables_ready_engine_id
+    import database as _db_mod
+
+    if target_engine is None and _db_mod.is_db_read_only_guard_enabled():
+        _daily_report_tables_ready_engine_id = id(_db_mod.engine)
+        return
+    eng = target_engine or _db_mod.engine
+    if target_engine is None and _daily_report_tables_ready_engine_id == id(eng):
+        return
     Base.metadata.create_all(
         bind=eng,
         tables=[DailyBrief.__table__, DailyReportDelivery.__table__],
     )
     _migrate_columns(eng)
+    if target_engine is None:
+        _daily_report_tables_ready_engine_id = id(eng)
 
 
 def _fmt_bjt(dt: Optional[datetime] = None) -> str:

@@ -311,4 +311,27 @@ describe("P1-A & P0 frontend contract checks", () => {
     expect(src).toContain("reference_price: null");
     expect(src).not.toContain("reference_price: orderForm.limit_price");
   });
+
+  it("watchlist pagination hydrates from next_offset and avoids false <50 import banner flash", () => {
+    const apiSrc = fs.readFileSync(
+      path.resolve(__dirname, "../lib/api/workbench.ts"),
+      "utf-8",
+    );
+    const stateSrc = fs.readFileSync(
+      path.resolve(__dirname, "../features/workbench/useWorkbenchState.ts"),
+      "utf-8",
+    );
+    const colSrc = fs.readFileSync(
+      path.resolve(__dirname, "../features/workbench/WorkbenchWatchlistColumn.tsx"),
+      "utf-8",
+    );
+    expect(apiSrc).toContain("total_count?: number");
+    expect(apiSrc).toContain("next_offset?: number");
+    expect(apiSrc).toContain("params?.offset");
+    expect(apiSrc).toContain("params?.limit");
+    expect(stateSrc).toContain("pulseWatchNextOffset");
+    expect(stateSrc).toContain("totalWatchCount");
+    expect(stateSrc).toContain("fetchWatchlist({ offset, limit: pageSize })");
+    expect(colSrc).toContain("totalWatchCount < 50");
+  });
 });

@@ -55,6 +55,10 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
     setVisitorWatchTab,
     watchInputRef,
     rawWatchItems,
+    totalWatchCount,
+    watchlistHydrating,
+    watchlistHydrateError,
+    retryWatchlistHydration,
     localWatchSet,
     allWatchItems,
     activeCustomGroup,
@@ -206,7 +210,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
                   { id: "l3", label: "观察池" },
                   {
                     id: "watch",
-                    label: allWatchItems.length > 0 ? `自选 (${allWatchItems.length})` : "自选池",
+                    label: totalWatchCount > 0 ? `自选 (${totalWatchCount})` : "自选池",
                   },
                 ]}
               />
@@ -217,10 +221,10 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
         <MotionPanel panelKey={isVisitor ? `watch-${visitorWatchTab}` : oppTab} className="flex flex-col">
           {oppTab === "watch" || isVisitor ? (
             <div className="flex flex-col px-4 pb-3.5">
-              {canAccessPrivate && pulse.state === "ready" && allWatchItems.length < 50 ? (
+              {canAccessPrivate && pulse.state === "ready" && totalWatchCount < 50 ? (
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-accent/25 bg-accentSoft/45 px-2.5 py-2 text-nano">
                   <span className="text-inkSoft">
-                    当前仅 <strong className="num text-ink">{allWatchItems.length}</strong> 只关注标的，可一键补齐内置跨市场自选清单（708 只标的）
+                    当前仅 <strong className="num text-ink">{totalWatchCount}</strong> 只关注标的，可一键补齐内置跨市场自选清单（708 只标的）
                   </span>
                   <Button
                     type="button"
@@ -253,7 +257,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
                         : "border-line bg-panelSolid/80 text-muted hover:text-ink",
                     )}
                   >
-                    全部 ({allWatchItems.length})
+                    全部 ({totalWatchCount})
                   </button>
                   {displayedWatchGroups.map((g) => {
                     const active = activeGroupId === g.id;
@@ -521,6 +525,7 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
                     <div className="mt-2 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-nano text-muted">
                       <span className="num">
                         已显示 {visibleWatchItems.length} / {filteredWatchItems.length} 只
+                        {watchlistHydrating ? `（后台补全至 ${totalWatchCount} 只…）` : ""}
                       </span>
                       <button
                         type="button"
@@ -529,6 +534,23 @@ export function WorkbenchWatchlistColumn({ wb }: { wb: WorkbenchState }) {
                       >
                         再展开 {Math.min(40, filteredWatchItems.length - visibleWatchItems.length)} 只
                       </button>
+                    </div>
+                  ) : watchlistHydrating || watchlistHydrateError ? (
+                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-nano text-muted">
+                      <span className="num">
+                        {watchlistHydrateError
+                          ? `${watchlistHydrateError}（当前已加载 ${rawWatchItems.length} / ${totalWatchCount} 只）`
+                          : `已就绪首屏 ${rawWatchItems.length} / ${totalWatchCount} 只，正在后台补全完整清单…`}
+                      </span>
+                      {watchlistHydrateError ? (
+                        <button
+                          type="button"
+                          onClick={retryWatchlistHydration}
+                          className="pressable rounded-pill border border-lineStrong bg-panelSolid px-2.5 py-0.5 font-medium text-accentStrong hover:border-accent/40"
+                        >
+                          重试补全
+                        </button>
+                      ) : null}
                     </div>
                   ) : filteredWatchItems.length > 10 ? (
                     <div className="mt-1.5 flex items-center justify-between border-t border-line/50 pt-1.5 text-nano text-muted">

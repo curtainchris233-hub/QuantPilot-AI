@@ -3591,8 +3591,13 @@ export interface components {
     };
     WatchlistResponse: {
       count: number;
+      has_more?: boolean | null;
       items?: Array<Record<string, unknown>>;
+      limit?: number | null;
+      loaded_count?: number | null;
+      offset?: number | null;
       persisted: boolean;
+      total_count?: number | null;
       updated_at?: string | null;
       [key: string]: unknown;
     };
@@ -10476,7 +10481,10 @@ export interface operations {
   workbench_get_watchlist_api_workbench_watchlist_get: {
     parameters: {
       path?: never;
-      query?: never;
+      query?: {
+        limit?: number | null;
+        offset?: number;
+      };
       header?: never;
     };
     requestBody?: never;
@@ -10484,6 +10492,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["WatchlistResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

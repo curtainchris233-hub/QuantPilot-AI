@@ -23961,6 +23961,17 @@
             "title": "Count",
             "type": "integer"
           },
+          "has_more": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has More"
+          },
           "items": {
             "default": [],
             "items": {
@@ -23970,9 +23981,53 @@
             "title": "Items",
             "type": "array"
           },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "loaded_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded Count"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
           "persisted": {
             "title": "Persisted",
             "type": "boolean"
+          },
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count"
           },
           "updated_at": {
             "anyOf": [
@@ -39188,8 +39243,43 @@
     },
     "/api/workbench/watchlist": {
       "get": {
-        "description": "Return persisted personal multi-market watchlist.",
+        "description": "Return persisted personal multi-market watchlist (full or paginated slice preserving original order).",
         "operationId": "workbench_get_watchlist_api_workbench_watchlist_get",
+        "parameters": [
+          {
+            "description": "Zero-based offset for paginated watchlist hydration",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Zero-based offset for paginated watchlist hydration",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional page size; omit to return full watchlist",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional page size; omit to return full watchlist",
+              "title": "Limit"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -39200,6 +39290,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Workbench Get Watchlist",

@@ -1626,12 +1626,16 @@ def list_formal_signals_ledger(
     deployment_id: Optional[int] = None,
     limit: int = 80,
     as_of: Optional[datetime] = None,
+    db: Any = None,
+    preloaded_vers: Optional[Dict[int, Any]] = None,
+    preloaded_deps: Optional[Dict[int, Any]] = None,
 ) -> Dict[str, Any]:
     """Query the single authoritative V5.3 Strategy Signal Ledger with posterior outcome stats."""
     database.ensure_engine_tables()
-    db = database.SessionLocal()
+    owns_session = db is None
+    session = database.SessionLocal() if owns_session else db
     try:
-        base_q = db.query(EngineFormalSignal)
+        base_q = session.query(EngineFormalSignal)
         if classification and classification.upper() != "ALL":
             base_q = base_q.filter(EngineFormalSignal.classification == classification.strip().upper())
         if market and market.upper() != "ALL":
@@ -1650,31 +1654,54 @@ def list_formal_signals_ledger(
             else:
                 q = q.filter(EngineFormalSignal.opportunity_status == opportunity_status.strip().upper())
 
+        from sqlalchemy import func as _sa_func
+
         rows = q.order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc()).limit(limit).all()
-        scope_rows = (
+        scope_groups = (
             base_q.with_entities(
                 EngineFormalSignal.market,
                 EngineFormalSignal.opportunity_status,
                 EngineFormalSignal.bar_date,
                 EngineFormalSignal.valid_until_date,
                 EngineFormalSignal.classification,
+                _sa_func.count(EngineFormalSignal.id),
             )
-            .order_by(EngineFormalSignal.id.asc())
+            .group_by(
+                EngineFormalSignal.market,
+                EngineFormalSignal.opportunity_status,
+                EngineFormalSignal.bar_date,
+                EngineFormalSignal.valid_until_date,
+                EngineFormalSignal.classification,
+            )
             .all()
         )
 
         ver_ids = list({r.version_id for r in rows})
         dep_ids = list({r.deployment_id for r in rows})
-        vers = (
-            {v.id: v for v in db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id.in_(ver_ids)).all()}
-            if ver_ids
-            else {}
-        )
-        deps = (
-            {d.id: d for d in db.query(EngineDeployment).filter(EngineDeployment.id.in_(dep_ids)).all()}
-            if dep_ids
-            else {}
-        )
+        if preloaded_vers is not None:
+            vers = dict(preloaded_vers)
+            missing_v = [vid for vid in ver_ids if vid not in vers]
+            if missing_v:
+                for v in session.query(EngineStrategyVersion).filter(EngineStrategyVersion.id.in_(missing_v)).all():
+                    vers[v.id] = v
+        else:
+            vers = (
+                {v.id: v for v in session.query(EngineStrategyVersion).filter(EngineStrategyVersion.id.in_(ver_ids)).all()}
+                if ver_ids
+                else {}
+            )
+        if preloaded_deps is not None:
+            deps = dict(preloaded_deps)
+            missing_d = [did for did in dep_ids if did not in deps]
+            if missing_d:
+                for d in session.query(EngineDeployment).filter(EngineDeployment.id.in_(missing_d)).all():
+                    deps[d.id] = d
+        else:
+            deps = (
+                {d.id: d for d in session.query(EngineDeployment).filter(EngineDeployment.id.in_(dep_ids)).all()}
+                if dep_ids
+                else {}
+            )
 
         # Aggregate lifecycle counts over the same classification/market/symbol scope as
         # the list. Opportunity-status filtering is intentionally excluded so tab badges stay
@@ -1685,27 +1712,30 @@ def list_formal_signals_ledger(
         new_today = 0
         usable_now = 0
         stale_active = 0
-        for row in scope_rows:
-            local_today = _signal_market_date(row.market, as_of)
-            status = str(row.opportunity_status or "").upper()
+        scope_total_count = 0
+        for g_market, g_status, g_bar_date, g_valid_until, g_cls, g_cnt_raw in scope_groups:
+            cnt = int(g_cnt_raw or 0)
+            scope_total_count += cnt
+            local_today = _signal_market_date(g_market, as_of)
+            status = str(g_status or "").upper()
             if status in lifecycle_counts:
-                lifecycle_counts[status] += 1
-            bar_date = str(row.bar_date or "")[:10]
+                lifecycle_counts[status] += cnt
+            bar_date = str(g_bar_date or "")[:10]
             try:
-                valid_until = date.fromisoformat(str(row.valid_until_date or "")[:10])
+                valid_until = date.fromisoformat(str(g_valid_until or "")[:10])
             except (TypeError, ValueError):
                 valid_until = None
-            usable = _signal_is_usable(row, local_today)
+            usable = status in ("NEW", "ACTIVE") and valid_until is not None and valid_until >= local_today
             if usable:
-                usable_now += 1
+                usable_now += cnt
                 if bar_date == local_today.isoformat():
-                    new_today += 1
-                if row.classification == "FORMAL":
-                    formal_active += 1
-                elif row.classification == "RESEARCH_OBSERVE":
-                    research_active += 1
+                    new_today += cnt
+                if g_cls == "FORMAL":
+                    formal_active += cnt
+                elif g_cls == "RESEARCH_OBSERVE":
+                    research_active += cnt
             elif status in ("NEW", "ACTIVE") and (valid_until is None or valid_until < local_today):
-                stale_active += 1
+                stale_active += cnt
 
         lifecycle_counts["EXPIRED"] += stale_active
         expiry_counts = {
@@ -1726,7 +1756,7 @@ def list_formal_signals_ledger(
         items = [serialize_formal_signal(r, vers.get(r.version_id), deps.get(r.deployment_id)) for r in rows]
         return {
             "count": len(items),
-            "scope_total_count": len(scope_rows),
+            "scope_total_count": int(scope_total_count),
             "formal_active_count": int(formal_active),
             "research_active_count": int(research_active),
             "today_new_count": int(new_today),
@@ -1748,7 +1778,8 @@ def list_formal_signals_ledger(
             "items": items,
         }
     finally:
-        db.close()
+        if owns_session:
+            session.close()
 
 
 def replay_deployment_parity(

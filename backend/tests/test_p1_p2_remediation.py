@@ -757,3 +757,133 @@ def test_safe_public_daily_brief_summary_uses_projected_columns(tmp_path, monkey
     assert summary["report_date"] == "2026-12-08"
     assert len(summary["summary_markdown"]) == 4000
     assert summary["delivery_status"] == "IN_APP_ONLY"
+
+
+def test_watchlist_pagination_preserves_full_order_and_pulse_window_metadata(tmp_path, monkeypatch):
+    from intelligence import workbench_service
+
+    _setup_isolated_local_research(tmp_path, monkeypatch, "watchlist_pagination.db")
+    symbols = [f"TEST{i:03d}.US" for i in range(65)]
+    raw_items = [
+        {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "name": f"Stock {i}",
+            "market": "us_equity",
+            "group": "AI" if i < 20 else "Core",
+            "pinned": i in (50, 60),
+            "pending": True,
+        }
+        for i, sym in enumerate(symbols)
+    ]
+    workbench_service._persist_watchlist(raw_items)
+
+    # First page + pulse window metadata
+    page0 = workbench_service.get_watchlist_page(offset=0, limit=15)
+    assert page0["total_count"] == 65
+    assert page0["loaded_count"] == 15
+    assert page0["offset"] == 0
+    assert page0["limit"] == 15
+    assert page0["has_more"] is True
+
+    # Walk all subsequent pages and verify exact 65/65 order preservation
+    collected = [it["canonical_symbol"] for it in page0["items"]]
+    offset = 15
+    while offset < page0["total_count"]:
+        pg = workbench_service.get_watchlist_page(offset=offset, limit=20)
+        collected.extend(it["canonical_symbol"] for it in pg["items"])
+        offset += len(pg["items"])
+        if not pg["has_more"]:
+            break
+    assert collected == symbols
+
+    # Pulse with watchlist_limit returns window + pinned + accurate next_offset/total_count
+    monkeypatch.setattr(
+        workbench_service.gateway,
+        "get_quotes_batch",
+        lambda syms, **kw: {s: {"symbol": s, "price": 100.0, "change_percent": 1.0, "quality_status": "LIVE"} for s in syms},
+    )
+    pulse = workbench_service.get_workbench_pulse(refresh=True, watchlist_limit=15)
+    wl_meta = pulse["watchlist"]
+    assert wl_meta["total_count"] == 65
+    assert wl_meta["next_offset"] == 15
+    assert wl_meta["has_more"] is True
+    assert wl_meta["loaded_count"] >= 15
+    # Top 15 items keep exact original order
+    pulse_syms = [it["canonical_symbol"] for it in wl_meta["items"]]
+    assert pulse_syms[:15] == symbols[:15]
+    # Pinned items past window are surfaced on first paint, while walking from next_offset reaches all 65 cleanly
+    assert "TEST050.US" in pulse_syms and "TEST060.US" in pulse_syms
+    seen = list(pulse_syms)
+    seen_set = set(seen)
+    off = wl_meta["next_offset"]
+    while off < wl_meta["total_count"]:
+        pg = workbench_service.get_watchlist_page(offset=off, limit=20)
+        for it in pg["items"]:
+            sym = it["canonical_symbol"]
+            if sym not in seen_set:
+                seen_set.add(sym)
+                seen.append(sym)
+        off += len(pg["items"])
+        if not pg["has_more"]:
+            break
+    assert len(seen) == 65
+    assert set(seen) == set(symbols)
+
+
+def test_read_only_sql_guard_rejects_write_statements():
+    for bad_sql in (
+        "INSERT INTO app_settings VALUES ('k', '{}')",
+        "UPDATE app_settings SET value_json = '{}'",
+        "DELETE FROM app_settings",
+        "CREATE TABLE foo (id int)",
+        "DROP TABLE app_settings",
+        "ALTER TABLE app_settings ADD COLUMN x text",
+        "WITH x AS (SELECT 1) DELETE FROM app_settings",
+    ):
+        with pytest.raises(RuntimeError, match="QP_DB_READ_ONLY_GUARD"):
+            database._assert_read_only_sql(bad_sql)
+
+    # Valid read-only SELECT / WITH queries pass cleanly
+    database._assert_read_only_sql("SELECT 1")
+    database._assert_read_only_sql("WITH cte AS (SELECT 1) SELECT * FROM cte WHERE ref = 'pool:cn'")
+
+
+def test_market_calendar_extra_holidays_avoids_blocking_db_load(monkeypatch):
+    import runtime_config
+    from services import market_calendar
+
+    load_called = {"count": 0}
+
+    def _forbid_db_load(*args, **kwargs):
+        load_called["count"] += 1
+        raise AssertionError("market_calendar must not trigger blocking DB load_runtime_config()")
+
+    monkeypatch.setattr(runtime_config, "load_runtime_config", _forbid_db_load)
+    monkeypatch.setattr(
+        runtime_config,
+        "get_cached_runtime_config",
+        lambda: {"market_holidays": {"US": ["2026-12-25"]}},
+    )
+    holidays = market_calendar._extra_holidays_map()
+    assert load_called["count"] == 0
+    assert "2026-12-25" in holidays.get("US", set())
+
+
+def test_ensure_daily_report_tables_skips_ddl_under_read_only_guard(tmp_path, monkeypatch):
+    from decision import daily_report
+
+    _setup_isolated_local_research(tmp_path, monkeypatch, "ro_daily_report.db")
+    monkeypatch.setenv("QP_DB_READ_ONLY_GUARD", "1")
+    daily_report._daily_report_tables_ready_engine_id = None
+
+    create_calls = {"count": 0}
+    orig_create_all = database.Base.metadata.create_all
+
+    def _spy_create_all(*args, **kwargs):
+        create_calls["count"] += 1
+        return orig_create_all(*args, **kwargs)
+
+    monkeypatch.setattr(database.Base.metadata, "create_all", _spy_create_all)
+    daily_report.ensure_daily_report_tables()
+    assert create_calls["count"] == 0

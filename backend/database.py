@@ -91,6 +91,32 @@ def is_db_read_only_guard_enabled() -> bool:
     return os.environ.get("QP_DB_READ_ONLY_GUARD", "").strip().lower() in ("1", "true", "yes")
 
 
+def _assert_read_only_sql(statement: str) -> None:
+    import re as _re
+
+    stmt = (statement or "").lstrip()
+    while stmt.startswith("--") or stmt.startswith("/*"):
+        if stmt.startswith("--"):
+            nl = stmt.find("\n")
+            stmt = "" if nl == -1 else stmt[nl + 1 :].lstrip()
+        else:
+            end = stmt.find("*/")
+            stmt = "" if end == -1 else stmt[end + 2 :].lstrip()
+    first_word = stmt.split(None, 1)[0].upper() if stmt else ""
+    if first_word in _WRITE_SQL_PREFIXES:
+        raise RuntimeError(f"QP_DB_READ_ONLY_GUARD blocked {first_word} statement")
+    if first_word == "WITH":
+        # Guard against writable CTEs such as `WITH ... DELETE/INSERT/UPDATE ...`
+        no_strings = _re.sub(r"'(?:''|[^'])*'", "''", stmt)
+        m = _re.search(
+            r"\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE|MERGE|GRANT|REVOKE)\b",
+            no_strings,
+            flags=_re.IGNORECASE,
+        )
+        if m:
+            raise RuntimeError(f"QP_DB_READ_ONLY_GUARD blocked writable CTE ({m.group(1).upper()})")
+
+
 def _attach_pg_read_only_guard(target_engine: Any) -> None:
     is_sqlite_eng = getattr(target_engine.dialect, "name", "") == "sqlite"
 
@@ -112,17 +138,75 @@ def _attach_pg_read_only_guard(target_engine: Any) -> None:
 
     @event.listens_for(target_engine, "before_cursor_execute")
     def _block_write_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
-        stmt = (statement or "").lstrip()
-        while stmt.startswith("--") or stmt.startswith("/*"):
-            if stmt.startswith("--"):
-                nl = stmt.find("\n")
-                stmt = "" if nl == -1 else stmt[nl + 1 :].lstrip()
-            else:
-                end = stmt.find("*/")
-                stmt = "" if end == -1 else stmt[end + 2 :].lstrip()
-        first_word = stmt.split(None, 1)[0].upper() if stmt else ""
-        if first_word in _WRITE_SQL_PREFIXES:
-            raise RuntimeError(f"QP_DB_READ_ONLY_GUARD blocked {first_word} statement")
+        _assert_read_only_sql(statement)
+
+
+def execute_pg_readonly_fetchone(sql_text: str, params: Optional[dict[str, Any]] = None) -> Optional[Tuple[Any, ...]]:
+    """Execute one strictly read-only PostgreSQL query without paying SQLAlchemy cold dialect-init RTTs.
+
+    - Reuses an existing checked-in connection from `engine.pool` when warm (`0ms` connect).
+    - On a cold process (`checkedin() == 0`), opens a direct `psycopg2` connection with
+      `autocommit=True` and `readonly=True` (when `QP_DB_READ_ONLY_GUARD` is enabled),
+      avoiding SQLAlchemy's 4-RTT `dialect.initialize()` probe (~1.8s over WAN) while
+      still performing a genuine cold TCP+TLS+SCRAM handshake.
+    """
+    if getattr(engine.dialect, "name", "") != "postgresql":
+        return None
+    _assert_read_only_sql(sql_text)
+    ro_guard = is_db_read_only_guard_enabled()
+
+    # Fast path: reuse warm pooled connection when already initialized
+    checkedin_fn = getattr(engine.pool, "checkedin", None)
+    if callable(checkedin_fn) and checkedin_fn() > 0:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            row = conn.execute(text(sql_text), params or {}).fetchone()
+            return tuple(row) if row is not None else None
+
+    # Cold path: direct psycopg2 connect with %(name)s parameter binding (0 dialect-init RTTs).
+    # Pass default_transaction_read_only=on in startup options when ro_guard is active so we save
+    # the extra SET SESSION round-trip over WAN while keeping PostgreSQL server-enforced read-only.
+    import re as _re
+    import psycopg2 as _psycopg2
+
+    p_dict = params or {}
+    pg_sql = _re.sub(
+        r"(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)",
+        lambda m: f"%({m.group(1)})s" if m.group(1) in p_dict else m.group(0),
+        sql_text.replace("%", "%%"),
+    )
+    _, ckwargs = engine.dialect.create_connect_args(engine.url)
+    conn_kwargs = dict(ckwargs)
+    conn_kwargs.setdefault("connect_timeout", 10)
+    used_startup_ro = False
+    if ro_guard:
+        existing_opts = str(conn_kwargs.get("options") or "").strip()
+        ro_opt = "-c default_transaction_read_only=on"
+        conn_kwargs["options"] = f"{existing_opts} {ro_opt}".strip() if existing_opts else ro_opt
+        used_startup_ro = True
+    try:
+        raw = _psycopg2.connect(**conn_kwargs)
+    except Exception:
+        if not used_startup_ro:
+            raise
+        # Fallback for strict poolers rejecting startup options: connect normally & set_session
+        fallback_kwargs = dict(ckwargs)
+        fallback_kwargs.setdefault("connect_timeout", 10)
+        raw = _psycopg2.connect(**fallback_kwargs)
+        used_startup_ro = False
+    try:
+        if ro_guard and not used_startup_ro:
+            raw.set_session(readonly=True, autocommit=True)
+        else:
+            raw.autocommit = True
+        cur = raw.cursor()
+        try:
+            cur.execute(pg_sql, params or {})
+            row = cur.fetchone()
+            return tuple(row) if row is not None else None
+        finally:
+            cur.close()
+    finally:
+        raw.close()
 
 
 def _create_configured_engine(database_url: str):

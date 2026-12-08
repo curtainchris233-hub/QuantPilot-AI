@@ -136,7 +136,7 @@ BENCHMARK_QUOTE_SYMBOLS: frozenset[str] = frozenset(
         "ETH-USDT",
     }
 )
-_QUOTE_BATCH_EXECUTOR = ThreadPoolExecutor(max_workers=24, thread_name_prefix="qp-quote-batch")
+_QUOTE_BATCH_EXECUTOR = ThreadPoolExecutor(max_workers=36, thread_name_prefix="qp-quote-batch")
 _BG_PERSIST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="qp-quote-persist")
 _HEALTH_DB_WRITE_THROTTLE_SEC = 30.0
 
