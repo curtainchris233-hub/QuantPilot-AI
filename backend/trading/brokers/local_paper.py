@@ -15,7 +15,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from data_gateway.gateway import gateway
 from data_gateway.symbols import resolve_symbol_identity
-from database import SessionLocal, ensure_default_account
+import database as database_module
+from database import ensure_default_account
 from models.trade import PortfolioHolding, SimulatedOrder
 from trading.brokers.base import (
     BaseBrokerAdapter,
@@ -39,7 +40,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
 
     def test_connection(self) -> BrokerHealth:
         t0 = time.perf_counter()
-        db = SessionLocal()
+        db = database_module.SessionLocal()
         try:
             acct = ensure_default_account(db)
             holdings_cnt = db.query(PortfolioHolding).count()
@@ -60,7 +61,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
             db.close()
 
     def fetch_balances(self) -> List[BrokerBalance]:
-        db = SessionLocal()
+        db = database_module.SessionLocal()
         try:
             acct = ensure_default_account(db)
             cash = round(float(acct.cash), 4)
@@ -126,7 +127,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
 
     def fetch_positions(self) -> List[BrokerPosition]:
         """Return holdings marked at the freshest trustworthy price (never a stale fill price)."""
-        db = SessionLocal()
+        db = database_module.SessionLocal()
         try:
             rows = db.query(PortfolioHolding).all()
             out: List[BrokerPosition] = []
@@ -190,7 +191,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
             db.close()
 
     def fetch_open_orders(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
-        db = SessionLocal()
+        db = database_module.SessionLocal()
         try:
             q = db.query(SimulatedOrder).filter(
                 SimulatedOrder.status.in_(["SUBMITTED", "PARTIALLY_FILLED"])
@@ -291,7 +292,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
             )
             order_record_price = market_ref_price
 
-        db = SessionLocal()
+        db = database_module.SessionLocal()
         try:
             acct = ensure_default_account(db)
             existing = db.query(SimulatedOrder).filter_by(idempotency_key=req.client_order_id).first()
@@ -485,7 +486,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
             if tail.isdigit():
                 sim_id = int(tail)
         if sim_id is not None:
-            db = SessionLocal()
+            db = database_module.SessionLocal()
             try:
                 row = db.query(SimulatedOrder).filter_by(id=sim_id).first()
                 if row is not None and row.status in ("SUBMITTED", "PARTIALLY_FILLED"):

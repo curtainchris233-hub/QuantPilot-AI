@@ -541,6 +541,68 @@ def test_t3_18d_threaded_screener_matches_sequential(client, provider_harness, e
             assert float(par_map[symbol][key]) == pytest.approx(float(expected[key]), abs=1e-6), (symbol, key)
 
 
+def test_t3_18e_signals_portfolio_and_trading_overview_agree(client, provider_harness, e2e_helpers):
+    """同一笔持仓，信号页与交易页必须给出同一组现金/市值/总资产。"""
+    from database import SessionLocal
+    from models.trade import PortfolioHolding, SimulatedAccount
+    from models.trading import AccountSnapshot
+
+    e2e_helpers.clear_runtime_caches()
+    db = SessionLocal()
+    try:
+        # 自包含：固定现金、清掉旧快照，避免受其他用例的执行顺序影响
+        account = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
+        if account is None:
+            account = SimulatedAccount(base_currency="USD", starting_cash=200000.0, cash=200000.0)
+            db.add(account)
+        account.base_currency = "USD"
+        account.cash = 200000.0
+        account.starting_cash = 200000.0
+        db.query(AccountSnapshot).delete()
+        db.query(PortfolioHolding).filter_by(symbol="NVDA").delete()
+        db.add(
+            PortfolioHolding(
+                symbol="NVDA",
+                currency="USD",
+                quantity=10.0,
+                avg_cost=100.0,
+                current_price=100.0,
+                market_value=1000.0,
+                unrealized_pnl=0.0,
+                pnl_percent=0.0,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    try:
+        sig = client.get("/api/signals/portfolio", params={"base_currency": "USD"})
+        assert sig.status_code == 200, sig.text
+        sig_body = sig.json()
+
+        trd = client.get("/api/trading/portfolio/overview")
+        assert trd.status_code == 200, trd.text
+        # 只比对本地模拟盘这一张卡；测试库里可能有其它券商账户影响汇总
+        card = next(
+            a
+            for a in trd.json()["accounts"]
+            if a.get("broker") == "local_paper" and a.get("data_status") == "AVAILABLE"
+        )
+        snap = card["latest_snapshot"]
+
+        assert float(sig_body["cash"]) == pytest.approx(float(snap["available_cash"]), abs=0.01)
+        assert float(sig_body["holdings_value"]) == pytest.approx(float(snap["holdings_value"]), abs=0.01)
+        assert float(sig_body["total_nav"]) == pytest.approx(float(snap["total_equity"]), abs=0.01)
+    finally:
+        db = SessionLocal()
+        try:
+            db.query(PortfolioHolding).filter_by(symbol="NVDA").delete()
+            db.commit()
+        finally:
+            db.close()
+
+
 def test_t3_19_f14_x_f16_config_llm_resolution_and_mask_secret_isolation(client, monkeypatch, provider_harness, e2e_helpers):
     from config import mask_secret
 
