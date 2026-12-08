@@ -26,7 +26,9 @@ import json
 import math
 import sys
 from collections import defaultdict
+from datetime import datetime, timezone
 from typing import Any, Dict, List
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "backend"))
 
@@ -34,6 +36,20 @@ import database  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 ABS_TOL = 0.05
+
+_MARKET_TZ = {
+    "US": "America/New_York",
+    "HK": "Asia/Hong_Kong",
+    "CN": "Asia/Shanghai",
+    "CRYPTO": "UTC",
+}
+
+
+def _market_today(market: Any, now: datetime | None = None) -> str:
+    """信号过期按市场当地日期判断，避免 UTC 跨日造成误报。"""
+    key = str(market or "US").strip().upper()
+    tz = ZoneInfo(_MARKET_TZ.get(key, "UTC"))
+    return (now or datetime.now(timezone.utc)).astimezone(tz).date().isoformat()
 
 
 def _rows(sql: str, params: Dict[str, Any] | None = None) -> List[Dict[str, Any]]:
@@ -77,7 +93,8 @@ def verify(deployment_id: int | None = None) -> Dict[str, Any]:
     positions = _rows("SELECT * FROM engine_virtual_positions ORDER BY deployment_id, symbol")
     orders = _rows("SELECT * FROM engine_virtual_orders ORDER BY deployment_id, id")
     signals = _rows(
-        "SELECT id, deployment_id, symbol, bar_date, classification, action, target_weight_pct, detail_json "
+        "SELECT id, deployment_id, symbol, market, bar_date, classification, action, target_weight_pct, "
+        "opportunity_status, execution_status, valid_until_date, detail_json "
         "FROM engine_formal_signals ORDER BY deployment_id, id"
     )
 
@@ -168,6 +185,18 @@ def verify(deployment_id: int | None = None) -> Dict[str, Any]:
                 f"记录现金 {cash:.4f} != 按成交重算 {expected_cash:.4f}（{filled} 笔成交）",
             )
 
+        filled_order_signal_ids = {
+            int(order["signal_id"])
+            for order in orders_by_dep.get(dep_id, [])
+            if order["signal_id"] is not None and str(order["status"]).upper() == "FILLED"
+        }
+        pending_order_signal_ids = {
+            int(order["signal_id"])
+            for order in orders_by_dep.get(dep_id, [])
+            if order["signal_id"] is not None
+            and str(order["status"]).upper() == "PENDING_NEXT_OPEN"
+        }
+
         duplicate_sig = {sid: cnt for sid, cnt in seen_signals.items() if cnt > 1}
         if duplicate_sig:
             add(
@@ -193,6 +222,33 @@ def verify(deployment_id: int | None = None) -> Dict[str, Any]:
                 construction = None
             if construction and not str(construction.get("model") or "").strip():
                 add("FAIL", dep_id, "BAD_CONSTRUCTION", f"信号 {sig['id']} 的 construction 缺少模型版本")
+
+            exec_status = str(sig.get("execution_status") or "").upper()
+            if exec_status == "VIRTUAL_FILLED" and int(sig["id"]) not in filled_order_signal_ids:
+                add(
+                    "FAIL",
+                    dep_id,
+                    "SIGNAL_CLAIMS_FILL_WITHOUT_ORDER",
+                    f"信号 {sig['id']} 声称已模拟成交，但找不到对应的 FILLED 订单",
+                )
+            if exec_status == "VIRTUAL_PENDING" and int(sig["id"]) not in pending_order_signal_ids:
+                add(
+                    "FAIL",
+                    dep_id,
+                    "SIGNAL_CLAIMS_PENDING_WITHOUT_ORDER",
+                    f"信号 {sig['id']} 声称等待成交，但找不到对应的未成交订单",
+                )
+
+            opportunity = str(sig.get("opportunity_status") or "").upper()
+            if opportunity in ("NEW", "ACTIVE") and str(sig.get("valid_until_date") or "") < _market_today(
+                sig.get("market")
+            ):
+                add(
+                    "WARN",
+                    dep_id,
+                    "SIGNAL_ACTIVE_PAST_VALIDITY",
+                    f"信号 {sig['id']} 已过有效期 {sig.get('valid_until_date')} 仍为 {opportunity}（等待下一次 step 标记过期）",
+                )
 
     fails = [c for c in checks if c["level"] == "FAIL"]
     warns = [c for c in checks if c["level"] == "WARN"]
