@@ -71,6 +71,11 @@ def put_score(symbol: str, payload: Dict[str, Any], *, stored_at: Optional[float
     key = _key(symbol)
     if not key or not isinstance(payload, dict):
         return
+    # 行情不可用的评分不进缓存：否则一次数据源抖动会让页面在 TTL 内一直显示
+    # "行情不可用"，即使数据早已恢复。失败下次请求重算。
+    quality = payload.get("data_quality") or {}
+    if str(quality.get("score_status") or "").upper() == "UNAVAILABLE":
+        return
     stamp = float(stored_at) if stored_at is not None else _now()
     with _LOCK:
         if len(_CACHE) >= MAX_ENTRIES and key not in _CACHE:

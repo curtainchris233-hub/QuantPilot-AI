@@ -202,3 +202,15 @@ def test_nonblocking_returns_partial_results_while_warming(client, monkeypatch):
     assert body_full["cache"]["partial"] is False
     assert body_full["evaluated_count"] == len(universe)
     assert calls["n"] == len(universe) - 1
+
+
+def test_unavailable_score_is_not_cached():
+    """一次数据源抖动不能让页面在 TTL 内一直显示"行情不可用"。"""
+    score_cache.clear()
+    score_cache.put_score("NOCACHE", {"data_quality": {"score_status": "UNAVAILABLE"}, "symbol": "NOCACHE"})
+    assert score_cache.get_score("NOCACHE") is None
+
+    score_cache.put_score("NOCACHE", {"data_quality": {"score_status": "OK"}, "symbol": "NOCACHE"})
+    cached = score_cache.get_score("NOCACHE")
+    assert cached is not None
+    assert cached["data_quality"]["score_status"] == "OK"
