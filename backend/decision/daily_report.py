@@ -36,6 +36,7 @@ from decision.report_email import (
     render_daily_report_text,
 )
 from models.signal import DailyBrief, DailyReportDelivery
+from research.roles import derive_research_roles
 from scoring.fusion import ScoreFusionEngine
 from services.market_calendar import (
     BJT,
@@ -1251,6 +1252,9 @@ def _render_markdown(report: Dict[str, Any]) -> str:
             )
             pp = p["provenance"]
             lines.append(f"  - *溯源*：来源 `{pp['source']}` | 时间 `{pp['as_of']}` | 依据：{pp['basis']} | 风险：{pp['risks']} | 失效条件：{pp['invalidation']}")
+            roles = p.get("research_roles") or {}
+            if roles.get("summary_zh"):
+                lines.append(f"  - *六维角色*：{roles['summary_zh']}")
 
     opp = report["opportunities_and_risks"]
     lines.extend(["", "## 7. 交易机会、风险退出与已有持仓风险"])
@@ -1461,6 +1465,17 @@ def generate_daily_report(
             if not risk_parts:
                 risk_parts.append("个股波动与突发事件可能打破当前量化评分")
 
+            # 与研报/交易机会共用同一套六维角色：日报不再自己造一套结论。
+            research_view = derive_research_roles(
+                score_res=scores,
+                indicators={
+                    **(scores.get("indicators_summary") or {}),
+                    "close": price,
+                },
+                digestion=scores.get("valuation_digestion") or {},
+                fundamentals=scores.get("fundamentals_summary") or {},
+            )
+
             trade_plan = None
             invalidation = (
                 f"风险评分回落至 L1 警戒线下方且趋势修复时解除预警"
@@ -1502,6 +1517,13 @@ def generate_daily_report(
                 "price_as_of": scores.get("price_as_of"),
                 "price_as_of_bjt": as_of_bjt,
                 "trade_plan": trade_plan,
+                "research_roles": {
+                    "summary_zh": research_view["summary_zh"],
+                    "conflicts": research_view["conflicts"],
+                    "stances": {
+                        role["role"]: role["stance"] for role in research_view["roles"]
+                    },
+                },
                 "provenance": _make_provenance(
                     source=f"{quote_src} + ScoreFusion({method})",
                     as_of=as_of_bjt,

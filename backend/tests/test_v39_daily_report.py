@@ -236,6 +236,11 @@ def test_daily_report_focus_picks_and_watchlist_diff_vs_previous_day():
     assert len(res2["focus_picks"]) == 1
     assert res2["focus_picks"][0]["symbol"] == "NVDA"
     assert res2["focus_picks"][0]["trade_plan"]["risk_reward_ratio"] >= 2.0
+    # 日报与研究页共用同一套六维角色，直接写进正文
+    pick_roles = res2["focus_picks"][0]["research_roles"]
+    assert pick_roles["summary_zh"].startswith("六维角色：")
+    assert len(pick_roles["stances"]) == 6
+    assert "六维角色" in res2["markdown"]
     _assert_provenance(res2["focus_picks"][0]["provenance"])
 
     assert res2["l1_count"] == 1
