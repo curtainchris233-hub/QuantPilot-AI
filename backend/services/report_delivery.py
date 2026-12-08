@@ -53,6 +53,9 @@ REPORT_SETTING_KEY = "daily_report_config"
 SUPPORTED_REPORT_CHANNELS = ("email", "pushplus", "discord")
 STALE_PENDING_SECONDS = 600
 AUTO_RETRY_COOLDOWN_SECONDS = 600
+# 邮件通道未配置时，重试再多次也不会成功；超过这个次数就当天终止，
+# 避免调度器每 10 分钟写一条"未配置"并反复记日志（实测一天 17 次）。
+MAX_UNCONFIGURED_ATTEMPTS = 3
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -1058,7 +1061,10 @@ def daily_report_due_job(now_utc: Optional[datetime] = None) -> Dict[str, Any]:
             if existing.status == "PENDING" and not _is_stale_pending(existing, now):
                 return {"ran": False, "reason": "IN_FLIGHT", "date": date_str}
             if existing.status == "NOT_CONFIGURED":
-                # Don't hammer every 60s when unconfigured; retry at most every cooldown window
+                # 未配置邮件通道：重试再多也不会成功，达到次数就当天终止；
+                # 未达次数也只在冷却窗口后重试，避免每 60 秒写一次。
+                if int(existing.attempts or 0) >= MAX_UNCONFIGURED_ATTEMPTS:
+                    return {"ran": False, "reason": "NOT_CONFIGURED_TERMINAL", "date": date_str}
                 ref = existing.updated_at or existing.created_at
                 if ref and (_utc_naive(now) - ref).total_seconds() < AUTO_RETRY_COOLDOWN_SECONDS:
                     return {"ran": False, "reason": "UNCONFIGURED_COOLDOWN", "date": date_str}

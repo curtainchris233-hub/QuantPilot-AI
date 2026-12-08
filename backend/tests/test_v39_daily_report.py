@@ -475,6 +475,62 @@ def test_daily_report_due_job_respects_bjt_schedule(monkeypatch):
     assert res_again["ran"] is False and res_again["reason"] == "ALREADY_SENT"
 
 
+
+
+def test_due_job_stops_retrying_unconfigured_delivery(monkeypatch):
+    """邮件通道没配置时，重试再多次也不会成功：达到上限就当天终止，不刷日志。"""
+    init_db()
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "")
+    save_report_settings(
+        {
+            "enabled": True,
+            "send_time": "00:00",
+            "timezone": "Asia/Shanghai",
+            "markets": ["US"],
+            "recipients": ["owner@example.com"],
+        }
+    )
+    date_str = "2026-12-08"
+    now = datetime(2026, 12, 8, 4, 0, tzinfo=timezone.utc)
+    old_ts = (now - timedelta(hours=1)).replace(tzinfo=None)
+    db = SessionLocal()
+    try:
+        db.query(DailyReportDelivery).filter_by(dedupe_key=f"DAILY_REPORT:{date_str}:email").delete()
+        db.add(
+            DailyReportDelivery(
+                report_date=date_str,
+                kind="SCHEDULED",
+                channel="email",
+                dedupe_key=f"DAILY_REPORT:{date_str}:email",
+                status="NOT_CONFIGURED",
+                attempts=5,
+                created_at=old_ts,
+                updated_at=old_ts,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    try:
+        res = daily_report_due_job(now_utc=now)
+        assert res["ran"] is False
+        assert res["reason"] == "NOT_CONFIGURED_TERMINAL"
+        db = SessionLocal()
+        try:
+            row = db.query(DailyReportDelivery).filter_by(dedupe_key=f"DAILY_REPORT:{date_str}:email").one()
+            assert int(row.attempts or 0) == 5  # 没再尝试
+        finally:
+            db.close()
+    finally:
+        db = SessionLocal()
+        try:
+            db.query(DailyReportDelivery).filter_by(dedupe_key=f"DAILY_REPORT:{date_str}:email").delete()
+            db.commit()
+        finally:
+            db.close()
+
 # ---------------------------------------------------------------------------
 # 5. FastAPI Endpoints, RBAC, Settings Security & Worker CLI
 # ---------------------------------------------------------------------------
