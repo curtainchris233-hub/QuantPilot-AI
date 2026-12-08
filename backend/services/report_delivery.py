@@ -74,7 +74,7 @@ def _utc_naive(dt: Optional[datetime] = None) -> datetime:
 
 def _ensure_settings_table() -> None:
     try:
-        Base.metadata.create_all(bind=database.engine, tables=[AppSetting.__table__])
+        database.ensure_settings_tables()
     except Exception:
         pass
 
@@ -108,13 +108,14 @@ def _default_report_settings() -> Dict[str, Any]:
     }
 
 
-def get_report_settings() -> Dict[str, Any]:
+def get_report_settings(db: Any = None) -> Dict[str, Any]:
     """Load persisted daily report schedule/markets/recipients overlaid onto env defaults."""
     cfg = _default_report_settings()
     _ensure_settings_table()
-    db = SessionLocal()
+    owns_session = db is None
+    session = SessionLocal() if owns_session else db
     try:
-        row = db.query(AppSetting).filter_by(key=REPORT_SETTING_KEY).first()
+        row = session.query(AppSetting).filter_by(key=REPORT_SETTING_KEY).first()
         if row and row.value_json:
             saved = json.loads(row.value_json)
             if isinstance(saved, dict):
@@ -157,7 +158,8 @@ def get_report_settings() -> Dict[str, Any]:
     except Exception as exc:
         logger.debug("Failed to load daily_report_config: %s", exc)
     finally:
-        db.close()
+        if owns_session:
+            session.close()
     return cfg
 
 

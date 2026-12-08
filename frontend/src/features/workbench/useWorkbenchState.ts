@@ -16,6 +16,7 @@ import {
   fetchPortfolio,
   fetchRiskPolicy,
   fetchTradeJournal,
+  fetchWatchlist,
   fetchWatchlistGroups,
   fetchWorkbenchPulse,
   importWatchlistCatalog,
@@ -94,6 +95,26 @@ function normalizePulse(raw: WorkbenchPulse | null | undefined): WorkbenchPulse 
     watchlist: {
       items: Array.isArray(watchlist.items) ? watchlist.items : [],
       count: typeof watchlist.count === "number" ? watchlist.count : 0,
+      total_count:
+        typeof watchlist.total_count === "number"
+          ? watchlist.total_count
+          : typeof watchlist.count === "number"
+            ? watchlist.count
+            : 0,
+      loaded_count:
+        typeof watchlist.loaded_count === "number"
+          ? watchlist.loaded_count
+          : Array.isArray(watchlist.items)
+            ? watchlist.items.length
+            : 0,
+      next_offset:
+        typeof watchlist.next_offset === "number"
+          ? watchlist.next_offset
+          : Array.isArray(watchlist.items)
+            ? watchlist.items.length
+            : 0,
+      has_more: Boolean(watchlist.has_more),
+      pending_count: typeof watchlist.pending_count === "number" ? watchlist.pending_count : undefined,
       persisted: Boolean(watchlist.persisted),
       updated_at: watchlist.updated_at ?? null,
     },
@@ -140,6 +161,10 @@ export function useWorkbenchState() {
   const [showAllGroups, setShowAllGroups] = useState(false);
   const [watchSearch, setWatchSearch] = useState("");
   const [watchVisibleCount, setWatchVisibleCount] = useState(40);
+  const [hydratedWatchItems, setHydratedWatchItems] = useState<WatchlistQuote[]>([]);
+  const [watchlistHydrating, setWatchlistHydrating] = useState(false);
+  const [watchlistHydrateError, setWatchlistHydrateError] = useState<string | null>(null);
+  const [watchlistHydrateNonce, setWatchlistHydrateNonce] = useState(0);
   const [deferredQuotes, setDeferredQuotes] = useState<Record<string, Quote>>({});
   const [loadingGroupQuotes, setLoadingGroupQuotes] = useState(false);
   const [importingCatalog, setImportingCatalog] = useState(false);
@@ -164,7 +189,7 @@ export function useWorkbenchState() {
     } catch (e) {
       const err = e as ApiError;
       setPulse((prev) =>
-        prev.state === "ready" && force
+        prev.state === "ready"
           ? prev
           : { state: "error", error: err?.message || "获取跨市场脉搏失败", code: err?.code },
       );
@@ -329,7 +354,9 @@ export function useWorkbenchState() {
   }, []);
 
   const handleAutoPulseTick = useCallback(() => {
-    void loadPulse(true);
+    // Non-blocking background refresh: reuse backend quote cache (refresh=false)
+    // so the 60s rhythm never forces cache bypass or triggers full-page reload states.
+    void loadPulse(false);
   }, [loadPulse]);
 
   const refreshAll = useCallback(async () => {
@@ -581,10 +608,106 @@ export function useWorkbenchState() {
     return mergeBackendAndClientSessionClocks(sessions, new Date());
   }, [sessions, clockTick]);
 
-  const rawWatchItems: WatchlistQuote[] = useMemo(
-    () => (pulse.state === "ready" ? pulse.data.watchlist.items : []),
-    [pulse],
-  );
+  const rawWatchItems: WatchlistQuote[] = useMemo(() => {
+    const pulseItems = pulse.state === "ready" ? pulse.data.watchlist.items : [];
+    if (!hydratedWatchItems.length) return pulseItems;
+    const bySym = new Map(pulseItems.map((it) => [it.canonical_symbol.toUpperCase(), it]));
+    const merged: WatchlistQuote[] = [];
+    const seen = new Set<string>();
+    for (const item of pulseItems) {
+      const k = item.canonical_symbol.toUpperCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(item);
+      }
+    }
+    for (const extra of hydratedWatchItems) {
+      const k = extra.canonical_symbol.toUpperCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(bySym.get(k) || extra);
+      }
+    }
+    return merged;
+  }, [pulse, hydratedWatchItems]);
+
+  const pulseHasMoreWatchlist = pulse.state === "ready" && Boolean(pulse.data.watchlist.has_more);
+  const pulseTotalWatchCount =
+    pulse.state === "ready"
+      ? Math.max(pulse.data.watchlist.total_count ?? pulse.data.watchlist.count ?? 0, rawWatchItems.length)
+      : rawWatchItems.length;
+  const pulseWatchUpdatedAt = pulse.state === "ready" ? pulse.data.watchlist.updated_at : null;
+  const pulseWatchNextOffset =
+    pulse.state === "ready"
+      ? (pulse.data.watchlist.next_offset ?? pulse.data.watchlist.items.length)
+      : 0;
+
+  useEffect(() => {
+    if (!canAccessPrivate || !pulseHasMoreWatchlist) {
+      setHydratedWatchItems([]);
+      setWatchlistHydrating(false);
+      setWatchlistHydrateError(null);
+      return;
+    }
+    let cancelled = false;
+    setWatchlistHydrating(true);
+    setWatchlistHydrateError(null);
+    const pageSize = 160;
+    const run = async () => {
+      let offset = pulseWatchNextOffset;
+      const accumulated: WatchlistQuote[] = [];
+      try {
+        while (!cancelled && offset < pulseTotalWatchCount) {
+          const page = await fetchWatchlist({ offset, limit: pageSize });
+          if (cancelled) return;
+          const batch = Array.isArray(page.items) ? page.items : [];
+          if (!batch.length) break;
+          for (const it of batch) {
+            accumulated.push({
+              ...it,
+              name: it.name || it.canonical_symbol,
+              price: null,
+              change: null,
+              change_percent: null,
+              volume: null,
+              pe_ratio: null,
+              market_cap: null,
+              quality_status: "DEFERRED",
+              quote_deferred: true,
+              source: "watchlist_catalog",
+              updated_at: null,
+              in_portfolio: false,
+              holding_quantity: 0,
+            });
+          }
+          setHydratedWatchItems([...accumulated]);
+          offset += batch.length;
+          if (!page.has_more) break;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setWatchlistHydrateError((err as ApiError)?.message || "其余自选后台加载中断，点击重试即可续传");
+        }
+      } finally {
+        if (!cancelled) setWatchlistHydrating(false);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    canAccessPrivate,
+    pulseHasMoreWatchlist,
+    pulseTotalWatchCount,
+    pulseWatchNextOffset,
+    pulseWatchUpdatedAt,
+    watchlistHydrateNonce,
+  ]);
+
+  const retryWatchlistHydration = useCallback(() => {
+    setWatchlistHydrateNonce((n) => n + 1);
+  }, []);
   const localWatchSet = useMemo(() => new Set(localWatchSymbols), [localWatchSymbols]);
 
   const sseTargetSymbols = useMemo(() => {
@@ -1067,6 +1190,10 @@ export function useWorkbenchState() {
     watchInputRef,
     liveClocks,
     rawWatchItems,
+    totalWatchCount: pulseTotalWatchCount,
+    watchlistHydrating,
+    watchlistHydrateError,
+    retryWatchlistHydration,
     localWatchSet,
     sseConnected,
     allWatchItems,

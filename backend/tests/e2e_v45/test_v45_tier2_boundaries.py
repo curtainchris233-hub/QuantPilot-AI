@@ -427,7 +427,11 @@ def test_t2_f05_02_local_owner_blocked_from_live_trading_and_strategy_live_appro
         ("/api/trading/unlock-live", {"confirmation_phrase": "I ACCEPT LIVE TRADING RISK"}),
         ("/api/trading/approvals", {"account_id": 1, "strategy_version_id": 1}),
         ("/api/strategy-lab/versions/1/approve-live", {}),
-        ("/api/trading/kill-switch", {"active": True, "reason": "local test"}),
+        ("/api/trading/kill-switch", {"active": True, "scope": "live", "reason": "local test"}),
+        (
+            "/api/trading/orders/intent",
+            {"symbol": "NVDA", "side": "BUY", "order_type": "MARKET", "quantity": 1, "broker": "okx", "environment": "LIVE"},
+        ),
     ):
         resp = local_research_client.post(url, json=body)
         v45_helpers.assert_error_code(resp, 403, "LOCAL_ADMIN_FORBIDDEN")

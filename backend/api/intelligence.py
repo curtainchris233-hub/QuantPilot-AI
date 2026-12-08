@@ -27,6 +27,7 @@ from intelligence.workbench_service import (
     delete_watchlist_group,
     get_watchlist,
     get_watchlist_import_run,
+    get_watchlist_page,
     get_workbench_pulse,
     import_watchlist_from_payload,
     list_watchlist_groups,
@@ -116,9 +117,12 @@ def workbench_bootstrap(refresh: bool = Query(False, description="Force refresh 
     response_model=WatchlistResponse,
     response_model_exclude_unset=True,
 )
-def workbench_get_watchlist():
-    """Return persisted personal multi-market watchlist."""
-    return get_watchlist()
+def workbench_get_watchlist(
+    offset: int = Query(0, ge=0, description="Zero-based offset for paginated watchlist hydration"),
+    limit: Optional[int] = Query(None, ge=1, le=2000, description="Optional page size; omit to return full watchlist"),
+):
+    """Return persisted personal multi-market watchlist (full or paginated slice preserving original order)."""
+    return get_watchlist_page(offset=offset, limit=limit)
 
 
 @router.put(

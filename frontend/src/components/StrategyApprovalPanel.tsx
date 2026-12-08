@@ -20,6 +20,8 @@ import {
   type StrategyApprovalItem,
   type StrategyLeaderboardRow,
 } from "@/lib/api";
+import { useViewer } from "@/lib/viewer";
+import { resolveTradingWriteCapabilities } from "@/lib/tradingWritePolicy";
 import { Collapsible, ConfirmDialog, InfoTip, useToast } from "@/components/motion";
 import {
   Badge,
@@ -49,6 +51,8 @@ export default function StrategyApprovalPanel({
   onChanged?: () => void;
 }) {
   const { toast } = useToast();
+  const { runtimeMode } = useViewer();
+  const writeCaps = resolveTradingWriteCapabilities(runtimeMode);
   const [approvals, setApprovals] = useState<StrategyApprovalItem[]>([]);
   const [eligibleVersions, setEligibleVersions] = useState<StrategyLeaderboardRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -107,6 +111,10 @@ export default function StrategyApprovalPanel({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!writeCaps.canMutateApprovals) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     const verId = Number(form.strategy_version_id);
     const acctId = Number(form.account_id);
     if (!Number.isFinite(verId) || verId <= 0) {
@@ -154,6 +162,10 @@ export default function StrategyApprovalPanel({
 
   const handleConfirmRevoke = async () => {
     if (!revokeTarget) return;
+    if (!writeCaps.canMutateApprovals) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setRevoking(true);
     try {
       const res = await revokeStrategyApprovalApi(revokeTarget.id, {
@@ -209,6 +221,8 @@ export default function StrategyApprovalPanel({
               size="sm"
               variant="primary"
               onClick={() => setShowCreate((v) => !v)}
+              disabled={!writeCaps.canMutateApprovals}
+              title={!writeCaps.canMutateApprovals ? writeCaps.frozenAdminReasonZh : undefined}
               icon={
                 <Plus
                   className={clsx(
@@ -225,7 +239,15 @@ export default function StrategyApprovalPanel({
         }
       />
 
-      <Collapsible open={showCreate}>
+      {!writeCaps.canMutateApprovals ? (
+        <div className="px-3 pb-2">
+          <Notice tone="info" title="本地研究模式已禁用策略实盘授权签发与吊销">
+            {writeCaps.frozenAdminReasonZh}
+          </Notice>
+        </div>
+      ) : null}
+
+      <Collapsible open={showCreate && writeCaps.canMutateApprovals}>
         <form
           onSubmit={handleCreate}
           className="mx-3 mb-3 space-y-3 rounded-control border border-accent/35 bg-panelAlt p-3"
@@ -468,6 +490,8 @@ export default function StrategyApprovalPanel({
                       size="sm"
                       variant="ghost"
                       onClick={() => setRevokeTarget(ap)}
+                      disabled={!writeCaps.canMutateApprovals}
+                      title={!writeCaps.canMutateApprovals ? writeCaps.frozenAdminReasonZh : undefined}
                       icon={<Ban className="h-3.5 w-3.5 text-negative" aria-hidden />}
                     >
                       立即吊销

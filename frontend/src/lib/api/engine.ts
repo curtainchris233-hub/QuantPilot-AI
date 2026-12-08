@@ -366,6 +366,14 @@ export function createEngineSource(payload: Record<string, unknown>): Promise<En
   });
 }
 
+export function updateEngineSource(sourceId: number, payload: Record<string, unknown>): Promise<EngineSourceItem> {
+  return request<EngineSourceItem>(`/api/engine/sources/${sourceId}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+    timeoutMs: 25_000,
+  });
+}
+
 export function deleteEngineSource(sourceId: number): Promise<{ deleted: boolean; id: number }> {
   return request(`/api/engine/sources/${sourceId}`, { method: "DELETE" });
 }

@@ -493,7 +493,7 @@ def test_risk_guard_full_enforcement_matrix():
     assert ks_sell.allowed is True and ks_sell.is_closing_order is True
 
 
-def test_trading_api_end_to_end_secret_isolation_semi_auto_confirm_and_kill_switch():
+def test_trading_api_end_to_end_secret_isolation_semi_auto_confirm_and_kill_switch(monkeypatch):
     client = TestClient(app)
 
     # 1. Default local_paper account auto-seeded
@@ -547,6 +547,16 @@ def test_trading_api_end_to_end_secret_isolation_semi_auto_confirm_and_kill_swit
     assert r_pol.status_code == 200
     assert r_pol.json()["policy"]["execution_mode"] == "SEMI_AUTO"
 
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 90000.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     intent_payload = {
         "account_id": local_acct["id"],
         "symbol": "BTC-USDT",

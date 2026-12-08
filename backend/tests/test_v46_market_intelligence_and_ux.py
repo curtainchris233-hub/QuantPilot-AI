@@ -518,6 +518,9 @@ def test_longbridge_708_watchlist_catalog_and_deferred_pulse_speed():
         assert expected in syms, f"Missing expected watchlist symbol {expected}"
 
     # Verify get_workbench_pulse caps live quote calls at MAX_PULSE_LIVE_QUOTES + benchmarks (fast!)
+    from data_gateway.gateway import gateway as _gw
+
+    _gw.cache.clear()
     calls = []
 
     def _mock_quote(sym: str, force_refresh: bool = False):

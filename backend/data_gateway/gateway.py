@@ -3,8 +3,9 @@ import math
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -16,6 +17,7 @@ from sqlalchemy.dialects import sqlite as sqlite_dialect
 
 from data_gateway.cache import (
     DualModeCache,
+    TTL_BENCHMARK_QUOTE,
     TTL_FUNDAMENTALS,
     TTL_KLINE,
     TTL_QUOTE,
@@ -116,6 +118,27 @@ logger = logging.getLogger(__name__)
 
 UPSERT_CHUNK_SIZE = 200
 HISTORY_START_GRACE_DAYS = 10
+QUOTE_BATCH_MAX_WORKERS = 20
+QUOTE_BATCH_DEFAULT_TIMEOUT_SEC = 2.5
+BENCHMARK_QUOTE_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "SPY",
+        "QQQ",
+        "DIA",
+        "^VIX",
+        "2800.HK",
+        "3033.HK",
+        "000300.SH",
+        "399006.SZ",
+        "^TNX",
+        "GLD",
+        "BTC-USDT",
+        "ETH-USDT",
+    }
+)
+_QUOTE_BATCH_EXECUTOR = ThreadPoolExecutor(max_workers=36, thread_name_prefix="qp-quote-batch")
+_BG_PERSIST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="qp-quote-persist")
+_HEALTH_DB_WRITE_THROTTLE_SEC = 30.0
 
 
 def _contract_status_for_quality(quality_status: Any) -> str:
@@ -669,7 +692,15 @@ class MarketDataGateway:
             "crypto": ["okx_public", "binance_public", "yahoo_v8", "yfinance", "local_db_cache"],
         }
         self.health_registry = ProviderHealthRegistry()
-        self.resilience = ProviderResilienceController()
+        self.resilience = ProviderResilienceController(
+            global_max_concurrency=20,
+            default_max_concurrency=12,
+        )
+        self._stale_quotes_lock = threading.Lock()
+        self._stale_quotes: Dict[str, Dict[str, Any]] = {}
+        self._health_db_last_write: Dict[str, float] = {}
+        self._pending_quote_writes: Set[str] = set()
+        self._pending_quote_writes_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Thin mockable provider wrapper seams (all live HTTP/yfinance lives in providers.py / openbb_providers.py)
@@ -976,30 +1007,67 @@ class MarketDataGateway:
             return bool(ident.get("yahoo"))
         return False
 
+    def _quote_ttl_for_symbol(self, canonical: str) -> int:
+        return TTL_BENCHMARK_QUOTE if canonical in BENCHMARK_QUOTE_SYMBOLS else TTL_QUOTE
+
+    def _remember_stale_quote(self, canonical: str, quote_data: Dict[str, Any]) -> None:
+        if not isinstance(quote_data, dict):
+            return
+        if quote_data.get("quality_status") == QualityStatus.UNAVAILABLE:
+            return
+        price = safe_float(quote_data.get("price"))
+        if price is None or price <= 0:
+            return
+        with self._stale_quotes_lock:
+            if len(self._stale_quotes) >= 1024 and canonical not in self._stale_quotes:
+                self._stale_quotes.pop(next(iter(self._stale_quotes)))
+            self._stale_quotes[canonical] = dict(quote_data)
+
+    def _get_stale_quote(self, ident: Dict[str, str]) -> Optional[Dict[str, Any]]:
+        canonical = ident["canonical"]
+        with self._stale_quotes_lock:
+            hit = self._stale_quotes.get(canonical)
+            if hit is None:
+                return None
+            out = dict(hit)
+        out["symbol"] = ident["input"]
+        out["canonical_symbol"] = canonical
+        out["quality_status"] = QualityStatus.STALE
+        out["cache_hit"] = True
+        out["timeout_fallback"] = True
+        return _attach_quote_contract(
+            out,
+            market=ident["market"],
+            currency=ident["currency"],
+            data_time=out.get("updated_at"),
+            status="STALE",
+        )
+
+    def _is_read_only_db_guard(self) -> bool:
+        return os.environ.get("QP_DB_READ_ONLY_GUARD", "").strip().lower() in ("1", "true", "yes")
+
+    def _should_defer_db_write(self) -> bool:
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return False
+        import database as _db_mod
+
+        active_eng = getattr(_db_mod, "engine", engine)
+        return getattr(active_eng.dialect, "name", "") != "sqlite"
+
     # ------------------------------------------------------------------
     # Telemetry (H10: UPPERCASE HEALTHY/DEGRADED, fixes first-failure error_count=None bug)
     # ------------------------------------------------------------------
-    def _record_health(
+    def _write_health_to_db(
         self,
         source_name: str,
-        latency_ms: float,
+        status_val: str,
+        clean_latency: float,
+        success_rate: float,
+        initial_err_count: int,
+        now_naive: datetime,
+        details_val: str,
         success: bool,
-        err_msg: str = "",
-        was_fallback: bool = False,
     ) -> None:
-        success_rate = self.health_registry.record(
-            source_name,
-            latency_ms=latency_ms,
-            success=success,
-            err_msg=err_msg,
-            was_fallback=was_fallback,
-        )
-        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
-        clean_latency = round(max(0.0, float(latency_ms)), 2)
-        status_val = "HEALTHY" if success else "DEGRADED"
-        details_val = "Operational" if success else (err_msg or "Provider error")[:250]
-        initial_err_count = 0 if success else 1
-
         ensure_market_tables()
         with _health_write_lock:
             db = SessionLocal()
@@ -1060,6 +1128,120 @@ class MarketDataGateway:
             finally:
                 db.close()
 
+    def _record_health(
+        self,
+        source_name: str,
+        latency_ms: float,
+        success: bool,
+        err_msg: str = "",
+        was_fallback: bool = False,
+    ) -> None:
+        success_rate = self.health_registry.record(
+            source_name,
+            latency_ms=latency_ms,
+            success=success,
+            err_msg=err_msg,
+            was_fallback=was_fallback,
+        )
+        if self._is_read_only_db_guard():
+            return
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        clean_latency = round(max(0.0, float(latency_ms)), 2)
+        status_val = "HEALTHY" if success else "DEGRADED"
+        details_val = "Operational" if success else (err_msg or "Provider error")[:250]
+        initial_err_count = 0 if success else 1
+
+        if self._should_defer_db_write():
+            now_mono = time.monotonic()
+            last_ts = self._health_db_last_write.get(source_name, 0.0)
+            if success and (now_mono - last_ts) < _HEALTH_DB_WRITE_THROTTLE_SEC:
+                return
+            self._health_db_last_write[source_name] = now_mono
+            _BG_PERSIST_EXECUTOR.submit(
+                self._write_health_to_db,
+                source_name,
+                status_val,
+                clean_latency,
+                success_rate,
+                initial_err_count,
+                now_naive,
+                details_val,
+                success,
+            )
+            return
+
+        self._write_health_to_db(
+            source_name,
+            status_val,
+            clean_latency,
+            success_rate,
+            initial_err_count,
+            now_naive,
+            details_val,
+            success,
+        )
+
+    # Fast-fail budget & short negative cache for confirmed nonexistent symbols
+    QUOTE_FETCH_BUDGET_SEC: float = 4.5
+    TTL_UNAVAILABLE_QUOTE: int = 45
+
+    @staticmethod
+    def _is_authoritative_not_found_error(err_msg: str) -> bool:
+        """Return True when a live provider cleanly confirms a symbol does not exist
+        (as opposed to transient network, rate-limit, server, or missing-API-key errors)."""
+        msg = (err_msg or "").strip().lower()
+        if not msg:
+            return False
+        transient_markers = (
+            "timeout",
+            "timed out",
+            "429",
+            "too many requests",
+            "rate limit",
+            "500",
+            "502",
+            "503",
+            "504",
+            "bad gateway",
+            "service unavailable",
+            "connection",
+            "connecterror",
+            "readerror",
+            "remoteprotocolerror",
+            "ssl",
+            "eof",
+            "reset",
+            "dns",
+            "not configured",
+            "missing api key",
+            "api key",
+            "unauthorized",
+            "401",
+            "403",
+            "forbidden",
+            "circuit",
+            "cooldown",
+        )
+        if any(tok in msg for tok in transient_markers):
+            return False
+        not_found_markers = (
+            "404",
+            "not found",
+            "no data",
+            "empty",
+            "non-positive price",
+            "no valid price",
+            "no price",
+            "invalid symbol",
+            "unknown symbol",
+            "delisted",
+            "no quote",
+            "missing quote",
+            "no chart",
+            "unrecognized",
+        )
+        return any(tok in msg for tok in not_found_markers)
+
     # ------------------------------------------------------------------
     # Live bar fallback helper (shared by get_bars_with_provenance & get_quote)
     # ------------------------------------------------------------------
@@ -1072,6 +1254,7 @@ class MarketDataGateway:
         force_refresh: bool = False,
         *,
         prefer_raw: bool = False,
+        deadline: Optional[float] = None,
     ) -> Tuple[Optional[BarFetchResult], List[str]]:
         providers = self._effective_bar_providers(ident["market"])
         if providers is None:
@@ -1121,6 +1304,8 @@ class MarketDataGateway:
                 return None
 
         for prov_name in providers:
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
             if prov_name in skipped:
                 continue
             if not self._provider_supports_symbol(prov_name, ident):
@@ -1134,6 +1319,8 @@ class MarketDataGateway:
 
         # Half-open recovery probe: if all non-cooled-down providers failed, probe deferred providers once
         for prov_name in deferred_cooldown:
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
             result = _try_provider(prov_name)
             if result is not None:
                 return result, tried
@@ -1196,8 +1383,11 @@ class MarketDataGateway:
         ident = resolve_symbol_identity(symbol)
         canonical = ident["canonical"]
         cache_key = f"quote:{canonical}"
+        neg_cache_key = f"quote_neg:{canonical}"
 
-        if not force_refresh:
+        if force_refresh:
+            self.cache.invalidate_prefix(neg_cache_key)
+        else:
             cached = self.cache.get(cache_key)
             if isinstance(cached, dict) and cached.get("quality_status") != QualityStatus.UNAVAILABLE:
                 out = dict(cached)
@@ -1210,6 +1400,19 @@ class MarketDataGateway:
                     market=ident["market"],
                     currency=ident["currency"],
                 )
+            neg_cached = self.cache.get(neg_cache_key)
+            if isinstance(neg_cached, dict) and neg_cached.get("quality_status") == QualityStatus.UNAVAILABLE:
+                out = dict(neg_cached)
+                out["symbol"] = ident["input"]
+                out["canonical_symbol"] = canonical
+                out["cache_hit"] = True
+                out["latency_ms"] = 0.0
+                return _attach_quote_contract(
+                    out,
+                    market=ident["market"],
+                    currency=ident["currency"],
+                    status="UNAVAILABLE",
+                )
 
         def _compute_quote() -> Dict[str, Any]:
             return self._fetch_quote_uncached(ident, cache_key, force_refresh=force_refresh)
@@ -1220,6 +1423,158 @@ class MarketDataGateway:
         out["canonical_symbol"] = canonical
         return out
 
+    def get_quotes_batch(
+        self,
+        symbols: Sequence[str],
+        *,
+        force_refresh: bool = False,
+        max_workers: int = QUOTE_BATCH_MAX_WORKERS,
+        per_symbol_timeout: float = QUOTE_BATCH_DEFAULT_TIMEOUT_SEC,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Fetch quotes for multiple symbols concurrently with a hard per-batch deadline.
+
+        Symbols that exceed `per_symbol_timeout` degrade gracefully to stale cache or
+        UNAVAILABLE without blocking the batch while the background fetch finishes warming
+        the cache for subsequent requests.
+        """
+        ordered_syms: List[str] = []
+        seen_raw: Set[str] = set()
+        ident_by_sym: Dict[str, Dict[str, str]] = {}
+        for raw in symbols:
+            if not raw or raw in seen_raw:
+                continue
+            seen_raw.add(raw)
+            ordered_syms.append(raw)
+            try:
+                ident_by_sym[raw] = resolve_symbol_identity(raw)
+            except Exception:
+                pass
+
+        if not ordered_syms:
+            return {}
+
+        results: Dict[str, Dict[str, Any]] = {}
+        to_fetch: List[str] = []
+        has_custom_get_quote = "get_quote" in self.__dict__
+
+        # Fast-path warm cache reads without spawning executor work
+        if not force_refresh and not has_custom_get_quote:
+            for sym in ordered_syms:
+                ident = ident_by_sym.get(sym)
+                if ident is None:
+                    to_fetch.append(sym)
+                    continue
+                canonical = ident["canonical"]
+                cached = self.cache.get(f"quote:{canonical}")
+                if isinstance(cached, dict) and cached.get("quality_status") != QualityStatus.UNAVAILABLE:
+                    out = dict(cached)
+                    out["symbol"] = ident["input"]
+                    out["canonical_symbol"] = canonical
+                    out["cache_hit"] = True
+                    out["latency_ms"] = 0.0
+                    results[sym] = _attach_quote_contract(
+                        out,
+                        market=ident["market"],
+                        currency=ident["currency"],
+                    )
+                else:
+                    to_fetch.append(sym)
+        else:
+            to_fetch = list(ordered_syms)
+
+        if not to_fetch:
+            return results
+
+        def _fallback_quote(sym: str, reason: str) -> Dict[str, Any]:
+            ident = ident_by_sym.get(sym)
+            if ident is not None:
+                stale = self._get_stale_quote(ident)
+                if stale is not None:
+                    return stale
+                cached_any = self.cache.get(f"quote:{ident['canonical']}")
+                if isinstance(cached_any, dict) and (safe_float(cached_any.get("price")) or 0.0) > 0:
+                    out = dict(cached_any)
+                    out["symbol"] = ident["input"]
+                    out["canonical_symbol"] = ident["canonical"]
+                    out["quality_status"] = QualityStatus.STALE
+                    out["cache_hit"] = True
+                    return _attach_quote_contract(
+                        out,
+                        market=ident["market"],
+                        currency=ident["currency"],
+                        data_time=out.get("updated_at"),
+                        status="STALE",
+                    )
+                return _attach_quote_contract(
+                    {
+                        "symbol": ident["input"],
+                        "canonical_symbol": ident["canonical"],
+                        "name": ident["canonical"],
+                        "exchange": default_exchange_for(ident),
+                        "currency": ident["currency"],
+                        "market": ident["market"],
+                        "market_timezone": ident["timezone"],
+                        "price": 0.0,
+                        "change": 0.0,
+                        "change_percent": 0.0,
+                        "open": 0.0,
+                        "high": 0.0,
+                        "low": 0.0,
+                        "previous_close": 0.0,
+                        "volume": 0.0,
+                        "source": reason,
+                        "quality_status": QualityStatus.UNAVAILABLE,
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                        "fallback_chain_tried": [reason],
+                        "cache_hit": False,
+                        "latency_ms": round(per_symbol_timeout * 1000.0, 2),
+                    },
+                    market=ident["market"],
+                    currency=ident["currency"],
+                    status="UNAVAILABLE",
+                )
+            return {
+                "symbol": sym,
+                "canonical_symbol": sym,
+                "price": 0.0,
+                "change": 0.0,
+                "change_percent": 0.0,
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "source": reason,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+        def _run_one(sym: str) -> Dict[str, Any]:
+            if force_refresh:
+                try:
+                    return self.get_quote(sym, force_refresh=True)
+                except TypeError:
+                    return self.get_quote(sym)
+            return self.get_quote(sym)
+
+        timeout_sec = max(0.05, float(per_symbol_timeout))
+        future_map = {_QUOTE_BATCH_EXECUTOR.submit(_run_one, sym): sym for sym in to_fetch}
+        done, not_done = futures_wait(future_map.keys(), timeout=timeout_sec)
+
+        for fut in done:
+            sym = future_map[fut]
+            try:
+                results[sym] = fut.result()
+            except Exception as exc:
+                logger.warning("Batch quote fetch failed for %s: %s", sym, exc)
+                results[sym] = _fallback_quote(sym, "error_fallback")
+
+        for fut in not_done:
+            sym = future_map[fut]
+            logger.warning(
+                "Batch quote fetch timed out after %.2fs for %s; returning fallback while background fetch completes",
+                timeout_sec,
+                sym,
+            )
+            results[sym] = _fallback_quote(sym, "timeout_fallback")
+
+        return results
+
     def _fetch_quote_uncached(
         self,
         ident: Dict[str, str],
@@ -1229,15 +1584,20 @@ class MarketDataGateway:
     ) -> Dict[str, Any]:
         canonical = ident["canonical"]
         total_t0 = time.perf_counter()
+        budget_sec = float(getattr(self, "QUOTE_FETCH_BUDGET_SEC", 4.5) or 4.5)
+        deadline = total_t0 + max(0.5, budget_sec)
         tried: List[str] = []
         failed_live: Set[str] = set()
         deferred_cooldown: List[str] = []
+        not_found_confirmations = 0
+        yahoo_authoritative_404 = False
         quote_providers = self._effective_quote_providers(ident["market"])
         if quote_providers is None:
             quote_providers = []
             tried.append(f"unsupported_market:{ident['market']}")
 
         def _try_quote(prov_name: str) -> Optional[Dict[str, Any]]:
+            nonlocal not_found_confirmations, yahoo_authoritative_404
             tried.append(prov_name)
             t0 = time.perf_counter()
             was_fallback = len(tried) > 1
@@ -1317,21 +1677,39 @@ class MarketDataGateway:
                     data_time=raw_quote.get("data_time") or raw_quote.get("timestamp"),
                     status="OK",
                 )
+                self._remember_stale_quote(canonical, quote_data)
                 self._save_quote_to_db(quote_data)
-                self.cache.set(cache_key, quote_data, ttl_seconds=TTL_QUOTE)
+                self.cache.set(cache_key, quote_data, ttl_seconds=self._quote_ttl_for_symbol(canonical))
                 return dict(quote_data)
             except Exception as exc:
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                self.resilience.record_failure(prov_name, str(exc))
+                err_str = str(exc)
+                is_not_found = self._is_authoritative_not_found_error(err_str)
+                if is_not_found:
+                    not_found_confirmations += 1
+                    if prov_name == "yahoo_v8" and "404" in err_str:
+                        yahoo_authoritative_404 = True
+                elif yahoo_authoritative_404 and prov_name == "cboe_cdn" and "403" in err_str:
+                    # CBOE CDN returns 403 for unknown US tickers; paired with Yahoo HTTP 404 this confirms nonexistent symbol
+                    not_found_confirmations += 1
+                    is_not_found = True
+                # Authoritative symbol-not-found must NOT trip provider circuit-breaker cooldowns for valid symbols
+                if not is_not_found:
+                    self.resilience.record_failure(prov_name, err_str)
                 self._record_health(
-                    prov_name, elapsed_ms, False, str(exc), was_fallback=was_fallback
+                    prov_name, elapsed_ms, False, err_str, was_fallback=was_fallback
                 )
                 failed_live.add(prov_name)
                 logger.warning("Quote fetch failed via %s for %s: %s", prov_name, canonical, exc)
                 return None
 
-        # Tier 1: Market-ordered live quote providers
+        # Tier 1: Market-ordered live quote providers (bounded by wall-clock budget & authoritative not-found fast-fail)
         for prov_name in quote_providers:
+            if not_found_confirmations >= 2 or yahoo_authoritative_404 or time.perf_counter() >= deadline:
+                break
+            if yahoo_authoritative_404 and prov_name == "yfinance":
+                # yfinance hits the exact same Yahoo backend and wastes 4-5s retrying 404s
+                continue
             if not self._provider_supports_symbol(prov_name, ident):
                 continue
             if not force_refresh and self.resilience.is_in_cooldown(prov_name):
@@ -1341,20 +1719,27 @@ class MarketDataGateway:
             if q_res is not None:
                 return q_res
 
-        # Half-open recovery probe if all non-cooled-down quote providers failed
-        for prov_name in deferred_cooldown:
-            q_res = _try_quote(prov_name)
-            if q_res is not None:
-                return q_res
+        # Half-open recovery probe if all non-cooled-down quote providers failed (skip if fast-failed or over budget)
+        if not_found_confirmations < 2 and not yahoo_authoritative_404 and time.perf_counter() < deadline:
+            for prov_name in deferred_cooldown:
+                if not_found_confirmations >= 2 or yahoo_authoritative_404 or time.perf_counter() >= deadline:
+                    break
+                q_res = _try_quote(prov_name)
+                if q_res is not None:
+                    return q_res
 
-        # Tier 2: Remaining live bar providers (honest EOD/STALE status, preserving tencent_rt in tried — MD-4)
-        bar_result, bar_tried = self._fetch_live_bars_chain(
-            ident,
-            yahoo_range="1mo",
-            tencent_count=40,
-            skip_providers=failed_live,
-        )
-        tried = _merge_unique(tried, bar_tried)
+        # Tier 2: Remaining live bar providers (skip when authoritative not-found confirmed or budget exhausted)
+        if not_found_confirmations < 2 and not yahoo_authoritative_404 and time.perf_counter() < deadline:
+            bar_result, bar_tried = self._fetch_live_bars_chain(
+                ident,
+                yahoo_range="1mo",
+                tencent_count=40,
+                skip_providers=failed_live,
+                deadline=deadline,
+            )
+            tried = _merge_unique(tried, bar_tried)
+        else:
+            bar_result = None
         if bar_result is not None and bar_result.bars:
             total_ms = (time.perf_counter() - total_t0) * 1000.0
             q_status = assess_bar_series_quality(
@@ -1369,8 +1754,9 @@ class MarketDataGateway:
                 cache_hit=False,
                 latency_ms=total_ms,
             )
+            self._remember_stale_quote(canonical, quote_data)
             self._save_quote_to_db(quote_data)
-            self.cache.set(cache_key, quote_data, ttl_seconds=TTL_QUOTE)
+            self.cache.set(cache_key, quote_data, ttl_seconds=self._quote_ttl_for_symbol(canonical))
             return dict(quote_data)
 
         # Tier 3: Local DB fallback (StockQuote first, then persisted HistoricalBar)
@@ -1409,9 +1795,9 @@ class MarketDataGateway:
                 updated_at=db_meta.get("updated_at") if db_meta else None,
             )
 
-        # Tier 4: Explicit UNAVAILABLE (INV-01 — never fabricated, never cached, never persisted to DB)
+        # Tier 4: Explicit UNAVAILABLE (INV-01 — never fabricated, never persisted to DB)
         total_ms = (time.perf_counter() - total_t0) * 1000.0
-        return _attach_quote_contract({
+        unavail = _attach_quote_contract({
             "symbol": ident["input"],
             "canonical_symbol": canonical,
             "name": canonical,
@@ -1443,6 +1829,13 @@ class MarketDataGateway:
             "latency_ms": round(total_ms, 2),
             "error": f"Real quote unavailable for {ident['input']}",
         }, market=ident["market"], currency=ident["currency"], status="UNAVAILABLE")
+        if not_found_confirmations >= 2 or yahoo_authoritative_404:
+            self.cache.set(
+                f"quote_neg:{canonical}",
+                dict(unavail),
+                ttl_seconds=int(getattr(self, "TTL_UNAVAILABLE_QUOTE", 45) or 45),
+            )
+        return unavail
 
     # ------------------------------------------------------------------
     # Historical OHLCV Bars (F5, MD-1, MD-2, H3, H9, MD-10)
@@ -1616,15 +2009,30 @@ class MarketDataGateway:
                     and fetched_mode in ("adjusted", "qfq")
                     and db_mode == "unadjusted"
                 ):
-                    written = self._upsert_bars_to_db(
-                        canonical_symbol=canonical,
-                        bars=bar_result.bars,
-                        source=bar_result.source,
-                        adjustment_mode=fetched_mode,
-                        market_tz=ident["timezone"],
-                        currency=ident["currency"],
-                        replace_incompatible=True,
-                    )
+                    if self._is_read_only_db_guard():
+                        written = 0
+                    elif self._should_defer_db_write():
+                        _BG_PERSIST_EXECUTOR.submit(
+                            self._upsert_bars_to_db,
+                            canonical_symbol=canonical,
+                            bars=list(bar_result.bars),
+                            source=bar_result.source,
+                            adjustment_mode=fetched_mode,
+                            market_tz=ident["timezone"],
+                            currency=ident["currency"],
+                            replace_incompatible=True,
+                        )
+                        written = 0
+                    else:
+                        written = self._upsert_bars_to_db(
+                            canonical_symbol=canonical,
+                            bars=bar_result.bars,
+                            source=bar_result.source,
+                            adjustment_mode=fetched_mode,
+                            market_tz=ident["timezone"],
+                            currency=ident["currency"],
+                            replace_incompatible=True,
+                        )
                     if written > 0:
                         reloaded, _ = self._load_bars_from_db(canonical)
                         final_daily = reloaded if reloaded else list(bar_result.bars)
@@ -1662,15 +2070,30 @@ class MarketDataGateway:
                     else:
                         final_daily = self_consistent_bars
             else:
-                written = self._upsert_bars_to_db(
-                    canonical_symbol=canonical,
-                    bars=bar_result.bars,
-                    source=bar_result.source,
-                    adjustment_mode=fetched_mode,
-                    market_tz=ident["timezone"],
-                    currency=ident["currency"],
-                    replace_incompatible=bool(plan["replace_incompatible"]),
-                )
+                if self._is_read_only_db_guard():
+                    written = 0
+                elif self._should_defer_db_write():
+                    _BG_PERSIST_EXECUTOR.submit(
+                        self._upsert_bars_to_db,
+                        canonical_symbol=canonical,
+                        bars=list(bar_result.bars),
+                        source=bar_result.source,
+                        adjustment_mode=fetched_mode,
+                        market_tz=ident["timezone"],
+                        currency=ident["currency"],
+                        replace_incompatible=bool(plan["replace_incompatible"]),
+                    )
+                    written = 0
+                else:
+                    written = self._upsert_bars_to_db(
+                        canonical_symbol=canonical,
+                        bars=bar_result.bars,
+                        source=bar_result.source,
+                        adjustment_mode=fetched_mode,
+                        market_tz=ident["timezone"],
+                        currency=ident["currency"],
+                        replace_incompatible=bool(plan["replace_incompatible"]),
+                    )
                 if written > 0:
                     reloaded, _ = self._load_bars_from_db(canonical)
                     final_daily = reloaded if reloaded else list(bar_result.bars)
@@ -3083,9 +3506,10 @@ class MarketDataGateway:
     # ------------------------------------------------------------------
     def get_market_overview(self) -> Dict[str, Any]:
         indices = ["SPY", "QQQ", "DIA", "^VIX"]
-        results: Dict[str, Any] = {}
-        for sym in indices:
-            results[sym] = self.get_quote(sym)
+        if "get_quote" in self.__dict__:
+            results: Dict[str, Any] = {sym: self.get_quote(sym) for sym in indices}
+        else:
+            results = self.get_quotes_batch(indices, max_workers=4, per_symbol_timeout=2.0)
 
         # Only derive market_regime from a real, positive VIX reading.
         # When ^VIX is UNAVAILABLE (or carries the 0.0 missing-price sentinel),
@@ -3299,7 +3723,7 @@ class MarketDataGateway:
     # ------------------------------------------------------------------
     # SQLAlchemy Persistence Helpers (H9, MD-10 — single active DB layer)
     # ------------------------------------------------------------------
-    def _save_quote_to_db(self, data: Dict[str, Any]) -> None:
+    def _save_quote_to_db_sync(self, data: Dict[str, Any]) -> None:
         canonical = data.get("canonical_symbol") or data["symbol"]
         ensure_market_tables()
         db = SessionLocal()
@@ -3346,6 +3770,30 @@ class MarketDataGateway:
             db.rollback()
         finally:
             db.close()
+
+    def _save_quote_to_db(self, data: Dict[str, Any]) -> None:
+        if self._is_read_only_db_guard():
+            return
+        if self._should_defer_db_write():
+            canonical = str(data.get("canonical_symbol") or data.get("symbol") or "")
+            if not canonical:
+                return
+            with self._pending_quote_writes_lock:
+                if canonical in self._pending_quote_writes:
+                    return
+                self._pending_quote_writes.add(canonical)
+            payload_copy = dict(data)
+
+            def _bg_save() -> None:
+                try:
+                    self._save_quote_to_db_sync(payload_copy)
+                finally:
+                    with self._pending_quote_writes_lock:
+                        self._pending_quote_writes.discard(canonical)
+
+            _BG_PERSIST_EXECUTOR.submit(_bg_save)
+            return
+        self._save_quote_to_db_sync(data)
 
     def _get_quote_from_db(self, canonical_symbol: str) -> Optional[Dict[str, Any]]:
         ensure_market_tables()
@@ -3399,7 +3847,7 @@ class MarketDataGateway:
         replace_incompatible: bool = False,
         interval: str = "1d",
     ) -> int:
-        if not bars:
+        if not bars or self._is_read_only_db_guard():
             return 0
 
         norm_iv = (interval or "1d").strip().lower()
@@ -3521,6 +3969,10 @@ class MarketDataGateway:
                             setattr(rec, col, val)
 
             db.commit()
+            try:
+                self.cache.delete(f"db_bars:{canonical_symbol}:{norm_iv}")
+            except Exception:
+                pass
             return len(rows)
         except Exception as exc:
             logger.error("Error upserting historical bars for %s: %s", canonical_symbol, exc)
@@ -3535,85 +3987,133 @@ class MarketDataGateway:
         ensure_market_tables()
         norm_iv = (interval or "1d").strip().lower()
         is_intraday = norm_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m")
-        db = SessionLocal()
-        try:
-            rows = (
-                db.query(HistoricalBar)
-                .filter_by(symbol=canonical_symbol, interval=norm_iv)
-                .order_by(HistoricalBar.date.asc())
-                .all()
-            )
-            if not rows:
-                return [], None
 
-            bars: List[Dict[str, Any]] = []
-            modes: Set[str] = set()
-            latest_updated: Optional[datetime] = None
-            last_source: Optional[str] = None
-            last_tz: Optional[str] = None
-            last_ccy: Optional[str] = None
+        use_remote_cache = self._should_defer_db_write()
+        db_cache_key = f"db_bars:{canonical_symbol}:{norm_iv}"
+        if use_remote_cache:
+            cached_db = self.cache.get(db_cache_key)
+            if isinstance(cached_db, tuple) and len(cached_db) == 2:
+                return list(cached_db[0]), (dict(cached_db[1]) if isinstance(cached_db[1], dict) else None)
 
-            for r in rows:
-                d_str = str(r.date).strip() if (is_intraday and r.date) else _parse_iso_bar_date(r.date)
-                if not d_str:
-                    continue
-                o = safe_float(r.open)
-                h = safe_float(r.high)
-                l = safe_float(r.low)
-                c = safe_float(r.close)
-                v = safe_float(r.volume)
-                if o is None or h is None or l is None or c is None:
-                    continue
-                if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
-                    continue
-                o_r = round(o, 8)
-                h_r = round(max(h, o, c), 8)
-                l_r = round(min(l, o, c), 8)
-                c_r = round(c, 8)
-                if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
-                    continue
-                bar_item: Dict[str, Any] = {
-                    "date": d_str,
-                    "open": o_r,
-                    "high": h_r,
-                    "low": l_r,
-                    "close": c_r,
-                    "volume": round(max(0.0, v if v is not None else 0.0), 8),
+        def _query_db() -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+            db = SessionLocal()
+            try:
+                rows = (
+                    db.query(
+                        HistoricalBar.date,
+                        HistoricalBar.open,
+                        HistoricalBar.high,
+                        HistoricalBar.low,
+                        HistoricalBar.close,
+                        HistoricalBar.volume,
+                        HistoricalBar.amount,
+                        HistoricalBar.turnover_rate,
+                        HistoricalBar.adjustment_mode,
+                        HistoricalBar.source,
+                        HistoricalBar.market_tz,
+                        HistoricalBar.currency,
+                        HistoricalBar.updated_at,
+                    )
+                    .filter_by(symbol=canonical_symbol, interval=norm_iv)
+                    .order_by(HistoricalBar.date.asc())
+                    .all()
+                )
+                if not rows:
+                    return [], None
+
+                bars: List[Dict[str, Any]] = []
+                modes: Set[str] = set()
+                latest_updated: Optional[datetime] = None
+                last_source: Optional[str] = None
+                last_tz: Optional[str] = None
+                last_ccy: Optional[str] = None
+
+                for (
+                    r_date,
+                    r_open,
+                    r_high,
+                    r_low,
+                    r_close,
+                    r_volume,
+                    r_amount,
+                    r_turnover_rate,
+                    r_adjustment_mode,
+                    r_source,
+                    r_market_tz,
+                    r_currency,
+                    r_updated_at,
+                ) in rows:
+                    d_str = str(r_date).strip() if (is_intraday and r_date) else _parse_iso_bar_date(r_date)
+                    if not d_str:
+                        continue
+                    o = safe_float(r_open)
+                    h = safe_float(r_high)
+                    l = safe_float(r_low)
+                    c = safe_float(r_close)
+                    v = safe_float(r_volume)
+                    if o is None or h is None or l is None or c is None:
+                        continue
+                    if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
+                        continue
+                    o_r = round(o, 8)
+                    h_r = round(max(h, o, c), 8)
+                    l_r = round(min(l, o, c), 8)
+                    c_r = round(c, 8)
+                    if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
+                        continue
+                    bar_item: Dict[str, Any] = {
+                        "date": d_str,
+                        "open": o_r,
+                        "high": h_r,
+                        "low": l_r,
+                        "close": c_r,
+                        "volume": round(max(0.0, v if v is not None else 0.0), 8),
+                    }
+                    if r_amount is not None and math.isfinite(float(r_amount)) and float(r_amount) >= 0.0:
+                        bar_item["amount"] = round(float(r_amount), 4)
+                    if (
+                        r_turnover_rate is not None
+                        and math.isfinite(float(r_turnover_rate))
+                        and float(r_turnover_rate) >= 0.0
+                    ):
+                        bar_item["turnover_rate"] = round(float(r_turnover_rate), 6)
+                    bars.append(bar_item)
+                    modes.add(r_adjustment_mode if r_adjustment_mode else "unknown")
+                    if r_source:
+                        last_source = r_source
+                    if r_market_tz:
+                        last_tz = r_market_tz
+                    if r_currency:
+                        last_ccy = r_currency
+                    if r_updated_at is not None:
+                        if latest_updated is None or r_updated_at > latest_updated:
+                            latest_updated = r_updated_at
+
+                if not bars:
+                    return [], None
+
+                updated_iso = (
+                    latest_updated.replace(tzinfo=timezone.utc).isoformat()
+                    if latest_updated is not None
+                    else datetime.now(timezone.utc).isoformat()
+                )
+                meta = {
+                    "source": last_source or "local_db_cache",
+                    "updated_at": updated_iso,
+                    "market_tz": last_tz,
+                    "currency": last_ccy,
+                    "adjustment_modes": modes,
                 }
-                if r.amount is not None and math.isfinite(float(r.amount)) and float(r.amount) >= 0.0:
-                    bar_item["amount"] = round(float(r.amount), 4)
-                if r.turnover_rate is not None and math.isfinite(float(r.turnover_rate)) and float(r.turnover_rate) >= 0.0:
-                    bar_item["turnover_rate"] = round(float(r.turnover_rate), 6)
-                bars.append(bar_item)
-                modes.add(r.adjustment_mode if r.adjustment_mode else "unknown")
-                if r.source:
-                    last_source = r.source
-                if r.market_tz:
-                    last_tz = r.market_tz
-                if r.currency:
-                    last_ccy = r.currency
-                if r.updated_at is not None:
-                    if latest_updated is None or r.updated_at > latest_updated:
-                        latest_updated = r.updated_at
+                if use_remote_cache:
+                    self.cache.set(db_cache_key, (bars, meta), ttl_seconds=60)
+                return bars, meta
+            finally:
+                db.close()
 
-            if not bars:
-                return [], None
-
-            updated_iso = (
-                latest_updated.replace(tzinfo=timezone.utc).isoformat()
-                if latest_updated is not None
-                else datetime.now(timezone.utc).isoformat()
-            )
-            meta = {
-                "source": last_source or "local_db_cache",
-                "updated_at": updated_iso,
-                "market_tz": last_tz,
-                "currency": last_ccy,
-                "adjustment_modes": modes,
-            }
-            return bars, meta
-        finally:
-            db.close()
+        if use_remote_cache:
+            res, _ = self.resilience.run_coalesced(f"load_db_bars:{canonical_symbol}:{norm_iv}", _query_db)
+            return list(res[0]), (dict(res[1]) if isinstance(res[1], dict) else None)
+        return _query_db()
 
     def _upsert_fundamentals_to_db(self, snapshot: Dict[str, Any]) -> None:
         canonical = snapshot["canonical_symbol"]

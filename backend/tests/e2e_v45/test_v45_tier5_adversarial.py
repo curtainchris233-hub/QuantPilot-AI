@@ -78,9 +78,22 @@ def test_t5_adv02_local_research_cannot_escalate_to_cloud_live_or_monitor(
 
     r_ks = local_research_client.post(
         "/api/trading/kill-switch",
-        json={"active": True, "reason": "adversarial local escalation attempt"},
+        json={"active": True, "scope": "live", "reason": "adversarial local escalation attempt"},
     )
     v45_helpers.assert_error_code(r_ks, 403, "LOCAL_ADMIN_FORBIDDEN")
+
+    r_live_order = local_research_client.post(
+        "/api/trading/orders/intent",
+        json={
+            "symbol": "NVDA",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "quantity": 1,
+            "broker": "okx",
+            "environment": "LIVE",
+        },
+    )
+    v45_helpers.assert_error_code(r_live_order, 403, "LOCAL_ADMIN_FORBIDDEN")
 
 
 @pytest.mark.tier5

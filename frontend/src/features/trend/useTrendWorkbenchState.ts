@@ -348,7 +348,7 @@ export function useTrendWorkbenchState() {
         order_type: "LIMIT",
         quantity: Number(sendQty),
         limit_price: limitPx,
-        reference_price: matchedAnalysis.replay.cutoff_close,
+        reference_price: null,
         stop_loss_price: matchedAnalysis.plan.stop_loss,
         take_profit_price: matchedAnalysis.plan.target_1,
         currency: inferCurrencyFromSymbol(matchedAnalysis.canonical_symbol, matchedAnalysis.currency),

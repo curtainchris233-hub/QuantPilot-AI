@@ -39,6 +39,16 @@ def qp023_version_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(database, "resolve_user_data_dir", lambda: None)
     database.rebind_database_engine(f"sqlite:///{tmp_path / 'qp023_versions.sqlite3'}")
     database.init_db()
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 100.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     client = TestClient(app)
     try:
         yield client
@@ -231,6 +241,7 @@ def test_legacy_strategy_positions_conflict_aborts_before_any_data_change(
 
 def test_same_strategy_id_different_versions_keep_isolated_positions_and_sell_guard(
     qp023_version_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     accounts = qp023_version_client.get("/api/trading/accounts")
     assert accounts.status_code == 200, accounts.text
@@ -264,6 +275,16 @@ def test_same_strategy_id_different_versions_keep_isolated_positions_and_sell_gu
         (502, 4.0),
     ]
 
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 110.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     oversized_sell = qp023_version_client.post(
         "/api/trading/orders/intent",
         json=_order_payload(

@@ -83,16 +83,35 @@ def _get_exchange_calendar(code: str):
         return None
 
 
+def _extra_holidays_map() -> Dict[str, set]:
+    """Read optional operator holiday overrides from cached runtime_config without triggering cold DB I/O.
+
+    `runtime_config._merge_stored()` does not store `market_holidays`, so querying remote DB
+    from every live quote thread would cause a cold-start connection stampede for no benefit.
+    Honors any already-cached runtime_config or test-monkeypatched `get_runtime_config`.
+    """
+    try:
+        import runtime_config as _rc
+
+        # If tests monkeypatched `get_runtime_config`, honor it directly; otherwise use non-blocking cache.
+        fn = getattr(_rc, "get_runtime_config", None)
+        is_original = getattr(fn, "__module__", "") == "runtime_config" and getattr(fn, "__name__", "") == "get_runtime_config"
+        cfg = _rc.get_cached_runtime_config() if is_original else (fn() if callable(fn) else None)
+        raw = (cfg or {}).get("market_holidays") or {}
+        if not isinstance(raw, dict):
+            return {}
+        out: Dict[str, set] = {}
+        for mkt_key, vals in raw.items():
+            if vals:
+                out[str(mkt_key).strip().upper()] = {str(v)[:10] for v in vals if v}
+        return out
+    except Exception:
+        return {}
+
+
 def _extra_holidays(market: str) -> set:
     """Optional operator overrides: runtime_config ``market_holidays`` {"CN": ["2027-01-01", ...]}."""
-    try:
-        from runtime_config import get_runtime_config
-
-        raw = (get_runtime_config() or {}).get("market_holidays") or {}
-        vals = raw.get(market) or []
-        return {str(v)[:10] for v in vals if v}
-    except Exception:
-        return set()
+    return _extra_holidays_map().get(str(market or "").strip().upper(), set())
 
 
 def _calendar_covers(cal, d: date) -> bool:
@@ -104,12 +123,18 @@ def _calendar_covers(cal, d: date) -> bool:
         return False
 
 
-def is_trading_day(market: str, d: date) -> Tuple[bool, str]:
+def is_trading_day(
+    market: str,
+    d: date,
+    *,
+    extra_holidays: Optional[set] = None,
+) -> Tuple[bool, str]:
     """Return ``(is_session, calendar_mode)`` for a market-local calendar date."""
     mkt = normalize_market(market)
     if mkt == "CRYPTO":
         return True, CALENDAR_MODE_24X7
-    if d.isoformat() in _extra_holidays(mkt):
+    holidays = _extra_holidays(mkt) if extra_holidays is None else extra_holidays
+    if d.isoformat() in holidays:
         return False, CALENDAR_MODE_EXCHANGE
     cal = _get_exchange_calendar(MARKET_EXCHANGE_CODE[mkt])
     if cal is not None and _calendar_covers(cal, d):
@@ -137,20 +162,38 @@ def session_close_utc(market: str, d: date) -> Optional[datetime]:
     return datetime.combine(d, _FALLBACK_CLOSE[mkt], tzinfo=tz).astimezone(timezone.utc)
 
 
-def previous_session(market: str, d: date, inclusive: bool = True, max_lookback: int = 20) -> Optional[date]:
+def previous_session(
+    market: str,
+    d: date,
+    inclusive: bool = True,
+    max_lookback: int = 20,
+    *,
+    extra_holidays: Optional[set] = None,
+) -> Optional[date]:
+    mkt = normalize_market(market)
+    holidays = _extra_holidays(mkt) if (extra_holidays is None and mkt != "CRYPTO") else extra_holidays
     cur = d if inclusive else d - timedelta(days=1)
     for _ in range(max_lookback):
-        ok, _mode = is_trading_day(market, cur)
+        ok, _mode = is_trading_day(mkt, cur, extra_holidays=holidays)
         if ok:
             return cur
         cur -= timedelta(days=1)
     return None
 
 
-def next_session(market: str, d: date, inclusive: bool = False, max_lookahead: int = 20) -> Optional[date]:
+def next_session(
+    market: str,
+    d: date,
+    inclusive: bool = False,
+    max_lookahead: int = 20,
+    *,
+    extra_holidays: Optional[set] = None,
+) -> Optional[date]:
+    mkt = normalize_market(market)
+    holidays = _extra_holidays(mkt) if (extra_holidays is None and mkt != "CRYPTO") else extra_holidays
     cur = d if inclusive else d + timedelta(days=1)
     for _ in range(max_lookahead):
-        ok, _mode = is_trading_day(market, cur)
+        ok, _mode = is_trading_day(mkt, cur, extra_holidays=holidays)
         if ok:
             return cur
         cur += timedelta(days=1)
@@ -202,7 +245,8 @@ def market_session_context(market: str, now_utc: Optional[datetime] = None) -> D
     tz = ZoneInfo(MARKET_TZ[mkt])
     local_now = now.astimezone(tz)
     local_today = local_now.date()
-    today_ok, mode_today = is_trading_day(mkt, local_today)
+    holidays = _extra_holidays(mkt)
+    today_ok, mode_today = is_trading_day(mkt, local_today, extra_holidays=holidays)
 
     # Latest *completed* session: today if already past close, else the previous session.
     last_completed: Optional[date] = None
@@ -212,16 +256,20 @@ def market_session_context(market: str, now_utc: Optional[datetime] = None) -> D
         if close_today is not None and now >= close_today:
             last_completed, last_close = local_today, close_today
     if last_completed is None:
-        last_completed = previous_session(mkt, local_today, inclusive=False)
+        last_completed = previous_session(mkt, local_today, inclusive=False, extra_holidays=holidays)
         last_close = session_close_utc(mkt, last_completed) if last_completed else None
 
     modes = {mode_today}
     if last_completed is not None:
-        modes.add(is_trading_day(mkt, last_completed)[1])
+        modes.add(is_trading_day(mkt, last_completed, extra_holidays=holidays)[1])
     calendar_mode = CALENDAR_MODE_FALLBACK if CALENDAR_MODE_FALLBACK in modes else CALENDAR_MODE_EXCHANGE
 
     fresh = bool(last_close is not None and (now - last_close) <= FRESH_SESSION_WINDOW)
-    nxt = local_today if (today_ok and (last_completed != local_today)) else next_session(mkt, local_today)
+    nxt = (
+        local_today
+        if (today_ok and (last_completed != local_today))
+        else next_session(mkt, local_today, extra_holidays=holidays)
+    )
 
     if fresh:
         status_zh = f"最近交易日 {last_completed.isoformat()} 已收盘，展示该交易日收盘数据"
@@ -254,12 +302,13 @@ def upcoming_closures(market: str, start: date, days: int = 7) -> List[Dict[str,
     mkt = normalize_market(market)
     if mkt == "CRYPTO":
         return []
+    holidays = _extra_holidays(mkt)
     out: List[Dict[str, Any]] = []
     for i in range(days):
         d = start + timedelta(days=i)
         if d.weekday() >= 5:
             continue
-        ok, mode = is_trading_day(mkt, d)
+        ok, mode = is_trading_day(mkt, d, extra_holidays=holidays)
         if not ok:
             out.append({"market": mkt, "date": d.isoformat(), "label_zh": MARKET_LABEL_ZH[mkt], "calendar_mode": mode})
     return out
@@ -308,9 +357,16 @@ _WORKBENCH_LABEL_ZH: Dict[str, str] = {
 def _session_bounds_utc(
     mkt: str,
     d: date,
+    *,
+    extra_holidays: Optional[set] = None,
+    trading_day_result: Optional[Tuple[bool, str]] = None,
 ) -> Tuple[Optional[datetime], Optional[datetime], Optional[datetime], Optional[datetime], bool, str]:
     """Return ``(open_utc, break_start_utc, break_end_utc, close_utc, is_early_close, mode)`` for session ``d``."""
-    ok, mode = is_trading_day(mkt, d)
+    ok, mode = (
+        trading_day_result
+        if trading_day_result is not None
+        else is_trading_day(mkt, d, extra_holidays=extra_holidays)
+    )
     if not ok or mkt == "CRYPTO":
         return None, None, None, None, False, mode
 
@@ -377,7 +433,12 @@ def _fmt_countdown_zh(seconds_left: float, prefix: str) -> str:
     return f"{prefix} {mins}m"
 
 
-def get_live_market_session(market: str, now_utc: Optional[datetime] = None) -> Dict[str, Any]:
+def get_live_market_session(
+    market: str,
+    now_utc: Optional[datetime] = None,
+    *,
+    extra_holidays: Optional[set] = None,
+) -> Dict[str, Any]:
     """Authoritative live trading session clock honoring holidays, early closes, DST, lunch breaks & 24/7 crypto."""
     mkt = normalize_market(market)
     now = now_utc or datetime.now(timezone.utc)
@@ -413,10 +474,15 @@ def get_live_market_session(market: str, now_utc: Optional[datetime] = None) -> 
     tz = ZoneInfo(MARKET_TZ[mkt])
     local = now.astimezone(tz)
     local_today = local.date()
-    t_local = local.time()
-    today_ok, cal_mode = is_trading_day(mkt, local_today)
+    holidays = _extra_holidays(mkt) if extra_holidays is None else extra_holidays
+    today_ok, cal_mode = is_trading_day(mkt, local_today, extra_holidays=holidays)
 
-    open_utc, bs_utc, be_utc, close_utc, is_early_close, bound_mode = _session_bounds_utc(mkt, local_today)
+    open_utc, bs_utc, be_utc, close_utc, is_early_close, bound_mode = _session_bounds_utc(
+        mkt,
+        local_today,
+        extra_holidays=holidays,
+        trading_day_result=(today_ok, cal_mode),
+    )
     if bound_mode == CALENDAR_MODE_FALLBACK:
         cal_mode = CALENDAR_MODE_FALLBACK
 
@@ -431,9 +497,14 @@ def get_live_market_session(market: str, now_utc: Optional[datetime] = None) -> 
     if not today_ok or open_utc is None or close_utc is None:
         status = "CLOSED"
         status_label = "法定节假日休市" if is_holiday else "周末休市"
-        nxt_d = next_session(mkt, local_today, inclusive=False)
+        nxt_d = next_session(mkt, local_today, inclusive=False, extra_holidays=holidays)
         if nxt_d is not None:
-            nxt_open, *_ = _session_bounds_utc(mkt, nxt_d)
+            nxt_open, *_ = _session_bounds_utc(
+                mkt,
+                nxt_d,
+                extra_holidays=holidays,
+                trading_day_result=(True, cal_mode),
+            )
             if nxt_open is not None:
                 next_transition_utc = nxt_open
                 next_transition_kind = "OPEN"
@@ -495,15 +566,24 @@ def get_live_market_session(market: str, now_utc: Optional[datetime] = None) -> 
                     status_label = f"提前收盘已休市（{close_local_str}）"
                 else:
                     status_label = "已收盘"
-                nxt_d = next_session(mkt, local_today, inclusive=False)
+                nxt_d = next_session(mkt, local_today, inclusive=False, extra_holidays=holidays)
                 if nxt_d is not None:
-                    nxt_open, *_ = _session_bounds_utc(mkt, nxt_d)
+                    nxt_open, *_ = _session_bounds_utc(
+                        mkt,
+                        nxt_d,
+                        extra_holidays=holidays,
+                        trading_day_result=(True, cal_mode),
+                    )
                     if nxt_open is not None:
                         next_transition_utc = nxt_open
                         next_transition_kind = "OPEN"
                         countdown_label = _fmt_countdown_zh((nxt_open - now).total_seconds(), "距下轮开盘")
 
-    last_comp = local_today if (today_ok and close_utc is not None and now >= close_utc) else previous_session(mkt, local_today, inclusive=False)
+    last_comp = (
+        local_today
+        if (today_ok and close_utc is not None and now >= close_utc)
+        else previous_session(mkt, local_today, inclusive=False, extra_holidays=holidays)
+    )
 
     return {
         "market": _WORKBENCH_MARKET_KEY[mkt],
@@ -530,7 +610,19 @@ def get_live_market_session(market: str, now_utc: Optional[datetime] = None) -> 
     }
 
 
-def get_all_live_market_sessions(now_utc: Optional[datetime] = None) -> List[Dict[str, Any]]:
-    """Return authoritative live session states for US, CN, HK, and 24/7 Crypto."""
-    return [get_live_market_session(m, now_utc=now_utc) for m in ("US", "CN", "HK", "CRYPTO")]
+def get_all_live_market_sessions(
+    now_utc: Optional[datetime] = None,
+    *,
+    markets: Tuple[str, ...] = ("US", "CN", "HK", "CRYPTO"),
+) -> List[Dict[str, Any]]:
+    """Return authoritative live session states with a single runtime_config holiday lookup."""
+    holidays_map = _extra_holidays_map()
+    return [
+        get_live_market_session(
+            m,
+            now_utc=now_utc,
+            extra_holidays=holidays_map.get(m, set()),
+        )
+        for m in markets
+    ]
 

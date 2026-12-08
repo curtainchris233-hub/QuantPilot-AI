@@ -3101,13 +3101,17 @@ export interface components {
     };
     SystemHealthResponse: {
       app_name: string;
+      app_version?: string | null;
       auth_context?: Record<string, unknown>;
       cache_stats?: Record<string, unknown>;
       cache_type: string;
       checked_at: string;
+      data_version?: number | null;
       database_connected: boolean;
       database_error?: string | null;
       database_url_masked: string;
+      db_schema_version?: string | null;
+      db_table_count?: number | null;
       environment: string;
       persistence_backend: string;
       probe_latency_ms: number;
@@ -3587,8 +3591,13 @@ export interface components {
     };
     WatchlistResponse: {
       count: number;
+      has_more?: boolean | null;
       items?: Array<Record<string, unknown>>;
+      limit?: number | null;
+      loaded_count?: number | null;
+      offset?: number | null;
       persisted: boolean;
+      total_count?: number | null;
       updated_at?: string | null;
       [key: string]: unknown;
     };
@@ -10472,7 +10481,10 @@ export interface operations {
   workbench_get_watchlist_api_workbench_watchlist_get: {
     parameters: {
       path?: never;
-      query?: never;
+      query?: {
+        limit?: number | null;
+        offset?: number;
+      };
       header?: never;
     };
     requestBody?: never;
@@ -10480,6 +10492,11 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["WatchlistResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

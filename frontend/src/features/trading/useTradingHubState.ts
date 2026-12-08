@@ -39,6 +39,7 @@ import {
 import { inferCurrencyFromSymbol, normalizeSymbolInput } from "@/lib/format";
 import { useToast } from "@/components/motion";
 import { usePreferences } from "@/lib/preferences";
+import { resolveTradingWriteCapabilities } from "@/lib/tradingWritePolicy";
 import { useViewer } from "@/lib/viewer";
 import { fmtMoney } from "@/components/ui";
 import { TRADING_MODE_META } from "./TradingVisitorHub";
@@ -56,7 +57,9 @@ export function useTradingHubState() {
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const { privacyMasked } = usePreferences();
-  const { ready, canAccessPrivate } = useViewer();
+  const { ready, canAccessPrivate, runtimeMode } = useViewer();
+  const writeCaps = useMemo(() => resolveTradingWriteCapabilities(runtimeMode), [runtimeMode]);
+  const submittingOrderRef = useRef(false);
 
   const rawTab = searchParams.get("tab") as TradingTab | null;
   const initialTab: TradingTab = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "overview";
@@ -205,7 +208,14 @@ export function useTradingHubState() {
         });
       }
       setOrderForm((prev) => {
-        if (prev.account_id || !ov.accounts.length) return prev;
+        if (!ov.accounts.length) return prev;
+        if (writeCaps.isLocalResearchMode) {
+          const current = ov.accounts.find((a) => String(a.id) === prev.account_id);
+          if (current && writeCaps.canTradeAccount(current)) return prev;
+          const paperAcct = ov.accounts.find((a) => writeCaps.canTradeAccount(a));
+          return paperAcct ? { ...prev, account_id: String(paperAcct.id) } : prev;
+        }
+        if (prev.account_id) return prev;
         const firstTradable = ov.accounts.find((a) => a.access_mode !== "READ_ONLY") || ov.accounts[0];
         return { ...prev, account_id: String(firstTradable.id) };
       });
@@ -215,7 +225,7 @@ export function useTradingHubState() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [writeCaps]);
 
   useEffect(() => {
     if (!ready || !canAccessPrivate) return;
@@ -268,6 +278,10 @@ export function useTradingHubState() {
 
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!writeCaps.canMutateAccounts) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setCreatingAcct(true);
     try {
       const res = await createBrokerAccount({
@@ -296,6 +310,10 @@ export function useTradingHubState() {
   };
 
   const handleTestAccount = async (acct: BrokerAccountItem) => {
+    if (!writeCaps.canMutateAccounts) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setBusyAcctId(acct.id);
     try {
       const res = await testBrokerAccount(acct.id);
@@ -313,6 +331,10 @@ export function useTradingHubState() {
   };
 
   const handleSyncAccount = async (acct: BrokerAccountItem) => {
+    if (!writeCaps.canMutateAccounts) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setBusyAcctId(acct.id);
     try {
       const res = await syncBrokerAccount(acct.id);
@@ -330,6 +352,10 @@ export function useTradingHubState() {
   };
 
   const executeToggleAccountAccess = async (acct: BrokerAccountItem) => {
+    if (!writeCaps.canMutateAccounts) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setBusyAcctId(acct.id);
     setConfirmState(null);
     const nextMode = acct.access_mode === "READ_ONLY" ? "TRADE_ENABLED" : "READ_ONLY";
@@ -349,6 +375,10 @@ export function useTradingHubState() {
   };
 
   const handleToggleAccountAccess = (acct: BrokerAccountItem) => {
+    if (!writeCaps.canMutateAccounts) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     if (acct.environment === "LIVE" && acct.access_mode === "READ_ONLY") {
       setConfirmState({ kind: "enable_live_account", acct });
       return;
@@ -357,6 +387,10 @@ export function useTradingHubState() {
   };
 
   const executeDeleteAccount = async (acct: BrokerAccountItem) => {
+    if (!writeCaps.canMutateAccounts) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setBusyAcctId(acct.id);
     setConfirmState(null);
     try {
@@ -371,6 +405,10 @@ export function useTradingHubState() {
   };
 
   const executeModeSwitch = async (nextMode: string) => {
+    if (!writeCaps.canMutateRiskPolicy) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setSavingPolicy(true);
     setConfirmState(null);
     try {
@@ -389,6 +427,10 @@ export function useTradingHubState() {
   };
 
   const handleModeClick = (nextMode: string) => {
+    if (!writeCaps.canMutateRiskPolicy) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     if (nextMode === policy?.execution_mode) return;
     if (nextMode === "LIVE_AUTO") {
       if (!policy?.live_unlocked) {
@@ -408,6 +450,10 @@ export function useTradingHubState() {
 
   const handleUnlockLive = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!writeCaps.canUnlockLive) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setUnlocking(true);
     try {
       await unlockLiveAutoTrading(unlockPhrase);
@@ -428,6 +474,10 @@ export function useTradingHubState() {
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!writeCaps.canMutateRiskPolicy) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setSavingPolicy(true);
     try {
       await updateRiskPolicy({
@@ -453,6 +503,10 @@ export function useTradingHubState() {
   };
 
   const handleReconcileOrders = async () => {
+    if (!writeCaps.canReconcileOrders) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setReconciling(true);
     try {
       const res = await reconcileExecutionOrders({ expire_pending: true });
@@ -477,15 +531,28 @@ export function useTradingHubState() {
     try {
       const res = await toggleKillSwitch({
         active: activate,
-        reason: activate ? killReason.trim() || "用户触发一键急停（Kill-Switch）" : "",
+        reason: activate
+          ? killReason.trim() ||
+            (writeCaps.killSwitchLocalPaperOnly
+              ? "用户触发本地模拟盘急停（local_paper Kill-Switch）"
+              : "用户触发一键急停（Kill-Switch）")
+          : "",
         cancel_open_orders: true,
+        scope: writeCaps.killSwitchLocalPaperOnly ? "local_paper" : undefined,
       });
       setKillReason("");
       toast({
         tone: activate ? "danger" : "success",
-        title: activate ? "全局急停 Kill-Switch 已锁定" : "全局急停已人工解除",
+        title: writeCaps.killSwitchLocalPaperOnly
+          ? activate
+            ? "本地模拟盘急停已锁定（仅 local_paper）"
+            : "本地模拟盘急停已解除"
+          : activate
+            ? "全局急停 Kill-Switch 已锁定"
+            : "全局急停已人工解除",
         description: activate
           ? res.scope?.summary_zh ||
+            res.scope?.scope_note_zh ||
             `已阻止一切新开仓，自动撤销 ${res.cancelled_orders} 笔在途/部分成交挂单${
               res.halted_bots ? `，暂停 ${res.halted_bots} 个机器人` : ""
             }（不自动市价清仓已有持仓）。`
@@ -542,25 +609,33 @@ export function useTradingHubState() {
   };
 
   const executeSubmitOrderIntent = async () => {
+    if (submittingOrderRef.current) return;
+    if (!writeCaps.canTradeAccount(selectedOrderAccount)) {
+      toast({ tone: "warn", title: "本地研究模式已禁止非模拟盘下单", description: writeCaps.frozenNonPaperOrderReasonZh });
+      return;
+    }
     const cleanSym = normalizeSymbolInput(orderForm.symbol);
     if (!cleanSym) return;
     if (cleanSym !== orderForm.symbol) {
       setOrderForm((prev) => ({ ...prev, symbol: cleanSym }));
     }
+    submittingOrderRef.current = true;
     setSubmittingOrder(true);
     setConfirmState(null);
     setOrderErr(null);
     setLastOrderEval(null);
     const isMarket = orderForm.order_type === "MARKET";
+    const clientOrderId = `QP-UI-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     try {
       const res = await submitOrderIntent({
         account_id: orderForm.account_id ? Number(orderForm.account_id) : undefined,
+        client_order_id: clientOrderId,
         symbol: cleanSym,
         side: orderForm.side,
         order_type: orderForm.order_type,
         quantity: Number(orderForm.quantity),
         limit_price: isMarket ? null : orderForm.limit_price ? Number(orderForm.limit_price) : null,
-        reference_price: orderForm.limit_price ? Number(orderForm.limit_price) : null,
+        reference_price: null,
         stop_loss_price: orderForm.stop_loss_price ? Number(orderForm.stop_loss_price) : null,
         take_profit_price: orderForm.take_profit_price ? Number(orderForm.take_profit_price) : null,
         source: "MANUAL",
@@ -592,12 +667,18 @@ export function useTradingHubState() {
       setOrderErr(msg);
       toast({ tone: "danger", title: "提交委托失败", description: msg });
     } finally {
+      submittingOrderRef.current = false;
       setSubmittingOrder(false);
     }
   };
 
   const handleOrderFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingOrderRef.current) return;
+    if (!writeCaps.canTradeAccount(selectedOrderAccount)) {
+      toast({ tone: "warn", title: "本地研究模式已禁止非模拟盘下单", description: writeCaps.frozenNonPaperOrderReasonZh });
+      return;
+    }
     if (selectedOrderAccount?.access_mode === "READ_ONLY") {
       toast({ tone: "warn", title: "该账户为只读模式", description: "请切换为可交易账户后再提交。" });
       return;
@@ -610,6 +691,10 @@ export function useTradingHubState() {
   };
 
   const executeConfirmOrder = async (ord: ExecutionOrderItem) => {
+    if (!writeCaps.canTradeOrder(ord)) {
+      toast({ tone: "warn", title: "本地研究模式已禁止确认非模拟盘委托", description: writeCaps.frozenNonPaperOrderReasonZh });
+      return;
+    }
     setBusyOrderId(ord.id);
     setConfirmState(null);
     setOrderErr(null);
@@ -631,6 +716,10 @@ export function useTradingHubState() {
   };
 
   const executeCancelOrder = async (ord: ExecutionOrderItem) => {
+    if (!writeCaps.canTradeOrder(ord)) {
+      toast({ tone: "warn", title: "本地研究模式已禁止撤销非模拟盘委托", description: writeCaps.frozenNonPaperOrderReasonZh });
+      return;
+    }
     setBusyOrderId(ord.id);
     setConfirmState(null);
     setOrderErr(null);
@@ -661,6 +750,8 @@ export function useTradingHubState() {
   return {
     ready,
     canAccessPrivate,
+    runtimeMode,
+    writeCaps,
     privacyMasked,
     rawTab,
     tab,

@@ -190,28 +190,41 @@ class LocalPaperAdapter(BaseBrokerAdapter):
             raise BrokerAdapterError("委托数量必须大于 0。", code="INVALID_QUANTITY")
 
         order_type = (req.order_type or "MARKET").upper()
-        ref_price = float(req.reference_price or 0.0)
+        market_ref_price = float(req.reference_price or 0.0)
+        if market_ref_price <= 0:
+            raise BrokerAdapterError("缺少服务端权威市价参考，拒绝撮合。", code="MARKET_QUOTE_UNAVAILABLE")
+
         limit_price = float(req.limit_price) if req.limit_price is not None and req.limit_price > 0 else None
-        base_price = float(limit_price if (order_type == "LIMIT" and limit_price is not None) else ref_price)
-        if base_price <= 0:
-            raise BrokerAdapterError("缺少有效成交参考价。", code="INVALID_PRICE")
+        if order_type == "LIMIT" and limit_price is None:
+            raise BrokerAdapterError("限价单必须指定大于 0 的限价。", code="INVALID_PRICE")
 
         is_resting_limit = False
-        if order_type == "LIMIT" and limit_price is not None and ref_price > 0:
-            if side == "BUY" and limit_price < ref_price * 0.9999:
+        if order_type == "LIMIT" and limit_price is not None:
+            if side == "BUY" and market_ref_price > limit_price:
                 is_resting_limit = True
-            elif side == "SELL" and limit_price > ref_price * 1.0001:
+            elif side == "SELL" and market_ref_price < limit_price:
                 is_resting_limit = True
 
         partial_qty = None if is_resting_limit else self._resolve_partial_fill_qty(req)
         exec_qty = float(partial_qty if partial_qty is not None else req.quantity)
 
-        fill_price = round(
-            base_price * (1.0 + self.SLIPPAGE_RATE)
-            if side == "BUY"
-            else base_price * (1.0 - self.SLIPPAGE_RATE),
-            6,
-        )
+        if order_type == "LIMIT" and limit_price is not None:
+            if side == "BUY":
+                exec_base = min(limit_price, market_ref_price)
+                fill_price = round(min(limit_price, exec_base * (1.0 + self.SLIPPAGE_RATE)), 6)
+            else:
+                exec_base = max(limit_price, market_ref_price)
+                fill_price = round(max(limit_price, exec_base * (1.0 - self.SLIPPAGE_RATE)), 6)
+            order_record_price = limit_price
+        else:
+            exec_base = market_ref_price
+            fill_price = round(
+                exec_base * (1.0 + self.SLIPPAGE_RATE)
+                if side == "BUY"
+                else exec_base * (1.0 - self.SLIPPAGE_RATE),
+                6,
+            )
+            order_record_price = market_ref_price
 
         db = SessionLocal()
         try:
@@ -237,7 +250,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
 
             # Unmarketable LIMIT order rests on the simulated book as SUBMITTED (cancellable / kill-switchable).
             if is_resting_limit:
-                est_notional = round(base_price * float(req.quantity), 4)
+                est_notional = round(order_record_price * float(req.quantity), 4)
                 est_fee = round(
                     max(
                         est_notional * self.COMMISSION_RATE,
@@ -261,7 +274,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                     side=side,
                     order_type=order_type,
                     quantity=float(req.quantity),
-                    price=base_price,
+                    price=order_record_price,
                     filled_price=None,
                     status="SUBMITTED",
                     commission=0.0,
@@ -283,7 +296,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                     filled_qty=0.0,
                     filled_avg_price=0.0,
                     fee=0.0,
-                    message=f"本地模拟盘限价单已挂单（限价 {base_price:.4f}，参考价 {ref_price:.4f}）。",
+                    message=f"本地模拟盘限价单已挂单（限价 {order_record_price:.4f}，服务端市价 {market_ref_price:.4f}）。",
                 )
 
             notional = round(fill_price * exec_qty, 4)
@@ -358,11 +371,11 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                 side=side,
                 order_type=order_type,
                 quantity=exec_qty,
-                price=base_price,
+                price=order_record_price,
                 filled_price=fill_price,
                 status=ack_status,
                 commission=fee,
-                slippage=round(abs(fill_price - base_price) * exec_qty, 4),
+                slippage=round(abs(fill_price - exec_base) * exec_qty, 4),
                 notional=notional,
                 cash_after=float(acct.cash),
                 currency=native_ccy,

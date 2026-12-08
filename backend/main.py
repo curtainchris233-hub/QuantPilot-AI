@@ -95,6 +95,32 @@ def _run_bootstrap_tasks() -> None:
         logger.warning(f"Default shadow fleet bootstrap skipped: {exc}")
 
 
+def _run_startup_quote_warmup() -> None:
+    try:
+        from intelligence.workbench_service import warmup_workbench_quotes
+
+        res = warmup_workbench_quotes()
+        logger.info(
+            "Startup non-blocking quote warmup completed (%s/%s symbols warmed).",
+            res.get("warmed", 0),
+            res.get("requested", 0),
+        )
+    except Exception as exc:
+        logger.debug("Startup quote warmup skipped: %s", exc)
+
+
+def _should_run_startup_warmup() -> bool:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    if os.environ.get("QP_DISABLE_STARTUP_WARMUP", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    return True
+
+
+def _is_read_only_db_guard() -> bool:
+    return os.environ.get("QP_DB_READ_ONLY_GUARD", "").strip().lower() in ("1", "true", "yes")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup:
@@ -102,7 +128,10 @@ async def lifespan(app: FastAPI):
     logger.info(
         f"Starting {settings.APP_NAME} v{settings.APP_VERSION} (runtime_mode={get_effective_runtime_mode()})..."
     )
-    if _cloud_pg_schema_ready():
+    if _is_read_only_db_guard():
+        database.mark_all_tables_ready_read_only()
+        logger.info("QP_DB_READ_ONLY_GUARD enabled: skipping startup DDL/migrations/seed writes.")
+    elif _cloud_pg_schema_ready():
         logger.info("Fast cloud cold-wake enabled (PostgreSQL schema present); deferring DDL/fleet sync to background thread.")
         threading.Thread(target=_run_bootstrap_tasks, name="qp-cloud-bootstrap", daemon=True).start()
     else:
@@ -118,6 +147,8 @@ async def lifespan(app: FastAPI):
                 )
         except Exception as e:
             logger.warning(f"Default shadow fleet bootstrap skipped: {e}")
+    if _should_run_startup_warmup():
+        threading.Thread(target=_run_startup_quote_warmup, name="qp-quote-warmup", daemon=True).start()
     if is_scheduler_enabled():
         try:
             start_scheduler()
@@ -249,45 +280,72 @@ app.include_router(engine_router)
 app.include_router(securities_router)
 
 
-_HEALTHZ_DB_CACHE: dict[str, object] = {"checked_mono": 0.0, "ok": False, "ms": None}
+_HEALTHZ_DB_CACHE: dict[str, object] = {
+    "engine_id": None,
+    "checked_mono": 0.0,
+    "ok": False,
+    "ms": None,
+    "table_count": None,
+}
 
 
 @app.get("/healthz", include_in_schema=False)
 def healthz(response: Response, deep: bool = False):
     import time as _time
 
-    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    eng = database.engine
+    eng_id = id(eng)
+    db_dialect = getattr(eng.dialect, "name", "unknown")
     git_sha = os.environ.get("GIT_COMMIT_SHA", "local").strip() or "local"
-    table_count = 0
+    table_count: int | None = None
     data_version = None
     now_mono = _time.monotonic()
-    # In cloud PostgreSQL (Neon Serverless), cache the SELECT 1 ping for 600s unless ?deep=true
+    # In cloud PostgreSQL (Neon Serverless), cache the SELECT 1 ping + table count for 600s unless ?deep=true
     # so 30s container healthchecks never keep Neon compute awake 24/7 (C01 / C06).
+    cache_matches_engine = _HEALTHZ_DB_CACHE.get("engine_id") == eng_id
     skip_pg_ping = (
         not deep
         and db_dialect != "sqlite"
-        and _HEALTHZ_DB_CACHE["ok"]
-        and (now_mono - float(_HEALTHZ_DB_CACHE["checked_mono"])) < 600.0
+        and cache_matches_engine
+        and bool(_HEALTHZ_DB_CACHE.get("ok"))
+        and (now_mono - float(_HEALTHZ_DB_CACHE.get("checked_mono") or 0.0)) < 600.0
     )
-    db_latency_ms = _HEALTHZ_DB_CACHE["ms"]
-    if not skip_pg_ping:
+    db_latency_ms = _HEALTHZ_DB_CACHE.get("ms") if cache_matches_engine else None
+    if skip_pg_ping:
+        cached_tc = _HEALTHZ_DB_CACHE.get("table_count")
+        table_count = int(cached_tc) if isinstance(cached_tc, int) else None
+    else:
         t0 = _time.monotonic()
         try:
-            with database.engine.connect() as connection:
+            with eng.connect() as connection:
                 connection.exec_driver_sql("SELECT 1")
+                table_count = database.query_database_table_count(connection, db_dialect)
                 if db_dialect == "sqlite":
-                    row = connection.exec_driver_sql(
-                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
-                    ).fetchone()
-                    table_count = int(row[0]) if row else 0
                     dv_row = connection.exec_driver_sql("PRAGMA data_version").fetchone()
                     data_version = int(dv_row[0]) if dv_row else None
             db_latency_ms = round((_time.monotonic() - t0) * 1000.0, 1)
-            _HEALTHZ_DB_CACHE.update({"checked_mono": now_mono, "ok": True, "ms": db_latency_ms})
+            _HEALTHZ_DB_CACHE.update(
+                {
+                    "engine_id": eng_id,
+                    "checked_mono": now_mono,
+                    "ok": True,
+                    "ms": db_latency_ms,
+                    "table_count": table_count,
+                }
+            )
         except SQLAlchemyError:
-            _HEALTHZ_DB_CACHE.update({"checked_mono": now_mono, "ok": False, "ms": None})
+            _HEALTHZ_DB_CACHE.update(
+                {
+                    "engine_id": eng_id,
+                    "checked_mono": now_mono,
+                    "ok": False,
+                    "ms": None,
+                    "table_count": None,
+                }
+            )
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             return {"status": "DEGRADED", "version": settings.APP_VERSION, "git_sha": git_sha}
+    db_schema_version = f"{settings.APP_VERSION}#{table_count}" if table_count is not None else None
     return {
         "status": "HEALTHY",
         "version": settings.APP_VERSION,
@@ -295,7 +353,8 @@ def healthz(response: Response, deep: bool = False):
         "git_sha": git_sha,
         "db_dialect": db_dialect,
         "db_latency_ms": db_latency_ms,
-        "db_schema_version": f"{settings.APP_VERSION}#{table_count}",
+        "db_table_count": table_count,
+        "db_schema_version": db_schema_version,
         "data_version": data_version,
         "live_trading_enabled": False,
     }

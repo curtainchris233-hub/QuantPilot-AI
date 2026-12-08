@@ -189,7 +189,7 @@ def _parse_cboe_timestamp(raw_ts: Any) -> Optional[str]:
     return None
 
 
-def fetch_cboe_quote(ident: Dict[str, str], timeout: float = 6.0) -> Dict[str, Any]:
+def fetch_cboe_quote(ident: Dict[str, str], timeout: float = 2.5) -> Dict[str, Any]:
     cboe_sym = _cboe_symbol_for(ident)
     if not cboe_sym:
         raise RuntimeError(f"CBOE CDN does not support {ident['canonical']}")

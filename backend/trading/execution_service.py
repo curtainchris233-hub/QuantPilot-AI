@@ -14,10 +14,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Generator, List, Optional
 
 import httpx
-from sqlalchemy import text as sa_text
+from sqlalchemy import func, text as sa_text
 from sqlalchemy.exc import IntegrityError
 
 import database
+from security.local_auth import (
+    QuantPilotHttpError,
+    enforce_local_paper_account_scope,
+    enforce_local_paper_kill_switch_payload,
+    enforce_local_paper_order_scope,
+    is_local_research_mode,
+)
 from data_gateway.gateway import gateway
 from data_gateway.symbols import crypto_okx_inst_id, resolve_symbol_identity
 from database import Base, ensure_default_account
@@ -62,6 +69,24 @@ _ADAPTER_HTTP_CLIENT_FACTORY: Optional[Callable[[BrokerAccount], Optional[httpx.
 _oms_m4_schema_lock = threading.Lock()
 _oms_m4_ready_engine_id: Optional[int] = None
 _EXECUTOR_LEASE_EPOCH = datetime(1970, 1, 1, 0, 0, 0)
+_CLIENT_ORDER_LOCKS_GUARD = threading.Lock()
+_CLIENT_ORDER_LOCKS: Dict[str, threading.Lock] = {}
+
+
+@contextmanager
+def _client_order_id_lock(client_order_id: str) -> Generator[None, None, None]:
+    """Serialize concurrent retries sharing the exact same `client_order_id` without blocking distinct orders."""
+    with _CLIENT_ORDER_LOCKS_GUARD:
+        if len(_CLIENT_ORDER_LOCKS) > 2048:
+            idle_keys = [k for k, lk in _CLIENT_ORDER_LOCKS.items() if not lk.locked()]
+            for k in idle_keys[:1024]:
+                _CLIENT_ORDER_LOCKS.pop(k, None)
+        lk = _CLIENT_ORDER_LOCKS.get(client_order_id)
+        if lk is None:
+            lk = threading.Lock()
+            _CLIENT_ORDER_LOCKS[client_order_id] = lk
+    with lk:
+        yield
 
 
 def SessionLocal():
@@ -623,12 +648,14 @@ def list_execution_fills(
 
 
 def _ensure_defaults(db) -> tuple[BrokerAccount, RiskPolicy]:
-    """Ensure built-in Local Paper account and singleton RiskPolicy row exist."""
+    """Ensure built-in Local Paper account and singleton RiskPolicy row exist (zero DB writes when already present)."""
+    mutated = False
     policy = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
     if policy is None:
         policy = RiskPolicy()
         db.add(policy)
         db.flush()
+        mutated = True
 
     local_acct = db.query(BrokerAccount).filter_by(broker="local_paper").first()
     if local_acct is None:
@@ -645,10 +672,12 @@ def _ensure_defaults(db) -> tuple[BrokerAccount, RiskPolicy]:
         )
         db.add(local_acct)
         db.flush()
+        mutated = True
 
-    db.commit()
-    db.refresh(local_acct)
-    db.refresh(policy)
+    if mutated:
+        db.commit()
+        db.refresh(local_acct)
+        db.refresh(policy)
     return local_acct, policy
 
 
@@ -987,24 +1016,71 @@ def _persist_snapshot(
 # ------------------------------------------------------------------
 
 
+def _invalidate_trading_accounts_cache(*_args: Any, **_kwargs: Any) -> None:
+    try:
+        from data_gateway.gateway import gateway
+
+        gateway.cache.invalidate_prefix("trading:accounts:")
+        gateway.cache.invalidate_prefix("settings_health:")
+    except Exception:
+        pass
+
+
+from sqlalchemy import event as _sa_event
+
+for _trading_cache_model in (BrokerAccount, AccountSnapshot, RiskPolicy):
+    _sa_event.listen(_trading_cache_model, "after_insert", _invalidate_trading_accounts_cache)
+    _sa_event.listen(_trading_cache_model, "after_update", _invalidate_trading_accounts_cache)
+    _sa_event.listen(_trading_cache_model, "after_delete", _invalidate_trading_accounts_cache)
+
+
 def list_broker_accounts() -> Dict[str, Any]:
     ensure_trading_tables()
+    import database as _db_mod
+
+    db_dialect = getattr(_db_mod.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = f"trading:accounts:{id(_db_mod.engine)}"
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached)
+
+    read_only_guard = _db_mod.is_db_read_only_guard_enabled()
     db = SessionLocal()
     try:
-        _ensure_defaults(db)
+        if not read_only_guard:
+            _ensure_defaults(db)
         accounts = db.query(BrokerAccount).order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc()).all()
+        acct_ids = [acct.id for acct in accounts]
+        latest_snap_by_acct: Dict[int, AccountSnapshot] = {}
+        if acct_ids:
+            # Batch-fetch latest snapshot per account in 1 query instead of N+1 roundtrips.
+            subq = (
+                db.query(
+                    AccountSnapshot.account_id.label("account_id"),
+                    func.max(AccountSnapshot.id).label("max_id"),
+                )
+                .filter(AccountSnapshot.account_id.in_(acct_ids))
+                .group_by(AccountSnapshot.account_id)
+                .subquery()
+            )
+            snap_rows = (
+                db.query(AccountSnapshot)
+                .join(subq, AccountSnapshot.id == subq.c.max_id)
+                .all()
+            )
+            for s in snap_rows:
+                latest_snap_by_acct[int(s.account_id)] = s
         items = []
         errors: List[Dict[str, Any]] = []
         available_count = 0
         for acct in accounts:
             try:
-                snap = (
-                    db.query(AccountSnapshot)
-                    .filter_by(account_id=acct.id)
-                    .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
-                    .first()
-                )
-                if snap is None and acct.broker == "local_paper":
+                snap = latest_snap_by_acct.get(int(acct.id))
+                if snap is None and acct.broker == "local_paper" and not read_only_guard:
                     adapter = _build_adapter(acct)
                     snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
             except Exception as exc:
@@ -1023,7 +1099,7 @@ def list_broker_accounts() -> Dict[str, Any]:
             card["data_status"] = "AVAILABLE" if snap is not None else "UNAVAILABLE"
             card["error"] = None
             items.append(card)
-        return {
+        payload = {
             "count": len(items),
             "available_count": available_count,
             "unavailable_count": len(items) - available_count,
@@ -1032,6 +1108,11 @@ def list_broker_accounts() -> Dict[str, Any]:
             "accounts": items,
             "catalog": BROKER_CATALOG,
         }
+        if use_remote_cache:
+            from data_gateway.gateway import gateway
+
+            gateway.cache.set(cache_key, payload, ttl_seconds=10)
+        return payload
     finally:
         db.close()
 
@@ -1386,39 +1467,70 @@ def set_kill_switch(
     active: bool,
     reason: str = "",
     cancel_open_orders: bool = True,
+    local_paper_only: bool = False,
+    scope_payload: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     ensure_trading_tables()
+    effective_local_paper_only = bool(local_paper_only or is_local_research_mode())
     db = SessionLocal()
     cancelled_count = 0
     cancelled_order_ids: List[int] = []
     cancel_pending_ids: List[int] = []
     unknown_frozen_ids: List[int] = []
     try:
+        if effective_local_paper_only:
+            target_acct = None
+            raw_acct_id = (scope_payload or {}).get("account_id") if isinstance(scope_payload, dict) else None
+            if raw_acct_id is not None:
+                try:
+                    target_acct = db.query(BrokerAccount).filter_by(id=int(raw_acct_id)).first()
+                except (TypeError, ValueError):
+                    target_acct = None
+            enforce_local_paper_kill_switch_payload(scope_payload, account=target_acct)
+
         _, policy = _ensure_defaults(db)
         policy.kill_switch_active = bool(active)
         if active:
-            policy.kill_switch_reason = (reason or "用户手动触发一键急停（Kill-Switch）")[:250]
+            default_reason = (
+                "用户手动触发本地模拟盘急停（local_paper Kill-Switch）"
+                if effective_local_paper_only
+                else "用户手动触发一键急停（Kill-Switch）"
+            )
+            policy.kill_switch_reason = (reason or default_reason)[:250]
             policy.kill_switch_triggered_at = _utcnow_naive()
-            policy.live_unlocked_at = None
-            # Also downgrade LIVE_AUTO -> SEMI_AUTO immediately for safety
-            if policy.execution_mode == "LIVE_AUTO":
-                policy.execution_mode = "SEMI_AUTO"
+            if not effective_local_paper_only:
+                policy.live_unlocked_at = None
+                # Also downgrade LIVE_AUTO -> SEMI_AUTO immediately for safety
+                if policy.execution_mode == "LIVE_AUTO":
+                    policy.execution_mode = "SEMI_AUTO"
 
-            unknown_frozen_ids = [
-                r.id
-                for r in db.query(ExecutionOrder).filter(ExecutionOrder.status == "UNKNOWN_OUTCOME").all()
-            ]
-            if cancel_open_orders:
-                pending = (
-                    db.query(ExecutionOrder)
-                    .filter(ExecutionOrder.status.in_(["PENDING_CONFIRM", "SUBMITTED", "PARTIALLY_FILLED"]))
-                    .all()
+            unknown_q = db.query(ExecutionOrder).filter(ExecutionOrder.status == "UNKNOWN_OUTCOME")
+            if effective_local_paper_only:
+                unknown_q = unknown_q.filter(
+                    ExecutionOrder.broker == "local_paper",
+                    ExecutionOrder.environment == "PAPER",
                 )
+            unknown_frozen_ids = [r.id for r in unknown_q.all()]
+            if cancel_open_orders:
+                pending_q = db.query(ExecutionOrder).filter(
+                    ExecutionOrder.status.in_(["PENDING_CONFIRM", "SUBMITTED", "PARTIALLY_FILLED"])
+                )
+                if effective_local_paper_only:
+                    pending_q = pending_q.filter(
+                        ExecutionOrder.broker == "local_paper",
+                        ExecutionOrder.environment == "PAPER",
+                    )
+                pending = pending_q.all()
                 for ord_row in pending:
                     final_status = "CANCELLED"
                     if ord_row.status in ("SUBMITTED", "PARTIALLY_FILLED") and ord_row.broker_order_id:
                         acct = db.query(BrokerAccount).filter_by(id=ord_row.account_id).first()
                         if acct is not None:
+                            if effective_local_paper_only and (
+                                str(acct.broker or "").lower() != "local_paper"
+                                or str(acct.environment or "").upper() != "PAPER"
+                            ):
+                                continue
                             try:
                                 adapter = _build_adapter(acct)
                                 cancel_res = adapter.cancel_order(ord_row.broker_order_id, symbol=ord_row.symbol)
@@ -1462,6 +1574,7 @@ def set_kill_switch(
             level="WARNING" if active else "INFO",
             fields={
                 "active": bool(active),
+                "local_paper_only": effective_local_paper_only,
                 "cancelled_orders": cancelled_count,
                 "cancel_pending_orders": len(cancel_pending_ids),
                 "unknown_frozen_orders": len(unknown_frozen_ids),
@@ -1470,7 +1583,7 @@ def set_kill_switch(
         )
 
         halted_bots = 0
-        if active:
+        if active and not effective_local_paper_only:
             try:
                 from trading.bot_runner import halt_all_running_bots
 
@@ -1504,12 +1617,21 @@ def set_kill_switch(
             except Exception:
                 pass
 
+        scope_note = (
+            "本地研究模式下急停仅作用于本地模拟盘（local_paper）：冻结模拟盘新开仓并撤销模拟盘在途/待确认挂单，不触碰真实券商账户或云端机器人。"
+            if effective_local_paper_only
+            else (
+                "急停立即冻结一切新开仓、撤销未成交与部分成交挂单、暂停全部运行中机器人并重锁 LIVE_AUTO；"
+                "为避免恐慌性市价冲击，不会在未经人工确认下强平已有现货持仓。"
+            )
+        )
         return {
             "policy": _serialize_policy(policy),
             "cancelled_orders": cancelled_count,
             "halted_bots": halted_bots,
             "audit": {
                 "active": bool(active),
+                "local_paper_only": effective_local_paper_only,
                 "reason": policy.kill_switch_reason,
                 "triggered_at": _iso_utc(policy.kill_switch_triggered_at),
                 "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -1520,15 +1642,14 @@ def set_kill_switch(
                 "unknown_frozen_order_ids": unknown_frozen_ids,
             },
             "scope": {
+                "local_paper_only": effective_local_paper_only,
                 "blocks_new_entries": bool(active),
                 "cancels_open_and_partial_orders": bool(active and cancel_open_orders),
-                "halts_running_bots": bool(active),
-                "relocks_live_auto": bool(active),
+                "halts_running_bots": bool(active and not effective_local_paper_only),
+                "relocks_live_auto": bool(active and not effective_local_paper_only),
                 "liquidates_existing_positions": False,
-                "scope_note_zh": (
-                    "急停立即冻结一切新开仓、撤销未成交与部分成交挂单、暂停全部运行中机器人并重锁 LIVE_AUTO；"
-                    "为避免恐慌性市价冲击，不会在未经人工确认下强平已有现货持仓。"
-                ),
+                "summary_zh": scope_note,
+                "scope_note_zh": scope_note,
             },
         }
     except Exception:
@@ -1633,8 +1754,67 @@ def _load_account_risk_context(
     }
 
 
+REFERENCE_PRICE_MAX_DEVIATION_RATIO = 0.05
+
+
+def _resolve_authoritative_market_price(canonical: str) -> float:
+    """Fetch authoritative server-side market price for order pricing & validation.
+
+    NEVER falls back to client-supplied reference_price or limit_price.
+    Rejects missing, zero, UNAVAILABLE, or STALE quotes explicitly.
+    """
+    try:
+        quote = gateway.get_quote(canonical)
+    except Exception as exc:
+        raise QuantPilotHttpError(
+            status_code=503,
+            code="MARKET_QUOTE_UNAVAILABLE",
+            detail=f"标的 {canonical} 服务端行情获取失败或超时（{type(exc).__name__}），未创建或成交任何委托。",
+        ) from exc
+
+    if not isinstance(quote, dict):
+        raise QuantPilotHttpError(
+            status_code=503,
+            code="MARKET_QUOTE_UNAVAILABLE",
+            detail=f"标的 {canonical} 服务端行情暂不可用，无法核验市价参考，未创建或成交任何委托。",
+        )
+
+    quality = str(quote.get("quality_status") or "").strip().upper()
+    contract_status = str(quote.get("status") or "").strip().upper()
+    if quality == "STALE" or contract_status == "STALE":
+        raise QuantPilotHttpError(
+            status_code=503,
+            code="MARKET_QUOTE_STALE",
+            detail=f"标的 {canonical} 服务端行情已失效（STALE），已拒绝撮合并未记录成交，请刷新行情后重试。",
+        )
+    if quality == "UNAVAILABLE" or contract_status == "UNAVAILABLE":
+        raise QuantPilotHttpError(
+            status_code=503,
+            code="MARKET_QUOTE_UNAVAILABLE",
+            detail=f"标的 {canonical} 服务端行情不可用（UNAVAILABLE），无法核验市价参考，未创建或成交任何委托。",
+        )
+
+    try:
+        price = float(quote.get("price") or 0.0)
+    except (TypeError, ValueError):
+        price = 0.0
+    if price <= 0.0:
+        raise QuantPilotHttpError(
+            status_code=503,
+            code="MARKET_QUOTE_UNAVAILABLE",
+            detail=f"标的 {canonical} 服务端返回无效价格，无法核验市价参考，未创建或成交任何委托。",
+        )
+    return price
+
+
 def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Validate, risk-check, and route a trade order intent according to the 3-tier safety policy."""
+    client_order_id = str(payload.get("client_order_id") or f"QP-{uuid.uuid4().hex[:14].upper()}").strip()[:96]
+    with _client_order_id_lock(client_order_id):
+        return _submit_order_intent_impl(payload, client_order_id)
+
+
+def _submit_order_intent_impl(payload: Dict[str, Any], client_order_id: str) -> Dict[str, Any]:
     ensure_trading_tables()
     raw_sym = str(payload.get("symbol") or "").strip().upper()
     if not raw_sym:
@@ -1659,27 +1839,26 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     limit_price_raw = payload.get("limit_price")
     limit_price = float(limit_price_raw) if limit_price_raw not in (None, "") else None
-
-    ref_price_raw = payload.get("reference_price")
-    ref_price = float(ref_price_raw) if ref_price_raw not in (None, "") else (limit_price or 0.0)
-    if ref_price <= 0:
-        try:
-            q = gateway.get_quote(canonical)
-            if q and (q.get("price") or 0) > 0:
-                ref_price = float(q["price"])
-        except Exception:
-            pass
     if limit_price is not None and limit_price <= 0:
         raise ValueError("限价必须大于 0；当前价格不可用，未创建或发送任何委托。")
-    if ref_price <= 0:
-        raise ValueError("缺少有效参考价，当前价格不可用；未创建或发送任何委托。")
+    if order_type == "LIMIT" and limit_price is None:
+        raise ValueError("限价单必须指定大于 0 的限价（limit_price）；当前价格不可用，未创建或发送任何委托。")
+
+    ref_price_raw = payload.get("reference_price")
+    client_ref_price: Optional[float] = None
+    if ref_price_raw not in (None, ""):
+        try:
+            client_ref_price = float(ref_price_raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("reference_price 必须为有效数字。") from exc
+        if client_ref_price <= 0:
+            raise ValueError("reference_price 必须大于 0。")
 
     sl_raw = payload.get("stop_loss_price")
     stop_loss = float(sl_raw) if sl_raw not in (None, "") else None
     tp_raw = payload.get("take_profit_price")
     take_profit = float(tp_raw) if tp_raw not in (None, "") else None
 
-    client_order_id = str(payload.get("client_order_id") or f"QP-{uuid.uuid4().hex[:14].upper()}").strip()[:96]
     source = str(payload.get("source") or "MANUAL").strip().upper()[:32]
     strategy_id = str(payload.get("strategy_id") or "").strip()[:64] or None
     ver_id_raw = payload.get("strategy_version_id")
@@ -1693,65 +1872,24 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     veto_result = payload.get("veto_result") if isinstance(payload.get("veto_result"), dict) else None
     laws_result = payload.get("laws_result") if isinstance(payload.get("laws_result"), dict) else None
-    if laws_result is None and bool(payload.get("enforce_trade_laws")) and side == "BUY":
-        from trading.trade_laws import evaluate_symbol_trade_laws
-
-        laws_result = evaluate_symbol_trade_laws(
-            {
-                **payload,
-                "symbol": canonical,
-                "side": side,
-                "entry_price": limit_price or ref_price,
-                "stop_loss_price": stop_loss,
-                "take_profit_price": take_profit,
-                "quantity": quantity,
-            }
-        )
-
     entry_snapshot = payload.get("entry_snapshot") if isinstance(payload.get("entry_snapshot"), dict) else None
     force_human_confirm = bool(payload.get("force_human_confirm", False)) or bool(
         veto_result and veto_result.get("force_human_confirm")
     )
 
-    orig_quantity = quantity
-    veto_mult = 0.5 if (veto_result and veto_result.get("decision") == "REDUCE_HALF" and side == "BUY") else 1.0
-    laws_mult = 1.0
-    if laws_result and laws_result.get("verdict") == "GO_SMALLER" and side == "BUY":
-        try:
-            lm = float(laws_result.get("size_factor") or 1.0)
-            if 0.0 < lm < 1.0:
-                laws_mult = lm
-        except (TypeError, ValueError):
-            laws_mult = 0.5
-
-    pre_mult = min(veto_mult, laws_mult)
-    if pre_mult < 1.0 and side == "BUY":
-        if market == "crypto":
-            quantity = max(0.0001, round(orig_quantity * pre_mult, 6))
-        elif orig_quantity >= 2:
-            scaled_pre = quantize_order_quantity(orig_quantity * pre_mult, market, side)
-            quantity = scaled_pre if scaled_pre > 0 else max(1.0, float(int(orig_quantity * pre_mult)) or 1.0)
-        tags: List[str] = []
-        if veto_mult < 1.0:
-            tags.append("[AI Veto 半仓保护]")
-        if laws_mult < 1.0:
-            tags.append(f"[法则缩仓 {laws_mult:.2f}x]")
-        tag_str = " ".join(tags)
-        note = f"{tag_str} {note}"[:250] if note else tag_str
+    if is_local_research_mode():
+        raw_req_broker = str(payload.get("broker") or "").strip().lower()
+        raw_req_env = str(payload.get("environment") or "").strip().upper()
+        if (raw_req_broker and raw_req_broker != "local_paper") or (raw_req_env and raw_req_env != "PAPER"):
+            raise QuantPilotHttpError(
+                status_code=403,
+                code="LOCAL_ADMIN_FORBIDDEN",
+                detail="LOCAL_ADMIN_FORBIDDEN",
+            )
 
     db = SessionLocal()
     try:
         default_acct, policy = _ensure_defaults(db)
-
-        # Idempotency check
-        existing = db.query(ExecutionOrder).filter_by(client_order_id=client_order_id).first()
-        if existing is not None:
-            return {
-                "duplicate": True,
-                "order": _serialize_order(existing),
-                "risk_evaluation": _parse_json(existing.risk_check_json, None),
-                "laws_evaluation": _parse_json(getattr(existing, "laws_json", None), None),
-            }
 
         account_id = payload.get("account_id")
         if account_id is not None:
@@ -1760,6 +1898,74 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
                 raise LookupError("指定的交易账户不存在。")
         else:
             acct = default_acct
+
+        enforce_local_paper_account_scope(acct)
+
+        # Idempotency check (after validating target account scope so forbidden accounts never leak/replay)
+        existing = db.query(ExecutionOrder).filter_by(client_order_id=client_order_id).first()
+        if existing is not None:
+            enforce_local_paper_order_scope(existing, acct)
+            return {
+                "duplicate": True,
+                "order": _serialize_order(existing),
+                "risk_evaluation": _parse_json(existing.risk_check_json, None),
+                "laws_evaluation": _parse_json(getattr(existing, "laws_json", None), None),
+            }
+
+        # Authoritative server-side market reference price (never trusts client reference_price or limit_price)
+        ref_price = _resolve_authoritative_market_price(canonical)
+        if client_ref_price is not None:
+            deviation_ratio = abs(client_ref_price - ref_price) / ref_price
+            if deviation_ratio > REFERENCE_PRICE_MAX_DEVIATION_RATIO:
+                raise QuantPilotHttpError(
+                    status_code=400,
+                    code="REFERENCE_PRICE_DEVIATION_EXCEEDED",
+                    detail=(
+                        f"客户端参考价 {client_ref_price:.4f} 与服务端权威行情价 {ref_price:.4f} "
+                        f"偏差 {deviation_ratio * 100:.2f}% 超过 {REFERENCE_PRICE_MAX_DEVIATION_RATIO * 100:.0f}% 阈值，已拒绝委托。"
+                    ),
+                )
+
+        if laws_result is None and bool(payload.get("enforce_trade_laws")) and side == "BUY":
+            from trading.trade_laws import evaluate_symbol_trade_laws
+
+            laws_result = evaluate_symbol_trade_laws(
+                {
+                    **payload,
+                    "symbol": canonical,
+                    "side": side,
+                    "entry_price": limit_price or ref_price,
+                    "stop_loss_price": stop_loss,
+                    "take_profit_price": take_profit,
+                    "quantity": quantity,
+                }
+            )
+
+        orig_quantity = quantity
+        veto_mult = 0.5 if (veto_result and veto_result.get("decision") == "REDUCE_HALF" and side == "BUY") else 1.0
+        laws_mult = 1.0
+        if laws_result and laws_result.get("verdict") == "GO_SMALLER" and side == "BUY":
+            try:
+                lm = float(laws_result.get("size_factor") or 1.0)
+                if 0.0 < lm < 1.0:
+                    laws_mult = lm
+            except (TypeError, ValueError):
+                laws_mult = 0.5
+
+        pre_mult = min(veto_mult, laws_mult)
+        if pre_mult < 1.0 and side == "BUY":
+            if market == "crypto":
+                quantity = max(0.0001, round(orig_quantity * pre_mult, 6))
+            elif orig_quantity >= 2:
+                scaled_pre = quantize_order_quantity(orig_quantity * pre_mult, market, side)
+                quantity = scaled_pre if scaled_pre > 0 else max(1.0, float(int(orig_quantity * pre_mult)) or 1.0)
+            tags: List[str] = []
+            if veto_mult < 1.0:
+                tags.append("[AI Veto 半仓保护]")
+            if laws_mult < 1.0:
+                tags.append(f"[法则缩仓 {laws_mult:.2f}x]")
+            tag_str = " ".join(tags)
+            note = f"{tag_str} {note}"[:250] if note else tag_str
 
         # M4 Freeze-on-Unknown Guard (HZ-08 / T01 / F22): block duplicate submissions while any
         # UNKNOWN_OUTCOME order exists for (account_id, symbol) until reconciled against venue!
@@ -2210,6 +2416,18 @@ def submit_order_intent(payload: Dict[str, Any]) -> Dict[str, Any]:
         res["veto_evaluation"] = veto_result
         res["laws_evaluation"] = laws_result
         return res
+    except IntegrityError:
+        db.rollback()
+        existing_race = db.query(ExecutionOrder).filter_by(client_order_id=client_order_id).first()
+        if existing_race is not None:
+            enforce_local_paper_order_scope(existing_race)
+            return {
+                "duplicate": True,
+                "order": _serialize_order(existing_race),
+                "risk_evaluation": _parse_json(existing_race.risk_check_json, None),
+                "laws_evaluation": _parse_json(getattr(existing_race, "laws_json", None), None),
+            }
+        raise
     except Exception:
         db.rollback()
         raise
@@ -2369,6 +2587,8 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
         order_row = db.query(ExecutionOrder).filter_by(id=order_id).first()
         if order_row is None:
             raise LookupError("委托单不存在。")
+        acct_for_scope = db.query(BrokerAccount).filter_by(id=order_row.account_id).first()
+        enforce_local_paper_order_scope(order_row, acct_for_scope)
 
         # P0-08 / T08 / F22 Idempotent double-confirm replay: never double-submit or error on already-dispatched orders!
         if order_row.status in ("CONFIRMING", "SUBMITTED", "PARTIALLY_FILLED", "FILLED"):
@@ -2383,6 +2603,9 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
             raise ValueError("当前订单状态为 UNKNOWN_OUTCOME（已冻结），必须先执行对账查证，禁止重复确认提交。")
         if order_row.status != "PENDING_CONFIRM":
             raise ValueError(f"当前订单状态为 {order_row.status}，无法确认执行。")
+
+        # Resolve fresh authoritative server-side market price BEFORE CAS so quote outages never wedge CONFIRMING
+        live_market_ref = _resolve_authoritative_market_price(order_row.symbol)
 
         # Atomic Compare-And-Swap (`PENDING_CONFIRM` -> `CONFIRMING`) guarantees concurrent confirms
         # submit at most ONE broker order (T01 / F22).
@@ -2498,6 +2721,7 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
                 db.refresh(order_row)
                 return {"order": _serialize_order(order_row), "risk_evaluation": {"allowed": False, "summary": p_reason}}
 
+        order_row.reference_price = live_market_ref
         req = OrderRequest(
             client_order_id=order_row.client_order_id,
             symbol=order_row.symbol,
@@ -2505,7 +2729,7 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
             side=order_row.side,
             order_type=order_row.order_type,
             quantity=float(order_row.quantity),
-            reference_price=float(order_row.reference_price),
+            reference_price=live_market_ref,
             limit_price=float(order_row.limit_price) if order_row.limit_price is not None else None,
             stop_loss_price=float(order_row.stop_loss_price) if order_row.stop_loss_price is not None else None,
             take_profit_price=float(order_row.take_profit_price) if order_row.take_profit_price is not None else None,
@@ -2553,6 +2777,8 @@ def cancel_execution_order(order_id: int) -> Dict[str, Any]:
         order_row = db.query(ExecutionOrder).filter_by(id=order_id).first()
         if order_row is None:
             raise LookupError("委托单不存在。")
+        acct_for_scope = db.query(BrokerAccount).filter_by(id=order_row.account_id).first()
+        enforce_local_paper_order_scope(order_row, acct_for_scope)
         if order_row.status in ("FILLED", "CANCELLED", "RISK_REJECTED", "EXPIRED"):
             raise ValueError(f"订单当前状态为 {order_row.status}，不可撤销。")
         if order_row.status == "UNKNOWN_OUTCOME":

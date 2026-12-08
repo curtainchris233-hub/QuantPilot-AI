@@ -54,6 +54,10 @@ class SubsystemsV2MatrixSchema(FlexibleSchema):
 class SystemHealthResponse(FlexibleSchema):
     app_name: str
     version: str
+    app_version: Optional[str] = None
+    db_table_count: Optional[int] = None
+    db_schema_version: Optional[str] = None
+    data_version: Optional[int] = None
     environment: str
     runtime_mode: Optional[str] = None
     database_connected: bool

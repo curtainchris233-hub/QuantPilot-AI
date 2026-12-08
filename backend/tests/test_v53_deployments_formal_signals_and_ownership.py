@@ -262,7 +262,18 @@ def test_guardian_auto_pause_on_drawdown_breach():
     client.patch(f"/api/engine/versions/{ver_id}", json={"is_archived": True})
 
 
-def test_per_strategy_position_ownership_protects_manual_and_sibling_holdings():
+def test_per_strategy_position_ownership_protects_manual_and_sibling_holdings(monkeypatch):
+    price_book = {"AVGO": 100.0}
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": price_book.get(sym.upper(), 100.0),
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     client = TestClient(app)
     accts = client.get("/api/trading/accounts").json()["accounts"]
     paper_acct = next(a for a in accts if a["broker"] == "local_paper")
@@ -282,6 +293,9 @@ def test_per_strategy_position_ownership_protects_manual_and_sibling_holdings():
     finally:
         db.close()
 
+    from trading.execution_service import set_kill_switch
+
+    set_kill_switch(active=False, reason="test reset", cancel_open_orders=False)
     update_risk_policy(
         {
             "execution_mode": "READ_ONLY_PAPER",
@@ -309,6 +323,7 @@ def test_per_strategy_position_ownership_protects_manual_and_sibling_holdings():
         assert m_buy["order"]["status"] == "FILLED"
 
         # 2. Strategy A ("strat_alpha") buys 6 shares of AVGO
+        price_book["AVGO"] = 101.8
         a_buy = submit_order_intent(
             {
                 "account_id": acct_id,
@@ -325,6 +340,7 @@ def test_per_strategy_position_ownership_protects_manual_and_sibling_holdings():
         assert a_buy["order"]["status"] == "FILLED"
 
         # 3. Strategy B ("strat_beta", owns 0 AVGO) tries to SELL 3 AVGO -> HARD REJECTED!
+        price_book["AVGO"] = 105.0
         b_sell_attempt = submit_order_intent(
             {
                 "account_id": acct_id,
@@ -360,6 +376,7 @@ def test_per_strategy_position_ownership_protects_manual_and_sibling_holdings():
         assert a_oversell["risk_evaluation"]["code"] == "STRATEGY_POSITION_OWNERSHIP_EXCEEDED"
 
         # 5. Strategy A sells 4 AVGO (within its 6 owned shares) -> ALLOWED & FILLED!
+        price_book["AVGO"] = 106.0
         a_valid_sell = submit_order_intent(
             {
                 "account_id": acct_id,

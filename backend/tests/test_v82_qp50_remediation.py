@@ -34,6 +34,16 @@ def qp50_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(database, "resolve_user_data_dir", lambda: None)
     database.rebind_database_engine(f"sqlite:///{tmp_path / 'qp50.sqlite3'}")
     database.init_db()
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 100.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     client = TestClient(app)
     try:
         yield client

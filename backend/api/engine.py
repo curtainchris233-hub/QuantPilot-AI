@@ -438,13 +438,22 @@ def update_engine_source(source_id: int, payload: Dict[str, Any] = Body(default=
             row.universe_ref = str(payload["universe_ref"]).strip()[:160]
         if "params" in payload and isinstance(payload["params"], dict):
             row.params_json = json.dumps(payload["params"], ensure_ascii=False)
-        if "source_code" in payload and str(payload["source_code"]).strip():
-            new_code = str(payload["source_code"])
+        new_code_raw = payload.get("source_code")
+        if (
+            row.kind == "dsl_cross_section"
+            and isinstance(payload.get("dsl_spec"), dict)
+            and not str(new_code_raw or "").strip()
+        ):
+            new_code_raw = json.dumps(payload["dsl_spec"], ensure_ascii=False, indent=2)
+        if new_code_raw is not None and str(new_code_raw).strip():
+            new_code = str(new_code_raw)
             if row.kind == "dsl_cross_section":
                 try:
                     prog = compile_strategy_dsl(new_code)
                     row.code_hash = prog.code_hash
                     row.manifest_json = json.dumps(prog.to_manifest().to_dict(), ensure_ascii=False)
+                    if prog.universe_ref:
+                        row.universe_ref = prog.universe_ref[:160]
                 except DslSyntaxError as exc:
                     raise HTTPException(status_code=400, detail={"code": "DSL_INVALID", "message": str(exc)}) from exc
             elif row.kind == "indicator_v2":

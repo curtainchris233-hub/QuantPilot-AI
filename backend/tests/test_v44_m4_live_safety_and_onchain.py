@@ -375,6 +375,18 @@ def test_m4_strategy_position_isolation_idempotent_confirm_paused_bot_and_partia
         }
     )
 
+    price_book = {"NVDA": 100.0, "AAPL": 180.0}
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": price_book.get(sym.upper(), 100.0),
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
+
     # 1. Two independent strategies buy NVDA on the SAME paper account
     r1 = submit_order_intent(
         {
@@ -407,6 +419,7 @@ def test_m4_strategy_position_isolation_idempotent_confirm_paused_bot_and_partia
     assert r2["order"]["status"] == "FILLED"
 
     # Sell 4 shares attributed to ma_trend_cross -> reduces ONLY ma_trend_cross (10 -> 6), rsi_reversion stays 6!
+    price_book["NVDA"] = 115.0
     r3 = submit_order_intent(
         {
             "account_id": paper_id,

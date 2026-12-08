@@ -32,6 +32,7 @@ const TradeLawsChecklistCard = dynamic(
 export function TradingOrdersTab({ th }: { th: TradingHubState }) {
   const {
     policy,
+    writeCaps,
     accounts,
     orders,
     pendingOrders,
@@ -99,6 +100,8 @@ export function TradingOrdersTab({ th }: { th: TradingHubState }) {
                       variant="secondary"
                       onClick={() => setConfirmState({ kind: "cancel_order", ord })}
                       loading={busyOrderId === ord.id}
+                      disabled={!writeCaps.canTradeOrder(ord)}
+                      title={!writeCaps.canTradeOrder(ord) ? writeCaps.frozenNonPaperOrderReasonZh : undefined}
                       icon={<XCircle className="h-3.5 w-3.5 text-negative" aria-hidden />}
                     >
                       驳回撤销
@@ -108,6 +111,8 @@ export function TradingOrdersTab({ th }: { th: TradingHubState }) {
                       variant={ord.environment === "LIVE" ? "danger" : "primary"}
                       onClick={() => setConfirmState({ kind: "approve_order", ord })}
                       loading={busyOrderId === ord.id}
+                      disabled={!writeCaps.canTradeOrder(ord)}
+                      title={!writeCaps.canTradeOrder(ord) ? writeCaps.frozenNonPaperOrderReasonZh : undefined}
                       icon={<CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}
                     >
                       批准执行
@@ -127,6 +132,11 @@ export function TradingOrdersTab({ th }: { th: TradingHubState }) {
           description="支持一键「取现价」自动测算止损/止盈，并在提交前实时预估委托金额与止损风险占比。"
         />
         <form onSubmit={handleOrderFormSubmit} className="space-y-3 px-3 pb-3">
+          {writeCaps.isLocalResearchMode ? (
+            <Notice tone="info" title="本地研究模式仅开放本地模拟盘（local_paper）委托">
+              选中本地模拟盘可正常提交委托、人工确认与撤单；真实券商与外部账户下单及全渠道对账已禁用。
+            </Notice>
+          ) : null}
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="mb-1 block text-micro font-medium text-inkSoft">目标账户</label>
@@ -135,14 +145,24 @@ export function TradingOrdersTab({ th }: { th: TradingHubState }) {
                 onChange={(e) => setOrderForm((f) => ({ ...f, account_id: e.target.value }))}
                 className={INPUT_CLS}
               >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id} disabled={a.access_mode === "READ_ONLY"}>
-                    {a.name} ({a.environment === "LIVE" ? "实盘 LIVE" : a.environment} ·{" "}
-                    {a.access_mode === "READ_ONLY" ? "只读不可下单" : "可交易"})
-                  </option>
-                ))}
+                {accounts.map((a) => {
+                  const blockedInLocal = !writeCaps.canTradeAccount(a);
+                  return (
+                    <option key={a.id} value={a.id} disabled={a.access_mode === "READ_ONLY" || blockedInLocal}>
+                      {a.name} ({a.environment === "LIVE" ? "实盘 LIVE" : a.environment} ·{" "}
+                      {blockedInLocal
+                        ? "本地研究模式禁止"
+                        : a.access_mode === "READ_ONLY"
+                          ? "只读不可下单"
+                          : "可交易"}
+                      )
+                    </option>
+                  );
+                })}
               </select>
-              {selectedOrderAccount?.access_mode === "READ_ONLY" ? (
+              {!writeCaps.canTradeAccount(selectedOrderAccount) ? (
+                <p className="mt-1 text-nano text-caution">{writeCaps.frozenNonPaperOrderReasonZh}</p>
+              ) : selectedOrderAccount?.access_mode === "READ_ONLY" ? (
                 <p className="mt-1 text-nano text-caution">当前账户为只读，请先切换为可交易账户。</p>
               ) : selectedOrderAccount?.environment === "LIVE" ? (
                 <p className="mt-1 text-nano font-medium text-negative">实盘账户：提交前将弹窗二次确认。</p>
@@ -264,7 +284,15 @@ export function TradingOrdersTab({ th }: { th: TradingHubState }) {
                 variant={selectedOrderAccount?.environment === "LIVE" ? "danger" : "primary"}
                 className="w-full"
                 loading={submittingOrder}
-                disabled={selectedOrderAccount?.access_mode === "READ_ONLY"}
+                disabled={
+                  selectedOrderAccount?.access_mode === "READ_ONLY" ||
+                  !writeCaps.canTradeAccount(selectedOrderAccount)
+                }
+                title={
+                  !writeCaps.canTradeAccount(selectedOrderAccount)
+                    ? writeCaps.frozenNonPaperOrderReasonZh
+                    : undefined
+                }
                 icon={<Send className="h-3.5 w-3.5" aria-hidden />}
               >
                 提交并执行风控校验
@@ -377,6 +405,8 @@ export function TradingOrdersTab({ th }: { th: TradingHubState }) {
               variant="secondary"
               onClick={handleReconcileOrders}
               loading={reconciling}
+              disabled={!writeCaps.canReconcileOrders}
+              title={!writeCaps.canReconcileOrders ? writeCaps.frozenAdminReasonZh : undefined}
               icon={<RefreshCw className="h-3.5 w-3.5 text-accent" aria-hidden />}
             >
               对账与清理过期委托
@@ -464,18 +494,36 @@ export function TradingOrdersTab({ th }: { th: TradingHubState }) {
                         ) : null}
                       </Td>
                       <Td align="right">
-                        <button
-                          type="button"
-                          aria-expanded={expanded}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedOrderId(expanded ? null : ord.id);
-                          }}
-                          className="inline-flex items-center gap-0.5 text-micro font-medium text-accent hover:underline"
-                        >
-                          明细
-                          <ChevronToggle open={expanded} />
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {ord.status === "SUBMITTED" || ord.status === "PARTIALLY_FILLED" ? (
+                            <span onClick={(e) => e.stopPropagation()}>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={busyOrderId === ord.id}
+                                disabled={!writeCaps.canTradeOrder(ord)}
+                                title={
+                                  !writeCaps.canTradeOrder(ord) ? writeCaps.frozenNonPaperOrderReasonZh : undefined
+                                }
+                                onClick={() => setConfirmState({ kind: "cancel_order", ord })}
+                              >
+                                撤单
+                              </Button>
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedOrderId(expanded ? null : ord.id);
+                            }}
+                            className="inline-flex items-center gap-0.5 text-micro font-medium text-accent hover:underline"
+                          >
+                            明细
+                            <ChevronToggle open={expanded} />
+                          </button>
+                        </div>
                       </Td>
                     </tr>
                     {expanded ? (

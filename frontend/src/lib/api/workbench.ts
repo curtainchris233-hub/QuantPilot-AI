@@ -114,6 +114,11 @@ export type WorkbenchPulse = {
   watchlist: {
     items: WatchlistQuote[];
     count: number;
+    total_count?: number;
+    loaded_count?: number;
+    next_offset?: number;
+    has_more?: boolean;
+    pending_count?: number;
     persisted: boolean;
     updated_at: string | null;
   };
@@ -128,6 +133,11 @@ export type WorkbenchPulse = {
 export type WatchlistResponse = {
   items: WatchlistItem[];
   count: number;
+  total_count?: number;
+  loaded_count?: number;
+  offset?: number;
+  limit?: number | null;
+  has_more?: boolean;
   persisted: boolean;
   updated_at: string | null;
 };
@@ -251,8 +261,15 @@ export function fetchWorkbenchPulse(refresh = false): Promise<WorkbenchPulse> {
   return request<WorkbenchPulse>(`/api/workbench/pulse${qs}`, { timeoutMs: 45_000 });
 }
 
-export function fetchWatchlist(): Promise<WatchlistResponse> {
-  return request<WatchlistResponse>("/api/workbench/watchlist");
+export function fetchWatchlist(params?: {
+  offset?: number;
+  limit?: number;
+}): Promise<WatchlistResponse> {
+  const qs = new URLSearchParams();
+  if (typeof params?.offset === "number" && params.offset > 0) qs.set("offset", String(params.offset));
+  if (typeof params?.limit === "number" && params.limit > 0) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<WatchlistResponse>(`/api/workbench/watchlist${suffix}`, { timeoutMs: 30_000 });
 }
 
 export function addWatchlistItem(payload: {

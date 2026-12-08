@@ -307,12 +307,27 @@ def resolve_alert_recipients(override: Any = None) -> List[str]:
 
 def email_config_public() -> Dict[str, Any]:
     """Non-secret status for the settings UI (never returns keys or passwords)."""
-    provider = resolve_email_provider()
     vault_info = _effective_resend_vault()
+    resend_ok = bool((settings.RESEND_API_KEY or "").strip() or str(vault_info.get("api_key") or "").strip())
+    smtp_ok = _smtp_configured()
+    choice = (settings.EMAIL_PROVIDER or "auto").strip().lower()
+    if choice in ("none", "off", "disabled"):
+        provider: Optional[str] = None
+    elif choice == "resend":
+        provider = "resend" if resend_ok else None
+    elif choice == "smtp":
+        provider = "smtp" if smtp_ok else None
+    elif resend_ok:
+        provider = "resend"
+    elif smtp_ok:
+        provider = "smtp"
+    else:
+        provider = None
+
     sender = ""
     using_default_from = False
     if provider == "resend":
-        sender = resolve_resend_from()
+        sender = (settings.ALERT_EMAIL_FROM or "").strip() or str(vault_info.get("sender_from") or "").strip() or DEFAULT_RESEND_FROM
         using_default_from = sender == DEFAULT_RESEND_FROM
     elif provider == "smtp":
         sender = (settings.SMTP_FROM or settings.SMTP_USER).strip()
@@ -341,9 +356,9 @@ def email_config_public() -> Dict[str, Any]:
         "env_key_locked": bool(vault_info.get("env_key_locked")),
         "requires_email_verification_to_modify": requires_verify,
         "priority_label_zh": priority_label,
-        "requested_provider": (settings.EMAIL_PROVIDER or "auto").strip().lower(),
-        "resend_configured": _resend_configured(),
-        "smtp_configured": _smtp_configured(),
+        "requested_provider": choice,
+        "resend_configured": resend_ok,
+        "smtp_configured": smtp_ok,
         "sender_masked": mask_email(sender) if sender else None,
         "using_default_resend_from": using_default_from,
         "sandbox_sender": sandbox,

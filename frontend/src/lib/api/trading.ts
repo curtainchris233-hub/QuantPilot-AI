@@ -288,16 +288,23 @@ export function toggleKillSwitch(payload: {
   active: boolean;
   reason?: string;
   cancel_open_orders?: boolean;
+  scope?: string;
+  account_id?: number;
 }): Promise<{
   policy: RiskPolicyData;
   cancelled_orders: number;
   halted_bots?: number;
   scope?: {
-    blocks_new_orders: boolean;
-    cancels_open_orders: boolean;
-    halts_running_bots: boolean;
-    auto_liquidates_positions: boolean;
-    summary_zh: string;
+    local_paper_only?: boolean;
+    blocks_new_orders?: boolean;
+    blocks_new_entries?: boolean;
+    cancels_open_orders?: boolean;
+    cancels_open_and_partial_orders?: boolean;
+    halts_running_bots?: boolean;
+    auto_liquidates_positions?: boolean;
+    liquidates_existing_positions?: boolean;
+    summary_zh?: string;
+    scope_note_zh?: string;
   };
 }> {
   return request("/api/trading/kill-switch", {

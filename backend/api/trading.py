@@ -236,10 +236,18 @@ def api_unlock_live(payload: Dict[str, Any] = Body(...)):
     response_model_exclude_unset=True,
 )
 def api_kill_switch(payload: Dict[str, Any] = Body(...)):
+    from security.local_auth import is_local_research_mode
+
     active = bool(payload.get("active", True))
     reason = str(payload.get("reason") or "")
     cancel_open = bool(payload.get("cancel_open_orders", True))
-    return set_kill_switch(active=active, reason=reason, cancel_open_orders=cancel_open)
+    return set_kill_switch(
+        active=active,
+        reason=reason,
+        cancel_open_orders=cancel_open,
+        local_paper_only=is_local_research_mode(),
+        scope_payload=payload,
+    )
 
 
 @router.get(

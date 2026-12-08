@@ -31,6 +31,11 @@ class WorkbenchBootstrapResponse(FlexibleSchema):
 class WatchlistResponse(FlexibleSchema):
     items: List[Dict[str, Any]] = []
     count: int
+    total_count: Optional[int] = None
+    loaded_count: Optional[int] = None
+    offset: Optional[int] = None
+    limit: Optional[int] = None
+    has_more: Optional[bool] = None
     persisted: bool
     updated_at: Optional[str] = None
 

@@ -149,18 +149,21 @@ class ProviderResilienceController:
         self._inflight: Dict[str, _InFlightCall] = {}
         self._semaphores: Dict[str, threading.BoundedSemaphore] = {}
         self._provider_limits: Dict[str, int] = {
-            "yahoo_v8": 4,
-            "yfinance": 3,
-            "cboe_cdn": 6,
-            "nasdaq_api": 4,
+            "yahoo_v8": 12,
+            "yfinance": 8,
+            "cboe_cdn": 10,
+            "nasdaq_api": 8,
             "sec_edgar": 2,
-            "federal_reserve": 2,
-            "finnhub": 2,
-            "tencent": 4,
-            "tencent_rt": 6,
-            "stooq": 2,
-            "okx_public": 4,
-            "binance_public": 4,
+            "federal_reserve": 4,
+            "finnhub": 4,
+            "sina_us_rt": 16,
+            "sina_hk_rt": 16,
+            "eastmoney_push2": 12,
+            "tencent": 8,
+            "tencent_rt": 16,
+            "stooq": 4,
+            "okx_public": 12,
+            "binance_public": 12,
         }
         self._provider_state: Dict[str, Dict[str, Any]] = {}
         self._coalesced_hits: int = 0

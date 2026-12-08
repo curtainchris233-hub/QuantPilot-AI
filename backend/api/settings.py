@@ -1,8 +1,9 @@
 import json
 import logging
+import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
@@ -257,12 +258,14 @@ def _build_public_safe_subsystems(
     redis_info: Dict[str, Any],
     is_private: bool,
     auth_summary: Dict[str, Any],
+    prefetched: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build 5 independent subsystem status summaries without leaking private credentials or addresses (P0-03)."""
     auth_on = bool(auth_summary["gateway_auth_enabled"])
     access_tier = str(auth_summary["access_tier"])
     viewer_role = str(auth_summary["viewer_role"])
     runtime_mode = str(auth_summary["runtime_mode"])
+    pf = prefetched or {}
 
     # 1. Market data & provider resilience
     res_snap = gateway.resilience.snapshot() or {}
@@ -275,21 +278,24 @@ def _build_public_safe_subsystems(
     latest_source_sync = None
     if db_ok:
         try:
-            from models.market import DataSourceHealth
+            if "data_source_health_rows" in pf:
+                rows = pf["data_source_health_rows"] or []
+            else:
+                from models.market import DataSourceHealth
 
-            with SessionLocal() as db:
-                rows = db.query(DataSourceHealth).all()
-                for r in rows:
-                    st = str(getattr(r, "status", "") or "").upper()
-                    if st in ("HEALTHY", "OK", "ONLINE"):
-                        healthy_sources += 1
-                    elif st in ("DEGRADED", "ERROR", "DOWN"):
-                        degraded_sources += 1
-                    lu = getattr(r, "last_success_at", None) or getattr(r, "updated_at", None)
-                    if lu is not None:
-                        iso = lu.isoformat()
-                        if latest_source_sync is None or iso > latest_source_sync:
-                            latest_source_sync = iso
+                with SessionLocal() as db:
+                    rows = db.query(DataSourceHealth).all()
+            for r in rows:
+                st = str(getattr(r, "status", "") or "").upper()
+                if st in ("HEALTHY", "OK", "ONLINE"):
+                    healthy_sources += 1
+                elif st in ("DEGRADED", "ERROR", "DOWN"):
+                    degraded_sources += 1
+                lu = getattr(r, "last_success_at", None) or getattr(r, "updated_at", None)
+                if lu is not None:
+                    iso = lu.isoformat()
+                    if latest_source_sync is None or iso > latest_source_sync:
+                        latest_source_sync = iso
         except Exception:
             pass
 
@@ -330,27 +336,31 @@ def _build_public_safe_subsystems(
     last_monitor_status = "NEVER_RUN"
     if db_ok:
         try:
-            from models.monitor import BackgroundJobRun
+            if "mon_latest" in pf or "rep_latest" in pf:
+                m_row = pf.get("mon_latest")
+                r_row = pf.get("rep_latest")
+            else:
+                from models.monitor import BackgroundJobRun
 
-            with SessionLocal() as db:
-                m_row = (
-                    db.query(BackgroundJobRun)
-                    .filter_by(job_name="monitor_cycle")
-                    .order_by(BackgroundJobRun.id.desc())
-                    .first()
-                )
-                if m_row:
-                    last_monitor_status = m_row.status or "OK"
-                    if m_row.finished_at:
-                        last_monitor_at = m_row.finished_at.isoformat()
-                r_row = (
-                    db.query(BackgroundJobRun)
-                    .filter_by(job_name="daily_report")
-                    .order_by(BackgroundJobRun.id.desc())
-                    .first()
-                )
-                if r_row and r_row.finished_at:
-                    last_report_at = r_row.finished_at.isoformat()
+                with SessionLocal() as db:
+                    m_row = (
+                        db.query(BackgroundJobRun)
+                        .filter_by(job_name="monitor_cycle")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                    r_row = (
+                        db.query(BackgroundJobRun)
+                        .filter_by(job_name="daily_report")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+            if m_row:
+                last_monitor_status = m_row.status or "OK"
+                if m_row.finished_at:
+                    last_monitor_at = m_row.finished_at.isoformat()
+            if r_row and r_row.finished_at:
+                last_report_at = r_row.finished_at.isoformat()
         except Exception:
             pass
 
@@ -382,7 +392,7 @@ def _build_public_safe_subsystems(
     try:
         from sentinel.notify import unified_channels_status
 
-        ch_stat = unified_channels_status()
+        ch_stat = unified_channels_status(report_settings=pf.get("report_settings"))
         configured_channels = sum(
             1 for v in (ch_stat or {}).values() if isinstance(v, dict) and v.get("configured")
         )
@@ -390,9 +400,11 @@ def _build_public_safe_subsystems(
         pass
     if db_ok:
         try:
-            from services.report_delivery import get_daily_report_settings
+            rcfg = pf.get("report_settings")
+            if rcfg is None:
+                from services.report_delivery import get_report_settings
 
-            rcfg = get_daily_report_settings()
+                rcfg = get_report_settings()
             report_enabled = bool(rcfg.get("enabled", report_enabled))
             send_time = str(rcfg.get("send_time") or send_time)
             report_tz = str(rcfg.get("timezone") or report_tz)
@@ -414,13 +426,16 @@ def _build_public_safe_subsystems(
     kill_active = False
     if db_ok:
         try:
-            from models.trading import RiskPolicy
+            if "risk_policy" in pf:
+                pol = pf["risk_policy"]
+            else:
+                from models.trading import RiskPolicy
 
-            with SessionLocal() as db:
-                pol = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
-                if pol is not None:
-                    exec_mode = str(pol.execution_mode or "READ_ONLY_PAPER")
-                    kill_active = bool(pol.kill_switch_active)
+                with SessionLocal() as db:
+                    pol = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
+            if pol is not None:
+                exec_mode = str(pol.execution_mode or "READ_ONLY_PAPER")
+                kill_active = bool(pol.kill_switch_active)
         except Exception:
             pass
 
@@ -470,6 +485,7 @@ def _build_subsystems_v2(
     is_private: bool,
     auth_summary: Dict[str, Any],
     legacy_subsystems: Dict[str, Any],
+    prefetched: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Build the authoritative 9-subsystem health matrix (`subsystems_v2`, Contract 5 / F21).
 
@@ -664,14 +680,15 @@ def _build_subsystems_v2(
             },
         }
 
-    # Gather durable BackgroundJobRun & delivery snapshots once
-    mon_latest = None
-    mon_last_ok = None
-    rep_latest = None
-    rep_last_ok = None
-    latest_deliv_stage = None
-    latest_deliv_at = None
-    if db_ok:
+    # Gather durable BackgroundJobRun & delivery snapshots once (reusing single-connection prefetch when available)
+    pf = prefetched or {}
+    mon_latest = pf.get("mon_latest")
+    mon_last_ok = pf.get("mon_last_ok")
+    rep_latest = pf.get("rep_latest")
+    rep_last_ok = pf.get("rep_last_ok")
+    latest_deliv_stage = pf.get("latest_deliv_stage")
+    latest_deliv_at = pf.get("latest_deliv_at")
+    if db_ok and not pf:
         try:
             from models.monitor import BackgroundJobRun
             from services.realtime_monitor import ensure_durable_job_run_schema
@@ -796,9 +813,11 @@ def _build_subsystems_v2(
     report_tz = str(getattr(settings, "DAILY_REPORT_TIMEZONE", "Asia/Shanghai") or "Asia/Shanghai")
     if db_ok:
         try:
-            from services.report_delivery import get_report_settings
+            rcfg = pf.get("report_settings")
+            if rcfg is None:
+                from services.report_delivery import get_report_settings
 
-            rcfg = get_report_settings()
+                rcfg = get_report_settings()
             report_enabled = bool(rcfg.get("enabled", report_enabled))
             send_time = str(rcfg.get("send_time") or send_time)
             report_tz = str(rcfg.get("timezone") or report_tz)
@@ -885,9 +904,9 @@ def _build_subsystems_v2(
     broker_legacy = legacy_subsystems.get("broker_trading") or {}
     kill_active = bool(broker_legacy.get("kill_switch_active"))
     exec_mode = str(broker_legacy.get("execution_mode") or "READ_ONLY_PAPER")
-    unknown_cnt = 0
-    cancel_pending_cnt = 0
-    if db_ok and runtime_mode != "local_research":
+    unknown_cnt = int(pf.get("unknown_cnt") or 0)
+    cancel_pending_cnt = int(pf.get("cancel_pending_cnt") or 0)
+    if db_ok and runtime_mode != "local_research" and "unknown_cnt" not in pf:
         try:
             from models.trading import ExecutionOrder
 
@@ -901,16 +920,16 @@ def _build_subsystems_v2(
         brk_entry = {
             "key": "broker_execution",
             "status": "restricted",
-            "label_zh": "桌面端本地研究模式已硬隔离实盘执行（仅云端权威）",
+            "label_zh": "本地研究模式（放行本地模拟盘下单/撤单/急停，实盘与管理写接口已隔离）",
             "last_success_at": None,
             "freshness_seconds": None,
             "data_freshness": "not_applicable",
             "error": None,
-            "next_action_zh": "桌面端仅用于研究分析，所有模拟/实盘委托均在云端统一风控执行。",
-            "blocks_operations": True,
+            "next_action_zh": "本地研究模式仅允许本地模拟盘（local_paper）下单、确认、撤单与急停；真实券商账户及管理配置仅在云端开放。",
+            "blocks_operations": False,
             "details": {
-                "execution_mode": "LOCAL_RESEARCH_ONLY",
-                "kill_switch_active": False,
+                "execution_mode": "LOCAL_PAPER_ONLY",
+                "kill_switch_active": kill_active,
                 "capabilities": access_capabilities,
             },
         }
@@ -1016,6 +1035,122 @@ def _build_subsystems_v2(
     }
 
 
+def _prefetch_health_db_snapshot(runtime_mode: str) -> Dict[str, Any]:
+    """Read all health metadata over ONE single DB connection (avoids 9x NullPool Neon handshakes)."""
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    out: Dict[str, Any] = {
+        "db_ok": True,
+        "db_error": None,
+        "db_table_count": None,
+        "db_data_version": None,
+        "data_source_health_rows": [],
+        "mon_latest": None,
+        "mon_last_ok": None,
+        "rep_latest": None,
+        "rep_last_ok": None,
+        "latest_deliv_stage": None,
+        "latest_deliv_at": None,
+        "report_settings": None,
+        "risk_policy": None,
+        "unknown_cnt": 0,
+        "cancel_pending_cnt": 0,
+    }
+    try:
+        with database.SessionLocal() as db:
+            conn = db.connection()
+            conn.exec_driver_sql("SELECT 1")
+            out["db_table_count"] = database.query_database_table_count(conn, db_dialect)
+            if db_dialect == "sqlite":
+                try:
+                    dv = conn.exec_driver_sql("PRAGMA data_version").fetchone()
+                    out["db_data_version"] = int(dv[0]) if dv else None
+                except Exception:
+                    pass
+
+            try:
+                from models.market import DataSourceHealth
+
+                out["data_source_health_rows"] = db.query(DataSourceHealth).all()
+            except Exception:
+                pass
+
+            if runtime_mode != "local_research":
+                try:
+                    from models.monitor import BackgroundJobRun
+                    from services.realtime_monitor import ensure_durable_job_run_schema
+
+                    ensure_durable_job_run_schema()
+                    out["mon_latest"] = (
+                        db.query(BackgroundJobRun)
+                        .filter_by(job_name="monitor_cycle")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                    out["mon_last_ok"] = (
+                        db.query(BackgroundJobRun)
+                        .filter(BackgroundJobRun.job_name == "monitor_cycle", BackgroundJobRun.status == "OK")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                    out["rep_latest"] = (
+                        db.query(BackgroundJobRun)
+                        .filter_by(job_name="daily_report")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                    out["rep_last_ok"] = (
+                        db.query(BackgroundJobRun)
+                        .filter(BackgroundJobRun.job_name == "daily_report", BackgroundJobRun.status == "OK")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                except Exception:
+                    pass
+
+                try:
+                    from models.signal import DailyReportDelivery
+                    from sentinel.email_providers import classify_delivery_stage
+
+                    d_row = db.query(DailyReportDelivery).order_by(DailyReportDelivery.id.desc()).first()
+                    if d_row is not None:
+                        out["latest_deliv_stage"] = classify_delivery_stage(
+                            d_row.status,
+                            d_row.error_detail,
+                            provider_message_id=d_row.provider_message_id,
+                        )["delivery_stage"]
+                        dt_ref = d_row.sent_at or d_row.updated_at or d_row.created_at
+                        out["latest_deliv_at"] = dt_ref.isoformat() if dt_ref else None
+                except Exception:
+                    pass
+
+            try:
+                from services.report_delivery import get_report_settings
+
+                out["report_settings"] = get_report_settings(db=db)
+            except Exception:
+                pass
+
+            try:
+                from models.trading import RiskPolicy
+
+                out["risk_policy"] = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
+            except Exception:
+                pass
+
+            if runtime_mode != "local_research":
+                try:
+                    from models.trading import ExecutionOrder
+
+                    out["unknown_cnt"] = db.query(ExecutionOrder).filter_by(status="UNKNOWN_OUTCOME").count()
+                    out["cancel_pending_cnt"] = db.query(ExecutionOrder).filter_by(status="CANCEL_PENDING").count()
+                except Exception:
+                    pass
+    except Exception as e:
+        out["db_ok"] = False
+        out["db_error"] = type(e).__name__
+    return out
+
+
 def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
     """Single-source-of-truth health assessment shared by /health and /diagnostics/export."""
     t0 = time.perf_counter()
@@ -1023,14 +1158,17 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
     auth_summary = _resolve_viewer_auth_summary(request, is_private)
     runtime_mode = str(auth_summary["runtime_mode"])
 
-    db_ok = True
-    db_error = None
-    try:
-        with database.engine.connect() as conn:
-            conn.exec_driver_sql("SELECT 1")
-    except Exception as e:
-        db_ok = False
-        db_error = type(e).__name__
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST")
+    health_cache_key = f"settings_health:{id(database.engine)}:{runtime_mode}:{int(is_private)}"
+    if use_remote_cache:
+        cached_snap = gateway.cache.get(health_cache_key)
+        if isinstance(cached_snap, dict):
+            return dict(cached_snap)
+
+    prefetched = _prefetch_health_db_snapshot(runtime_mode)
+    db_ok = bool(prefetched["db_ok"])
+    db_error = prefetched["db_error"]
 
     redis_info = _probe_redis()
     persistence_backend = "postgresql" if "postgres" in settings.DATABASE_URL.lower() else "sqlite_local"
@@ -1054,6 +1192,7 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         redis_info=redis_info,
         is_private=is_private,
         auth_summary=auth_summary,
+        prefetched=prefetched,
     )
     subsystems_v2 = _build_subsystems_v2(
         db_ok=db_ok,
@@ -1063,27 +1202,24 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         is_private=is_private,
         auth_summary=auth_summary,
         legacy_subsystems=subsystems,
+        prefetched=prefetched,
     )
     probe_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    db_dialect = getattr(database.engine.dialect, "name", "unknown")
-    db_table_count = 0
-    db_data_version = None
-    if db_ok and db_dialect == "sqlite":
-        try:
-            with database.engine.connect() as conn:
-                trow = conn.exec_driver_sql("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()
-                db_table_count = int(trow[0]) if trow else 0
-                dv = conn.exec_driver_sql("PRAGMA data_version").fetchone()
-                db_data_version = int(dv[0]) if dv else None
-        except Exception:
-            pass
+    db_table_count = prefetched["db_table_count"] if db_ok else None
+    db_data_version = prefetched["db_data_version"] if db_ok else None
+    db_schema_version = (
+        f"{settings.APP_VERSION}#{db_table_count}"
+        if (db_ok and db_table_count is not None)
+        else None
+    )
 
-    return {
+    snapshot = {
         "app_name": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "app_version": settings.APP_VERSION,
-        "db_schema_version": f"{settings.APP_VERSION}#{db_table_count}" if db_ok else None,
+        "db_table_count": db_table_count,
+        "db_schema_version": db_schema_version,
         "data_version": db_data_version,
         "environment": settings.ENVIRONMENT,
         "runtime_mode": runtime_mode,
@@ -1104,6 +1240,9 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         "status": "HEALTHY" if db_ok else "DEGRADED",
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
+    if use_remote_cache and db_ok:
+        gateway.cache.set(health_cache_key, snapshot, ttl_seconds=15)
+    return snapshot
 
 
 def _collect_safe_worker_and_oms_summaries(db_ok: bool) -> tuple[Dict[str, Any], Dict[str, Any]]:

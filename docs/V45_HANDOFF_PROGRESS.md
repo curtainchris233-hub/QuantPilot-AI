@@ -38,7 +38,7 @@
   - `backend/config.py`：`RUNTIME_MODE`（`development | local_research | cloud`，自动归一 `local-research`）、`QUANTPILOT_USER_DATA_DIR`（别名 `QP_DATA_DIR`）、`LOCAL_SESSION_TOKEN`（`>=32` 字符）、`local_research` 强制 `ENABLE_SCHEDULER=false`。
   - `backend/database.py`：`rebind_database_engine()`（自动重绑 `sys.modules` 中模块级 `engine` 引用并重置 ready flag，且对尚不存在的 SQLite 文件保持惰性零落盘）、`backup_sqlite_before_migration()`（WAL 在线热备 + `PRAGMA integrity_check` + `.sha256`）、`restore_sqlite_backup()`、`run_sqlite_migration_with_backup()`。
 - **本机环回鉴权与作用域隔离**：
-  - `backend/security/local_auth.py` & `backend/security/service_auth.py`：环回 `Origin` 校验（`403 ORIGIN_FORBIDDEN`）、常量时间 `X-QuantPilot-Local-Token`（`401 LOCAL_SESSION_UNAUTHORIZED`）、`local_owner` 禁触云端管理与实盘路由（`403 LOCAL_ADMIN_FORBIDDEN`）、`CLOUD_AUTHORITATIVE` 配置写拦截（`403 CLOUD_SCOPE_REQUIRED`）。
+  - `backend/security/local_auth.py` & `backend/security/service_auth.py`：环回 `Origin` 校验（`403 ORIGIN_FORBIDDEN`）、常量时间 `X-QuantPilot-Local-Token`（`401 LOCAL_SESSION_UNAUTHORIZED`）、`local_owner` 仅放行 `local_paper`（`environment=PAPER`）本地模拟盘 `intent`/`confirm`/`cancel` 与 `local_paper` 作用域 `kill-switch`，严禁真实账户/外部券商/TESTNET 交易及云端管理与实盘路由（`403 LOCAL_ADMIN_FORBIDDEN`）、`CLOUD_AUTHORITATIVE` 配置写拦截（`403 CLOUD_SCOPE_REQUIRED`）。
   - `frontend/src/app/api/qp/[...path]/route.ts`：已放行 `jobs` / `sync` 前缀、校验 `Origin`、剥离伪造 `X-QuantPilot-*` 请求头、提供 `/api/qp/session` 完整契约字段。
   - `backend/models/setting.py` & `backend/api/settings.py`：`AppSetting.scope`（`LOCAL_AUTHORITATIVE | CLOUD_AUTHORITATIVE | SYNCABLE`）与 `GET /api/settings`、`PUT /api/settings/{key}`。
 - **时点基本面（PIT）与数据诚实度**：
@@ -113,7 +113,7 @@
 ## 4. 六大权威接口契约（须与 `backend/tests/e2e_v45/` 100% 对齐）
 
 1. **Contract 1 — `core-runtime-auth`（M1 已实现 / M5·M6 对接）**：
-   - `RUNTIME_MODE=local_research`：`ENABLE_SCHEDULER=false`；缺失/错误/短于 32 位/含空白填充的 `X-QuantPilot-Local-Token` 返回 `401 {"detail": "LOCAL_SESSION_UNAUTHORIZED", "code": "LOCAL_SESSION_UNAUTHORIZED"}`；非 `http://127.0.0.1(:port)` / `http://localhost(:port)` 的 `Origin` 返回 `403 {"detail": "ORIGIN_FORBIDDEN", "code": "ORIGIN_FORBIDDEN"}`；角色固定 `local_owner`（非 `admin`），越权路由返回 `403 LOCAL_ADMIN_FORBIDDEN`；写 `CLOUD_AUTHORITATIVE` 配置返回 `403 CLOUD_SCOPE_REQUIRED`。
+   - `RUNTIME_MODE=local_research`：`ENABLE_SCHEDULER=false`；缺失/错误/短于 32 位/含空白填充的 `X-QuantPilot-Local-Token` 返回 `401 {"detail": "LOCAL_SESSION_UNAUTHORIZED", "code": "LOCAL_SESSION_UNAUTHORIZED"}`；非 `http://127.0.0.1(:port)` / `http://localhost(:port)` 的 `Origin` 返回 `403 {"detail": "ORIGIN_FORBIDDEN", "code": "ORIGIN_FORBIDDEN"}`；角色固定 `local_owner`（非 `admin`），仅放行 `local_paper`（`PAPER`）模拟盘 `intent`/`confirm`/`cancel` 与 `local_paper` 作用域 `kill-switch`，其余实盘/外部券商/管理/调度越权路由一律返回 `403 LOCAL_ADMIN_FORBIDDEN`；写 `CLOUD_AUTHORITATIVE` 配置返回 `403 CLOUD_SCOPE_REQUIRED`。
    - `GET /api/qp/session` 返回 `{ authenticated, role, access_tier, runtime_mode, can_mutate, can_mutate_local_research, can_execute_live }`。
 2. **Contract 2 — `openapi-contracts`（M1 已实现 / M2–M6 维护）**：
    - `scripts/export_openapi.py --out openapi/openapi.json` → `scripts/generate_ts_client.py --openapi openapi/openapi.json --out frontend/src/lib/generated/openapi.ts` → `scripts/check_openapi_sync.py`（退出码 `0`）。

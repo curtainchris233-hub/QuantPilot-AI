@@ -36,6 +36,8 @@ import {
   type TradingBotItem,
   type TradingBotsListResponse,
 } from "@/lib/api";
+import { resolveTradingWriteCapabilities } from "@/lib/tradingWritePolicy";
+import { useViewer } from "@/lib/viewer";
 import {
   VETO_ACTION_ZH,
   labelOrderStatus,
@@ -134,6 +136,8 @@ export default function TradingBotsPanel({
   onPrefillConsumed?: () => void;
 }) {
   const { toast } = useToast();
+  const { runtimeMode } = useViewer();
+  const writeCaps = useMemo(() => resolveTradingWriteCapabilities(runtimeMode), [runtimeMode]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -541,7 +545,8 @@ export default function TradingBotsPanel({
                 variant="secondary"
                 onClick={() => setConfirmAction({ kind: "run_all", count: runningCount })}
                 loading={runningAll}
-                disabled={runningCount === 0}
+                disabled={runningCount === 0 || !writeCaps.canMutateBots}
+                title={!writeCaps.canMutateBots ? writeCaps.frozenAdminReasonZh : undefined}
                 icon={<StepForward className="h-3.5 w-3.5 text-accent" aria-hidden />}
               >
                 执行全部运行中 ({runningCount})
@@ -559,6 +564,8 @@ export default function TradingBotsPanel({
                 size="sm"
                 variant="primary"
                 onClick={() => setShowCreate((v) => !v)}
+                disabled={!writeCaps.canMutateBots}
+                title={!writeCaps.canMutateBots ? writeCaps.frozenAdminReasonZh : undefined}
                 icon={
                   <Plus
                     className={clsx(
@@ -575,8 +582,16 @@ export default function TradingBotsPanel({
           }
         />
 
+        {!writeCaps.canMutateBots ? (
+          <div className="px-3 pb-2">
+            <Notice tone="info" title="本地研究模式已禁用交易机器人创建与执行">
+              {writeCaps.frozenAdminReasonZh}
+            </Notice>
+          </div>
+        ) : null}
+
         {/* Collapsible Create Bot Drawer */}
-        <Collapsible open={showCreate}>
+        <Collapsible open={showCreate && writeCaps.canMutateBots}>
           <form
             onSubmit={handleCreate}
             className="mx-3 mb-3 space-y-3 rounded-control border border-accent/35 bg-panelAlt p-3"
@@ -804,7 +819,13 @@ export default function TradingBotsPanel({
             title="尚未创建自动化交易机器人"
             description="点击上方「新建交易机器人」，将已验证的缠论或共振策略绑定至模拟盘/测试网，并启用 AI 黑天鹅 Veto 守护。"
             action={
-              <Button size="sm" variant="primary" onClick={() => setShowCreate(true)}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!writeCaps.canMutateBots}
+                title={!writeCaps.canMutateBots ? writeCaps.frozenAdminReasonZh : undefined}
+                onClick={() => setShowCreate(true)}
+              >
                 立即新建机器人
               </Button>
             }
@@ -890,7 +911,12 @@ export default function TradingBotsPanel({
                         variant="secondary"
                         onClick={() => executeRunBot(bot, true)}
                         loading={isBusy}
-                        title="只跑完整信号、AI Veto 与风控评估，绝不生成委托也不扣减资金"
+                        disabled={!writeCaps.canMutateBots}
+                        title={
+                          !writeCaps.canMutateBots
+                            ? writeCaps.frozenAdminReasonZh
+                            : "只跑完整信号、AI Veto 与风控评估，绝不生成委托也不扣减资金"
+                        }
                         icon={<Eye className="h-3.5 w-3.5 text-accent" aria-hidden />}
                       >
                         试跑预览（不下单）
@@ -902,6 +928,8 @@ export default function TradingBotsPanel({
                           variant="secondary"
                           onClick={() => setConfirmAction({ kind: "execute", bot })}
                           loading={isBusy}
+                          disabled={!writeCaps.canMutateBots}
+                          title={!writeCaps.canMutateBots ? writeCaps.frozenAdminReasonZh : undefined}
                           icon={<StepForward className="h-3.5 w-3.5" aria-hidden />}
                         >
                           立即执行扫描
@@ -910,7 +938,8 @@ export default function TradingBotsPanel({
                           size="sm"
                           variant={bot.status === "RUNNING" ? "ghost" : "primary"}
                           onClick={() => handleToggleClick(bot)}
-                          disabled={isBusy}
+                          disabled={isBusy || !writeCaps.canMutateBots}
+                          title={!writeCaps.canMutateBots ? writeCaps.frozenAdminReasonZh : undefined}
                           icon={
                             <IconSwap
                               active={bot.status === "RUNNING"}
@@ -930,7 +959,8 @@ export default function TradingBotsPanel({
                           size="sm"
                           variant="ghost"
                           onClick={() => setConfirmAction({ kind: "delete", bot })}
-                          disabled={isBusy}
+                          disabled={isBusy || !writeCaps.canMutateBots}
+                          title={!writeCaps.canMutateBots ? writeCaps.frozenAdminReasonZh : undefined}
                           ariaLabel="删除机器人"
                         >
                           <Trash2 className="h-3.5 w-3.5 text-negative" aria-hidden />

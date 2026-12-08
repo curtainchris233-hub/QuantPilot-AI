@@ -29,6 +29,8 @@ import json
 import logging
 import os
 import re
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -43,6 +45,14 @@ logger = logging.getLogger(__name__)
 
 EMAIL_VAULT_SETTING_KEY = "cloud.resend_email_vault_v70"
 _EMAIL_SIMPLE_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_RESEND_CREDS_CACHE_LOCK = threading.RLock()
+_RESEND_CREDS_CACHE: Dict[tuple, tuple[float, Dict[str, Any]]] = {}
+_RESEND_CREDS_TTL_SECONDS = 20.0
+
+
+def invalidate_resend_vault_cache() -> None:
+    with _RESEND_CREDS_CACHE_LOCK:
+        _RESEND_CREDS_CACHE.clear()
 
 
 def _derive_serverless_fernet() -> Fernet:
@@ -140,6 +150,15 @@ def resolve_effective_resend_credentials() -> Dict[str, Any]:
     env_to = (settings.ALERT_EMAIL_TO or "").strip() or (settings.DAILY_REPORT_RECIPIENTS or "").strip()
     env_from = (settings.ALERT_EMAIL_FROM or "").strip()
 
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = (id(database.engine), env_key, env_to, env_from)
+    if use_cache:
+        now_m = time.monotonic()
+        with _RESEND_CREDS_CACHE_LOCK:
+            hit = _RESEND_CREDS_CACHE.get(cache_key)
+            if hit is not None and hit[0] > now_m:
+                return dict(hit[1])
+
     vault_data = {} if (env_key and env_to and env_from) else load_decrypted_resend_vault()
     db_key = str(vault_data.get("api_key") or "").strip()
     db_to = str(vault_data.get("alert_email_to") or "").strip()
@@ -175,7 +194,7 @@ def resolve_effective_resend_credentials() -> Dict[str, Any]:
     else:
         key_source = "NONE"
 
-    return {
+    result = {
         "api_key": eff_key,
         "recipients": eff_to_list,
         "sender_from": eff_from,
@@ -186,6 +205,10 @@ def resolve_effective_resend_credentials() -> Dict[str, Any]:
         "db_recipients": _parse_clean_emails(db_to),
         "updated_at": vault_data.get("updated_at"),
     }
+    if use_cache:
+        with _RESEND_CREDS_CACHE_LOCK:
+            _RESEND_CREDS_CACHE[cache_key] = (time.monotonic() + _RESEND_CREDS_TTL_SECONDS, dict(result))
+    return result
 
 
 def get_resend_vault_public_status() -> Dict[str, Any]:
@@ -289,6 +312,7 @@ def save_resend_vault_config(
     finally:
         db.close()
 
+    invalidate_resend_vault_cache()
     status = get_resend_vault_public_status()
     return {
         "ok": True,

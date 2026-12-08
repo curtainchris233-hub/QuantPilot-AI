@@ -96,6 +96,7 @@ function TradingHubInner() {
   const {
     ready,
     canAccessPrivate,
+    writeCaps,
     rawTab,
     tab,
     setTab,
@@ -180,15 +181,28 @@ function TradingHubInner() {
         aria-label="账户与风控管理"
         className="space-y-3 border-t border-line pt-3"
       >
-      <div
-        data-testid="page-admin-authorized-banner"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-positive/35 bg-positiveSoft/50 px-4 py-2 text-micro text-positive"
-      >
-        <span className="inline-flex items-center gap-2 font-medium">
-          <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
-          <span>管理员已授权 · 共享模拟盘、风控策略与实盘闸门变更将自动写入审计日志</span>
-        </span>
-      </div>
+      {writeCaps.isLocalResearchMode ? (
+        <div
+          data-testid="local-research-trading-scope-banner"
+          className="rounded-subcard border border-accent/35 bg-accentSoft/45 px-4 py-2.5 text-micro text-ink"
+        >
+          <div className="flex flex-wrap items-center gap-2 font-semibold text-accentStrong">
+            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
+            <span>{writeCaps.bannerTitleZh}</span>
+          </div>
+          <p className="mt-1 text-nano leading-relaxed text-inkSoft">{writeCaps.bannerDescriptionZh}</p>
+        </div>
+      ) : (
+        <div
+          data-testid="page-admin-authorized-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-positive/35 bg-positiveSoft/50 px-4 py-2 text-micro text-positive"
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
+            <span>管理员已授权 · 共享模拟盘、风控策略与实盘闸门变更将自动写入审计日志</span>
+          </span>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
@@ -216,9 +230,10 @@ function TradingHubInner() {
                   size="sm"
                   onClick={handleKillButtonClick}
                   loading={togglingKill}
+                  title={writeCaps.killSwitchLocalPaperOnly ? writeCaps.killSwitchLocalPaperNoteZh : undefined}
                   icon={<Unlock className="h-3.5 w-3.5 text-positive" aria-hidden />}
                 >
-                  解除急停锁定
+                  {writeCaps.killSwitchLocalPaperOnly ? "解除模拟盘急停" : "解除急停锁定"}
                 </Button>
               ) : killArmSeconds > 0 ? (
                 <>
@@ -227,9 +242,12 @@ function TradingHubInner() {
                     size="sm"
                     onClick={handleKillButtonClick}
                     loading={togglingKill}
+                    title={writeCaps.killSwitchLocalPaperOnly ? writeCaps.killSwitchLocalPaperNoteZh : undefined}
                     icon={<AlertOctagon className="h-3.5 w-3.5" aria-hidden />}
                   >
-                    再次点击确认急停 ({killArmSeconds}s)
+                    {writeCaps.killSwitchLocalPaperOnly
+                      ? `再次点击确认模拟盘急停 (${killArmSeconds}s)`
+                      : `再次点击确认急停 (${killArmSeconds}s)`}
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => setKillArmSeconds(0)}>
                     取消
@@ -241,9 +259,10 @@ function TradingHubInner() {
                   size="sm"
                   onClick={handleKillButtonClick}
                   loading={togglingKill}
+                  title={writeCaps.killSwitchLocalPaperOnly ? writeCaps.killSwitchLocalPaperNoteZh : undefined}
                   icon={<AlertOctagon className="h-3.5 w-3.5" aria-hidden />}
                 >
-                  紧急急停 Kill-Switch
+                  {writeCaps.killSwitchLocalPaperOnly ? "模拟盘急停 Kill-Switch" : "紧急急停 Kill-Switch"}
                 </Button>
               )}
             </div>

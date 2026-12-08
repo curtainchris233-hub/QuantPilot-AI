@@ -125,7 +125,7 @@ def test_decimal_quantizer_a_share_hk_us_and_crypto():
     assert ok_valid_crypto
 
 
-def test_graduated_drawdown_halving_gross_exposure_and_adv():
+def test_graduated_drawdown_halving_gross_exposure_and_adv(monkeypatch):
     # Validate halve_drawdown_pct < max_total_drawdown_pct invariant
     with pytest.raises(ValueError, match="halve_drawdown_pct"):
         update_risk_policy({"halve_drawdown_pct": 10.0, "max_total_drawdown_pct": 10.0})
@@ -230,6 +230,16 @@ def test_graduated_drawdown_halving_gross_exposure_and_adv():
     finally:
         db.close()
 
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 100.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     res_halved = submit_order_intent(
         {
             "symbol": "AAPL",

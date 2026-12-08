@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -979,7 +980,11 @@ def _compute_merged_portfolio_max_drawdown_pct(
         last_eq_usd[int(d.id)] = float(d.initial_capital or 0.0) * rate
 
     vals = (
-        db.query(EngineVirtualValuation)
+        db.query(
+            EngineVirtualValuation.deployment_id,
+            EngineVirtualValuation.bar_date,
+            EngineVirtualValuation.equity,
+        )
         .filter(EngineVirtualValuation.deployment_id.in_(dep_ids))
         .order_by(EngineVirtualValuation.bar_date.asc(), EngineVirtualValuation.id.asc())
         .all()
@@ -992,8 +997,9 @@ def _compute_merged_portfolio_max_drawdown_pct(
         dt = str(v.bar_date or "").strip()
         if not dt:
             continue
-        by_date.setdefault(dt, {})[int(v.deployment_id)] = float(v.equity or 0.0) * to_usd_by_dep.get(
-            int(v.deployment_id), 1.0
+        dep_id_int = int(v.deployment_id)
+        by_date.setdefault(dt, {})[dep_id_int] = float(v.equity or 0.0) * to_usd_by_dep.get(
+            dep_id_int, 1.0
         )
 
     dates = sorted(by_date.keys())
@@ -1054,8 +1060,27 @@ def _build_email_status_summary() -> Dict[str, Any]:
     }
 
 
-def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
+def get_shadow_autopilot_status(
+    *,
+    ensure_fleet: bool = True,
+    include_email_status: bool = True,
+    db: Any = None,
+    ledger_out: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Return complete plain-Chinese cockpit state for the Autonomous Shadow Autopilot."""
+    if database.is_db_read_only_guard_enabled():
+        ensure_fleet = False
+
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST") and ledger_out is None
+    cache_key = f"autopilot:status:{id(database.engine)}:{int(ensure_fleet)}:{int(include_email_status)}"
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached)
+
     if ensure_fleet:
         try:
             ensure_default_shadow_fleet()
@@ -1066,20 +1091,33 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
     usd_cny = float(fx["USD_CNY"])
 
     database.ensure_engine_tables()
-    db = database.SessionLocal()
+    owns_session = db is None
+    session = database.SessionLocal() if owns_session else db
     try:
-        deps = (
-            db.query(EngineDeployment)
+        from sqlalchemy.orm import Load
+
+        dep_ver_rows = (
+            session.query(EngineDeployment, EngineStrategyVersion)
+            .outerjoin(EngineStrategyVersion, EngineDeployment.version_id == EngineStrategyVersion.id)
+            .options(
+                Load(EngineStrategyVersion).load_only(
+                    EngineStrategyVersion.id,
+                    EngineStrategyVersion.version_tag,
+                    EngineStrategyVersion.name_zh,
+                    EngineStrategyVersion.verdict,
+                    EngineStrategyVersion.code_hash,
+                    EngineStrategyVersion.kind,
+                    EngineStrategyVersion.metrics_oos_json,
+                    EngineStrategyVersion.metrics_holdout_json,
+                )
+            )
             .filter(EngineDeployment.is_archived == False)  # noqa: E712
             .order_by(EngineDeployment.id.asc())
             .all()
         )
-        ver_ids = list({d.version_id for d in deps})
-        vers = (
-            {v.id: v for v in db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id.in_(ver_ids)).all()}
-            if ver_ids
-            else {}
-        )
+        deps = [d for d, _v in dep_ver_rows]
+        vers = {v.id: v for _d, v in dep_ver_rows if v is not None}
+        dep_by_id = {d.id: d for d in deps}
         dep_items: List[Dict[str, Any]] = []
         total_init_usd = 0.0
         total_eq_usd = 0.0
@@ -1104,7 +1142,7 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         total_pnl_cny = total_pnl_usd * usd_cny
 
         worst_dd = max((float(d.max_drawdown_pct or 0.0) for d in deps), default=0.0)
-        portfolio_dd = _compute_merged_portfolio_max_drawdown_pct(db, deps, fx)
+        portfolio_dd = _compute_merged_portfolio_max_drawdown_pct(session, deps, fx)
         total_trades = sum(int(d.total_virtual_trades or 0) for d in deps)
         running_cnt = sum(1 for d in deps if d.status == "RUNNING")
         paused_cnt = sum(1 for d in deps if d.status != "RUNNING")
@@ -1112,19 +1150,18 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         latest_eval_dt = max((d.last_evaluated_at for d in deps if d.last_evaluated_at is not None), default=None)
         latest_watermark = max((d.last_watermark_date for d in deps if d.last_watermark_date), default=None)
 
-        rejected_orders_count = (
-            db.query(EngineFormalSignal)
-            .filter(EngineFormalSignal.execution_status == "VIRTUAL_REJECTED")
-            .count()
-        )
-        filled_orders_count = (
-            db.query(EngineVirtualOrder)
-            .filter(EngineVirtualOrder.status == "FILLED")
-            .count()
-        )
+        counts_row = session.execute(
+            text(
+                "SELECT "
+                "(SELECT COUNT(*) FROM engine_formal_signals WHERE execution_status = 'VIRTUAL_REJECTED'), "
+                "(SELECT COUNT(*) FROM engine_virtual_orders WHERE status = 'FILLED')"
+            )
+        ).fetchone()
+        rejected_orders_count = int(counts_row[0] or 0) if counts_row else 0
+        filled_orders_count = int(counts_row[1] or 0) if counts_row else 0
 
         recent_orders_rows = (
-            db.query(EngineVirtualOrder)
+            session.query(EngineVirtualOrder)
             .order_by(EngineVirtualOrder.id.desc())
             .limit(15)
             .all()
@@ -1152,14 +1189,29 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             }
             for o in recent_orders_rows
         ]
+        ledger = list_formal_signals_ledger(
+            classification="ALL",
+            opportunity_status="ALL",
+            limit=20,
+            db=session,
+            preloaded_vers=vers,
+            preloaded_deps=dep_by_id,
+        )
+        if ledger_out is not None:
+            ledger_out.clear()
+            ledger_out.update(ledger)
     finally:
-        db.close()
+        if owns_session:
+            session.close()
 
-    ledger = list_formal_signals_ledger(classification="ALL", opportunity_status="ALL", limit=20)
     formal_cnt = int(ledger.get("formal_active_count", 0))
     research_cnt = int(ledger.get("research_active_count", 0))
     active_cnt = formal_cnt + research_cnt
-    email_status = _build_email_status_summary()
+    email_status = (
+        _build_email_status_summary()
+        if include_email_status
+        else {"configured": False, "delivery_mode": "IN_APP_SNAPSHOT"}
+    )
 
     dd_phrase = (
         f"组合最大回撤 -{portfolio_dd:.1f}%（单策略最深回撤 -{worst_dd:.1f}%）"
@@ -1178,7 +1230,7 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             "内置大盘弱势减仓保护与单票波动止损止盈；管理员可手动推演或由后台定时自动更新。"
         )
 
-    return {
+    payload = {
         "autopilot_enabled": True,
         "default_execution_mode": "VIRTUAL_PAPER",
         "live_trading_locked": True,
@@ -1214,6 +1266,11 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         "recent_signals": (ledger.get("items") or [])[:12],
         "recent_orders": recent_orders,
     }
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        gateway.cache.set(cache_key, payload, ttl_seconds=20)
+    return payload
 
 
 def run_shadow_autopilot_cycle(
