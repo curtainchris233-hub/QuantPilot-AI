@@ -2864,6 +2864,7 @@ export interface components {
       name?: string | null;
       price?: number | null;
       reason?: string | null;
+      research_roles?: Record<string, unknown> | null;
       signal_tier?: string | null;
       symbol?: string | null;
       [key: string]: unknown;

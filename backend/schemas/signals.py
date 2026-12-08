@@ -16,6 +16,8 @@ class SignalItemSchema(FlexibleSchema):
     price: Optional[float] = None
     composite_score: Optional[float] = None
     signal_tier: Optional[str] = None
+    #: 六维研究角色的摘要与冲突（与 /api/research 同一份实现）。
+    research_roles: Optional[Dict[str, Any]] = None
 
 
 class ActiveSignalsResponse(FlexibleSchema):

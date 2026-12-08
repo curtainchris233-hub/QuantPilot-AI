@@ -19140,6 +19140,18 @@
             ],
             "title": "Reason"
           },
+          "research_roles": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Roles"
+          },
           "signal_tier": {
             "anyOf": [
               {

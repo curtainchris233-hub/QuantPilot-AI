@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from decision.matrix import DecisionMatrixEngine
 from decision.plan_generator import TradePlanGenerator
 from decision.daily_brief import DailyBriefGenerator
+from research.roles import derive_research_roles
 from scoring.fusion import ScoreFusionEngine
 from data_gateway.gateway import gateway
 from config import settings
@@ -161,6 +162,16 @@ def get_active_signals(
                 errors.append({"symbol": sym, "message": "行情不可用，未参与评估"})
                 continue
             decision = DecisionMatrixEngine.evaluate(sym, scores)
+            # 交易机会与研究简报共用同一套六维角色：不重复计算、不出现两套结论。
+            research_view = derive_research_roles(
+                score_res=scores,
+                indicators={
+                    **(scores.get("indicators_summary") or {}),
+                    "close": scores.get("price"),
+                },
+                digestion=scores.get("valuation_digestion") or {},
+                fundamentals=scores.get("fundamentals_summary") or {},
+            )
             payload = {
                 "symbol": sym,
                 "name": scores.get("name", sym),
@@ -175,6 +186,13 @@ def get_active_signals(
                     "composite": scores["composite_score"],
                 },
                 "decision": decision,
+                "research_roles": {
+                    "summary_zh": research_view["summary_zh"],
+                    "conflicts": research_view["conflicts"],
+                    "stances": {
+                        item["role"]: item["stance"] for item in research_view["roles"]
+                    },
+                },
             }
 
             if decision["level"] == "L1":

@@ -125,6 +125,14 @@ def test_active_signals_serves_cached_scores_and_reports_hits(client, monkeypatc
     first = client.get("/api/signals/active")
     assert first.status_code == 200, first.text
     body = first.json()
+    # 交易机会与研究简报共用同一套六维角色
+    sample_items = (
+        body["l2_trade_opportunities"] + body["l3_watchlist"] + body["l1_risk_exits"]
+    )
+    assert sample_items, body
+    roles = sample_items[0].get("research_roles") or {}
+    assert str(roles.get("summary_zh") or "").startswith("六维角色：")
+    assert isinstance(roles.get("stances"), dict) and len(roles["stances"]) == 6
     total = body["total_count"]
     assert total >= 1
     assert body["cache"]["misses"] == total

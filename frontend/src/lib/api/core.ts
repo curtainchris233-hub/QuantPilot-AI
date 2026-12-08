@@ -194,6 +194,12 @@ export type SignalItem = {
   };
   decision: SignalDecision;
   trade_plan?: TradePlan | null;
+  /** 六维研究角色摘要（与 /api/research 同一份实现）；旧后端可能没有该字段。 */
+  research_roles?: {
+    summary_zh?: string;
+    conflicts?: { role_a?: string; role_b?: string; summary_zh?: string }[];
+    stances?: Record<string, string>;
+  } | null;
 };
 
 export type ActiveSignals = {

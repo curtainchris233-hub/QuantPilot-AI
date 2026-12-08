@@ -109,6 +109,15 @@ export function WorkbenchBottomRow({ wb }: { wb: WorkbenchState }) {
                         价值 {item.scores?.investment ?? "—"} · 时机 {item.scores?.timing ?? "—"} · 风险{" "}
                         {item.scores?.risk ?? "—"}
                       </p>
+                      {item.research_roles?.summary_zh ? (
+                        <p
+                          className="mt-0.5 truncate text-nano text-inkSoft"
+                          title={item.research_roles.summary_zh}
+                        >
+                          研究角色：
+                          {item.research_roles.summary_zh.replace(/^六维角色：/, "")}
+                        </p>
+                      ) : null}
                     </div>
                     {item.trade_plan ? (
                       <Button size="sm" variant="primary" onClick={() => setActivePlan(item)}>
