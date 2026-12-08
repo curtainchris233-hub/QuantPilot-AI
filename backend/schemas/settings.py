@@ -69,6 +69,8 @@ class SystemHealthResponse(FlexibleSchema):
     redis_connected: Optional[bool] = None
     redis_error: Optional[str] = None
     cache_stats: Dict[str, Any] = {}
+    #: 评分预热进度（running/total/done/failed）；旧版本可能没有该字段。
+    score_warmup: Optional[Dict[str, Any]] = None
     resilience: Dict[str, Any] = {}
     auth_context: Dict[str, Any] = {}
     subsystems: Dict[str, Any] = {}

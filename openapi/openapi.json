@@ -20946,6 +20946,18 @@
             ],
             "title": "Runtime Mode"
           },
+          "score_warmup": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Warmup"
+          },
           "status": {
             "title": "Status",
             "type": "string"

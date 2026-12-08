@@ -1231,6 +1231,13 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         prefetched=prefetched,
     )
     probe_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    # 评分预热状态：监控与首屏都能据此知道"已就绪多少 / 还要等多久"，不猜。
+    try:
+        from services.score_cache import warmup_state
+
+        score_warmup = warmup_state()
+    except Exception:
+        score_warmup = None
 
     db_table_count = prefetched["db_table_count"] if db_ok else None
     db_data_version = prefetched["db_data_version"] if db_ok else None
@@ -1258,6 +1265,7 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         "redis_connected": redis_info["redis_connected"],
         "redis_error": redis_info["redis_error"],
         "cache_stats": redis_info["cache_stats"],
+        "score_warmup": score_warmup,
         "resilience": resilience_payload,
         "auth_context": auth_summary,
         "subsystems": subsystems,

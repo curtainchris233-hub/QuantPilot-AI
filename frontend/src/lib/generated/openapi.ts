@@ -3139,6 +3139,7 @@ export interface components {
       redis_error?: string | null;
       resilience?: Record<string, unknown>;
       runtime_mode?: string | null;
+      score_warmup?: Record<string, unknown> | null;
       status: string;
       subsystems?: Record<string, unknown>;
       subsystems_v2?: components["schemas"]["SubsystemsV2MatrixSchema"] | null;
