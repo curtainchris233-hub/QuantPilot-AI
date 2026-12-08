@@ -761,14 +761,15 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         "incomplete_data": 0,
     }
 
-    use_threads = (
-        len(target_symbols) > 1
-        and not os.environ.get("PYTEST_CURRENT_TEST")
-        and "sqlite" not in settings.DATABASE_URL.lower()
-    )
+    # 逐标的评估是网络密集型（行情 / 财报），串行会让首屏从 ~5 秒变成 ~24 秒。
+    # SQLite 本地模式也允许并发，但降低并发度，减少写锁竞争；测试里保持串行以稳定断言。
+    use_threads = bool(len(target_symbols) > 1 and not os.environ.get("PYTEST_CURRENT_TEST"))
+    max_workers = min(6, len(target_symbols))
+    if "sqlite" in settings.DATABASE_URL.lower():
+        max_workers = min(4, len(target_symbols))
     raw_outcomes: List[Dict[str, Any]] = []
     if use_threads:
-        with ThreadPoolExecutor(max_workers=min(6, len(target_symbols))) as pool:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
             fut_map = {pool.submit(_eval_one, s): s for s in target_symbols}
             ordered_res: Dict[str, Dict[str, Any]] = {}
             for fut in as_completed(fut_map):

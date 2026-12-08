@@ -520,6 +520,27 @@ def test_t3_18c_screener_scores_equal_the_rating_api(client, provider_harness, e
         )
 
 
+def test_t3_18d_threaded_screener_matches_sequential(client, provider_harness, e2e_helpers, monkeypatch):
+    """并发评估与串行评估必须给出同一组分数（本地 SQLite 也允许并发）。"""
+    symbols = ["NVDA", "AAPL", "MSFT"]
+    e2e_helpers.clear_runtime_caches()
+    seq = client.post("/api/screener/scan", json={"custom_symbols": symbols}).json()
+    seq_map = {item["symbol"]: item for item in (seq.get("items") or seq.get("results") or [])}
+    assert seq_map, seq
+
+    # 去掉 pytest 标记，让扫描走线程池（本地 SQLite 路径）
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    e2e_helpers.clear_runtime_caches()
+    par = client.post("/api/screener/scan", json={"custom_symbols": symbols}).json()
+    par_map = {item["symbol"]: item for item in (par.get("items") or par.get("results") or [])}
+    assert par_map, par
+
+    assert set(seq_map) == set(par_map)
+    for symbol, expected in seq_map.items():
+        for key in ("investment_score", "timing_score", "risk_score", "composite_score"):
+            assert float(par_map[symbol][key]) == pytest.approx(float(expected[key]), abs=1e-6), (symbol, key)
+
+
 def test_t3_19_f14_x_f16_config_llm_resolution_and_mask_secret_isolation(client, monkeypatch, provider_harness, e2e_helpers):
     from config import mask_secret
 
