@@ -113,6 +113,9 @@ class EngineStrategyVersion(Base):
     kind = Column(String(32), nullable=False, index=True)  # dsl_cross_section | strategy_v2
     universe_ref = Column(String(160), nullable=False, default="group:00｜核心投资池")
     benchmark_symbol = Column(String(32), nullable=False, default="QQQ")
+    #: 策略运行周期（1d / 4h / 60m ...）。准入的最低成交笔数按周期区分（日线 20 / 分钟 30），
+    #: 必须随版本固化，否则冻结与复核只能用默认值，分钟策略会被按日线标准放行。
+    interval = Column(String(16), nullable=False, default="1d")
     code_hash = Column(String(64), nullable=False, index=True)
     source_code_snapshot = Column(Text, nullable=False)
     params_json = Column(Text, nullable=False, default="{}")

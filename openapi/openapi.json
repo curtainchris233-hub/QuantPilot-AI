@@ -7849,6 +7849,17 @@
             "title": "Id",
             "type": "integer"
           },
+          "interval": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval"
+          },
           "is_archived": {
             "default": false,
             "title": "Is Archived",

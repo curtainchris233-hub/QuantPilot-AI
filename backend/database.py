@@ -506,6 +506,9 @@ _ADDED_COLUMNS = {
         "laws_json": ("TEXT", "TEXT"),
         "fx_rates_json": ("VARCHAR(255)", "VARCHAR(255)"),
     },
+    "engine_strategy_versions": {
+        "interval": ("VARCHAR(16) DEFAULT '1d'", "VARCHAR(16) DEFAULT '1d'"),
+    },
     "risk_policies": {
         "max_gross_exposure_pct": ("FLOAT DEFAULT 95.0", "DOUBLE PRECISION DEFAULT 95.0"),
         "halve_drawdown_pct": ("FLOAT DEFAULT 5.0", "DOUBLE PRECISION DEFAULT 5.0"),

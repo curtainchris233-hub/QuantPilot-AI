@@ -218,3 +218,40 @@ def test_legacy_pass_row_without_evidence_cannot_emit_formal(client):
     finally:
         client.patch(f"/api/engine/deployments/{dep['id']}", json={"is_archived": True})
         client.patch(f"/api/engine/versions/{legacy_id}", json={"is_archived": True})
+
+
+def test_intraday_versions_must_meet_the_intraday_trade_threshold(client):
+    """分钟/小时策略的最低成交笔数是 30，不能因为复核入口不知道周期就按日线 20 放行。"""
+    intraday_oos = dict(COMPLETE_OOS, trade_count=25)  # 日线够 20，分钟不够 30
+
+    ver = _freeze(
+        client,
+        {
+            "name_zh": "4小时策略25笔",
+            "interval": "4h",
+            "metrics_oos": intraday_oos,
+            "metrics_holdout": COMPLETE_HOLDOUT,
+        },
+    )
+    assert ver["interval"] == "4h", ver
+    assert ver["verdict"] == "WARN", ver
+    assert ver["lifecycle_status"] == "DRAFT", ver
+    r = client.patch(f"/api/engine/versions/{ver['id']}", json={"lifecycle_status": "VALIDATED"})
+    assert r.status_code == 400, r.text
+    assert "LIFECYCLE_EVIDENCE_REQUIRED" in r.text
+
+    # 同样 25 笔的日线策略应当通过：门槛按周期区分，不是一刀切放宽或收紧。
+    daily = _freeze(
+        client,
+        {
+            "name_zh": "日线策略25笔",
+            "interval": "1d",
+            "metrics_oos": intraday_oos,
+            "metrics_holdout": COMPLETE_HOLDOUT,
+        },
+    )
+    assert daily["interval"] == "1d", daily
+    assert daily["verdict"] == "PASS", daily
+
+    client.patch(f"/api/engine/versions/{daily['id']}", json={"is_archived": True})
+    client.patch(f"/api/engine/versions/{ver['id']}", json={"is_archived": True})

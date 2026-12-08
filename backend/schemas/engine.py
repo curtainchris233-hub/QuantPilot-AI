@@ -307,6 +307,7 @@ class EngineStrategyVersionItem(FlexibleSchema):
     kind: str
     universe_ref: str
     benchmark_symbol: str
+    interval: Optional[str] = None
     code_hash: str
     source_code_snapshot: str
     params: Dict[str, Any] = {}

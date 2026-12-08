@@ -1268,6 +1268,7 @@ export interface components {
       code_hash: string;
       created_at?: string | null;
       id: number;
+      interval?: string | null;
       is_archived?: boolean;
       kind: string;
       lifecycle_status: string;

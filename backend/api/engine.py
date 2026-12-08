@@ -1023,6 +1023,7 @@ def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
         "kind": row.kind,
         "universe_ref": row.universe_ref,
         "benchmark_symbol": row.benchmark_symbol,
+        "interval": getattr(row, "interval", None) or "1d",
         "code_hash": row.code_hash,
         "source_code_snapshot": row.source_code_snapshot,
         "params": _parse_json(row.params_json, {}),
@@ -1144,6 +1145,7 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
             metrics_full_json=json.dumps(payload["metrics_full"], ensure_ascii=False)
             if payload.get("metrics_full") is not None
             else None,
+            interval=str(resolved.get("interval") or "1d"),
             verdict=verdict,
             verdict_summary_zh=server_summary_zh,
             lifecycle_status="VALIDATED" if evidence["formal_eligible"] else "DRAFT",

@@ -233,6 +233,9 @@ def evaluate_version_row(row: Any) -> Dict[str, Any]:
         metrics_oos=_load(getattr(row, "metrics_oos_json", None)),
         metrics_holdout=_load(getattr(row, "metrics_holdout_json", None)),
         metrics_full=_load(getattr(row, "metrics_full_json", None)),
+        # 周期必须来自冻结时的固化值：分钟策略按 30 笔门槛，不能因为复核入口不知道周期
+        # 就退回日线的 20 笔（那等于放宽准入）。
+        interval=str(getattr(row, "interval", None) or "1d"),
     )
 
 

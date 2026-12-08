@@ -236,12 +236,16 @@ def resolve_strategy_input(payload: Mapping[str, Any]) -> Dict[str, Any]:
     if isinstance(payload.get("params"), Mapping):
         merged_params.update(dict(payload["params"]))
 
+    interval = str(payload.get("interval") or "1d").strip().lower()
+    if interval in ("1h", "60m"):
+        interval = "60m"
     return {
         "kind": kind,
         "source_code": source_code,
         "name_zh": name_zh,
         "universe_ref": universe_ref,
         "benchmark_symbol": benchmark_symbol,
+        "interval": interval,
         "params": merged_params,
         "source_id": int(source_id) if source_id is not None else None,
         "template_id": template_id,
