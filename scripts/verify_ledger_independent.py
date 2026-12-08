@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""独立复算：部署虚拟盘账本是否自洽（只读，不调用引擎的对账逻辑）。
+
+审计纪律：不能只用开发者自己的对账函数来证明账本正确。本脚本直接用 SQL 读表，
+用普通 Python 重算：
+
+1. 现金 + Σ(持仓数量 × 最新价) 是否等于记录的 current_equity；
+2. 每笔已成交订单：filled_qty > 0、fill_price > 0、notional ≈ qty × price、fee ≥ 0；
+3. 从 initial_capital 出发，按"买入付出（名义额+费用）、卖出收回（名义额-费用）"
+   重算现金，是否等于记录值；
+4. 持仓数量非负、市值与数量×最新价一致；
+5. 正式信号的目标权重在 [0, 100]，且新信号（有 construction 的）口径合法。
+
+用法：
+    python3 scripts/verify_ledger_independent.py            # 全量检查
+    python3 scripts/verify_ledger_independent.py --json     # 机器可读
+    python3 scripts/verify_ledger_independent.py --deployment 3
+
+退出码：0 = 全部通过（允许 WARN）；1 = 有 FAIL。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from collections import defaultdict
+from typing import Any, Dict, List
+
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "backend"))
+
+import database  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+ABS_TOL = 0.05
+
+
+def _rows(sql: str, params: Dict[str, Any] | None = None) -> List[Dict[str, Any]]:
+    with database.engine.connect() as conn:
+        result = conn.execute(text(sql), params or {})
+        keys = list(result.keys())
+        return [dict(zip(keys, row)) for row in result.fetchall()]
+
+
+def _close(a: Any, b: Any, *, abs_tol: float = ABS_TOL, rel_tol: float = 1e-4) -> bool:
+    try:
+        left, right = float(a), float(b)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(left) and math.isfinite(right)):
+        return False
+    return abs(left - right) <= max(abs_tol, abs(right) * rel_tol)
+
+
+def verify(deployment_id: int | None = None) -> Dict[str, Any]:
+    checks: List[Dict[str, Any]] = []
+
+    def add(level: str, deployment, code: str, message: str, **extra: Any) -> None:
+        checks.append(
+            {
+                "level": level,
+                "deployment_id": deployment,
+                "code": code,
+                "message": message,
+                **extra,
+            }
+        )
+
+    deployments = _rows("SELECT * FROM engine_deployments ORDER BY id")
+    if deployment_id is not None:
+        deployments = [d for d in deployments if int(d["id"]) == int(deployment_id)]
+    if not deployments:
+        add("FAIL", deployment_id, "NO_DEPLOYMENTS", "没有找到可核对的部署账户")
+        return {"ok": False, "checks": checks, "deployments": 0}
+
+    positions = _rows("SELECT * FROM engine_virtual_positions ORDER BY deployment_id, symbol")
+    orders = _rows("SELECT * FROM engine_virtual_orders ORDER BY deployment_id, id")
+    signals = _rows(
+        "SELECT id, deployment_id, symbol, bar_date, classification, action, target_weight_pct, detail_json "
+        "FROM engine_formal_signals ORDER BY deployment_id, id"
+    )
+
+    pos_by_dep: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    for row in positions:
+        pos_by_dep[int(row["deployment_id"])].append(row)
+    orders_by_dep: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    for row in orders:
+        orders_by_dep[int(row["deployment_id"])].append(row)
+    sig_by_dep: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    for row in signals:
+        sig_by_dep[int(row["deployment_id"])].append(row)
+
+    for dep in deployments:
+        dep_id = int(dep["id"])
+        if deployment_id is not None and dep_id != int(deployment_id):
+            continue
+        init_cap = float(dep["initial_capital"] or 0.0)
+        cash = float(dep["cash"] or 0.0)
+        equity = float(dep["current_equity"] or 0.0)
+
+        positions_value = 0.0
+        for pos in pos_by_dep.get(dep_id, []):
+            qty = float(pos["quantity"] or 0.0)
+            last = float(pos["last_price"] or 0.0)
+            mv = float(pos["market_value"] or 0.0)
+            if qty < -1e-9:
+                add("FAIL", dep_id, "NEGATIVE_POSITION", f"{pos['symbol']} 持仓量为负：{qty}")
+            if qty > 1e-9 and last <= 0:
+                add("FAIL", dep_id, "POSITION_NO_PRICE", f"{pos['symbol']} 有持仓但最新价为 {last}")
+            if not _close(mv, qty * last):
+                add(
+                    "FAIL",
+                    dep_id,
+                    "POSITION_MARK_MISMATCH",
+                    f"{pos['symbol']} 市值 {mv:.4f} != 数量×最新价 {qty * last:.4f}",
+                )
+            positions_value += mv
+
+        if not _close(equity, cash + positions_value):
+            add(
+                "FAIL",
+                dep_id,
+                "EQUITY_MISMATCH",
+                f"记录净值 {equity:.4f} != 现金 {cash:.4f} + 持仓市值 {positions_value:.4f}",
+            )
+
+        # 现金复算：初始资金 - 买入（名义额+费用）+ 卖出（名义额-费用）
+        expected_cash = init_cap
+        filled = 0
+        seen_signals: Dict[int, int] = defaultdict(int)
+        for order in orders_by_dep.get(dep_id, []):
+            if str(order["status"]).upper() != "FILLED":
+                continue
+            filled += 1
+            qty = float(order["filled_qty"] or 0.0)
+            price = float(order["fill_price"] or 0.0)
+            notional = float(order["notional"] or 0.0)
+            fee = float(order["fee"] or 0.0)
+            side = str(order["side"]).upper()
+            if qty <= 0 or price <= 0:
+                add("FAIL", dep_id, "BAD_FILL", f"订单 {order['order_uid']} 成交数量/价格非法：{qty} @ {price}")
+                continue
+            if fee < -1e-9:
+                add("FAIL", dep_id, "NEGATIVE_FEE", f"订单 {order['order_uid']} 费用为负：{fee}")
+            if not _close(notional, qty * price):
+                add(
+                    "FAIL",
+                    dep_id,
+                    "NOTIONAL_MISMATCH",
+                    f"订单 {order['order_uid']} 名义额 {notional:.4f} != 数量×成交价 {qty * price:.4f}",
+                )
+            if side == "BUY":
+                expected_cash -= notional + fee
+            elif side == "SELL":
+                expected_cash += notional - fee
+            else:
+                add("FAIL", dep_id, "BAD_SIDE", f"订单 {order['order_uid']} 方向非法：{side}")
+            sig_id = order["signal_id"]
+            if sig_id is not None:
+                seen_signals[int(sig_id)] += 1
+
+        if not _close(cash, expected_cash, abs_tol=max(1.0, init_cap * 1e-4), rel_tol=1e-6):
+            add(
+                "FAIL",
+                dep_id,
+                "CASH_RECONCILIATION_FAILED",
+                f"记录现金 {cash:.4f} != 按成交重算 {expected_cash:.4f}（{filled} 笔成交）",
+            )
+
+        duplicate_sig = {sid: cnt for sid, cnt in seen_signals.items() if cnt > 1}
+        if duplicate_sig:
+            add(
+                "WARN",
+                dep_id,
+                "MULTIPLE_FILLS_PER_SIGNAL",
+                f"同一信号存在多笔成交（可能是分批/部分成交）：{duplicate_sig}",
+            )
+
+        for sig in sig_by_dep.get(dep_id, []):
+            weight = float(sig["target_weight_pct"] or 0.0)
+            if weight < -1e-9 or weight > 100.0 + 1e-9:
+                add(
+                    "FAIL",
+                    dep_id,
+                    "SIGNAL_WEIGHT_OUT_OF_RANGE",
+                    f"信号 {sig['id']} 目标权重越界：{weight}",
+                )
+            construction = None
+            try:
+                construction = (json.loads(sig["detail_json"] or "{}") or {}).get("construction")
+            except (TypeError, ValueError):
+                construction = None
+            if construction and not str(construction.get("model") or "").strip():
+                add("FAIL", dep_id, "BAD_CONSTRUCTION", f"信号 {sig['id']} 的 construction 缺少模型版本")
+
+    fails = [c for c in checks if c["level"] == "FAIL"]
+    warns = [c for c in checks if c["level"] == "WARN"]
+    return {
+        "ok": not fails,
+        "deployments": len(deployments),
+        "fail_count": len(fails),
+        "warn_count": len(warns),
+        "checks": checks,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--deployment", type=int, default=None)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    result = verify(args.deployment)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(f"核对部署数：{result['deployments']}")
+        for item in result["checks"]:
+            print(f"  [{item['level']}] #{item['deployment_id']} {item['code']}: {item['message']}")
+        print(
+            "\n结论：" + ("PASS" if result["ok"] else "FAIL")
+            + f"（FAIL {result['fail_count']} / WARN {result['warn_count']}）"
+        )
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
