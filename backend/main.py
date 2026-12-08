@@ -129,6 +129,7 @@ async def lifespan(app: FastAPI):
         f"Starting {settings.APP_NAME} v{settings.APP_VERSION} (runtime_mode={get_effective_runtime_mode()})..."
     )
     if _is_read_only_db_guard():
+        database.mark_all_tables_ready_read_only()
         logger.info("QP_DB_READ_ONLY_GUARD enabled: skipping startup DDL/migrations/seed writes.")
     elif _cloud_pg_schema_ready():
         logger.info("Fast cloud cold-wake enabled (PostgreSQL schema present); deferring DDL/fleet sync to background thread.")

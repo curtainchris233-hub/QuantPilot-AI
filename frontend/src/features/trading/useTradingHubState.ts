@@ -225,7 +225,7 @@ export function useTradingHubState() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [writeCaps]);
 
   useEffect(() => {
     if (!ready || !canAccessPrivate) return;

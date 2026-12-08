@@ -1016,11 +1016,43 @@ def _persist_snapshot(
 # ------------------------------------------------------------------
 
 
+def _invalidate_trading_accounts_cache(*_args: Any, **_kwargs: Any) -> None:
+    try:
+        from data_gateway.gateway import gateway
+
+        gateway.cache.invalidate_prefix("trading:accounts:")
+        gateway.cache.invalidate_prefix("settings_health:")
+    except Exception:
+        pass
+
+
+from sqlalchemy import event as _sa_event
+
+for _trading_cache_model in (BrokerAccount, AccountSnapshot, RiskPolicy):
+    _sa_event.listen(_trading_cache_model, "after_insert", _invalidate_trading_accounts_cache)
+    _sa_event.listen(_trading_cache_model, "after_update", _invalidate_trading_accounts_cache)
+    _sa_event.listen(_trading_cache_model, "after_delete", _invalidate_trading_accounts_cache)
+
+
 def list_broker_accounts() -> Dict[str, Any]:
     ensure_trading_tables()
+    import database as _db_mod
+
+    db_dialect = getattr(_db_mod.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = f"trading:accounts:{id(_db_mod.engine)}"
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached)
+
+    read_only_guard = _db_mod.is_db_read_only_guard_enabled()
     db = SessionLocal()
     try:
-        _ensure_defaults(db)
+        if not read_only_guard:
+            _ensure_defaults(db)
         accounts = db.query(BrokerAccount).order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc()).all()
         acct_ids = [acct.id for acct in accounts]
         latest_snap_by_acct: Dict[int, AccountSnapshot] = {}
@@ -1048,7 +1080,7 @@ def list_broker_accounts() -> Dict[str, Any]:
         for acct in accounts:
             try:
                 snap = latest_snap_by_acct.get(int(acct.id))
-                if snap is None and acct.broker == "local_paper":
+                if snap is None and acct.broker == "local_paper" and not read_only_guard:
                     adapter = _build_adapter(acct)
                     snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
             except Exception as exc:
@@ -1067,7 +1099,7 @@ def list_broker_accounts() -> Dict[str, Any]:
             card["data_status"] = "AVAILABLE" if snap is not None else "UNAVAILABLE"
             card["error"] = None
             items.append(card)
-        return {
+        payload = {
             "count": len(items),
             "available_count": available_count,
             "unavailable_count": len(items) - available_count,
@@ -1076,6 +1108,11 @@ def list_broker_accounts() -> Dict[str, Any]:
             "accounts": items,
             "catalog": BROKER_CATALOG,
         }
+        if use_remote_cache:
+            from data_gateway.gateway import gateway
+
+            gateway.cache.set(cache_key, payload, ttl_seconds=10)
+        return payload
     finally:
         db.close()
 

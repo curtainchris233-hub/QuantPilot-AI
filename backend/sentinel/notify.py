@@ -114,14 +114,17 @@ def _load_saved_webhook() -> Dict[str, Any]:
         return {}
 
 
-def unified_channels_status() -> Dict[str, Dict[str, Any]]:
+def unified_channels_status(*, report_settings: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
     """Return non-secret status for every supported outbound notification channel."""
     email_meta = email_config_public()
     recips = default_recipients()
     try:
-        from services.report_delivery import get_report_settings
+        if isinstance(report_settings, dict):
+            saved_r = report_settings.get("recipients") or []
+        else:
+            from services.report_delivery import get_report_settings
 
-        saved_r = get_report_settings().get("recipients") or []
+            saved_r = get_report_settings().get("recipients") or []
         if saved_r:
             recips = saved_r
     except Exception:

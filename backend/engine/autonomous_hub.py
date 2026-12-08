@@ -25,7 +25,9 @@ import hashlib
 import html
 import json
 import logging
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
@@ -451,7 +453,35 @@ def build_public_shadow_monitor_feed(
     include_market_anomalies: bool = True,
 ) -> Dict[str, Any]:
     """Build a zero-lockwall live monitor feed combining Shadow L1/L2 signals & Market L3 anomalies."""
-    fleet = get_shadow_autopilot_status(ensure_fleet=False)
+    lvl_norm = str(level or "ALL").strip().upper()
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = f"autopilot:monitor_feed:{id(database.engine)}:{lvl_norm}:{int(include_market_anomalies)}"
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached)
+
+    anom_payload: Optional[Dict[str, Any]] = None
+    if include_market_anomalies:
+        from intelligence.anomaly_radar import scan_anomaly_radar
+
+        def _fetch_anom() -> Optional[Dict[str, Any]]:
+            try:
+                return scan_anomaly_radar(only_notable=True, limit=8)
+            except Exception as exc:
+                logger.debug("Public monitor anomaly enrichment skipped: %s", exc)
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_fleet = pool.submit(get_shadow_autopilot_status, ensure_fleet=False)
+            f_anom = pool.submit(_fetch_anom)
+            fleet = f_fleet.result()
+            anom_payload = f_anom.result()
+    else:
+        fleet = get_shadow_autopilot_status(ensure_fleet=False)
     sigs = fleet.get("recent_signals") or []
 
     items: List[Dict[str, Any]] = []
@@ -493,43 +523,37 @@ def build_public_shadow_monitor_feed(
             }
         )
 
-    if include_market_anomalies:
-        try:
-            from intelligence.anomaly_radar import scan_anomaly_radar
+    if include_market_anomalies and isinstance(anom_payload, dict):
+        for a in anom_payload.get("items") or []:
+            counts["L3"] += 1
+            items.append(
+                {
+                    "event_id": a.get("event_id") or f"anom_{a.get('symbol')}",
+                    "symbol": a.get("symbol"),
+                    "market": "US",
+                    "level": "L3",
+                    "direction": "WATCH",
+                    "category_zh": "量价异动观察（非买卖指令）",
+                    "strategy_name_zh": "跨市场放量跳空雷达",
+                    "title_zh": a.get("title_zh") or f"{a.get('symbol')} 量价异动观察",
+                    "trigger_price": a.get("close"),
+                    "stop_loss": None,
+                    "target_weight_pct": None,
+                    "reason_zh": a.get("plain_summary_zh") or "",
+                    "delivery_status": "OBSERVATION_ONLY",
+                    "bar_date": str(a.get("published_at_utc") or "")[:10],
+                    "is_formal_signal": False,
+                }
+            )
 
-            anom = scan_anomaly_radar(only_notable=True, limit=8)
-            for a in anom.get("items") or []:
-                counts["L3"] += 1
-                items.append(
-                    {
-                        "event_id": a.get("event_id") or f"anom_{a.get('symbol')}",
-                        "symbol": a.get("symbol"),
-                        "market": "US",
-                        "level": "L3",
-                        "direction": "WATCH",
-                        "category_zh": "量价异动观察（非买卖指令）",
-                        "strategy_name_zh": "跨市场放量跳空雷达",
-                        "title_zh": a.get("title_zh") or f"{a.get('symbol')} 量价异动观察",
-                        "trigger_price": a.get("close"),
-                        "stop_loss": None,
-                        "target_weight_pct": None,
-                        "reason_zh": a.get("plain_summary_zh") or "",
-                        "delivery_status": "OBSERVATION_ONLY",
-                        "bar_date": str(a.get("published_at_utc") or "")[:10],
-                        "is_formal_signal": False,
-                    }
-                )
-        except Exception as exc:
-            logger.debug("Public monitor anomaly enrichment skipped: %s", exc)
-
-    lvl_norm = str(level or "ALL").strip().upper()
     if lvl_norm in ("L1", "L2", "L3"):
         filtered = [it for it in items if it["level"] == lvl_norm]
     else:
         filtered = items
 
-    email_meta = email_config_public()
-    return {
+    fleet_email = fleet.get("email_status")
+    email_meta = fleet_email if isinstance(fleet_email, dict) else email_config_public()
+    payload = {
         "available": True,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "active_counts": counts,
@@ -538,13 +562,18 @@ def build_public_shadow_monitor_feed(
             "configured": bool(email_meta.get("configured")),
             "provider": email_meta.get("provider"),
             "priority_label_zh": email_meta.get("priority_label_zh"),
-            "recipients_masked": email_meta.get("default_recipients_masked") or [],
+            "recipients_masked": email_meta.get("recipients_masked") or email_meta.get("default_recipients_masked") or [],
         },
         "headline_plain_zh": (
             f"实时巡检共跟踪到 L1 风控离场 {counts['L1']} 条 · L2 影子调仓机会 {counts['L2']} 条 · L3 量价异动观察 {counts['L3']} 条。"
         ),
         "items": filtered[:40],
     }
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        gateway.cache.set(cache_key, payload, ttl_seconds=20)
+    return payload
 
 
 def run_autopilot_cron_tick(

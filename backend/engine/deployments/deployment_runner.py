@@ -1651,7 +1651,17 @@ def list_formal_signals_ledger(
                 q = q.filter(EngineFormalSignal.opportunity_status == opportunity_status.strip().upper())
 
         rows = q.order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc()).limit(limit).all()
-        scope_rows = base_q.order_by(EngineFormalSignal.id.asc()).all()
+        scope_rows = (
+            base_q.with_entities(
+                EngineFormalSignal.market,
+                EngineFormalSignal.opportunity_status,
+                EngineFormalSignal.bar_date,
+                EngineFormalSignal.valid_until_date,
+                EngineFormalSignal.classification,
+            )
+            .order_by(EngineFormalSignal.id.asc())
+            .all()
+        )
 
         ver_ids = list({r.version_id for r in rows})
         dep_ids = list({r.deployment_id for r in rows})

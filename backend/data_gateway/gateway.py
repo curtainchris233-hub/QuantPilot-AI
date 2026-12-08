@@ -2009,15 +2009,30 @@ class MarketDataGateway:
                     and fetched_mode in ("adjusted", "qfq")
                     and db_mode == "unadjusted"
                 ):
-                    written = self._upsert_bars_to_db(
-                        canonical_symbol=canonical,
-                        bars=bar_result.bars,
-                        source=bar_result.source,
-                        adjustment_mode=fetched_mode,
-                        market_tz=ident["timezone"],
-                        currency=ident["currency"],
-                        replace_incompatible=True,
-                    )
+                    if self._is_read_only_db_guard():
+                        written = 0
+                    elif self._should_defer_db_write():
+                        _BG_PERSIST_EXECUTOR.submit(
+                            self._upsert_bars_to_db,
+                            canonical_symbol=canonical,
+                            bars=list(bar_result.bars),
+                            source=bar_result.source,
+                            adjustment_mode=fetched_mode,
+                            market_tz=ident["timezone"],
+                            currency=ident["currency"],
+                            replace_incompatible=True,
+                        )
+                        written = 0
+                    else:
+                        written = self._upsert_bars_to_db(
+                            canonical_symbol=canonical,
+                            bars=bar_result.bars,
+                            source=bar_result.source,
+                            adjustment_mode=fetched_mode,
+                            market_tz=ident["timezone"],
+                            currency=ident["currency"],
+                            replace_incompatible=True,
+                        )
                     if written > 0:
                         reloaded, _ = self._load_bars_from_db(canonical)
                         final_daily = reloaded if reloaded else list(bar_result.bars)
@@ -2055,15 +2070,30 @@ class MarketDataGateway:
                     else:
                         final_daily = self_consistent_bars
             else:
-                written = self._upsert_bars_to_db(
-                    canonical_symbol=canonical,
-                    bars=bar_result.bars,
-                    source=bar_result.source,
-                    adjustment_mode=fetched_mode,
-                    market_tz=ident["timezone"],
-                    currency=ident["currency"],
-                    replace_incompatible=bool(plan["replace_incompatible"]),
-                )
+                if self._is_read_only_db_guard():
+                    written = 0
+                elif self._should_defer_db_write():
+                    _BG_PERSIST_EXECUTOR.submit(
+                        self._upsert_bars_to_db,
+                        canonical_symbol=canonical,
+                        bars=list(bar_result.bars),
+                        source=bar_result.source,
+                        adjustment_mode=fetched_mode,
+                        market_tz=ident["timezone"],
+                        currency=ident["currency"],
+                        replace_incompatible=bool(plan["replace_incompatible"]),
+                    )
+                    written = 0
+                else:
+                    written = self._upsert_bars_to_db(
+                        canonical_symbol=canonical,
+                        bars=bar_result.bars,
+                        source=bar_result.source,
+                        adjustment_mode=fetched_mode,
+                        market_tz=ident["timezone"],
+                        currency=ident["currency"],
+                        replace_incompatible=bool(plan["replace_incompatible"]),
+                    )
                 if written > 0:
                     reloaded, _ = self._load_bars_from_db(canonical)
                     final_daily = reloaded if reloaded else list(bar_result.bars)
@@ -3476,9 +3506,10 @@ class MarketDataGateway:
     # ------------------------------------------------------------------
     def get_market_overview(self) -> Dict[str, Any]:
         indices = ["SPY", "QQQ", "DIA", "^VIX"]
-        results: Dict[str, Any] = {}
-        for sym in indices:
-            results[sym] = self.get_quote(sym)
+        if "get_quote" in self.__dict__:
+            results: Dict[str, Any] = {sym: self.get_quote(sym) for sym in indices}
+        else:
+            results = self.get_quotes_batch(indices, max_workers=4, per_symbol_timeout=2.0)
 
         # Only derive market_regime from a real, positive VIX reading.
         # When ^VIX is UNAVAILABLE (or carries the 0.0 missing-price sentinel),
@@ -3816,7 +3847,7 @@ class MarketDataGateway:
         replace_incompatible: bool = False,
         interval: str = "1d",
     ) -> int:
-        if not bars:
+        if not bars or self._is_read_only_db_guard():
             return 0
 
         norm_iv = (interval or "1d").strip().lower()
@@ -3938,6 +3969,10 @@ class MarketDataGateway:
                             setattr(rec, col, val)
 
             db.commit()
+            try:
+                self.cache.delete(f"db_bars:{canonical_symbol}:{norm_iv}")
+            except Exception:
+                pass
             return len(rows)
         except Exception as exc:
             logger.error("Error upserting historical bars for %s: %s", canonical_symbol, exc)
@@ -3952,85 +3987,133 @@ class MarketDataGateway:
         ensure_market_tables()
         norm_iv = (interval or "1d").strip().lower()
         is_intraday = norm_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m")
-        db = SessionLocal()
-        try:
-            rows = (
-                db.query(HistoricalBar)
-                .filter_by(symbol=canonical_symbol, interval=norm_iv)
-                .order_by(HistoricalBar.date.asc())
-                .all()
-            )
-            if not rows:
-                return [], None
 
-            bars: List[Dict[str, Any]] = []
-            modes: Set[str] = set()
-            latest_updated: Optional[datetime] = None
-            last_source: Optional[str] = None
-            last_tz: Optional[str] = None
-            last_ccy: Optional[str] = None
+        use_remote_cache = self._should_defer_db_write()
+        db_cache_key = f"db_bars:{canonical_symbol}:{norm_iv}"
+        if use_remote_cache:
+            cached_db = self.cache.get(db_cache_key)
+            if isinstance(cached_db, tuple) and len(cached_db) == 2:
+                return list(cached_db[0]), (dict(cached_db[1]) if isinstance(cached_db[1], dict) else None)
 
-            for r in rows:
-                d_str = str(r.date).strip() if (is_intraday and r.date) else _parse_iso_bar_date(r.date)
-                if not d_str:
-                    continue
-                o = safe_float(r.open)
-                h = safe_float(r.high)
-                l = safe_float(r.low)
-                c = safe_float(r.close)
-                v = safe_float(r.volume)
-                if o is None or h is None or l is None or c is None:
-                    continue
-                if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
-                    continue
-                o_r = round(o, 8)
-                h_r = round(max(h, o, c), 8)
-                l_r = round(min(l, o, c), 8)
-                c_r = round(c, 8)
-                if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
-                    continue
-                bar_item: Dict[str, Any] = {
-                    "date": d_str,
-                    "open": o_r,
-                    "high": h_r,
-                    "low": l_r,
-                    "close": c_r,
-                    "volume": round(max(0.0, v if v is not None else 0.0), 8),
+        def _query_db() -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+            db = SessionLocal()
+            try:
+                rows = (
+                    db.query(
+                        HistoricalBar.date,
+                        HistoricalBar.open,
+                        HistoricalBar.high,
+                        HistoricalBar.low,
+                        HistoricalBar.close,
+                        HistoricalBar.volume,
+                        HistoricalBar.amount,
+                        HistoricalBar.turnover_rate,
+                        HistoricalBar.adjustment_mode,
+                        HistoricalBar.source,
+                        HistoricalBar.market_tz,
+                        HistoricalBar.currency,
+                        HistoricalBar.updated_at,
+                    )
+                    .filter_by(symbol=canonical_symbol, interval=norm_iv)
+                    .order_by(HistoricalBar.date.asc())
+                    .all()
+                )
+                if not rows:
+                    return [], None
+
+                bars: List[Dict[str, Any]] = []
+                modes: Set[str] = set()
+                latest_updated: Optional[datetime] = None
+                last_source: Optional[str] = None
+                last_tz: Optional[str] = None
+                last_ccy: Optional[str] = None
+
+                for (
+                    r_date,
+                    r_open,
+                    r_high,
+                    r_low,
+                    r_close,
+                    r_volume,
+                    r_amount,
+                    r_turnover_rate,
+                    r_adjustment_mode,
+                    r_source,
+                    r_market_tz,
+                    r_currency,
+                    r_updated_at,
+                ) in rows:
+                    d_str = str(r_date).strip() if (is_intraday and r_date) else _parse_iso_bar_date(r_date)
+                    if not d_str:
+                        continue
+                    o = safe_float(r_open)
+                    h = safe_float(r_high)
+                    l = safe_float(r_low)
+                    c = safe_float(r_close)
+                    v = safe_float(r_volume)
+                    if o is None or h is None or l is None or c is None:
+                        continue
+                    if o <= 0 or h <= 0 or l <= 0 or c <= 0 or h < l:
+                        continue
+                    o_r = round(o, 8)
+                    h_r = round(max(h, o, c), 8)
+                    l_r = round(min(l, o, c), 8)
+                    c_r = round(c, 8)
+                    if o_r <= 0 or h_r <= 0 or l_r <= 0 or c_r <= 0:
+                        continue
+                    bar_item: Dict[str, Any] = {
+                        "date": d_str,
+                        "open": o_r,
+                        "high": h_r,
+                        "low": l_r,
+                        "close": c_r,
+                        "volume": round(max(0.0, v if v is not None else 0.0), 8),
+                    }
+                    if r_amount is not None and math.isfinite(float(r_amount)) and float(r_amount) >= 0.0:
+                        bar_item["amount"] = round(float(r_amount), 4)
+                    if (
+                        r_turnover_rate is not None
+                        and math.isfinite(float(r_turnover_rate))
+                        and float(r_turnover_rate) >= 0.0
+                    ):
+                        bar_item["turnover_rate"] = round(float(r_turnover_rate), 6)
+                    bars.append(bar_item)
+                    modes.add(r_adjustment_mode if r_adjustment_mode else "unknown")
+                    if r_source:
+                        last_source = r_source
+                    if r_market_tz:
+                        last_tz = r_market_tz
+                    if r_currency:
+                        last_ccy = r_currency
+                    if r_updated_at is not None:
+                        if latest_updated is None or r_updated_at > latest_updated:
+                            latest_updated = r_updated_at
+
+                if not bars:
+                    return [], None
+
+                updated_iso = (
+                    latest_updated.replace(tzinfo=timezone.utc).isoformat()
+                    if latest_updated is not None
+                    else datetime.now(timezone.utc).isoformat()
+                )
+                meta = {
+                    "source": last_source or "local_db_cache",
+                    "updated_at": updated_iso,
+                    "market_tz": last_tz,
+                    "currency": last_ccy,
+                    "adjustment_modes": modes,
                 }
-                if r.amount is not None and math.isfinite(float(r.amount)) and float(r.amount) >= 0.0:
-                    bar_item["amount"] = round(float(r.amount), 4)
-                if r.turnover_rate is not None and math.isfinite(float(r.turnover_rate)) and float(r.turnover_rate) >= 0.0:
-                    bar_item["turnover_rate"] = round(float(r.turnover_rate), 6)
-                bars.append(bar_item)
-                modes.add(r.adjustment_mode if r.adjustment_mode else "unknown")
-                if r.source:
-                    last_source = r.source
-                if r.market_tz:
-                    last_tz = r.market_tz
-                if r.currency:
-                    last_ccy = r.currency
-                if r.updated_at is not None:
-                    if latest_updated is None or r.updated_at > latest_updated:
-                        latest_updated = r.updated_at
+                if use_remote_cache:
+                    self.cache.set(db_cache_key, (bars, meta), ttl_seconds=60)
+                return bars, meta
+            finally:
+                db.close()
 
-            if not bars:
-                return [], None
-
-            updated_iso = (
-                latest_updated.replace(tzinfo=timezone.utc).isoformat()
-                if latest_updated is not None
-                else datetime.now(timezone.utc).isoformat()
-            )
-            meta = {
-                "source": last_source or "local_db_cache",
-                "updated_at": updated_iso,
-                "market_tz": last_tz,
-                "currency": last_ccy,
-                "adjustment_modes": modes,
-            }
-            return bars, meta
-        finally:
-            db.close()
+        if use_remote_cache:
+            res, _ = self.resilience.run_coalesced(f"load_db_bars:{canonical_symbol}:{norm_iv}", _query_db)
+            return list(res[0]), (dict(res[1]) if isinstance(res[1], dict) else None)
+        return _query_db()
 
     def _upsert_fundamentals_to_db(self, snapshot: Dict[str, Any]) -> None:
         canonical = snapshot["canonical_symbol"]

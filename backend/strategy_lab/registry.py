@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 import logging
+import os
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -1250,16 +1251,53 @@ def evaluate_strategy_drift_and_health(*, dispatch_notifications: bool = True) -
     }
 
 
+def _invalidate_strategy_overview_cache(*_args: Any, **_kwargs: Any) -> None:
+    try:
+        from data_gateway.gateway import gateway
+
+        gateway.cache.invalidate_prefix("strategy_lab:overview:")
+    except Exception:
+        pass
+
+
+from sqlalchemy import event as _sa_event
+
+for _strat_cache_model in (
+    StrategyVersion,
+    StrategyValidationReport,
+    StrategyExperiment,
+    StrategyDriftEvent,
+    ShadowSession,
+    ShadowTrade,
+):
+    _sa_event.listen(_strat_cache_model, "after_insert", _invalidate_strategy_overview_cache)
+    _sa_event.listen(_strat_cache_model, "after_update", _invalidate_strategy_overview_cache)
+    _sa_event.listen(_strat_cache_model, "after_delete", _invalidate_strategy_overview_cache)
+
+
 def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
     """Build objective Strategy Research Center leaderboard & Continue-vs-Retire governance triage."""
     ensure_strategy_tables()
     ensure_shadow_tables()
-    ensure_registered_strategy_versions(skip_if_ready=True)
+
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = f"strategy_lab:overview:{id(database.engine)}"
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached)
+
+    read_only_guard = database.is_db_read_only_guard_enabled()
+    if not read_only_guard:
+        ensure_registered_strategy_versions(skip_if_ready=True)
 
     db = SessionLocal()
     try:
         versions = db.query(StrategyVersion).order_by(StrategyVersion.updated_at.desc(), StrategyVersion.id.desc()).all()
-        if len(versions) < len(get_available_strategies()):
+        if not read_only_guard and len(versions) < len(get_available_strategies()):
             db.close()
             ensure_registered_strategy_versions(skip_if_ready=False)
             db = SessionLocal()
@@ -1414,7 +1452,7 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
         )
 
         total_trials_searched = sum(trial_counts_by_strat.values())
-        return {
+        payload = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "counts": {
                 "total_versions": len(leaderboard),
@@ -1435,5 +1473,10 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
             },
             "recent_drift_events": [serialize_drift_event(d) for d in recent_drifts],
         }
+        if use_remote_cache:
+            from data_gateway.gateway import gateway
+
+            gateway.cache.set(cache_key, payload, ttl_seconds=15)
+        return payload
     finally:
         db.close()

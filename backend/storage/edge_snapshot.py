@@ -8,6 +8,8 @@ the local workstation / Cloudflare Named Tunnel is offline.
 from __future__ import annotations
 
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -78,26 +80,36 @@ def _strip_private_fields(obj: Any) -> Any:
 
 def _safe_public_daily_brief_summary() -> Dict[str, Any]:
     try:
-        from services.report_delivery import get_daily_report_detail, list_daily_reports
+        from sqlalchemy import func
+        import database
+        from models.signal import DailyBrief
+        from services.report_delivery import ensure_daily_report_tables
 
-        listing = list_daily_reports(limit=1, offset=0)
-        items = listing.get("items") if isinstance(listing, dict) else []
-        if not items:
+        ensure_daily_report_tables()
+        with database.SessionLocal() as db:
+            row = (
+                db.query(
+                    DailyBrief.date_str,
+                    DailyBrief.generated_at,
+                    DailyBrief.created_at,
+                    func.substr(DailyBrief.full_markdown, 1, 4000),
+                )
+                .order_by(DailyBrief.date_str.desc())
+                .first()
+            )
+        if row is None:
             return {"available": False, "items": []}
-        latest = items[0]
-        date_str = str(latest.get("report_date") or latest.get("date") or "").strip()
-        detail = get_daily_report_detail(date_str) if date_str else None
-        if isinstance(detail, dict):
-            summary = {
-                "available": True,
-                "report_date": date_str,
-                "title": detail.get("title") or latest.get("title"),
-                "generated_at": detail.get("generated_at") or latest.get("generated_at"),
-                "summary_markdown": str(detail.get("markdown") or "")[:4000],
-                "delivery_status": "IN_APP_ONLY",
-            }
-            return _strip_private_fields(summary)
-        return {"available": True, "report_date": date_str, "title": latest.get("title")}
+        date_str, generated_at, created_at, md_excerpt = row
+        gen_dt = generated_at or created_at
+        summary = {
+            "available": True,
+            "report_date": str(date_str or "").strip(),
+            "title": f"{str(date_str or '').strip()} 每日投研简报",
+            "generated_at": gen_dt.isoformat() if gen_dt is not None else None,
+            "summary_markdown": str(md_excerpt or ""),
+            "delivery_status": "IN_APP_ONLY",
+        }
+        return _strip_private_fields(summary)
     except (RuntimeError, ValueError, KeyError, ImportError, OSError) as exc:
         logger.debug("Public daily brief summary unavailable for edge snapshot: %s", exc)
         return {"available": False, "items": []}
@@ -138,14 +150,27 @@ def build_public_workbench_bootstrap(refresh: bool = False) -> Dict[str, Any]:
     from data_gateway.gateway import gateway
     from intelligence.workbench_service import get_workbench_pulse
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    pulse = _strip_private_fields(get_workbench_pulse(refresh=refresh, public_only=True))
-    overview = _strip_private_fields(gateway.get_market_overview())
-    autopilot = _safe_public_autopilot_status()
-    daily_brief = _safe_public_daily_brief_summary()
-    formal_signals = _safe_public_formal_signals(limit=20)
+    use_cache = not refresh and not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = "workbench_bootstrap:public"
+    if use_cache:
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached)
 
-    return {
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_pulse = pool.submit(lambda: _strip_private_fields(get_workbench_pulse(refresh=refresh, public_only=True)))
+        f_overview = pool.submit(lambda: _strip_private_fields(gateway.get_market_overview()))
+        f_autopilot = pool.submit(_safe_public_autopilot_status)
+        f_brief = pool.submit(_safe_public_daily_brief_summary)
+        f_signals = pool.submit(_safe_public_formal_signals, 20)
+        pulse = f_pulse.result()
+        overview = f_overview.result()
+        autopilot = f_autopilot.result()
+        daily_brief = f_brief.result()
+        formal_signals = f_signals.result()
+
+    payload = {
         "as_of": now_iso,
         "generated_at": now_iso,
         "edge_snapshot": False,
@@ -156,6 +181,9 @@ def build_public_workbench_bootstrap(refresh: bool = False) -> Dict[str, Any]:
         "daily_brief_latest": daily_brief,
         "formal_signals": formal_signals,
     }
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        gateway.cache.set(cache_key, payload, ttl_seconds=30)
+    return payload
 
 
 def publish_edge_snapshots_to_r2(

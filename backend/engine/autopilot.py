@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -979,7 +980,11 @@ def _compute_merged_portfolio_max_drawdown_pct(
         last_eq_usd[int(d.id)] = float(d.initial_capital or 0.0) * rate
 
     vals = (
-        db.query(EngineVirtualValuation)
+        db.query(
+            EngineVirtualValuation.deployment_id,
+            EngineVirtualValuation.bar_date,
+            EngineVirtualValuation.equity,
+        )
         .filter(EngineVirtualValuation.deployment_id.in_(dep_ids))
         .order_by(EngineVirtualValuation.bar_date.asc(), EngineVirtualValuation.id.asc())
         .all()
@@ -992,8 +997,9 @@ def _compute_merged_portfolio_max_drawdown_pct(
         dt = str(v.bar_date or "").strip()
         if not dt:
             continue
-        by_date.setdefault(dt, {})[int(v.deployment_id)] = float(v.equity or 0.0) * to_usd_by_dep.get(
-            int(v.deployment_id), 1.0
+        dep_id_int = int(v.deployment_id)
+        by_date.setdefault(dt, {})[dep_id_int] = float(v.equity or 0.0) * to_usd_by_dep.get(
+            dep_id_int, 1.0
         )
 
     dates = sorted(by_date.keys())
@@ -1056,6 +1062,19 @@ def _build_email_status_summary() -> Dict[str, Any]:
 
 def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
     """Return complete plain-Chinese cockpit state for the Autonomous Shadow Autopilot."""
+    if database.is_db_read_only_guard_enabled():
+        ensure_fleet = False
+
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = f"autopilot:status:{id(database.engine)}:{int(ensure_fleet)}"
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached)
+
     if ensure_fleet:
         try:
             ensure_default_shadow_fleet()
@@ -1178,7 +1197,7 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             "内置大盘弱势减仓保护与单票波动止损止盈；管理员可手动推演或由后台定时自动更新。"
         )
 
-    return {
+    payload = {
         "autopilot_enabled": True,
         "default_execution_mode": "VIRTUAL_PAPER",
         "live_trading_locked": True,
@@ -1214,6 +1233,11 @@ def get_shadow_autopilot_status(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         "recent_signals": (ledger.get("items") or [])[:12],
         "recent_orders": recent_orders,
     }
+    if use_remote_cache:
+        from data_gateway.gateway import gateway
+
+        gateway.cache.set(cache_key, payload, ttl_seconds=20)
+    return payload
 
 
 def run_shadow_autopilot_cycle(

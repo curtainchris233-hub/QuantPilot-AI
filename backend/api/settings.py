@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -391,7 +392,7 @@ def _build_public_safe_subsystems(
     try:
         from sentinel.notify import unified_channels_status
 
-        ch_stat = unified_channels_status()
+        ch_stat = unified_channels_status(report_settings=pf.get("report_settings"))
         configured_channels = sum(
             1 for v in (ch_stat or {}).values() if isinstance(v, dict) and v.get("configured")
         )
@@ -1073,53 +1074,54 @@ def _prefetch_health_db_snapshot(runtime_mode: str) -> Dict[str, Any]:
             except Exception:
                 pass
 
-            try:
-                from models.monitor import BackgroundJobRun
-                from services.realtime_monitor import ensure_durable_job_run_schema
+            if runtime_mode != "local_research":
+                try:
+                    from models.monitor import BackgroundJobRun
+                    from services.realtime_monitor import ensure_durable_job_run_schema
 
-                ensure_durable_job_run_schema()
-                out["mon_latest"] = (
-                    db.query(BackgroundJobRun)
-                    .filter_by(job_name="monitor_cycle")
-                    .order_by(BackgroundJobRun.id.desc())
-                    .first()
-                )
-                out["mon_last_ok"] = (
-                    db.query(BackgroundJobRun)
-                    .filter(BackgroundJobRun.job_name == "monitor_cycle", BackgroundJobRun.status == "OK")
-                    .order_by(BackgroundJobRun.id.desc())
-                    .first()
-                )
-                out["rep_latest"] = (
-                    db.query(BackgroundJobRun)
-                    .filter_by(job_name="daily_report")
-                    .order_by(BackgroundJobRun.id.desc())
-                    .first()
-                )
-                out["rep_last_ok"] = (
-                    db.query(BackgroundJobRun)
-                    .filter(BackgroundJobRun.job_name == "daily_report", BackgroundJobRun.status == "OK")
-                    .order_by(BackgroundJobRun.id.desc())
-                    .first()
-                )
-            except Exception:
-                pass
+                    ensure_durable_job_run_schema()
+                    out["mon_latest"] = (
+                        db.query(BackgroundJobRun)
+                        .filter_by(job_name="monitor_cycle")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                    out["mon_last_ok"] = (
+                        db.query(BackgroundJobRun)
+                        .filter(BackgroundJobRun.job_name == "monitor_cycle", BackgroundJobRun.status == "OK")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                    out["rep_latest"] = (
+                        db.query(BackgroundJobRun)
+                        .filter_by(job_name="daily_report")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                    out["rep_last_ok"] = (
+                        db.query(BackgroundJobRun)
+                        .filter(BackgroundJobRun.job_name == "daily_report", BackgroundJobRun.status == "OK")
+                        .order_by(BackgroundJobRun.id.desc())
+                        .first()
+                    )
+                except Exception:
+                    pass
 
-            try:
-                from models.signal import DailyReportDelivery
-                from sentinel.email_providers import classify_delivery_stage
+                try:
+                    from models.signal import DailyReportDelivery
+                    from sentinel.email_providers import classify_delivery_stage
 
-                d_row = db.query(DailyReportDelivery).order_by(DailyReportDelivery.id.desc()).first()
-                if d_row is not None:
-                    out["latest_deliv_stage"] = classify_delivery_stage(
-                        d_row.status,
-                        d_row.error_detail,
-                        provider_message_id=d_row.provider_message_id,
-                    )["delivery_stage"]
-                    dt_ref = d_row.sent_at or d_row.updated_at or d_row.created_at
-                    out["latest_deliv_at"] = dt_ref.isoformat() if dt_ref else None
-            except Exception:
-                pass
+                    d_row = db.query(DailyReportDelivery).order_by(DailyReportDelivery.id.desc()).first()
+                    if d_row is not None:
+                        out["latest_deliv_stage"] = classify_delivery_stage(
+                            d_row.status,
+                            d_row.error_detail,
+                            provider_message_id=d_row.provider_message_id,
+                        )["delivery_stage"]
+                        dt_ref = d_row.sent_at or d_row.updated_at or d_row.created_at
+                        out["latest_deliv_at"] = dt_ref.isoformat() if dt_ref else None
+                except Exception:
+                    pass
 
             try:
                 from services.report_delivery import get_report_settings
@@ -1155,6 +1157,14 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
     is_private = bool(getattr(request.state, "can_access_private_data", True))
     auth_summary = _resolve_viewer_auth_summary(request, is_private)
     runtime_mode = str(auth_summary["runtime_mode"])
+
+    db_dialect = getattr(database.engine.dialect, "name", "unknown")
+    use_remote_cache = db_dialect != "sqlite" and not os.environ.get("PYTEST_CURRENT_TEST")
+    health_cache_key = f"settings_health:{id(database.engine)}:{runtime_mode}:{int(is_private)}"
+    if use_remote_cache:
+        cached_snap = gateway.cache.get(health_cache_key)
+        if isinstance(cached_snap, dict):
+            return dict(cached_snap)
 
     prefetched = _prefetch_health_db_snapshot(runtime_mode)
     db_ok = bool(prefetched["db_ok"])
@@ -1204,7 +1214,7 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         else None
     )
 
-    return {
+    snapshot = {
         "app_name": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "app_version": settings.APP_VERSION,
@@ -1230,6 +1240,9 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         "status": "HEALTHY" if db_ok else "DEGRADED",
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
+    if use_remote_cache and db_ok:
+        gateway.cache.set(health_cache_key, snapshot, ttl_seconds=15)
+    return snapshot
 
 
 def _collect_safe_worker_and_oms_summaries(db_ok: bool) -> tuple[Dict[str, Any], Dict[str, Any]]:

@@ -387,7 +387,7 @@ def _load_watchlist_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional
     return _seed_default_items(), False, None
 
 
-_WATCHLIST_CACHE_TTL_SECONDS = 30.0
+_WATCHLIST_CACHE_TTL_SECONDS = 300.0
 _watchlist_cache_lock = threading.RLock()
 _watchlist_cache: Dict[Tuple[int, str], Tuple[float, Dict[str, Any]]] = {}
 
@@ -2641,12 +2641,18 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
             priority_live_syms.append(sym)
 
     batch_syms = list(dict.fromkeys(benchmark_syms + crypto_syms + priority_live_syms))
-    batch_quotes = gateway.get_quotes_batch(
-        batch_syms,
-        force_refresh=refresh,
-        max_workers=min(20, max(1, len(batch_syms))),
-        per_symbol_timeout=2.5,
-    )
+    radar_symbols = list(dict.fromkeys(list(holdings.keys()) + wl_symbols[:120]))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_quotes = pool.submit(
+            gateway.get_quotes_batch,
+            batch_syms,
+            force_refresh=refresh,
+            max_workers=min(20, max(1, len(batch_syms))),
+            per_symbol_timeout=2.5,
+        )
+        f_radar = pool.submit(_load_earnings_radar, radar_symbols, holdings)
+        batch_quotes = f_quotes.result()
+        earnings_radar = f_radar.result()
 
     markets_pulse: Dict[str, List[Dict[str, Any]]] = {}
     vix_quote: Dict[str, Any] = {}
@@ -2786,10 +2792,6 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
             )
 
     movers.sort(key=lambda m: abs(m["change_percent"]), reverse=True)
-
-    # 3. Real upcoming earnings countdown for watchlist + holdings (capped at priority set + holdings)
-    radar_symbols = list(dict.fromkeys(list(holdings.keys()) + wl_symbols[:120]))
-    earnings_radar = _load_earnings_radar(radar_symbols, holdings)
 
     crypto_cards: List[Dict[str, Any]] = []
     for spec in CRYPTO_PULSE_BENCHMARKS:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -154,9 +155,32 @@ def analyze_symbol_trend(
 
     cfg = resolve_chanlun_config(preset, ma_trend_filter=ma_trend_filter)
 
+    use_trend_cache = (
+        not force_refresh
+        and cutoff_index is None
+        and cutoff_ts is None
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+        and "get_trend_bars" not in getattr(gateway, "__dict__", {})
+        and "get_quote" not in getattr(gateway, "__dict__", {})
+    )
+    trend_cache_key = (
+        f"trend:analyze:{canonical}:{req_iv}:{period or 'default'}:"
+        f"{cfg.preset}:{int(cfg.ma_trend_filter)}:{int(allow_short)}"
+    )
+    if use_trend_cache:
+        cached_trend = gateway.cache.get(trend_cache_key)
+        if isinstance(cached_trend, dict):
+            return dict(cached_trend)
+
     effective_iv = req_iv
     degraded_interval_note: Optional[str] = None
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    prefetch_resonance_tfs = (
+        cutoff_index is None
+        and cutoff_ts is None
+        and effective_iv == "1d"
+    )
+    prefetched_tf_bars: Dict[str, tuple[List[Dict[str, Any]], Dict[str, Any]]] = {}
+    with ThreadPoolExecutor(max_workers=4 if prefetch_resonance_tfs else 2) as pool:
         f_quote = pool.submit(gateway.get_quote, canonical, force_refresh=force_refresh)
         f_bars = pool.submit(
             gateway.get_trend_bars,
@@ -165,8 +189,27 @@ def analyze_symbol_trend(
             period=period,
             force_refresh=force_refresh,
         )
+        f_extra: Dict[str, Any] = {}
+        if prefetch_resonance_tfs:
+            f_extra["1wk"] = pool.submit(
+                gateway.get_trend_bars,
+                canonical,
+                interval="1wk",
+                force_refresh=force_refresh,
+            )
+            f_extra["60m"] = pool.submit(
+                gateway.get_trend_bars,
+                canonical,
+                interval="60m",
+                force_refresh=force_refresh,
+            )
         quote = f_quote.result()
         full_bars, bar_prov = f_bars.result()
+        for tf_iv, fut in f_extra.items():
+            try:
+                prefetched_tf_bars[tf_iv] = fut.result()
+            except Exception:
+                pass
     name = quote.get("name") or canonical
 
     # Strict multi-timeframe contract (QPR-002 / A03): NEVER silently substitute 1d bars for 60m/4h.
@@ -226,6 +269,12 @@ def analyze_symbol_trend(
         future_slice = []
         chanlun = full_chanlun
         pre_map = {effective_iv: {"chanlun": chanlun, "prov": bar_prov}}
+        for tf_iv, (tf_bars, tf_prov) in prefetched_tf_bars.items():
+            if tf_iv not in pre_map:
+                pre_map[tf_iv] = {
+                    "chanlun": analyze_chanlun(tf_bars, config=cfg),
+                    "prov": tf_prov,
+                }
         resonance = build_multi_timeframe_resonance(
             canonical,
             market,
@@ -292,7 +341,7 @@ def analyze_symbol_trend(
         for s in bookmark_signals
     ]
 
-    return {
+    result = {
         "symbol": ident["input"],
         "canonical_symbol": canonical,
         "name": name,
@@ -344,3 +393,6 @@ def analyze_symbol_trend(
         "resonance": resonance,
         "plan": plan,
     }
+    if use_trend_cache:
+        gateway.cache.set(trend_cache_key, result, ttl_seconds=60)
+    return result

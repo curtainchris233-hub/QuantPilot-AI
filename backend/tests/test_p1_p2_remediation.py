@@ -673,3 +673,87 @@ def test_pm3_invalid_symbol_fast_fails_without_bar_chain_or_fake_price(monkeypat
     assert q3["price"] == 0.0
     assert len(tried_quotes) == first_count * 2
     assert bar_chain_called == []
+
+
+# =============================================================================
+# Neon PG WAN Pooling, Read-Only Guard & Projected Public Snapshot Regression
+# =============================================================================
+
+
+def test_neon_pool_policy_uses_queue_pool_for_local_research_and_null_pool_for_cloud(monkeypatch):
+    from sqlalchemy.pool import NullPool, QueuePool
+
+    neon_url = "postgresql://user:pass@ep-example-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+
+    monkeypatch.delenv("DB_USE_NULL_POOL", raising=False)
+    monkeypatch.setenv("RUNTIME_MODE", "local_research")
+    eng_local, is_sq_local = database._create_configured_engine(neon_url)
+    try:
+        assert is_sq_local is False
+        assert isinstance(eng_local.pool, QueuePool)
+        assert not isinstance(eng_local.pool, NullPool)
+    finally:
+        eng_local.dispose()
+
+    monkeypatch.setenv("RUNTIME_MODE", "cloud")
+    eng_cloud, is_sq_cloud = database._create_configured_engine(neon_url)
+    try:
+        assert is_sq_cloud is False
+        assert isinstance(eng_cloud.pool, NullPool)
+    finally:
+        eng_cloud.dispose()
+
+
+def test_read_only_guard_blocks_write_sql_and_skips_bar_upsert(monkeypatch, tmp_path):
+    from sqlalchemy import create_engine
+
+    db_file = tmp_path / "ro_guard_test.db"
+    eng = create_engine(f"sqlite:///{db_file}", future=True)
+    database._attach_pg_read_only_guard(eng)
+    try:
+        with eng.connect() as conn:
+            assert conn.exec_driver_sql("SELECT 1").scalar() == 1
+            for forbidden_sql in (
+                "CREATE TABLE t (id INT)",
+                "INSERT INTO t VALUES (1)",
+                "UPDATE t SET id = 2",
+                "DELETE FROM t",
+                "DROP TABLE t",
+            ):
+                with pytest.raises(RuntimeError, match="QP_DB_READ_ONLY_GUARD blocked"):
+                    conn.exec_driver_sql(forbidden_sql)
+    finally:
+        eng.dispose()
+
+    monkeypatch.setenv("QP_DB_READ_ONLY_GUARD", "1")
+    gw = MarketDataGateway()
+    written = gw._upsert_bars_to_db(
+        "NVDA",
+        [{"date": "2026-12-01", "open": 100.0, "high": 105.0, "low": 99.0, "close": 104.0, "volume": 1000}],
+    )
+    assert written == 0
+
+
+def test_safe_public_daily_brief_summary_uses_projected_columns(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from models.signal import DailyBrief
+    from storage.edge_snapshot import _safe_public_daily_brief_summary
+
+    _setup_isolated_local_research(tmp_path, monkeypatch, "daily_brief_proj.db")
+    with database.SessionLocal() as db:
+        db.add(
+            DailyBrief(
+                date_str="2026-12-08",
+                full_markdown="# 每日投研简报\n\n" + ("A" * 5000),
+                report_json='{"huge": true}',
+                html_body="<html>huge</html>",
+                generated_at=datetime(2026, 12, 8, 0, 0, 0, tzinfo=timezone.utc).replace(tzinfo=None),
+            )
+        )
+        db.commit()
+
+    summary = _safe_public_daily_brief_summary()
+    assert summary["available"] is True
+    assert summary["report_date"] == "2026-12-08"
+    assert len(summary["summary_markdown"]) == 4000
+    assert summary["delivery_status"] == "IN_APP_ONLY"

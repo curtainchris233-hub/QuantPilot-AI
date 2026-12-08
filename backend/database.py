@@ -70,28 +70,94 @@ def _normalize_database_url(database_url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(filtered), parts.fragment))
 
 
+_WRITE_SQL_PREFIXES = (
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "TRUNCATE",
+    "MERGE",
+    "REPLACE",
+    "GRANT",
+    "REVOKE",
+    "VACUUM",
+    "REINDEX",
+)
+
+
+def is_db_read_only_guard_enabled() -> bool:
+    return os.environ.get("QP_DB_READ_ONLY_GUARD", "").strip().lower() in ("1", "true", "yes")
+
+
+def _attach_pg_read_only_guard(target_engine: Any) -> None:
+    is_sqlite_eng = getattr(target_engine.dialect, "name", "") == "sqlite"
+
+    @event.listens_for(target_engine, "connect")
+    def _enforce_pg_read_only(dbapi_connection, _connection_record):
+        set_session = getattr(dbapi_connection, "set_session", None)
+        if callable(set_session):
+            set_session(readonly=True)
+            return
+        cursor = dbapi_connection.cursor()
+        try:
+            if is_sqlite_eng:
+                cursor.execute("PRAGMA query_only = ON")
+            else:
+                cursor.execute("SET default_transaction_read_only = on")
+                dbapi_connection.commit()
+        finally:
+            cursor.close()
+
+    @event.listens_for(target_engine, "before_cursor_execute")
+    def _block_write_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        stmt = (statement or "").lstrip()
+        while stmt.startswith("--") or stmt.startswith("/*"):
+            if stmt.startswith("--"):
+                nl = stmt.find("\n")
+                stmt = "" if nl == -1 else stmt[nl + 1 :].lstrip()
+            else:
+                end = stmt.find("*/")
+                stmt = "" if end == -1 else stmt[end + 2 :].lstrip()
+        first_word = stmt.split(None, 1)[0].upper() if stmt else ""
+        if first_word in _WRITE_SQL_PREFIXES:
+            raise RuntimeError(f"QP_DB_READ_ONLY_GUARD blocked {first_word} statement")
+
+
 def _create_configured_engine(database_url: str):
     database_url = _normalize_database_url(database_url)
     sqlite_mode = database_url.startswith("sqlite")
-    c_args = {"check_same_thread": False, "timeout": 30} if sqlite_mode else {}
+    c_args: dict[str, Any] = (
+        {"check_same_thread": False, "timeout": 30}
+        if sqlite_mode
+        else {"connect_timeout": 10}
+    )
+    runtime_mode_val = str(os.environ.get("RUNTIME_MODE", getattr(settings, "RUNTIME_MODE", ""))).strip().lower()
     use_null_pool = (
         not sqlite_mode
         and (
-            str(os.environ.get("RUNTIME_MODE", getattr(settings, "RUNTIME_MODE", ""))).strip().lower() == "cloud"
-            or "neon.tech" in database_url.lower()
+            runtime_mode_val == "cloud"
             or os.environ.get("DB_USE_NULL_POOL", "").strip().lower() in ("1", "true", "yes")
         )
     )
     if sqlite_mode:
         extra_kwargs: dict[str, Any] = {}
     elif use_null_pool:
-        # Neon Serverless PG + Railway App Sleeping: NullPool releases connections immediately
+        # Cloud Serverless PG + App Sleeping: NullPool releases connections immediately
         # so Neon scales to zero between requests/cron ticks and stays under Free Tier CU-hours.
         extra_kwargs = {"poolclass": NullPool}
     else:
+        # Local workstation / development against remote PostgreSQL (e.g., Neon WAN):
+        # keep a small bounded pool recycled well below Neon's 5-min idle timeout so active
+        # sessions reuse TCP+TLS+SCRAM handshakes instead of paying ~2s per query.
+        is_neon = "neon.tech" in database_url.lower()
         extra_kwargs = {
-            "pool_pre_ping": True,
-            "pool_recycle": 300,
+            "pool_size": 5,
+            "max_overflow": 5,
+            "pool_pre_ping": not is_neon,
+            "pool_recycle": 120 if is_neon else 300,
+            "pool_timeout": 15,
         }
     eng = create_engine(
         database_url,
@@ -102,14 +168,8 @@ def _create_configured_engine(database_url: str):
     )
     if sqlite_mode:
         _attach_sqlite_pragmas(eng)
-    elif os.environ.get("QP_DB_READ_ONLY_GUARD", "").strip().lower() in ("1", "true", "yes"):
-        @event.listens_for(eng, "connect")
-        def _enforce_pg_read_only(dbapi_connection, _connection_record):
-            cursor = dbapi_connection.cursor()
-            try:
-                cursor.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
-            finally:
-                cursor.close()
+    elif is_db_read_only_guard_enabled():
+        _attach_pg_read_only_guard(eng)
     return eng, sqlite_mode
 
 
@@ -1326,7 +1386,41 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
         logger.warning("Partial unique index check for engine tables skipped: %s", exc)
 
 
+def mark_all_tables_ready_read_only() -> None:
+    """Register all ORM models and mark per-engine schema guards ready without issuing any DDL or writes."""
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
+    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models, service_connection  # noqa: F401
+    from sentinel import lease_lock  # noqa: F401
+    from services import tv_webhook  # noqa: F401
+
+    eng_id = id(engine)
+    with _schema_lock:
+        _settings_tables_ready_engine_id = eng_id
+        _market_tables_ready_engine_id = eng_id
+        _intelligence_tables_ready_engine_id = eng_id
+        _trend_tables_ready_engine_id = eng_id
+        _trading_tables_ready_engine_id = eng_id
+        _shadow_tables_ready_engine_id = eng_id
+        _bot_tables_ready_engine_id = eng_id
+        _alert_tables_ready_engine_id = eng_id
+        _monitor_tables_ready_engine_id = eng_id
+        _strategy_tables_ready_engine_id = eng_id
+        _onchain_tables_ready_engine_id = eng_id
+        _local_job_tables_ready_engine_id = eng_id
+        _engine_tables_ready_engine_id = eng_id
+    try:
+        import runtime_config as _rc_mod
+
+        _rc_mod._table_ready_engine_id = eng_id
+    except Exception:
+        pass
+
+
 def init_db():
+    if is_db_read_only_guard_enabled():
+        mark_all_tables_ready_read_only()
+        logger.info("QP_DB_READ_ONLY_GUARD enabled: init_db() marked models ready without DDL or writes.")
+        return
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
     from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models, service_connection  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
