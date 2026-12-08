@@ -413,6 +413,80 @@ def score_proportional(
     return WeightProposal(strategy_id, "score_proportional", weights, target, tuple(excluded), ())
 
 
+def normalize_and_cap_weights(
+    raw_weights: Mapping[str, Any],
+    max_symbol_weight: float,
+    *,
+    min_weight: float = 1e-6,
+    max_iterations: int = 12,
+) -> dict[str, float]:
+    """把策略给出的原始权重归一化，并把单标的上限裁到 max_symbol_weight。
+
+    这是"策略权重 → 组合权重"的规范化原语，过去写在
+    engine.portfolio_backtester._apply_weight_cap 里；现在唯一实现在 quant_core，
+    回测与部署模拟盘都调用这里，禁止再各写一份归一/裁剪。
+
+    规则（与历史实现逐位一致，迁移期不改变任何回测数字）：
+
+    1. 只接受有限且 > min_weight 的正权重；其余丢弃（不做 0 填充或均值填充）。
+    2. 按总和归一。
+    3. 上限 cap = min(1, max(0.05, max_symbol_weight or 1))。
+    4. 只有一个标的、或 cap >= 1、或 n * cap < 1（保留现金缓冲）时，
+       直接按 cap 裁剪，不再分配。
+    5. 其余情况把超限部分按"未达上限标的的权重大小"等比回补，最多迭代
+       max_iterations 轮；每轮只会把权重从超限标的移出，不会新增标的。
+    6. 结果四舍五入到 6 位并丢弃 <= min_weight 的项。
+
+    注意：这里的"回补"是历史行为；build_portfolio_target 的
+    max_symbol_weight 约束遵循"只减不增"，不做回补。两者用途不同：
+    本函数用于已有策略权重的规范化，目标仓位链用于多策略合成。
+    """
+    clean: dict[str, float] = {}
+    for key, value in (raw_weights or {}).items():
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number) and number > float(min_weight):
+            clean[str(key)] = number
+    if not clean:
+        return {}
+    total = sum(clean.values())
+    if total <= 0:
+        return {}
+    weights = {symbol: value / total for symbol, value in clean.items()}
+
+    cap = min(1.0, max(0.05, float(max_symbol_weight or 1.0)))
+    if len(weights) == 1 or cap >= 1.0:
+        return {symbol: min(cap, value) for symbol, value in weights.items()}
+    if len(weights) * cap < 1.0 - 1e-9:
+        return {symbol: min(cap, value) for symbol, value in weights.items()}
+
+    for _ in range(max(1, int(max_iterations))):
+        over = {symbol: value - cap for symbol, value in weights.items() if value > cap + 1e-9}
+        if not over:
+            break
+        excess = sum(over.values())
+        for symbol in over:
+            weights[symbol] = cap
+        under = [symbol for symbol, value in weights.items() if value < cap - 1e-9]
+        if not under:
+            break
+        under_sum = sum(weights[symbol] for symbol in under)
+        if under_sum <= 1e-12:
+            share = excess / len(under)
+            for symbol in under:
+                weights[symbol] += share
+        else:
+            for symbol in under:
+                weights[symbol] += excess * (weights[symbol] / under_sum)
+    return {
+        symbol: round(value, 6)
+        for symbol, value in weights.items()
+        if value > float(min_weight)
+    }
+
+
 # ---------------------------------------------------------------------------
 # 组合规格、诊断记录
 # ---------------------------------------------------------------------------
@@ -1189,5 +1263,6 @@ __all__ = [
     "inverse_volatility",
     "rank_proportional",
     "score_proportional",
+    "normalize_and_cap_weights",
     "build_portfolio_target",
 ]

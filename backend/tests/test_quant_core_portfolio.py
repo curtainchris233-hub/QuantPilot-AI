@@ -683,3 +683,87 @@ def test_target_dict_roundtrip_has_all_diagnostic_fields():
         assert key in payload["diagnostics"]
     assert payload["weights"][0]["strategy_id"] == "s"
     assert payload["weights"][0]["reason"]
+
+# ---------------------------------------------------------------------------
+# normalize_and_cap_weights：策略权重 → 组合权重的规范化原语
+# ---------------------------------------------------------------------------
+
+def _legacy_apply_weight_cap(raw_weights, max_single_weight):
+    """迁移前的实现（engine.portfolio_backtester 里的旧函数体），逐位等价对照用。"""
+    import math as _math
+
+    clean = {k: float(v) for k, v in raw_weights.items() if _math.isfinite(float(v)) and float(v) > 1e-6}
+    if not clean:
+        return {}
+    total = sum(clean.values())
+    if total <= 0:
+        return {}
+    weights = {k: v / total for k, v in clean.items()}
+
+    cap = min(1.0, max(0.05, float(max_single_weight or 1.0)))
+    if len(weights) == 1 or cap >= 1.0:
+        return {k: min(cap, v) for k, v in weights.items()}
+    if len(weights) * cap < 1.0 - 1e-9:
+        return {k: min(cap, v) for k, v in weights.items()}
+    for _ in range(12):
+        over = {k: v - cap for k, v in weights.items() if v > cap + 1e-9}
+        if not over:
+            break
+        excess = sum(over.values())
+        for k in over:
+            weights[k] = cap
+        under = [k for k, v in weights.items() if v < cap - 1e-9]
+        if not under:
+            break
+        under_sum = sum(weights[k] for k in under)
+        if under_sum <= 1e-12:
+            share = excess / len(under)
+            for k in under:
+                weights[k] += share
+        else:
+            for k in under:
+                weights[k] += excess * (weights[k] / under_sum)
+    return {k: round(v, 6) for k, v in weights.items() if v > 1e-6}
+
+
+@pytest.mark.parametrize(
+    ("raw", "cap"),
+    [
+        ({}, 0.35),
+        ({"A": 1.0}, 0.35),
+        ({"A": 1.0}, 1.0),
+        ({"A": 0.8, "B": 0.1, "C": 0.1}, 0.35),
+        ({"A": 0.6, "B": 0.3, "C": 0.1}, 0.4),
+        ({"A": 0.5, "B": 0.5}, 0.3),
+        ({"A": 0.9, "B": 0.05, "C": 0.05}, 0.05),
+        ({"A": 0.0, "B": -1.0, "C": float("nan"), "D": 0.7}, 0.5),
+        ({"A": 3.0, "B": 1.0}, 0.25),
+    ],
+)
+def test_normalize_and_cap_matches_the_legacy_engine_implementation(raw, cap):
+    assert pf.normalize_and_cap_weights(raw, cap) == _legacy_apply_weight_cap(raw, cap)
+
+
+def test_normalize_and_cap_invariants_hold_on_random_inputs():
+    import random
+
+    rng = random.Random(20261208)
+    for _ in range(300):
+        n = rng.randint(1, 8)
+        raw = {f"S{i}": rng.uniform(0.0, 5.0) for i in range(n)}
+        cap = rng.choice([0.05, 0.1, 0.2, 0.3, 0.35, 0.5, 1.0, 1.5])
+        got = pf.normalize_and_cap_weights(raw, cap)
+        effective_cap = min(1.0, max(0.05, cap))
+        assert all(value > 0 for value in got.values())
+        assert all(value <= effective_cap + 1e-6 for value in got.values()), (raw, cap, got)
+        # 6 位小数四舍五入最多让总和多出 n * 5e-7。
+        assert sum(got.values()) <= 1.0 + 1e-5
+        assert got == _legacy_apply_weight_cap(raw, cap)
+
+
+def test_normalize_and_cap_filters_zero_negative_nan_and_text():
+    got = pf.normalize_and_cap_weights(
+        {"A": 0.0, "B": -0.5, "C": float("inf"), "D": "n/a", "E": 0.5},
+        1.0,
+    )
+    assert got == {"E": 1.0}

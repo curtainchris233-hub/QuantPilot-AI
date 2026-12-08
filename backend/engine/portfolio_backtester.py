@@ -56,6 +56,7 @@ from engine.risk_overlay import (
     parse_risk_overlay_config,
 )
 from engine.sandbox_runner import run_strategy_v2_signals
+from quant_core.portfolio import normalize_and_cap_weights
 
 _FUNDAMENTAL_FIELDS = frozenset(
     {"pe_ratio", "pb_ratio", "roe_ttm", "revenue_growth", "market_cap", "dividend_yield"}
@@ -204,42 +205,12 @@ def _is_causal_rebalance_day(date_str: str, prev_date_str: Optional[str], schedu
 
 
 def _apply_weight_cap(raw_weights: Dict[str, float], max_single_weight: float) -> Dict[str, float]:
-    """Normalize positive target weights and cap any single name cleanly when feasible."""
-    clean = {k: float(v) for k, v in raw_weights.items() if math.isfinite(float(v)) and float(v) > 1e-6}
-    if not clean:
-        return {}
-    total = sum(clean.values())
-    if total <= 0:
-        return {}
-    weights = {k: v / total for k, v in clean.items()}
+    """兼容别名：唯一实现在 `quant_core.portfolio.normalize_and_cap_weights`。
 
-    cap = min(1.0, max(0.05, float(max_single_weight or 1.0)))
-    if len(weights) == 1 or cap >= 1.0:
-        return {k: min(cap, v) for k, v in weights.items()}
-
-    # If n * cap < 1.0, keep cash buffer so no single position breaches max_single_weight.
-    if len(weights) * cap < 1.0 - 1e-9:
-        return {k: min(cap, v) for k, v in weights.items()}
-
-    for _ in range(12):
-        over = {k: v - cap for k, v in weights.items() if v > cap + 1e-9}
-        if not over:
-            break
-        excess = sum(over.values())
-        for k in over:
-            weights[k] = cap
-        under = [k for k, v in weights.items() if v < cap - 1e-9]
-        if not under:
-            break
-        under_sum = sum(weights[k] for k in under)
-        if under_sum <= 1e-12:
-            share = excess / len(under)
-            for k in under:
-                weights[k] += share
-        else:
-            for k in under:
-                weights[k] += excess * (weights[k] / under_sum)
-    return {k: round(v, 6) for k, v in weights.items() if v > 1e-6}
+    保留此函数名是因为 `engine.deployments.deployment_runner` 仍在 import；
+    算法已迁到 quant_core，并由逐位等价测试锁定，禁止在这里重新内联公式。
+    """
+    return normalize_and_cap_weights(raw_weights, max_single_weight)
 
 
 def _apply_dsl_param_overrides(

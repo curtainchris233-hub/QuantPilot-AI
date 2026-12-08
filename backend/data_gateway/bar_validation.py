@@ -126,6 +126,9 @@ class AggregationResult:
     status: str = "OK"
     error_code: Optional[str] = None
     error_message: Optional[str] = None
+    #: 非错误的说明（例如"尾段桶因收盘提前结束"）。与 error_message 分开，避免
+    #: 正常会话被渲染成故障。
+    notes: List[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -143,6 +146,7 @@ class AggregationResult:
             "skipped": list(self.skipped[:50]),
             "error_code": self.error_code,
             "error_message": self.error_message,
+            "notes": list(self.notes),
         }
 
 
@@ -831,7 +835,9 @@ def aggregate_60m_bars_to_4h_result(
         return result
 
     output: List[Dict[str, Any]] = []
-    partial_bucket_count = 0
+    session_clipped_count = 0
+    incomplete_bucket_count = 0
+    coverage_incomplete_count = 0
     for group, bucket_meta in groups:
         aggregate, reason = _aggregate_group(
             group,
@@ -855,8 +861,16 @@ def aggregate_60m_bars_to_4h_result(
         aggregate["bars_count"] = len(group)
         aggregate["bar_minutes"] = int((bucket_meta or {}).get("bucket_minutes") or 240)
         output.append(aggregate)
+        if aggregate.get("coverage_incomplete"):
+            # 当天只覆盖了部分交易时段（例如美股下午整段缺失）：即使已有桶本身是
+            # 完整的，系列也不能报 OK。
+            coverage_incomplete_count += 1
         if aggregate.get("is_partial_bucket"):
-            partial_bucket_count += 1
+            if aggregate.get("session_clipped"):
+                # 交易所当天就这么多交易分钟：这是完整会话的最后一根，不是缺失数据。
+                session_clipped_count += 1
+            else:
+                incomplete_bucket_count += 1
 
     output.sort(key=lambda item: int(item["time"]))
     result.bars = output
@@ -867,15 +881,31 @@ def aggregate_60m_bars_to_4h_result(
             "Unable to form complete, closed 4h bars from 60m input; "
             "the gateway will report UNSUPPORTED instead of using daily bars."
         )
-    elif validation.rejections or result.skipped or partial_bucket_count:
-        result.status = "PARTIAL"
     else:
-        result.status = "OK"
-    if partial_bucket_count:
-        result.error_message = (
-            f"{partial_bucket_count} session-clipped bucket(s) smaller than 240 minutes "
-            "(bucket_minutes/is_partial_bucket mark them explicitly)."
-        )
+        # 状态语义：OK = 每个桶都覆盖了它应覆盖的全部交易分钟（含被收盘截断的尾段桶）；
+        # PARTIAL = 有交易分钟没被覆盖/数据缺口；UNSUPPORTED = 造不出任何完整桶。
+        # 之前把"尾段被收盘截断"也当成 PARTIAL，导致美股 4h 序列永远显示部分可用。
+        benign_skips = {"OUTSIDE_REGULAR_SESSION", "BAR_NOT_CLOSED", "OFF_HOURLY_GRID"}
+        degraded_skips = [
+            item for item in result.skipped if str(item.get("code") or "") not in benign_skips
+        ]
+        if validation.rejections or incomplete_bucket_count or coverage_incomplete_count or degraded_skips:
+            result.status = "PARTIAL"
+        else:
+            result.status = "OK"
+        if session_clipped_count:
+            result.notes.append(
+                f"{session_clipped_count} 根尾段桶因交易所收盘提前结束而短于 240 分钟；"
+                "它们是完整会话的最后一根（session_clipped/is_partial_bucket/bar_minutes 已标注），不是缺失数据。"
+            )
+        if incomplete_bucket_count:
+            result.notes.append(
+                f"{incomplete_bucket_count} 根桶未覆盖应覆盖的交易分钟（覆盖不完整），已标为 PARTIAL。"
+            )
+        if coverage_incomplete_count:
+            result.notes.append(
+                f"{coverage_incomplete_count} 个交易日只覆盖了部分交易时段（coverage_incomplete），已标为 PARTIAL。"
+            )
     return result
 
 

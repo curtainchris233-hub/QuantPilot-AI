@@ -31,7 +31,7 @@ import type { TrendWorkbenchState } from "./useTrendWorkbenchState";
 import { TrendIndicatorDetail } from "./TrendIndicatorDetail";
 import { TrendReplayPanel } from "./TrendReplayPanel";
 import { TrendSignalTable } from "./TrendSignalTable";
-import { fmtTurnoverAmount } from "@/features/stock/stockHelpers";
+import { fmtTurnoverAmount, marketCodeOf } from "@/features/stock/stockHelpers";
 import {
   INTERVAL_OPTIONS,
   LAYER_META,
@@ -152,6 +152,9 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
   } = tw;
 
   const sym = matchedAnalysis?.canonical_symbol || symbol;
+  // 4 小时不是每个市场都能成立：港股午休会把 4h 桶切成跨段，A 股一天只有 240 分钟
+  // 连续交易（4h = 当日全天一根）。这里只做如实标注，不伪造数据。
+  const marketCode = marketCodeOf(sym);
   const name = matchedAnalysis?.name || "";
   const quality = matchedAnalysis?.data_quality;
   const indicatorOptions = indicatorLibQuery.data?.indicators || [];
@@ -292,15 +295,30 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
           >
             {INTERVAL_OPTIONS.map((opt) => {
               const active = interval === opt.id;
+              const fourHourBlocked = opt.id === "4h" && marketCode === "HK";
               return (
                 <button
                   key={opt.id}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => handleIntervalChange(opt.id)}
+                  disabled={fourHourBlocked}
+                  aria-disabled={fourHourBlocked}
+                  title={
+                    fourHourBlocked
+                      ? "港股午休使 4 小时桶跨段，当前没有真实的 4 小时闭合 K 线"
+                      : opt.id === "4h" && marketCode === "CN"
+                        ? "A股每日连续交易 4 小时，4 小时线等于当日全天一根"
+                        : undefined
+                  }
+                  onClick={() => {
+                    if (!fourHourBlocked) handleIntervalChange(opt.id);
+                  }}
                   className={clsx(
-                    "pressable -mb-px whitespace-nowrap border-b-2 px-2 py-1 text-label font-medium transition-colors duration-fast",
+                    "-mb-px whitespace-nowrap border-b-2 px-2 py-1 text-label font-medium transition-colors duration-fast",
+                    fourHourBlocked
+                      ? "cursor-not-allowed border-transparent text-mutedSoft opacity-60"
+                      : "pressable",
                     active
                       ? "border-accent text-accentStrong"
                       : "border-transparent text-inkSoft hover:text-ink",
@@ -310,6 +328,11 @@ export function TrendCenterStage({ tw }: { tw: TrendWorkbenchState }) {
                 </button>
               );
             })}
+            {interval === "4h" && marketCode === "CN" ? (
+              <span className="ml-1 hidden text-nano text-muted xl:inline">
+                A股 4 小时 = 当日全天一根
+              </span>
+            ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <button

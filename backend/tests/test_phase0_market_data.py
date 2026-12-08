@@ -226,7 +226,10 @@ def test_us_4h_keeps_afternoon_and_marks_the_clipped_bucket():
     result = aggregate_60m_bars_to_4h_result(
         bars, "America/New_York", market="us_equity", require_closed=True
     )
-    assert result.status == "PARTIAL", result.metadata()
+    # 尾段被收盘截断是"完整会话的最后一根"，不是缺数据：系列状态必须是 OK。
+    assert result.status == "OK", result.metadata()
+    meta = result.metadata()
+    assert meta["notes"] and "尾段桶" in meta["notes"][0]
     assert len(result.bars) == 2, "US 4h must not drop the 13:30-16:00 block"
     morning, afternoon = result.bars
     assert morning["label"] == "2026-11-02 09:30"
@@ -243,6 +246,23 @@ def test_us_4h_keeps_afternoon_and_marks_the_clipped_bucket():
     assert total_volume == pytest.approx(70.0), "no trading minute may be lost"
     assert all(bar["session_date"] == "2026-11-02" for bar in result.bars)
 
+
+
+
+def test_us_4h_partial_when_the_session_is_not_covered():
+    # 只有 09:30-12:30（3 小时）连续数据：覆盖不满当天 390 分钟，必须 PARTIAL。
+    grid = [(9, 30), (10, 30), (11, 30), (12, 30)]
+    result = aggregate_60m_bars_to_4h_result(
+        _us_day_bars("2026-11-02", grid), "America/New_York", market="us_equity", require_closed=True
+    )
+    assert len(result.bars) == 1
+    # 09:30-12:30 的 4 根 60m 覆盖 240 个交易分钟：桶本身是完整的，但当天 390 分钟
+    # 只覆盖了 240 分钟，系列必须 PARTIAL。
+    assert result.bars[0]["bucket_minutes"] == 240
+    assert result.bars[0]["coverage_incomplete"] is True
+    assert result.bars[0]["session_clipped"] is False
+    assert result.status == "PARTIAL", result.metadata()
+    assert result.metadata()["notes"]
 
 def test_us_4h_never_crosses_trading_days():
     bars = _us_day_bars("2026-11-02", US_GRID) + _us_day_bars("2026-11-03", US_GRID)

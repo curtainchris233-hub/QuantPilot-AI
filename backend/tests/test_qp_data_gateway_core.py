@@ -563,7 +563,9 @@ def test_60m_to_4h_is_market_aware_and_explicitly_unsupported() -> None:
         market="us_equity",
         now_utc=us_now,
     )
-    assert us_result.status == STATUS_OK
+    # 4 根 60m 只覆盖 09:30-12:30（240/390 交易分钟），且评估时钟已是收盘后：
+    # 下午整段缺失，系列必须 PARTIAL（旧断言把半天数据当 OK，属于口径错误）。
+    assert us_result.status == STATUS_PARTIAL
     assert len(us_result.bars) == 1
     assert us_result.bars[0]["time"] == int(us_start.timestamp())
     assert us_result.bars[0]["high"] == 104.5
