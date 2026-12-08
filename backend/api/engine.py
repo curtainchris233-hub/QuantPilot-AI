@@ -70,6 +70,7 @@ from engine.factors import (
     list_saved_factor_studies,
 )
 from engine.portfolio_backtester import PreparedPortfolioData, prepare_portfolio_data
+from engine.portfolio_target_service import preview_portfolio_target
 from engine.portfolio_runner import (
     execute_evolution_request,
     execute_portfolio_backtest_request,
@@ -171,6 +172,7 @@ from schemas.engine import (
     EngineSubscriptionsListResponse,
     EngineSubscriptionTestResponse,
     EngineUniversesResponse,
+    EnginePortfolioTargetPreviewResponse,
     EngineValidateMatrixResponse,
     EngineVirtualAccountResponse,
 )
@@ -1917,6 +1919,25 @@ def get_autopilot_public_monitor_feed(
 def get_engine_orthogonal_portfolio_templates():
     """Return all 10 five-pillar orthogonal strategy templates with authentic empirical IS/OOS/Holdout & correlation benchmarks."""
     return list_orthogonal_strategy_templates()
+
+
+@router.post(
+    "/portfolio/target-preview",
+    response_model=EnginePortfolioTargetPreviewResponse,
+    response_model_exclude_unset=True,
+)
+def post_engine_portfolio_target_preview(payload: Dict[str, Any] = Body(default={})):
+    """组合目标仓位预览：把策略权重过一遍唯一约束链，返回目标权重与被削减原因。
+
+    只做计算，不下单、不写库；用于回答"为什么最后是这个仓位"。
+    """
+    try:
+        return preview_portfolio_target(payload or {})
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_PORTFOLIO_PREVIEW", "message": str(exc)},
+        ) from exc
 
 
 @router.post(

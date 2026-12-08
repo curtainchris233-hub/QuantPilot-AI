@@ -1020,6 +1020,17 @@ export interface components {
       workflow?: Record<string, unknown>;
       [key: string]: unknown;
     };
+    EnginePortfolioTargetPreviewResponse: {
+      as_of: string;
+      cash_weight?: number;
+      diagnostics?: Record<string, unknown> | null;
+      gross_exposure?: number;
+      inputs?: Record<string, unknown> | null;
+      notes?: Array<string>;
+      trading_unit?: Record<string, unknown> | null;
+      weights?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
     EngineQuantAnalysisRadarResponse: {
       available?: boolean;
       generated_at: string;
@@ -3776,6 +3787,7 @@ export type EngineOrthogonalTemplatesResponse = components["schemas"]["EngineOrt
 export type EnginePatternCatalogResponse = components["schemas"]["EnginePatternCatalogResponse"];
 export type EnginePatternScanResponse = components["schemas"]["EnginePatternScanResponse"];
 export type EnginePortfolioBacktestResponse = components["schemas"]["EnginePortfolioBacktestResponse"];
+export type EnginePortfolioTargetPreviewResponse = components["schemas"]["EnginePortfolioTargetPreviewResponse"];
 export type EngineQuantAnalysisRadarResponse = components["schemas"]["EngineQuantAnalysisRadarResponse"];
 export type EngineQuantLaunchShadowResponse = components["schemas"]["EngineQuantLaunchShadowResponse"];
 export type EngineQuantSymbolAnalysisResponse = components["schemas"]["EngineQuantSymbolAnalysisResponse"];
@@ -9117,6 +9129,30 @@ export interface operations {
       };
     };
   };
+  post_engine_portfolio_target_preview_api_engine_portfolio_target_preview_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["EnginePortfolioTargetPreviewResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   post_engine_shadow_arena_governance_cycle_api_engine_shadow_arena_governance_cycle_post: {
     parameters: {
       path?: never;
@@ -10874,6 +10910,9 @@ export interface paths {
   };
   "/api/engine/patterns/scan": {
     post: operations["scan_patterns_api_engine_patterns_scan_post"];
+  };
+  "/api/engine/portfolio/target-preview": {
+    post: operations["post_engine_portfolio_target_preview_api_engine_portfolio_target_preview_post"];
   };
   "/api/engine/portfolio/templates": {
     get: operations["get_engine_orthogonal_portfolio_templates_api_engine_portfolio_templates_get"];

@@ -6421,6 +6421,84 @@
         "title": "EnginePortfolioBacktestResponse",
         "type": "object"
       },
+      "EnginePortfolioTargetPreviewResponse": {
+        "additionalProperties": true,
+        "description": "组合目标仓位预览：策略权重经过唯一约束链后的可执行权重与削减证据。",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "cash_weight": {
+            "default": 0.0,
+            "title": "Cash Weight",
+            "type": "number"
+          },
+          "diagnostics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diagnostics"
+          },
+          "gross_exposure": {
+            "default": 0.0,
+            "title": "Gross Exposure",
+            "type": "number"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "notes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "trading_unit": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Unit"
+          },
+          "weights": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Weights",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of"
+        ],
+        "title": "EnginePortfolioTargetPreviewResponse",
+        "type": "object"
+      },
       "EngineQuantAnalysisRadarResponse": {
         "additionalProperties": true,
         "properties": {
@@ -27090,6 +27168,50 @@
           }
         },
         "summary": "Scan Patterns",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/portfolio/target-preview": {
+      "post": {
+        "description": "组合目标仓位预览：把策略权重过一遍唯一约束链，返回目标权重与被削减原因。\n\n只做计算，不下单、不写库；用于回答\"为什么最后是这个仓位\"。",
+        "operationId": "post_engine_portfolio_target_preview_api_engine_portfolio_target_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePortfolioTargetPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Engine Portfolio Target Preview",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]

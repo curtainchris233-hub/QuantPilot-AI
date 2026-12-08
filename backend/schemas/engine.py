@@ -761,6 +761,19 @@ class EngineValidateMatrixResponse(FlexibleSchema):
     source: str = "empirical_benchmark"
 
 
+class EnginePortfolioTargetPreviewResponse(FlexibleSchema):
+    """组合目标仓位预览：策略权重经过唯一约束链后的可执行权重与削减证据。"""
+
+    as_of: str
+    weights: List[Dict[str, Any]] = []
+    cash_weight: float = 0.0
+    gross_exposure: float = 0.0
+    diagnostics: Optional[Dict[str, Any]] = None
+    trading_unit: Optional[Dict[str, Any]] = None
+    notes: List[str] = []
+    inputs: Optional[Dict[str, Any]] = None
+
+
 class EngineReplayParityResponse(FlexibleSchema):
     deployment_id: int
     version_id: int
