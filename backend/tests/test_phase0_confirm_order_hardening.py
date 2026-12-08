@@ -138,3 +138,94 @@ def test_position_cap_follows_risk_policy_not_a_hardcoded_50_pct(client):
     assert detail["code"] == "POSITION_WEIGHT_LIMIT"
     assert detail["limit_pct"] == pytest.approx(20.0)
     assert detail["projected_weight_pct"] == pytest.approx(25.0)
+
+
+def _set_risk_policy(**kwargs) -> None:
+    from models.trading import RiskPolicy
+
+    db = database.SessionLocal()
+    try:
+        row = db.query(RiskPolicy).first()
+        if row is None:
+            row = RiskPolicy()
+            db.add(row)
+        for key, value in kwargs.items():
+            setattr(row, key, value)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_kill_switch_blocks_buys_but_allows_exits(client):
+    _reset_account(100_000.0)
+    _set_quote("NVDA", 100.0, age_minutes=1.0)
+    first = client.post(
+        "/api/signals/confirm-order",
+        json={"symbol": "NVDA", "side": "BUY", "shares": 10, "price": 100.0, "idempotency_key": "ks-buy"},
+    )
+    assert first.status_code == 200, first.text
+
+    _set_risk_policy(kill_switch_active=True, kill_switch_reason="测试总开关")
+    try:
+        blocked = client.post(
+            "/api/signals/confirm-order",
+            json={"symbol": "NVDA", "side": "BUY", "shares": 5, "price": 100.0, "idempotency_key": "ks-buy-2"},
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert blocked.json()["detail"]["code"] == "KILL_SWITCH_ACTIVE"
+
+        sell = client.post(
+            "/api/signals/confirm-order",
+            json={"symbol": "NVDA", "side": "SELL", "shares": 5, "price": 100.0, "idempotency_key": "ks-sell"},
+        )
+        assert sell.status_code == 200, sell.text
+    finally:
+        _set_risk_policy(kill_switch_active=False, kill_switch_reason=None)
+
+
+def test_daily_order_limit_blocks_the_next_order(client):
+    from datetime import datetime
+
+    from models.trade import SimulatedOrder
+
+    _reset_account(100_000.0)
+    _set_quote("MU", 100.0, age_minutes=1.0)
+    db = database.SessionLocal()
+    try:
+        today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        used = db.query(SimulatedOrder).filter(SimulatedOrder.executed_at >= today_start).count()
+    finally:
+        db.close()
+    _set_risk_policy(max_daily_orders=used + 1)
+    try:
+        ok = client.post(
+            "/api/signals/confirm-order",
+            json={"symbol": "MU", "side": "BUY", "shares": 1, "price": 100.0, "idempotency_key": "daily-1"},
+        )
+        assert ok.status_code == 200, ok.text
+        blocked = client.post(
+            "/api/signals/confirm-order",
+            json={"symbol": "MU", "side": "BUY", "shares": 1, "price": 100.0, "idempotency_key": "daily-2"},
+        )
+        assert blocked.status_code == 429, blocked.text
+        assert blocked.json()["detail"]["code"] == "DAILY_ORDER_LIMIT"
+    finally:
+        _set_risk_policy(max_daily_orders=15)
+
+
+def test_gross_exposure_cap_blocks_overinvestment(client):
+    _reset_account(100_000.0)
+    _set_quote("AVGO", 100.0, age_minutes=1.0)
+    _set_risk_policy(max_gross_exposure_pct=20.0)
+    try:
+        blocked = client.post(
+            "/api/signals/confirm-order",
+            json={"symbol": "AVGO", "side": "BUY", "shares": 250, "price": 100.0, "idempotency_key": "gross-1"},
+        )
+        assert blocked.status_code == 400, blocked.text
+        detail = blocked.json()["detail"]
+        assert detail["code"] == "GROSS_EXPOSURE_LIMIT"
+        assert detail["limit_pct"] == pytest.approx(20.0)
+        assert detail["projected_gross_pct"] == pytest.approx(25.0)
+    finally:
+        _set_risk_policy(max_gross_exposure_pct=95.0)

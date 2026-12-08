@@ -545,6 +545,52 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
                 if policy_row is not None
                 else DEFAULT_MAX_POSITION_WEIGHT_PCT
             )
+            if policy_row is not None and bool(policy_row.kill_switch_active):
+                # 风控总开关：只拦新增风险（买入），卖出仍允许退出。
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "KILL_SWITCH_ACTIVE",
+                        "message": "风控总开关已开启，禁止新增买入；卖出/减仓不受影响。",
+                        "kill_switch_reason": policy_row.kill_switch_reason,
+                    },
+                )
+            if policy_row is not None:
+                daily_cap = int(policy_row.max_daily_orders or 15)
+                today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+                today_orders = (
+                    db.query(SimulatedOrder).filter(SimulatedOrder.executed_at >= today_start).count()
+                )
+                if today_orders >= daily_cap:
+                    raise HTTPException(
+                        status_code=429,
+                        detail={
+                            "code": "DAILY_ORDER_LIMIT",
+                            "message": f"今日下单已达上限 {daily_cap} 笔（模拟盘同样受限），请明日再试。",
+                            "today_orders": today_orders,
+                            "limit": daily_cap,
+                        },
+                    )
+                gross_cap = float(policy_row.max_gross_exposure_pct or 95.0) / 100.0
+                current_holdings_base = max(0.0, float(equity_for_limits) - float(cash))
+                if equity_for_limits > 0 and (
+                    current_holdings_base + notional_base
+                ) > equity_for_limits * gross_cap + 1e-6:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "code": "GROSS_EXPOSURE_LIMIT",
+                            "message": (
+                                f"买入后总仓位将达权益的 "
+                                f"{(current_holdings_base + notional_base) / equity_for_limits * 100:.1f}%，"
+                                f"超过风控上限 {gross_cap * 100:.0f}%，已拒绝。"
+                            ),
+                            "projected_gross_pct": round(
+                                (current_holdings_base + notional_base) / equity_for_limits * 100.0, 2
+                            ),
+                            "limit_pct": round(gross_cap * 100.0, 2),
+                        },
+                    )
             if equity_for_limits > 0:
                 if notional_base > equity_for_limits * MAX_ORDER_NOTIONAL_PCT + 1e-6:
                     raise HTTPException(
