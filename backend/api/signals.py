@@ -38,7 +38,8 @@ COMMISSION_PER_ORDER = 1.0
 SLIPPAGE_PCT = 0.0005
 # Phase 0 风控：单笔名义额与单标仓位上限（占账户权益比例）。旧接口完全没有这类约束。
 MAX_ORDER_NOTIONAL_PCT = 0.25
-MAX_POSITION_WEIGHT_PCT = 0.50
+# 与交易页“风险策略”显示的单票上限同源：默认 20%，以 risk_policies 表为准。
+DEFAULT_MAX_POSITION_WEIGHT_PCT = 0.20
 # 服务端报价与客户端报价的最大允许偏离（超过则拒绝，防止用离谱价格成交）
 MAX_PRICE_DEVIATION_PCT = 0.02
 # 服务端报价的新鲜度上限（分钟），超过即视为"无法验证"
@@ -536,6 +537,14 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             cash_after = cash - required
             holding = db.query(PortfolioHolding).filter_by(symbol=symbol).first()
             # Phase 0 风控：单笔名义额与单标仓位上限（旧接口完全没有这些约束）。
+            from models.trading import RiskPolicy
+
+            policy_row = db.query(RiskPolicy).first()
+            max_position_weight = (
+                float(policy_row.max_position_pct or 20.0) / 100.0
+                if policy_row is not None
+                else DEFAULT_MAX_POSITION_WEIGHT_PCT
+            )
             if equity_for_limits > 0:
                 if notional_base > equity_for_limits * MAX_ORDER_NOTIONAL_PCT + 1e-6:
                     raise HTTPException(
@@ -556,17 +565,17 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
                     else 0.0
                 )
                 projected_weight = (existing_value + notional_base) / equity_for_limits
-                if projected_weight > MAX_POSITION_WEIGHT_PCT + 1e-9:
+                if projected_weight > max_position_weight + 1e-9:
                     raise HTTPException(
                         status_code=400,
                         detail={
                             "code": "POSITION_WEIGHT_LIMIT",
                             "message": (
                                 f"买入后 {symbol} 仓位将达权益的 {projected_weight * 100:.1f}%，"
-                                f"超过 {MAX_POSITION_WEIGHT_PCT * 100:.0f}% 上限，已拒绝。"
+                                f"超过 {max_position_weight * 100:.0f}% 上限，已拒绝。"
                             ),
                             "projected_weight_pct": round(projected_weight * 100.0, 2),
-                            "limit_pct": round(MAX_POSITION_WEIGHT_PCT * 100.0, 2),
+                            "limit_pct": round(max_position_weight * 100.0, 2),
                         },
                     )
             if not holding:

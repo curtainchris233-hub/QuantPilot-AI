@@ -6,7 +6,8 @@
 修复后契约：
 1. 存在新鲜服务端报价时，成交价取服务端报价；客户端报价偏离 >2% 直接 409。
 2. 没有新鲜报价时允许成交，但必须在响应里明确"成交价未经服务端校验"（不伪装成真实成交）。
-3. 单笔名义额不得超过账户权益 25%，单标仓位不得超过 50%。
+3. 单笔名义额不得超过账户权益 25%；单标仓位上限以 `risk_policies.max_position_pct` 为准
+   （默认 20%），与交易页“风险策略”显示的数字同源。
 """
 
 from __future__ import annotations
@@ -105,9 +106,9 @@ def test_order_notional_and_position_caps(client):
     assert too_big.status_code == 400, too_big.text
     assert too_big.json()["detail"]["code"] == "ORDER_NOTIONAL_LIMIT"
 
-    # 连续买入把单标仓位推过 50% 上限
+    # 单票上限取自 risk_policies（默认 20%）：第一笔 14% 通过，第二笔累计 28% 必须拒绝
     codes = []
-    for i in range(4):
+    for i in range(3):
         r = client.post(
             "/api/signals/confirm-order",
             json={
@@ -119,6 +120,21 @@ def test_order_notional_and_position_caps(client):
             },
         )
         codes.append((r.status_code, r.json().get("detail", {}).get("code") if r.status_code != 200 else None))
-    assert codes[0] == (200, None)
-    assert codes[1] == (200, None)
-    assert any(code == "POSITION_WEIGHT_LIMIT" for _, code in codes[2:]), codes
+    assert codes[0] == (200, None), codes
+    assert codes[1] == (400, "POSITION_WEIGHT_LIMIT"), codes
+
+
+def test_position_cap_follows_risk_policy_not_a_hardcoded_50_pct(client):
+    """交易页写着单票上限 20%，下单接口就不能偷偷允许到 50%。"""
+    _reset_account(100_000.0)
+    _set_quote("MSFT", 100.0, age_minutes=1.0)
+
+    resp = client.post(
+        "/api/signals/confirm-order",
+        json={"symbol": "MSFT", "side": "BUY", "shares": 250, "price": 100.0, "idempotency_key": "p0-pos-cap"},
+    )
+    assert resp.status_code == 400, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "POSITION_WEIGHT_LIMIT"
+    assert detail["limit_pct"] == pytest.approx(20.0)
+    assert detail["projected_weight_pct"] == pytest.approx(25.0)
