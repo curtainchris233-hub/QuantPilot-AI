@@ -212,6 +212,15 @@ export type ActiveSignals = {
   errors: { symbol: string; message: string }[];
   account_equity: number | null;
   as_of: string;
+  /** 进程内评分缓存与预热状态（旧后端可能没有该字段）。 */
+  cache?: {
+    hits?: number;
+    misses?: number;
+    partial?: boolean;
+    pending_count?: number;
+    pending_symbols?: string[];
+    warmup?: Record<string, unknown>;
+  } | null;
 };
 
 export type DailyBrief = {

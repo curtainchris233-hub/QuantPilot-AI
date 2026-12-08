@@ -34378,6 +34378,18 @@
               "title": "Refresh",
               "type": "boolean"
             }
+          },
+          {
+            "description": "预热进行中时不等待未命中标的，先返回已就绪结果并标记 warming（首屏用）",
+            "in": "query",
+            "name": "nonblocking",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "预热进行中时不等待未命中标的，先返回已就绪结果并标记 warming（首屏用）",
+              "title": "Nonblocking",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

@@ -155,3 +155,50 @@ def test_active_signals_serves_cached_scores_and_reports_hits(client, monkeypatc
     assert refreshed["cache"]["forced_refresh"] is True
     assert refreshed["cache"]["misses"] == total
     assert calls["n"] == computed * 2
+
+
+def test_nonblocking_returns_partial_results_while_warming(client, monkeypatch):
+    """预热进行中：先返回已就绪标的，未评估的如实标 pending，不阻塞首屏。"""
+    from config import settings
+    from runtime_config import get_runtime_config
+
+    universe = list(get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE)
+    assert len(universe) >= 2
+    score_cache.clear()
+    score_cache.put_score(universe[0], _fake_scores(universe[0]))
+
+    calls = {"n": 0}
+
+    def fake_eval(symbol: str, **kwargs):
+        calls["n"] += 1
+        return _fake_scores(symbol)
+
+    monkeypatch.setattr(signals_api.ScoreFusionEngine, "evaluate_symbol", staticmethod(fake_eval))
+    monkeypatch.setattr(
+        signals_api.DecisionMatrixEngine,
+        "evaluate",
+        staticmethod(lambda symbol, scores: {"level": "L3", "type": "DAILY_OBSERVATION", "title": f"观察 · {symbol}", "rationale": "测试", "action_required": "HOLD_OR_OBSERVE", "urgency": "LOW"}),
+    )
+    from services import score_cache as score_cache_module
+
+    monkeypatch.setattr(
+        score_cache_module,
+        "warmup_state",
+        lambda: {"running": True, "total": len(universe), "done": 1, "failed": 0},
+    )
+
+    r = client.get("/api/signals/active", params={"nonblocking": "true"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["cache"]["partial"] is True
+    assert body["cache"]["pending_count"] == len(universe) - 1
+    assert len(body["cache"]["pending_symbols"]) == len(universe) - 1
+    assert body["evaluated_count"] == 1
+    assert calls["n"] == 0  # 没有为了首屏去逐个硬算
+
+    # 预热结束后（running=False），同一请求会补齐未命中项
+    monkeypatch.setattr(score_cache_module, "warmup_state", lambda: {"running": False, "total": len(universe), "done": len(universe), "failed": 0})
+    body_full = client.get("/api/signals/active", params={"nonblocking": "true"}).json()
+    assert body_full["cache"]["partial"] is False
+    assert body_full["evaluated_count"] == len(universe)
+    assert calls["n"] == len(universe) - 1

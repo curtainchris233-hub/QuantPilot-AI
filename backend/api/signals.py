@@ -111,6 +111,10 @@ def get_active_signals(
         False,
         description="跳过进程内评分缓存，强制对全池重算（首屏默认用缓存/预热门结果）",
     ),
+    nonblocking: bool = Query(
+        False,
+        description="预热进行中时不等待未命中标的，先返回已就绪结果并标记 warming（首屏用）",
+    ),
 ):
     """
     Returns active signals categorized into L1 Risk Exits, L2 Trade Setups,
@@ -148,12 +152,19 @@ def get_active_signals(
     universe = get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE
     cache_hits = 0
     cache_misses = 0
+    pending_symbols: List[str] = []
+    warmup_running = bool(warmup_state().get("running"))
 
     for sym in universe:
         try:
             scores = None if refresh else get_score(sym, max_age_seconds=DEFAULT_TTL_SECONDS)
             if scores is not None:
                 cache_hits += 1
+            elif nonblocking and warmup_running:
+                # 预热还在跑：先返回已就绪的标的，未命中的如实标成 pending，
+                # 不阻塞首屏，也绝不把"还没算"说成"没有风险/没有机会"。
+                pending_symbols.append(sym)
+                continue
             else:
                 scores = ScoreFusionEngine.evaluate_symbol(sym, save_to_db=False)
                 put_score(sym, scores)
@@ -231,6 +242,10 @@ def get_active_signals(
             "misses": cache_misses,
             "ttl_seconds": DEFAULT_TTL_SECONDS,
             "forced_refresh": bool(refresh),
+            "nonblocking": bool(nonblocking),
+            "partial": bool(pending_symbols),
+            "pending_count": len(pending_symbols),
+            "pending_symbols": pending_symbols,
             "warmup": warmup_state(),
         },
     }

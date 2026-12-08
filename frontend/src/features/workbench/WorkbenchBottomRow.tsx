@@ -37,6 +37,9 @@ export function WorkbenchBottomRow({ wb }: { wb: WorkbenchState }) {
     loadBrief,
   } = wb;
 
+  const pendingCount = signals.state === "ready" ? signals.data.cache?.pending_count ?? 0 : 0;
+  const evaluatedCount = signals.state === "ready" ? signals.data.evaluated_count ?? 0 : 0;
+
   return (
     <>
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 md:items-start xl:grid-cols-12 xl:items-start">
@@ -54,6 +57,12 @@ export function WorkbenchBottomRow({ wb }: { wb: WorkbenchState }) {
             }
           />
           <div className="flex flex-col justify-between gap-3 px-4 pb-4">
+            {pendingCount > 0 ? (
+              <div className="rounded-subcard border border-line bg-panelAlt/70 px-3 py-2 text-micro text-inkSoft">
+                行情预热中：{pendingCount} 个标的尚未评估，先展示已就绪的 {evaluatedCount} 个；
+                这不代表没有风险或没有机会。
+              </div>
+            ) : null}
             {isVisitor ? (
               <div className="rounded-subcard border border-line bg-panelAlt/70 px-3 py-2.5 text-micro text-muted">
                 个人持仓风控止损与待复核交易计划需管理员登录查看；下方展示公开核心池显著异动与近期财报窗口。

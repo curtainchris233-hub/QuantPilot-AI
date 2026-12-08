@@ -6696,6 +6696,7 @@ export interface operations {
     parameters: {
       path?: never;
       query?: {
+        nonblocking?: boolean;
         refresh?: boolean;
       };
       header?: never;

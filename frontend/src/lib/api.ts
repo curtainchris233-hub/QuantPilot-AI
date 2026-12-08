@@ -190,8 +190,9 @@ export function fetchScore(
   return request<ScoreResult>(`/api/scoring/evaluate/${sym}`, { signal: opts?.signal });
 }
 
-export function fetchActiveSignals(): Promise<ActiveSignals> {
-  return request<ActiveSignals>("/api/signals/active", { timeoutMs: 60_000 });
+export function fetchActiveSignals(nonblocking = false): Promise<ActiveSignals> {
+  const qs = nonblocking ? "?nonblocking=true" : "";
+  return request<ActiveSignals>(`/api/signals/active${qs}`, { timeoutMs: 60_000 });
 }
 
 export function fetchDailyBrief(forceRegenerate = false): Promise<DailyBrief> {

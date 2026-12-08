@@ -205,10 +205,22 @@ export function useWorkbenchState() {
       .catch(() => {});
   }, []);
 
-  const loadSignals = useCallback(async () => {
+  const signalWarmupRetryRef = useRef(0);
+  const loadSignals = useCallback(async (nonblocking = true) => {
     setSignals((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
-      setSignals({ state: "ready", data: await fetchActiveSignals() });
+      const data = await fetchActiveSignals(nonblocking);
+      setSignals({ state: "ready", data });
+      // 预热进行中：先展示已就绪的标的，几秒后自动补齐；最多重试 6 次。
+      const pending = data.cache?.pending_count ?? 0;
+      if (pending > 0 && signalWarmupRetryRef.current < 6) {
+        signalWarmupRetryRef.current += 1;
+        window.setTimeout(() => {
+          void loadSignals(true);
+        }, 4_000);
+      } else if (pending === 0) {
+        signalWarmupRetryRef.current = 0;
+      }
     } catch (e) {
       const err = e as ApiError;
       setSignals((prev) =>
