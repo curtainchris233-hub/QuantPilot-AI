@@ -26,6 +26,14 @@ _BARE_6DIGIT_RE = re.compile(r"^\d{6}$")
 _HK_EXPLICIT_RE = re.compile(r"^(\d{1,5})\.HK$")
 _INDEX_RE = re.compile(r"^\^[A-Z][A-Z0-9.\-]{0,14}$")
 _US_EQUITY_RE = re.compile(r"^[A-Z][A-Z0-9]{0,11}(?:[.\-=][A-Z0-9]{1,4})?$")
+#: 港股指数（Yahoo 代码）→ 统一按港股身份解析：HKD 计价、香港交易时段。
+_HK_INDEX_SYMBOLS: Dict[str, str] = {
+    "^HSI": "恒生指数",
+    "^HSCE": "国企指数",
+    "^HSTECH": "恒生科技指数",
+}
+#: 美股类别股：BRK-B / BRK.B 是同一只证券，canonical 统一成点号写法。
+_US_CLASS_SHARE_RE = re.compile(r"^([A-Z]{1,5})-([A-Z]{1,2})$")
 
 
 def has_disallowed_control_or_whitespace(text: str) -> bool:
@@ -129,10 +137,24 @@ def resolve_symbol_identity(raw_symbol: str) -> Dict[str, str]:
             f"Ambiguous or invalid numeric ticker length (expected 6 digits for A-share or .HK suffix): {raw_symbol!r}"
         )
 
-    # Rule E: Index symbol (^VIX, ^GSPC, ^DJI, ^NDX, ^IXIC, ^HSI, ^TNX, ...)
+    # Rule E: Index symbol (^VIX, ^GSPC, ^DJI, ^NDX, ^IXIC, ^HSI, ^HSCE, ...)
+    # 港股指数不能按美股身份处理：恒指以 HKD 计价、按香港交易时段运行，否则顶栏
+    # 会把"盘前/收盘"和币种算错（审计 03 §7 的遗留项）。
     if s.startswith("^"):
         if s.endswith(".US") or not _INDEX_RE.match(s):
             raise InvalidSymbolError(f"Invalid index ticker: {raw_symbol!r}")
+        hk_index = _HK_INDEX_SYMBOLS.get(s)
+        if hk_index is not None:
+            return {
+                "input": s,
+                "canonical": s,
+                "yahoo": s,
+                "tencent": "",
+                "stooq": "",
+                "market": "hk_equity",
+                "timezone": "Asia/Hong_Kong",
+                "currency": "HKD",
+            }
         return {
             "input": s,
             "canonical": s,
@@ -170,13 +192,20 @@ def resolve_symbol_identity(raw_symbol: str) -> Dict[str, str]:
     if not clean_us or not _US_EQUITY_RE.match(clean_us):
         raise InvalidSymbolError(f"Invalid ticker symbol: {raw_symbol!r}")
 
-    yahoo_sym = clean_us.replace(".", "-")
-    stooq_sym = f"{clean_us.replace('.', '-').lower()}.us"
+    # 类别股同一个证券只能有一个 canonical：BRK-B 与 BRK.B 都归一到 "BRK.B"，
+    # 否则自选、缓存、评分会把同一家公司当成两只标的。
+    canonical_us = clean_us
+    class_share = _US_CLASS_SHARE_RE.match(clean_us)
+    if class_share:
+        canonical_us = f"{class_share.group(1)}.{class_share.group(2)}"
+
+    yahoo_sym = canonical_us.replace(".", "-")
+    stooq_sym = f"{canonical_us.replace('.', '-').lower()}.us"
     return {
         "input": s,
-        "canonical": clean_us,
+        "canonical": canonical_us,
         "yahoo": yahoo_sym,
-        "tencent": f"us{clean_us}",
+        "tencent": f"us{canonical_us}",
         "stooq": stooq_sym,
         "market": "us_equity",
         "timezone": "America/New_York",
