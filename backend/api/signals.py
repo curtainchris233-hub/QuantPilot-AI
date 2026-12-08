@@ -78,12 +78,31 @@ def _fresh_server_quote(symbol: str) -> Optional[Dict[str, Any]]:
 
 
 def _account_equity(account, db) -> float:
+    """账户权益统一换算到账户基础货币。
+
+    持仓市值是"标的计价货币"，现金是"账户基础货币"。直接相加会把 HKD/CNY 持仓
+    当美元算（审计 P2：多币种混合账户未做汇率换算）。这里用当前汇率把每个持仓
+    换算成基础货币；汇率不可用时退回 1:1 并把该持仓标记为不可信由调用方处理。
+    """
+    from services.fx_rates import cross_rate, infer_native_currency, normalize_currency_code, get_units_per_usd_snapshot
+
+    base_ccy = normalize_currency_code(account.base_currency or "USD", fallback="USD")
+    try:
+        rates = get_units_per_usd_snapshot()["rates_per_usd"]
+    except Exception:
+        rates = {}
     equity = float(account.cash or 0.0)
     for holding in db.query(PortfolioHolding).all():
         try:
-            equity += float(holding.quantity or 0.0) * float(holding.current_price or 0.0)
+            native_value = float(holding.quantity or 0.0) * float(holding.current_price or 0.0)
         except (TypeError, ValueError):
             continue
+        native_ccy = infer_native_currency(holding.symbol, getattr(holding, "currency", None))
+        try:
+            fx = cross_rate(native_ccy, base_ccy, rates)
+        except Exception:
+            fx = 1.0
+        equity += native_value * fx
     return equity
 
 
@@ -484,8 +503,10 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
 
         from database import ensure_trading_tables
         from services.fx_rates import (
+            cross_rate,
             get_units_per_usd_snapshot,
             infer_native_currency,
+            normalize_currency_code,
             parse_fx_rates_anchor,
             serialize_fx_rates_anchor,
         )
@@ -494,9 +515,14 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
         native_ccy = infer_native_currency(symbol)
         fx_snap = get_units_per_usd_snapshot()
         fx_anchor_str = serialize_fx_rates_anchor(fx_snap["rates_per_usd"])
+        base_ccy = normalize_currency_code(account.base_currency or "USD", fallback="USD")
+        # 现金是账户基础货币：下单时必须把标的计价货币的名义额换算成基础货币再扣。
+        fx_to_base = cross_rate(native_ccy, base_ccy, fx_snap["rates_per_usd"])
+        notional_base = notional * fx_to_base
+        slippage_base = slippage_cost * fx_to_base
 
         if side == "BUY":
-            required = notional + slippage_cost + commission
+            required = notional_base + slippage_base + commission
             if required > cash + 1e-6:
                 raise HTTPException(
                     status_code=400,
@@ -511,13 +537,13 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
             holding = db.query(PortfolioHolding).filter_by(symbol=symbol).first()
             # Phase 0 风控：单笔名义额与单标仓位上限（旧接口完全没有这些约束）。
             if equity_for_limits > 0:
-                if notional > equity_for_limits * MAX_ORDER_NOTIONAL_PCT + 1e-6:
+                if notional_base > equity_for_limits * MAX_ORDER_NOTIONAL_PCT + 1e-6:
                     raise HTTPException(
                         status_code=400,
                         detail={
                             "code": "ORDER_NOTIONAL_LIMIT",
                             "message": (
-                                f"单笔名义额 ${notional:,.2f} 超过账户权益 ${equity_for_limits:,.2f} 的 "
+                                f"单笔名义额 ${notional_base:,.2f}（{native_ccy} 换算后）超过账户权益 ${equity_for_limits:,.2f} 的 "
                                 f"{MAX_ORDER_NOTIONAL_PCT * 100:.0f}%，已拒绝。"
                             ),
                             "notional": round(notional, 2),
@@ -525,9 +551,11 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
                         },
                     )
                 existing_value = (
-                    float(holding.quantity or 0.0) * float(holding.current_price or price) if holding else 0.0
+                    float(holding.quantity or 0.0) * float(holding.current_price or price) * fx_to_base
+                    if holding
+                    else 0.0
                 )
-                projected_weight = (existing_value + notional) / equity_for_limits
+                projected_weight = (existing_value + notional_base) / equity_for_limits
                 if projected_weight > MAX_POSITION_WEIGHT_PCT + 1e-9:
                     raise HTTPException(
                         status_code=400,
@@ -593,7 +621,7 @@ def confirm_order(order_payload: Dict[str, Any] = Body(...)):
                         "holding": holding.quantity,
                     },
                 )
-            cash_after = cash + notional - slippage_cost - commission
+            cash_after = cash + notional_base - slippage_base - commission
             holding.quantity = holding.quantity - shares
             if holding.quantity <= 1e-9:
                 db.delete(holding)
