@@ -228,6 +228,11 @@ def _attach_provenance_contract(
         out["expected_latest"] = freshness.get("expected_latest")
         out["actual_latest"] = freshness.get("actual_latest")
         out["freshness"] = freshness
+    # 零成交量且 OHLC 完全相同的"结算打印"根数：让调用方知道序列里有多少根不是真实成交。
+    if bars:
+        out["synthetic_close_count"] = sum(
+            1 for bar in bars if isinstance(bar, dict) and bar.get("synthetic_close")
+        )
     if status is None:
         if not bars:
             status = "UNAVAILABLE"

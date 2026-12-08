@@ -394,6 +394,10 @@ def validate_bar_series(
         normalized["low"] = low_value
         normalized["close"] = close_value
         normalized["volume"] = volume_value
+        # "收盘打印"：零成交量且 OHLC 完全相同的一根，通常是数据源的结算打印，
+        # 不是真实成交。不删除（可能是真实停牌），但明确标记，供 ATR/量比/聚合识别。
+        if volume_value == 0 and open_value == high_value == low_value == close_value:
+            normalized["synthetic_close"] = True
         keyed.append((local_dt, normalized))
 
     keyed.sort(key=lambda item: item[0])

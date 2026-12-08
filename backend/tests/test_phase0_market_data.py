@@ -635,3 +635,28 @@ def test_market_sync_job_still_runs_when_lease_backend_fails(monkeypatch):
     monkeypatch.setattr(sched, "_run_market_sync_body", lambda: calls.__setitem__("body", calls["body"] + 1) or "ok")
     assert sched.sync_market_data_job() == "ok"
     assert calls["body"] == 1
+
+
+def test_zero_volume_flat_bar_is_marked_as_synthetic_close():
+    """零成交量且 OHLC 完全相同 = 数据源的收盘打印，必须打标，不能当成真实成交。"""
+    from data_gateway.bar_validation import validate_bar_series
+
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    bars = [
+        {"date": "2026-12-08", "open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 0.0},
+        {"date": "2026-12-09", "open": 100.0, "high": 102.0, "low": 99.0, "close": 101.0, "volume": 500.0},
+    ]
+    result = validate_bar_series(
+        bars,
+        interval="1d",
+        market="us_equity",
+        timezone_name="America/New_York",
+        now_utc=now,
+    )
+    flags = {bar["date"]: bool(bar.get("synthetic_close")) for bar in result.valid_bars}
+    assert flags == {"2026-12-08": True, "2026-12-09": False}
+
+    provenance = _attach_provenance_contract(
+        {"source": "test"}, bars=result.valid_bars, market="us_equity", currency="USD"
+    )
+    assert provenance["synthetic_close_count"] == 1
