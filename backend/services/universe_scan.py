@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
@@ -17,6 +17,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 import uuid
+
+from sqlalchemy import or_
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -242,6 +244,44 @@ def _serialize_item(row: UniverseScanItem) -> Dict[str, Any]:
     }
 
 
+STALE_SCAN_HOURS = 6
+
+
+def _fail_stale_scan_runs(db, *, exclude_idempotency_key: Optional[str] = None, now: Optional[datetime] = None) -> int:
+    """把长时间停在 RUNNING/QUEUED 的扫描判为失败。
+
+    进程被杀或崩溃后，运行记录会永远停在 RUNNING，页面上看起来"一直在跑"。
+    超过 6 小时没有完成、且不是当前幂等键的记录，统一标记 FAILED 并写明原因；
+    当前幂等键对应的记录交给执行器重跑（避免唯一键冲突）。
+    """
+    reference = now or datetime.utcnow()
+    cutoff = reference - timedelta(hours=STALE_SCAN_HOURS)
+    query = db.query(UniverseScanRun).filter(
+        UniverseScanRun.status.in_(("RUNNING", "QUEUED")),
+        UniverseScanRun.created_at < cutoff,
+    )
+    if exclude_idempotency_key:
+        # SQL 里 NULL != 'x' 结果是 NULL（不成立），必须显式放行 NULL，
+        # 否则没有幂等键的孤儿记录永远不会被清理。
+        query = query.filter(
+            or_(
+                UniverseScanRun.idempotency_key.is_(None),
+                UniverseScanRun.idempotency_key != exclude_idempotency_key,
+            )
+        )
+    rows = query.limit(100).all()
+    for row in rows:
+        row.status = "FAILED"
+        row.stage = "FAILED"
+        row.finished_at = reference
+        row.last_error = (
+            f"STALE_ABANDONED: 超过 {STALE_SCAN_HOURS} 小时没有完成，判定为进程中断"
+        )[:500]
+    if rows:
+        db.commit()
+    return len(rows)
+
+
 def create_scan_run(
     *,
     scope_type: str = "all_watchlist",
@@ -271,6 +311,9 @@ def create_scan_run(
                 if existing.source_digest != digest:
                     raise ValueError("IDEMPOTENCY_KEY_CONFLICT")
                 return {**_serialize_run(existing), "reused": True}
+
+        # 清理上次进程崩溃留下的"永远 RUNNING"记录，避免页面一直在跑。
+        _fail_stale_scan_runs(db, exclude_idempotency_key=clean_idem)
 
         run_id = f"scan_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:10]}"
         definition = {
