@@ -18,7 +18,7 @@ import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 import uuid
 
-from sqlalchemy import or_
+from sqlalchemy import and_, func, or_
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -245,6 +245,9 @@ def _serialize_item(row: UniverseScanItem) -> Dict[str, Any]:
 
 
 STALE_SCAN_HOURS = 6
+# RUNNING 的扫描按心跳判断是否活着：批次之间会更新 heartbeat_at。
+# 30 分钟没有心跳，才判定为进程中断；长时间运行但心跳正常的扫描不会被误杀。
+STALE_SCAN_HEARTBEAT_MINUTES = 30
 
 
 def _fail_stale_scan_runs(db, *, exclude_idempotency_key: Optional[str] = None, now: Optional[datetime] = None) -> int:
@@ -255,10 +258,18 @@ def _fail_stale_scan_runs(db, *, exclude_idempotency_key: Optional[str] = None, 
     当前幂等键对应的记录交给执行器重跑（避免唯一键冲突）。
     """
     reference = now or datetime.utcnow()
-    cutoff = reference - timedelta(hours=STALE_SCAN_HOURS)
+    stale_created = reference - timedelta(hours=STALE_SCAN_HOURS)
+    stale_heartbeat = reference - timedelta(minutes=STALE_SCAN_HEARTBEAT_MINUTES)
+    last_seen = func.coalesce(
+        UniverseScanRun.heartbeat_at,
+        UniverseScanRun.started_at,
+        UniverseScanRun.created_at,
+    )
     query = db.query(UniverseScanRun).filter(
-        UniverseScanRun.status.in_(("RUNNING", "QUEUED")),
-        UniverseScanRun.created_at < cutoff,
+        or_(
+            and_(UniverseScanRun.status == "RUNNING", last_seen < stale_heartbeat),
+            and_(UniverseScanRun.status == "QUEUED", UniverseScanRun.created_at < stale_created),
+        )
     )
     if exclude_idempotency_key:
         # SQL 里 NULL != 'x' 结果是 NULL（不成立），必须显式放行 NULL，
