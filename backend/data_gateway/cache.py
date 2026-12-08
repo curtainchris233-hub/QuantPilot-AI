@@ -15,6 +15,7 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 TTL_QUOTE: int = 45
+TTL_BENCHMARK_QUOTE: int = 300
 TTL_KLINE: int = 900
 TTL_FUNDAMENTALS: int = 21600
 TTL_SCORES: int = 300
@@ -114,6 +115,7 @@ class DualModeCache:
     """
 
     TTL_QUOTE: int = TTL_QUOTE
+    TTL_BENCHMARK_QUOTE: int = TTL_BENCHMARK_QUOTE
     TTL_KLINE: int = TTL_KLINE
     TTL_FUNDAMENTALS: int = TTL_FUNDAMENTALS
     TTL_SCORES: int = TTL_SCORES

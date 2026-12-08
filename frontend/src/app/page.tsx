@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { AlertCircle, ArrowRight, RefreshCw, ShieldAlert } from "lucide-react";
@@ -12,6 +12,7 @@ import { useResource } from "@/hooks/useResource";
 import { useMarketTab, useMarketIndexQuotes } from "@/lib/marketPulse";
 import { marketLabel, type MarketTab } from "@/lib/markets";
 import { useWorkbenchState } from "@/features/workbench/useWorkbenchState";
+import { resolvePaperSummary, type PaperSummaryLedger } from "@/features/workbench/paperSummaryHelper";
 import { buildAlertRows } from "@/features/home/NewsAlertsCard";
 import {
   useHomeAlerts,
@@ -322,27 +323,19 @@ export default function HomeWorkbenchPage() {
     }));
   }, [sectors.data]);
 
-  // Paper portfolio summary (real portfolio/autopilot figures; never fabricated)
-  const paperSummary = useMemo(() => {
-    const ccy = wb.baseCurrency || "CNY";
-    const fxRate = autopilot.data?.usd_cny_rate || 7.2;
-    const autopilotNav =
-      ccy === "CNY"
-        ? autopilot.data?.total_equity_cny ??
-          (typeof autopilot.data?.total_equity === "number" ? autopilot.data.total_equity * fxRate : null)
-        : (autopilot.data?.total_equity ?? null);
-    const nav =
-      wb.portfolio.state === "ready" && wb.portfolio.data.total_nav != null
-        ? wb.portfolio.data.total_nav
-        : autopilotNav;
-    const unrealizedPnl = wb.portfolio.state === "ready" ? wb.portfolio.data.total_unrealized_pnl : null;
-    const deployments = Array.isArray(autopilot.data?.deployments) ? autopilot.data.deployments : [];
-    const fleetCount = autopilot.data?.running_count ?? autopilot.data?.fleet_count ?? deployments.length;
-    const totalRet =
-      autopilot.data?.total_return_pct ??
-      (wb.portfolio.state === "ready" ? wb.portfolio.data.realized_return_pct ?? null : null);
-    return { nav, unrealizedPnl, totalRet, ccy, fleetCount, fleets: deployments.slice(0, 3) };
-  }, [wb.portfolio, wb.baseCurrency, autopilot.data]);
+  // Paper portfolio summary (strictly single-ledger: shadow fleet OR manual local_paper, never mixed)
+  const [preferredPaperLedger, setPreferredPaperLedger] = useState<PaperSummaryLedger | null>(null);
+  const paperSummary = useMemo(
+    () =>
+      resolvePaperSummary({
+        preferredLedger: preferredPaperLedger,
+        canAccessPrivate,
+        baseCurrency: wb.baseCurrency,
+        portfolioState: wb.portfolio,
+        autopilotData: autopilot.data,
+      }),
+    [preferredPaperLedger, canAccessPrivate, wb.baseCurrency, wb.portfolio, autopilot.data],
+  );
 
   const dataStatus = useMemo(() => {
     if (pulse.state === "loading") return { label: "数据加载中", tone: "neutral" as const };
@@ -671,51 +664,123 @@ export default function HomeWorkbenchPage() {
           </div>
         </Card>
 
-        <Card data-design-region="模拟盘摘要" className="flex flex-col md:col-span-2 xl:col-span-4">
+        <Card
+          data-design-region="模拟盘摘要"
+          data-paper-ledger={paperSummary.ledger}
+          className="flex flex-col md:col-span-2 xl:col-span-4"
+        >
           <CardHeader
             title="模拟盘摘要"
             aside={
-              <Link href="/trading" className="text-micro font-medium text-accent hover:underline">
-                进入模拟交易
-              </Link>
+              <div className="flex items-center gap-2">
+                {paperSummary.canToggleManual && paperSummary.canToggleShadow ? (
+                  <div
+                    role="tablist"
+                    aria-label="模拟盘账本口径"
+                    className="inline-flex items-center rounded-pill border border-line bg-panelSolid/80 p-0.5 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={paperSummary.ledger === "shadow"}
+                      onClick={() => setPreferredPaperLedger("shadow")}
+                      className={clsx(
+                        "rounded-pill px-1.5 py-0.5 leading-none transition-colors",
+                        paperSummary.ledger === "shadow"
+                          ? "bg-accent/15 font-semibold text-accentStrong"
+                          : "text-muted hover:text-ink",
+                      )}
+                    >
+                      影子组合
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={paperSummary.ledger === "manual"}
+                      onClick={() => setPreferredPaperLedger("manual")}
+                      className={clsx(
+                        "rounded-pill px-1.5 py-0.5 leading-none transition-colors",
+                        paperSummary.ledger === "manual"
+                          ? "bg-accent/15 font-semibold text-accentStrong"
+                          : "text-muted hover:text-ink",
+                      )}
+                    >
+                      手工模拟
+                    </button>
+                  </div>
+                ) : null}
+                <Link href={paperSummary.ctaHref} className="text-micro font-medium text-accent hover:underline">
+                  进入模拟交易
+                </Link>
+              </div>
             }
           />
           <div className="flex flex-1 flex-col justify-between gap-3 px-4 pb-4">
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
-                <div className="text-nano text-muted">虚拟权益</div>
+                <div className="text-nano text-muted">
+                  {paperSummary.ledger === "manual" ? "账户权益" : "虚拟权益"}
+                </div>
                 <div className="num mt-0.5 truncate text-label font-bold text-ink">
-                  {paperSummary.nav != null ? fmtMoney(paperSummary.nav, 0, paperSummary.ccy) : "—"}
+                  {paperSummary.nav != null ? fmtMoney(paperSummary.nav, 0, paperSummary.ccy) : "暂无"}
                 </div>
               </div>
               <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
-                <div className="text-nano text-muted">{canAccessPrivate ? "浮动盈亏" : "运行策略"}</div>
+                <div className="text-nano text-muted">{paperSummary.pnlLabel}</div>
                 <div
                   className={clsx(
                     "num mt-0.5 truncate text-label font-bold",
-                    canAccessPrivate
-                      ? (paperSummary.unrealizedPnl ?? 0) >= 0
-                        ? "text-up"
-                        : "text-down"
+                    paperSummary.ledger === "manual" || canAccessPrivate
+                      ? paperSummary.pnl == null
+                        ? "text-muted"
+                        : paperSummary.pnl >= 0
+                          ? "text-up"
+                          : "text-down"
                       : "text-inkSoft",
                   )}
                 >
-                  {canAccessPrivate
-                    ? paperSummary.unrealizedPnl != null
-                      ? fmtMoney(paperSummary.unrealizedPnl, 0, paperSummary.ccy)
-                      : "—"
+                  {paperSummary.ledger === "manual" || canAccessPrivate
+                    ? paperSummary.pnl != null
+                      ? fmtMoney(paperSummary.pnl, 0, paperSummary.ccy)
+                      : "暂无"
                     : `${paperSummary.fleetCount || 0} 组`}
                 </div>
               </div>
               <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
                 <div className="text-nano text-muted">累计收益</div>
-                <div className={clsx("num mt-0.5 truncate text-label font-bold", (paperSummary.totalRet ?? 0) >= 0 ? "text-up" : "text-down")}>
-                  {paperSummary.totalRet != null ? fmtPct(paperSummary.totalRet) : "—"}
+                <div
+                  className={clsx(
+                    "num mt-0.5 truncate text-label font-bold",
+                    paperSummary.totalRet == null
+                      ? "text-muted"
+                      : paperSummary.totalRet >= 0
+                        ? "text-up"
+                        : "text-down",
+                  )}
+                >
+                  {paperSummary.totalRet != null ? fmtPct(paperSummary.totalRet) : "暂无"}
                 </div>
               </div>
             </div>
             <div>
-              {paperSummary.fleets.length > 0 ? (
+              {paperSummary.ledger === "manual" ? (
+                <div className="space-y-1.5 rounded-subcard border border-line/70 bg-panelSolid/60 px-3 py-2 text-micro">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted">可用现金（{paperSummary.sourceLabel}）</span>
+                    <span className="num font-semibold text-ink">
+                      {paperSummary.cash != null ? fmtMoney(paperSummary.cash, 0, paperSummary.ccy) : "暂无"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted">持仓市值（{paperSummary.holdingsCount} 只）</span>
+                    <span className="num font-semibold text-ink">
+                      {paperSummary.holdingsValue != null
+                        ? fmtMoney(paperSummary.holdingsValue, 0, paperSummary.ccy)
+                        : "暂无"}
+                    </span>
+                  </div>
+                </div>
+              ) : paperSummary.fleets.length > 0 ? (
                 <div className="space-y-1.5 rounded-subcard border border-line/70 bg-panelSolid/60 px-3 py-2">
                   {paperSummary.fleets.map((f, idx) => (
                     <div key={String(f.id || idx)} className="flex items-center justify-between gap-2 text-micro">

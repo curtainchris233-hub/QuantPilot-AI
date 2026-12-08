@@ -449,10 +449,24 @@ def test_a04_a05_d06_local_research_auth_origin_role_and_setting_scopes(
     assert str(local_dir) not in json.dumps(h_json)
 
     # 4. Cloud-admin / live-order / broker / bot / formal-approval / worker-dispatch mutations -> 403 LOCAL_ADMIN_FORBIDDEN
+    # (Approved P2-B contract: ONLY local_paper(PAPER) intent/confirm/cancel/kill-switch are allowed;
+    #  LIVE/non-local_paper targets, accounts CRUD/test, risk-policy, unlock-live, bots, approvals,
+    #  and legacy /api/signals/confirm-order remain strictly 403 LOCAL_ADMIN_FORBIDDEN.)
     forbidden_calls = [
-        ("POST", "/api/trading/orders/intent", {"symbol": "NVDA", "side": "BUY", "quantity": 10}),
+        (
+            "POST",
+            "/api/trading/orders/intent",
+            {"symbol": "NVDA", "side": "BUY", "order_type": "MARKET", "quantity": 10, "broker": "okx", "environment": "LIVE"},
+        ),
+        (
+            "POST",
+            "/api/trading/accounts",
+            {"name": "Live Spoof", "broker": "okx", "environment": "LIVE", "access_mode": "TRADE_ENABLED"},
+        ),
+        ("POST", "/api/trading/accounts/1/test", {}),
+        ("POST", "/api/trading/risk-policy", {"max_order_notional_pct": 0.5}),
         ("POST", "/api/trading/unlock-live", {"confirmation_phrase": "UNLOCK LIVE"}),
-        ("POST", "/api/trading/kill-switch", {"active": True}),
+        ("POST", "/api/trading/kill-switch", {"active": True, "scope": "live"}),
         ("POST", "/api/trading/approvals", {"strategy_version_id": 1, "account_id": 1}),
         ("POST", "/api/trading/bots", {"name": "bot", "symbol": "NVDA", "strategy_id": "ma_trend_cross"}),
         ("POST", "/api/strategy-lab/versions/1/approve-live", {"approved_by": "spoof"}),
@@ -474,6 +488,54 @@ def test_a04_a05_d06_local_research_auth_origin_role_and_setting_scopes(
         )
         assert resp.status_code == 403, f"Expected 403 on {method} {url}, got {resp.status_code}"
         assert resp.json()["code"] == "LOCAL_ADMIN_FORBIDDEN"
+
+    # 4b. Approved P2-B local_paper(PAPER) scope: intent/confirm/cancel/kill-switch allowed in local_research
+    from trading import execution_service as exec_svc
+
+    monkeypatch.setattr(
+        exec_svc.gateway,
+        "get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 180.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
+    r_paper_intent = client.post(
+        "/api/trading/orders/intent",
+        json={
+            "symbol": "NVDA",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "quantity": 1,
+            "limit_price": 100.0,
+            "stop_loss_price": 90.0,
+            "force_human_confirm": True,
+        },
+        headers=auth_headers,
+    )
+    assert r_paper_intent.status_code == 200, r_paper_intent.text
+    oid = r_paper_intent.json()["order"]["id"]
+    r_paper_confirm = client.post(f"/api/trading/orders/{oid}/confirm", headers=auth_headers)
+    assert r_paper_confirm.status_code == 200, r_paper_confirm.text
+    assert r_paper_confirm.json()["order"]["status"] == "SUBMITTED"
+    r_paper_cancel = client.post(f"/api/trading/orders/{oid}/cancel", headers=auth_headers)
+    assert r_paper_cancel.status_code == 200, r_paper_cancel.text
+    r_paper_ks_on = client.post(
+        "/api/trading/kill-switch",
+        json={"active": True, "scope": "local_paper", "reason": "local_research paper test"},
+        headers=auth_headers,
+    )
+    assert r_paper_ks_on.status_code == 200, r_paper_ks_on.text
+    assert r_paper_ks_on.json()["scope"]["local_paper_only"] is True
+    r_paper_ks_off = client.post(
+        "/api/trading/kill-switch",
+        json={"active": False, "scope": "local_paper", "reason": "reset"},
+        headers=auth_headers,
+    )
+    assert r_paper_ks_off.status_code == 200, r_paper_ks_off.text
 
     # 5. Setting Scopes (D06): CLOUD_AUTHORITATIVE -> 403 CLOUD_SCOPE_REQUIRED; LOCAL_AUTHORITATIVE & SYNCABLE -> 200 OK
     assert resolve_setting_scope("llm_runtime_config") == LOCAL_AUTHORITATIVE

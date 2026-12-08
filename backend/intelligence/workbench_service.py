@@ -12,6 +12,7 @@ Provides:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -24,6 +25,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import event
+
+import database
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import (
@@ -383,18 +387,56 @@ def _load_watchlist_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional
     return _seed_default_items(), False, None
 
 
+_WATCHLIST_CACHE_TTL_SECONDS = 30.0
+_watchlist_cache_lock = threading.RLock()
+_watchlist_cache: Dict[Tuple[int, str], Tuple[float, Dict[str, Any]]] = {}
+
+
+def _watchlist_cache_key() -> Tuple[int, str]:
+    eng = database.engine
+    return (id(eng), str(getattr(eng, "url", "")))
+
+
+def invalidate_watchlist_cache() -> None:
+    with _watchlist_cache_lock:
+        _watchlist_cache.clear()
+
+
+def _on_watchlist_setting_mutated(_mapper: Any, _connection: Any, target: Any) -> None:
+    if getattr(target, "key", None) == WATCHLIST_ROW_KEY:
+        invalidate_watchlist_cache()
+
+
+event.listen(AppSetting, "after_insert", _on_watchlist_setting_mutated)
+event.listen(AppSetting, "after_update", _on_watchlist_setting_mutated)
+event.listen(AppSetting, "after_delete", _on_watchlist_setting_mutated)
+
+
 def get_watchlist() -> Dict[str, Any]:
     """Load persisted personal multi-market watchlist (seeding defaults on first read)."""
+    key = _watchlist_cache_key()
+    now_mono = time.monotonic()
+    with _watchlist_cache_lock:
+        hit = _watchlist_cache.get(key)
+        if hit is not None and hit[0] > now_mono:
+            return copy.deepcopy(hit[1])
+
     ensure_intelligence_tables()
     db = SessionLocal()
     try:
         items, persisted, updated_at = _load_watchlist_state(db)
-        return {
+        result = {
             "items": items,
             "count": len(items),
             "persisted": persisted,
             "updated_at": updated_at,
         }
+        with _watchlist_cache_lock:
+            _watchlist_cache[key] = (
+                time.monotonic() + _WATCHLIST_CACHE_TTL_SECONDS,
+                copy.deepcopy(result),
+            )
+        return result
     except Exception as exc:
         logger.warning("Failed to load personal_watchlist: %s", exc)
         items = _seed_default_items()
@@ -427,6 +469,7 @@ def _persist_watchlist(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     finally:
         db.close()
 
+    invalidate_watchlist_cache()
     gateway.cache.invalidate_prefix("workbench_pulse:")
     return {
         "items": items,
@@ -2407,10 +2450,46 @@ def get_market_sessions(
     include_crypto: bool = False,
 ) -> List[Dict[str, Any]]:
     """Compute real-time trading session state honoring holidays, early closes, DST, and lunch breaks."""
-    from services.market_calendar import get_live_market_session
+    from services.market_calendar import get_all_live_market_sessions
 
-    markets = ("US", "HK", "CN", "CRYPTO") if include_crypto else ("US", "HK", "CN")
-    return [get_live_market_session(m, now_utc=now_utc) for m in markets]
+    markets: Tuple[str, ...] = ("US", "HK", "CN", "CRYPTO") if include_crypto else ("US", "HK", "CN")
+    return get_all_live_market_sessions(now_utc=now_utc, markets=markets)
+
+
+def _split_workbench_sessions(
+    now_utc: Optional[datetime] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Compute all 4 market sessions once and reuse the 3-market prefix for `sessions`."""
+    all_sessions = get_market_sessions(now_utc=now_utc, include_crypto=True)
+    core_sessions = [s for s in all_sessions if s.get("market_code") != "CRYPTO"]
+    return core_sessions, all_sessions
+
+
+def warmup_workbench_quotes() -> Dict[str, Any]:
+    """Non-blocking startup warmup for pulse benchmarks and top watchlist quotes."""
+    bench_syms: List[str] = [
+        spec["symbol"]
+        for specs in PULSE_BENCHMARKS.values()
+        for spec in specs
+    ] + [spec["symbol"] for spec in CRYPTO_PULSE_BENCHMARKS]
+    try:
+        wl_items = get_watchlist().get("items") or []
+    except Exception:
+        wl_items = _seed_default_items()
+    top_wl = [
+        it["canonical_symbol"]
+        for it in wl_items
+        if isinstance(it, dict) and not it.get("pending") and it.get("canonical_symbol")
+    ][:12]
+    all_syms = list(dict.fromkeys(bench_syms + top_wl))
+    quotes = gateway.get_quotes_batch(
+        all_syms,
+        force_refresh=False,
+        max_workers=min(20, max(1, len(all_syms))),
+        per_symbol_timeout=3.0,
+    )
+    ok_count = sum(1 for q in quotes.values() if _usable_price(q) is not None)
+    return {"requested": len(all_syms), "warmed": ok_count}
 
 
 def _usable_price(q: Dict[str, Any]) -> Optional[float]:
@@ -2524,34 +2603,67 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
         cached = gateway.cache.get(cache_key)
         if isinstance(cached, dict):
             out = dict(cached)
-            out["sessions"] = get_market_sessions()
-            out["all_sessions"] = get_market_sessions(include_crypto=True)
+            core_sessions, all_sessions = _split_workbench_sessions()
+            out["sessions"] = core_sessions
+            out["all_sessions"] = all_sessions
             out["cache_hit"] = True
             return out
 
     holdings = {} if public_only else _load_holding_map()
 
-    # 1. Cross-market global pulse quotes (US / HK / CN / Macro)
+    # 1. Collect all required pulse symbols (10 benchmarks + 2 crypto + priority watchlist)
+    #    and fetch them in ONE concurrent batch with a hard per-batch timeout (2.5s) so slow
+    #    symbols like ^VIX never stall the whole workbench pulse.
+    benchmark_syms: List[str] = [
+        spec["symbol"]
+        for specs in PULSE_BENCHMARKS.values()
+        for spec in specs
+    ]
+    crypto_syms: List[str] = [spec["symbol"] for spec in CRYPTO_PULSE_BENCHMARKS]
+
+    # Priority order: active holdings -> pinned items -> top watchlist items (capped at MAX_PULSE_LIVE_QUOTES)
+    priority_live_syms: List[str] = []
+    priority_seen = set()
+    for it in active_items:
+        sym = it["canonical_symbol"]
+        if sym in holdings and sym not in priority_seen:
+            priority_seen.add(sym)
+            priority_live_syms.append(sym)
+    for it in active_items:
+        sym = it["canonical_symbol"]
+        if it.get("pinned") and sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
+            priority_seen.add(sym)
+            priority_live_syms.append(sym)
+    for it in active_items:
+        sym = it["canonical_symbol"]
+        if sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
+            priority_seen.add(sym)
+            priority_live_syms.append(sym)
+
+    batch_syms = list(dict.fromkeys(benchmark_syms + crypto_syms + priority_live_syms))
+    batch_quotes = gateway.get_quotes_batch(
+        batch_syms,
+        force_refresh=refresh,
+        max_workers=min(20, max(1, len(batch_syms))),
+        per_symbol_timeout=2.5,
+    )
+
     markets_pulse: Dict[str, List[Dict[str, Any]]] = {}
     vix_quote: Dict[str, Any] = {}
     for region, specs in PULSE_BENCHMARKS.items():
         region_cards: List[Dict[str, Any]] = []
         for spec in specs:
             sym = spec["symbol"]
-            try:
-                q = gateway.get_quote(sym, force_refresh=refresh)
-            except Exception as exc:
-                logger.warning("Pulse quote fetch failed for %s: %s", sym, exc)
-                q = {
-                    "symbol": sym,
-                    "canonical_symbol": sym,
-                    "price": None,
-                    "change_percent": None,
-                    "currency": spec["unit"] if spec["unit"] in ("USD", "HKD", "CNY") else "USD",
-                    "quality_status": QualityStatus.UNAVAILABLE,
-                    "source": "none",
-                    "updated_at": None,
-                }
+            q = batch_quotes.get(sym) or {
+                "symbol": sym,
+                "canonical_symbol": sym,
+                "price": None,
+                "change_percent": None,
+                "currency": spec["unit"] if spec["unit"] in ("USD", "HKD", "CNY") else "USD",
+                "quality_status": QualityStatus.UNAVAILABLE,
+                "source": "none",
+                "updated_at": None,
+            }
             if sym == "^VIX":
                 vix_quote = q
             price = _usable_price(q)
@@ -2586,50 +2698,12 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     else:
         market_regime = None
 
-    # 2. Personal watchlist live quotes (parallel priority batch + instant cached/deferred catalog passthrough)
-    # Priority order: active holdings -> pinned items -> top watchlist items (capped at MAX_PULSE_LIVE_QUOTES)
-    priority_live_syms: List[str] = []
-    priority_seen = set()
-    for it in active_items:
-        sym = it["canonical_symbol"]
-        if sym in holdings and sym not in priority_seen:
-            priority_seen.add(sym)
-            priority_live_syms.append(sym)
-    for it in active_items:
-        sym = it["canonical_symbol"]
-        if it.get("pinned") and sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
-            priority_seen.add(sym)
-            priority_live_syms.append(sym)
-    for it in active_items:
-        sym = it["canonical_symbol"]
-        if sym not in priority_seen and len(priority_live_syms) < MAX_PULSE_LIVE_QUOTES:
-            priority_seen.add(sym)
-            priority_live_syms.append(sym)
-
-    live_quotes_map: Dict[str, Dict[str, Any]] = {}
-
-    def _fetch_one_quote(sym: str) -> Tuple[str, Dict[str, Any]]:
-        try:
-            return sym, gateway.get_quote(sym, force_refresh=refresh)
-        except Exception:
-            return sym, {
-                "symbol": sym,
-                "canonical_symbol": sym,
-                "name": _DEFAULT_NAME_BY_SYMBOL.get(sym, sym),
-                "price": None,
-                "change_percent": None,
-                "quality_status": QualityStatus.UNAVAILABLE,
-                "source": "none",
-                "updated_at": None,
-            }
-
-    if len(priority_live_syms) > 1:
-        with ThreadPoolExecutor(max_workers=min(8, len(priority_live_syms))) as pool:
-            for sym, q_res in pool.map(_fetch_one_quote, priority_live_syms):
-                live_quotes_map[sym] = q_res
-    elif len(priority_live_syms) == 1:
-        sym, q_res = _fetch_one_quote(priority_live_syms[0])
-        live_quotes_map[sym] = q_res
+    # 2. Personal watchlist live quotes (reusing concurrent batch results + instant cached/deferred catalog passthrough)
+    live_quotes_map: Dict[str, Dict[str, Any]] = {
+        sym: batch_quotes[sym]
+        for sym in priority_live_syms
+        if sym in batch_quotes
+    }
 
     watchlist_quotes: List[Dict[str, Any]] = []
     movers: List[Dict[str, Any]] = []
@@ -2720,19 +2794,16 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
     crypto_cards: List[Dict[str, Any]] = []
     for spec in CRYPTO_PULSE_BENCHMARKS:
         sym = spec["symbol"]
-        try:
-            q = gateway.get_quote(sym, force_refresh=refresh)
-        except Exception:
-            q = {
-                "symbol": sym,
-                "canonical_symbol": sym,
-                "price": None,
-                "change_percent": None,
-                "currency": "USD",
-                "quality_status": QualityStatus.UNAVAILABLE,
-                "source": "none",
-                "updated_at": None,
-            }
+        q = batch_quotes.get(sym) or {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": None,
+            "change_percent": None,
+            "currency": "USD",
+            "quality_status": QualityStatus.UNAVAILABLE,
+            "source": "none",
+            "updated_at": None,
+        }
         price = _usable_price(q)
         chg = _usable_change(q)
         crypto_cards.append(
@@ -2751,11 +2822,12 @@ def get_workbench_pulse(refresh: bool = False, *, public_only: bool = False) -> 
             }
         )
 
+    core_sessions, all_sessions = _split_workbench_sessions()
     payload = {
         "as_of": datetime.now(timezone.utc).isoformat(),
         "cache_hit": False,
-        "sessions": get_market_sessions(),
-        "all_sessions": get_market_sessions(include_crypto=True),
+        "sessions": core_sessions,
+        "all_sessions": all_sessions,
         "vix_available": vix_available,
         "vix_level": vix_price,
         "market_regime": market_regime,

@@ -20635,6 +20635,17 @@
             "title": "App Name",
             "type": "string"
           },
+          "app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Version"
+          },
           "auth_context": {
             "additionalProperties": true,
             "default": {},
@@ -20655,6 +20666,17 @@
             "title": "Checked At",
             "type": "string"
           },
+          "data_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version"
+          },
           "database_connected": {
             "title": "Database Connected",
             "type": "boolean"
@@ -20673,6 +20695,28 @@
           "database_url_masked": {
             "title": "Database Url Masked",
             "type": "string"
+          },
+          "db_schema_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Schema Version"
+          },
+          "db_table_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Table Count"
           },
           "environment": {
             "title": "Environment",

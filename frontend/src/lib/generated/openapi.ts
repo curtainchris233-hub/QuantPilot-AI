@@ -3101,13 +3101,17 @@ export interface components {
     };
     SystemHealthResponse: {
       app_name: string;
+      app_version?: string | null;
       auth_context?: Record<string, unknown>;
       cache_stats?: Record<string, unknown>;
       cache_type: string;
       checked_at: string;
+      data_version?: number | null;
       database_connected: boolean;
       database_error?: string | null;
       database_url_masked: string;
+      db_schema_version?: string | null;
+      db_table_count?: number | null;
       environment: string;
       persistence_backend: string;
       probe_latency_ms: number;

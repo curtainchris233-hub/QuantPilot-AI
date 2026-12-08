@@ -571,7 +571,7 @@ def fetch_stooq_bars(ident: Dict[str, str], timeout: float = 8.0) -> BarFetchRes
     )
 
 
-def fetch_yahoo_v8_quote(ident: Dict[str, str], timeout: float = 8.0) -> Dict[str, Any]:
+def fetch_yahoo_v8_quote(ident: Dict[str, str], timeout: float = 3.5) -> Dict[str, Any]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ident['yahoo']}"
     resp = requests.get(
         url,
@@ -863,7 +863,7 @@ def normalize_yf_dividend_yield(info: Dict[str, Any], fallback_price: Optional[f
     return round(raw_dy, 6)
 
 
-def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str, Any]:
+def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 3.0) -> Dict[str, Any]:
     candidates = tencent_symbol_candidates(ident.get("tencent", ""), ident["market"])
     if not candidates:
         raise RuntimeError(f"Tencent RT symbol unsupported for {ident['canonical']}")

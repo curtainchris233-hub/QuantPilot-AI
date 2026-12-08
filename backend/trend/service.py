@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -68,11 +69,30 @@ def build_multi_timeframe_resonance(
         return analyze_chanlun(bars, config=cfg), prov
 
     # In historical replay mode (`cutoff_date_str` set), 60m cannot reliably cover multi-year history,
-    # and on A-Shares free 60m is often unavailable -> probe 60m first when live, fallback cleanly.
+    # and on A-Shares free 60m is often unavailable -> probe 60m concurrently with 1wk/1d when live.
     use_60m = cutoff_date_str is None
     cl_60m: Optional[Dict[str, Any]] = None
+    fetched_map: Dict[str, tuple[Dict[str, Any], Dict[str, Any]]] = {}
+    initial_tfs = ["60m", "1wk", "1d"] if use_60m else ["1mo", "1wk", "1d"]
+    missing_tfs = [iv for iv in initial_tfs if iv not in pre]
+    if len(missing_tfs) > 1:
+        with ThreadPoolExecutor(max_workers=len(missing_tfs)) as pool:
+            futs = {iv: pool.submit(_get_tf_chanlun, iv) for iv in missing_tfs}
+            for iv, fut in futs.items():
+                fetched_map[iv] = fut.result()
+    else:
+        for iv in missing_tfs:
+            fetched_map[iv] = _get_tf_chanlun(iv)
+
+    def _resolve_tf(iv: str) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        if iv in pre:
+            return pre[iv]["chanlun"], pre[iv]["prov"]
+        if iv in fetched_map:
+            return fetched_map[iv]
+        return _get_tf_chanlun(iv)
+
     if use_60m:
-        cl_60m_cand, prov_60m = _get_tf_chanlun("60m")
+        cl_60m_cand, prov_60m = _resolve_tf("60m")
         if not cl_60m_cand.get("insufficient_data") and len(cl_60m_cand.get("bars") or []) >= 15:
             cl_60m = cl_60m_cand
         else:
@@ -82,17 +102,17 @@ def build_multi_timeframe_resonance(
         degraded_note = f"历史回放只使用截至 {cutoff_date_str} 的月线、周线和日线。"
 
     if cl_60m is not None:
-        cl_wk, _ = _get_tf_chanlun("1wk")
-        cl_1d, _ = _get_tf_chanlun("1d")
+        cl_wk, _ = _resolve_tf("1wk")
+        cl_1d, _ = _resolve_tf("1d")
         stages = [
             classify_timeframe_stage("1wk", cl_wk),
             classify_timeframe_stage("1d", cl_1d),
             classify_timeframe_stage("60m", cl_60m),
         ]
     else:
-        cl_mo, _ = _get_tf_chanlun("1mo")
-        cl_wk, _ = _get_tf_chanlun("1wk")
-        cl_1d, _ = _get_tf_chanlun("1d")
+        cl_mo, _ = _resolve_tf("1mo")
+        cl_wk, _ = _resolve_tf("1wk")
+        cl_1d, _ = _resolve_tf("1d")
         stages = [
             classify_timeframe_stage("1mo", cl_mo),
             classify_timeframe_stage("1wk", cl_wk),
@@ -134,17 +154,20 @@ def analyze_symbol_trend(
 
     cfg = resolve_chanlun_config(preset, ma_trend_filter=ma_trend_filter)
 
-    quote = gateway.get_quote(canonical, force_refresh=force_refresh)
-    name = quote.get("name") or canonical
-
     effective_iv = req_iv
     degraded_interval_note: Optional[str] = None
-    full_bars, bar_prov = gateway.get_trend_bars(
-        canonical,
-        interval=effective_iv,
-        period=period,
-        force_refresh=force_refresh,
-    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_quote = pool.submit(gateway.get_quote, canonical, force_refresh=force_refresh)
+        f_bars = pool.submit(
+            gateway.get_trend_bars,
+            canonical,
+            interval=effective_iv,
+            period=period,
+            force_refresh=force_refresh,
+        )
+        quote = f_quote.result()
+        full_bars, bar_prov = f_bars.result()
+    name = quote.get("name") or canonical
 
     # Strict multi-timeframe contract (QPR-002 / A03): NEVER silently substitute 1d bars for 60m/4h.
     if not full_bars and effective_iv in ("60m", "4h"):

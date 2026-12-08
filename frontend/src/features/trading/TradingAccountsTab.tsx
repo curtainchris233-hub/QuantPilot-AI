@@ -29,6 +29,7 @@ import { INPUT_CLS, envTone } from "./tradingHelpers";
 export function TradingAccountsTab({ th }: { th: TradingHubState }) {
   const {
     overview,
+    writeCaps,
     privacyMasked,
     currencyTotals,
     engineDeps,
@@ -152,6 +153,8 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
               size="sm"
               variant="primary"
               onClick={() => setShowAddForm((s) => !s)}
+              disabled={!writeCaps.canMutateAccounts}
+              title={!writeCaps.canMutateAccounts ? writeCaps.frozenAdminReasonZh : undefined}
               icon={
                 <Plus
                   className={clsx(
@@ -167,7 +170,15 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
           }
         />
 
-        <Collapsible open={showAddForm}>
+        {!writeCaps.canMutateAccounts ? (
+          <div className="px-3 pb-1">
+            <Notice tone="info" title="本地研究模式已禁用外部券商账户变更">
+              {writeCaps.frozenAdminReasonZh}
+            </Notice>
+          </div>
+        ) : null}
+
+        <Collapsible open={showAddForm && writeCaps.canMutateAccounts}>
           <form
             onSubmit={handleCreateAccount}
             className="mx-3 mb-3 space-y-3 rounded-control border border-accent/35 bg-panelAlt p-3"
@@ -368,6 +379,8 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
                       variant="secondary"
                       onClick={() => handleTestAccount(acct)}
                       loading={busy}
+                      disabled={!writeCaps.canMutateAccounts}
+                      title={!writeCaps.canMutateAccounts ? writeCaps.frozenAdminReasonZh : undefined}
                       icon={<PlugZap className="h-3 w-3" aria-hidden />}
                     >
                       测试连通
@@ -377,6 +390,8 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
                       variant="secondary"
                       onClick={() => handleSyncAccount(acct)}
                       loading={busy}
+                      disabled={!writeCaps.canMutateAccounts}
+                      title={!writeCaps.canMutateAccounts ? writeCaps.frozenAdminReasonZh : undefined}
                       icon={<RefreshCw className="h-3 w-3" aria-hidden />}
                     >
                       同步资产
@@ -387,8 +402,12 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
                           size="sm"
                           variant="ghost"
                           onClick={() => handleToggleAccountAccess(acct)}
-                          disabled={busy}
-                          title="切换该账户只读/允许交易权限"
+                          disabled={busy || !writeCaps.canMutateAccounts}
+                          title={
+                            !writeCaps.canMutateAccounts
+                              ? writeCaps.frozenAdminReasonZh
+                              : "切换该账户只读/允许交易权限"
+                          }
                         >
                           {acct.access_mode === "READ_ONLY" ? "开启交易" : "切回只读"}
                         </Button>
@@ -396,7 +415,8 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
                           size="sm"
                           variant="ghost"
                           onClick={() => setConfirmState({ kind: "delete_account", acct })}
-                          disabled={busy}
+                          disabled={busy || !writeCaps.canMutateAccounts}
+                          title={!writeCaps.canMutateAccounts ? writeCaps.frozenAdminReasonZh : undefined}
                           ariaLabel="删除账户"
                         >
                           <Trash2 className="h-3.5 w-3.5 text-negative" aria-hidden />

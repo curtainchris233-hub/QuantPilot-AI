@@ -102,7 +102,37 @@ def _create_configured_engine(database_url: str):
     )
     if sqlite_mode:
         _attach_sqlite_pragmas(eng)
+    elif os.environ.get("QP_DB_READ_ONLY_GUARD", "").strip().lower() in ("1", "true", "yes"):
+        @event.listens_for(eng, "connect")
+        def _enforce_pg_read_only(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+            finally:
+                cursor.close()
     return eng, sqlite_mode
+
+
+def query_database_table_count(connection: Any, db_dialect: str) -> Optional[int]:
+    """Return real base table count for SQLite or PostgreSQL; return None on query error (never spoof 0)."""
+    try:
+        dialect = str(db_dialect or "").strip().lower()
+        if dialect == "sqlite":
+            row = connection.exec_driver_sql(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+            ).fetchone()
+            return int(row[0]) if row and row[0] is not None else None
+        if dialect == "postgresql":
+            row = connection.exec_driver_sql(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                "WHERE table_schema = COALESCE(current_schema(), 'public') "
+                "AND table_type = 'BASE TABLE'"
+            ).fetchone()
+            return int(row[0]) if row and row[0] is not None else None
+        return None
+    except Exception as exc:
+        logger.warning("Failed to query database table count (%s): %s", db_dialect, exc)
+        return None
 
 
 try:
@@ -820,6 +850,12 @@ def rebind_database_engine(database_url: Optional[str] = None):
         SessionLocal.configure(bind=new_eng)
         settings.DATABASE_URL = target_url
         _reset_ready_engine_flags()
+        try:
+            from runtime_config import invalidate_runtime_config_cache
+
+            invalidate_runtime_config_cache()
+        except Exception:
+            pass
         if old_engine is not new_eng:
             try:
                 old_engine.dispose()
@@ -1341,6 +1377,12 @@ def init_db():
         _onchain_tables_ready_engine_id = id(engine)
         _local_job_tables_ready_engine_id = id(engine)
         _engine_tables_ready_engine_id = id(engine)
+    try:
+        import runtime_config as _rc_mod
+
+        _rc_mod._table_ready_engine_id = id(engine)
+    except Exception:
+        pass
     try:
         from storage.local_market_store import cleanup_orphan_parquet_temps
 

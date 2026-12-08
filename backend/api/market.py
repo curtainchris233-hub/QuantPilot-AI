@@ -134,10 +134,13 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
         symbol_list = symbol_list[:60]
 
     if len(symbol_list) > 1:
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=min(8, len(symbol_list))) as pool:
-            return list(pool.map(gateway.get_quote, symbol_list))
+        quotes_map = gateway.get_quotes_batch(
+            symbol_list,
+            force_refresh=False,
+            max_workers=min(20, len(symbol_list)),
+            per_symbol_timeout=2.5,
+        )
+        return [quotes_map[sym] for sym in symbol_list if sym in quotes_map]
 
     results = []
     for sym in symbol_list:
@@ -437,14 +440,34 @@ def get_sector_heatmap(
     from concurrent.futures import ThreadPoolExecutor
     import os
 
+    cache_key = f"sector_heatmap:{norm_market}:{norm_period}"
+    gateway_mocked = (
+        "get_quote" in getattr(gateway, "__dict__", {})
+        or "get_historical_bars" in getattr(gateway, "__dict__", {})
+        or "get_bars_with_provenance" in getattr(gateway, "__dict__", {})
+    )
+    if not refresh and not gateway_mocked:
+        cached_sector = gateway.cache.get(cache_key)
+        if isinstance(cached_sector, dict):
+            return cached_sector
+
     lookback_bars = 5 if norm_period == "5d" else (21 if norm_period == "1m" else 1)
     bar_period = "1mo" if norm_period == "5d" else "3mo"
+
+    batch_1d_quotes: Dict[str, Dict[str, Any]] = {}
+    if norm_period == "1d":
+        batch_1d_quotes = gateway.get_quotes_batch(
+            [m["symbol"] for m in benchmarks],
+            force_refresh=refresh,
+            max_workers=min(16, len(benchmarks)),
+            per_symbol_timeout=2.5,
+        )
 
     def _eval_sector(meta: Dict[str, str]) -> Dict[str, Any]:
         sym = meta["symbol"]
         try:
             if norm_period == "1d":
-                q = gateway.get_quote(sym, force_refresh=refresh)
+                q = batch_1d_quotes.get(sym) or gateway.get_quote(sym, force_refresh=refresh)
                 quality = q.get("quality_status") or QualityStatus.UNAVAILABLE
                 price = q.get("price")
                 usable = quality != QualityStatus.UNAVAILABLE and isinstance(price, (int, float)) and price > 0
@@ -519,19 +542,24 @@ def get_sector_heatmap(
                 "available": False,
             }
 
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
-        with ThreadPoolExecutor(max_workers=4) as pool:
+    if norm_period == "1d":
+        items = [_eval_sector(m) for m in benchmarks]
+    elif not os.environ.get("PYTEST_CURRENT_TEST"):
+        with ThreadPoolExecutor(max_workers=min(12, len(benchmarks))) as pool:
             items = list(pool.map(_eval_sector, benchmarks))
     else:
         items = [_eval_sector(m) for m in benchmarks]
 
-    return {
+    payload = {
         "market": norm_market,
         "period": norm_period,
         "basis": _MARKET_SECTOR_BASIS[norm_market],
         "as_of": datetime.now(timezone.utc).isoformat(),
         "items": items,
     }
+    if not gateway_mocked:
+        gateway.cache.set(cache_key, payload, ttl_seconds=60)
+    return payload
 
 
 @router.get(

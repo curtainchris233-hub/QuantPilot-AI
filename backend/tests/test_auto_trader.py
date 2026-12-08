@@ -267,6 +267,16 @@ def test_bot_runner_state_machine_paper_semi_auto_veto_and_kill_switch(monkeypat
 
     monkeypatch.setattr("trading.bot_runner._evaluate_symbol_signal", _fake_eval_sig)
     monkeypatch.setattr("trading.bot_runner.evaluate_trade_veto", _fake_veto)
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": float(signal_box["price"]),
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
 
     bot = create_trading_bot(
         {
@@ -361,11 +371,23 @@ def test_bot_runner_state_machine_paper_semi_auto_veto_and_kill_switch(monkeypat
         update_trading_bot(bot["id"], {"status": "RUNNING"})
 
 
-def test_trade_journal_fifo_slippage_attribution_and_review():
+def test_trade_journal_fifo_slippage_attribution_and_review(monkeypatch):
     # Direct signed slippage unit checks
     assert compute_signed_slippage_bps("BUY", 100.0, 100.25) == 25.0  # paid more = adverse +25 bps
     assert compute_signed_slippage_bps("SELL", 100.0, 99.80) == 20.0  # sold lower = adverse +20 bps
     assert compute_signed_slippage_bps("BUY", 100.0, 99.90) == -10.0  # price improvement
+
+    price_book = {"AAPL": 100.0, "MSFT": 200.0, "NVDA": 130.0}
+    monkeypatch.setattr(
+        "trading.execution_service.gateway.get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": price_book[sym.upper()],
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
 
     # Execute 2 full roundtrips (1 winner HIT_T1, 1 loser STOP_LOSS) + 1 VETO_BLOCKED order
     b1 = submit_order_intent(
@@ -384,6 +406,7 @@ def test_trade_journal_fifo_slippage_attribution_and_review():
     )
     assert b1["order"]["status"] == "FILLED"
 
+    price_book["AAPL"] = 116.0
     s1 = submit_order_intent(
         {
             "symbol": "AAPL",
@@ -413,6 +436,7 @@ def test_trade_journal_fifo_slippage_attribution_and_review():
     )
     assert b2["order"]["status"] == "FILLED"
 
+    price_book["MSFT"] = 188.0
     s2 = submit_order_intent(
         {
             "symbol": "MSFT",

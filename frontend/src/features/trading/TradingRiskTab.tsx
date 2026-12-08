@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import clsx from "clsx";
 import { AlertOctagon, Save, ShieldAlert, ShieldCheck, Unlock } from "lucide-react";
 import { Collapsible, InfoTip } from "@/components/motion";
-import { Button, Card, CardHeader, LoadingBlock, Pill, formatDateTime } from "@/components/ui";
+import { Button, Card, CardHeader, LoadingBlock, Notice, Pill, formatDateTime } from "@/components/ui";
 import { TRADING_MODE_META } from "./TradingVisitorHub";
 import type { TradingHubState } from "./useTradingHubState";
 import { INPUT_CLS } from "./tradingHelpers";
@@ -19,6 +19,7 @@ const MODE_META = TRADING_MODE_META;
 export function TradingRiskTab({ th }: { th: TradingHubState }) {
   const {
     policy,
+    writeCaps,
     policyDraft,
     setPolicyDraft,
     savingPolicy,
@@ -52,18 +53,27 @@ export function TradingRiskTab({ th }: { th: TradingHubState }) {
           title="资金安全模式与风控边界"
           description="当前网页端固定仅运行模拟交易与风控研究，真实资金下单通道已在系统层面安全锁定。"
         />
+        {!writeCaps.canMutateRiskPolicy ? (
+          <div className="px-3 pb-1">
+            <Notice tone="info" title="本地研究模式已禁用风控策略与安全模式修改">
+              {writeCaps.frozenAdminReasonZh}
+            </Notice>
+          </div>
+        ) : null}
         <div className="grid gap-3 p-3 lg:grid-cols-3">
           {(["READ_ONLY_PAPER", "SEMI_AUTO", "LIVE_AUTO"] as const).map((m) => {
             const meta = MODE_META[m];
             const active = policy.execution_mode === m;
             const liveLocked = m === "LIVE_AUTO";
+            const modeDisabled = savingPolicy || liveLocked || !writeCaps.canMutateRiskPolicy;
             return (
               <button
                 key={m}
                 type="button"
-                disabled={savingPolicy || liveLocked}
+                disabled={modeDisabled}
+                title={!writeCaps.canMutateRiskPolicy && !liveLocked ? writeCaps.frozenAdminReasonZh : undefined}
                 onClick={() => {
-                  if (!liveLocked) handleModeClick(m);
+                  if (!modeDisabled) handleModeClick(m);
                 }}
                 className={clsx(
                   "pressable-tile flex flex-col justify-between rounded-control border p-3 text-left transition-colors duration-fast disabled:cursor-not-allowed",
@@ -100,6 +110,7 @@ export function TradingRiskTab({ th }: { th: TradingHubState }) {
             description="所有阈值均在后端强制校验边界，防止误填导致失控仓位。"
           />
           <form onSubmit={handleSavePolicy} className="space-y-3 px-3 pb-3">
+            <fieldset disabled={!writeCaps.canMutateRiskPolicy} className="space-y-3 disabled:opacity-70">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-micro font-medium text-inkSoft">
@@ -271,11 +282,14 @@ export function TradingRiskTab({ th }: { th: TradingHubState }) {
                 size="sm"
                 variant="primary"
                 loading={savingPolicy}
+                disabled={!writeCaps.canMutateRiskPolicy}
+                title={!writeCaps.canMutateRiskPolicy ? writeCaps.frozenAdminReasonZh : undefined}
                 icon={<Save className="h-3.5 w-3.5" aria-hidden />}
               >
                 保存硬风控配置
               </Button>
             </div>
+            </fieldset>
           </form>
         </Card>
 
@@ -286,10 +300,14 @@ export function TradingRiskTab({ th }: { th: TradingHubState }) {
               title={
                 <span className="flex items-center gap-1.5 text-negative">
                   <AlertOctagon className="h-4 w-4" aria-hidden />
-                  紧急熔断 Kill-Switch
+                  {writeCaps.killSwitchLocalPaperOnly ? "本地模拟盘急停 Kill-Switch" : "紧急熔断 Kill-Switch"}
                 </span>
               }
-              description="触发后立即：① 阻止一切新开仓；② 自动撤销待确认/未成交/部分成交挂单；③ 实盘全自动降级回半自动并暂停机器人；④ 若已配 Webhook 自动发紧急通知；⑤ 不自动市价清仓已有持仓（存量仓位由人工决策处置）。"
+              description={
+                writeCaps.killSwitchLocalPaperOnly
+                  ? writeCaps.killSwitchLocalPaperNoteZh
+                  : "触发后立即：① 阻止一切新开仓；② 自动撤销待确认/未成交/部分成交挂单；③ 实盘全自动降级回半自动并暂停机器人；④ 若已配 Webhook 自动发紧急通知；⑤ 不自动市价清仓已有持仓（存量仓位由人工决策处置）。"
+              }
             />
             <div className="space-y-3 px-4 pb-4">
               <div>

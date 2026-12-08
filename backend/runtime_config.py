@@ -11,9 +11,14 @@ import copy
 import json
 import logging
 import math
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import event
+
+import database
 from config import settings
 from database import Base, SessionLocal, engine
 from models.setting import AppSetting
@@ -21,6 +26,13 @@ from models.setting import AppSetting
 logger = logging.getLogger(__name__)
 
 CONFIG_ROW_KEY = "runtime_config"
+RUNTIME_CONFIG_CACHE_TTL_SECONDS = 60.0
+
+_table_init_lock = threading.Lock()
+_table_ready_engine_id: Optional[int] = None
+
+_cache_lock = threading.RLock()
+_runtime_config_cache: Dict[Tuple[int, str], Tuple[float, Dict[str, Any], bool]] = {}
 
 DEFAULT_SCORING_WEIGHTS: Dict[str, float] = {
     "investment_weight": 0.50,
@@ -49,11 +61,58 @@ def _default_config() -> Dict[str, Any]:
     }
 
 
+def _active_engine():
+    """Resolve the active SQLAlchemy engine (respects both module rebinds and test monkeypatches)."""
+    return database.engine if getattr(database, "engine", None) is not None else engine
+
+
+def _active_session_factory():
+    return database.SessionLocal if getattr(database, "SessionLocal", None) is not None else SessionLocal
+
+
+def _cache_key(target_engine: Optional[Any] = None) -> Tuple[int, str]:
+    eng = target_engine or _active_engine()
+    return (id(eng), str(getattr(eng, "url", "")))
+
+
+def invalidate_runtime_config_cache(target_engine: Optional[Any] = None) -> None:
+    """Clear in-process runtime_config cache (call after writes or in test isolation)."""
+    with _cache_lock:
+        if target_engine is None:
+            _runtime_config_cache.clear()
+        else:
+            _runtime_config_cache.pop(_cache_key(target_engine), None)
+
+
+def init_runtime_config_table(target_engine: Optional[Any] = None) -> None:
+    """Idempotently ensure `app_settings` exists once per engine (never per read)."""
+    global _table_ready_engine_id
+    eng = target_engine or _active_engine()
+    if target_engine is None and _table_ready_engine_id == id(eng):
+        return
+    with _table_init_lock:
+        if target_engine is None and _table_ready_engine_id == id(eng):
+            return
+        try:
+            Base.metadata.create_all(bind=eng, tables=[AppSetting.__table__])
+            if target_engine is None:
+                _table_ready_engine_id = id(eng)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("Could not ensure app_settings table: %s", exc)
+
+
 def _ensure_table() -> None:
-    try:
-        Base.metadata.create_all(bind=engine, tables=[AppSetting.__table__])
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("Could not ensure app_settings table: %s", exc)
+    init_runtime_config_table()
+
+
+def _on_app_setting_mutated(_mapper: Any, _connection: Any, target: Any) -> None:
+    if getattr(target, "key", None) == CONFIG_ROW_KEY:
+        invalidate_runtime_config_cache()
+
+
+event.listen(AppSetting, "after_insert", _on_app_setting_mutated)
+event.listen(AppSetting, "after_update", _on_app_setting_mutated)
+event.listen(AppSetting, "after_delete", _on_app_setting_mutated)
 
 
 def _merge_stored(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -94,21 +153,43 @@ def _merge_stored(raw: Dict[str, Any]) -> Dict[str, Any]:
     return cfg
 
 
-def load_runtime_config() -> Tuple[Dict[str, Any], bool]:
-    """Return `(config_dict, persisted)` from the database.
+def load_runtime_config(*, force_refresh: bool = False) -> Tuple[Dict[str, Any], bool]:
+    """Return `(config_dict, persisted)` from the database with a 60s per-engine cache.
 
     Falls back to defaults with `persisted=False` only if the database is
     unreachable.
     """
+    key = _cache_key()
+    now_mono = time.monotonic()
+    if not force_refresh:
+        with _cache_lock:
+            hit = _runtime_config_cache.get(key)
+            if hit is not None and hit[0] > now_mono:
+                return copy.deepcopy(hit[1]), hit[2]
+
     _ensure_table()
-    db = SessionLocal()
+    db = _active_session_factory()()
     try:
         row = db.query(AppSetting).filter_by(key=CONFIG_ROW_KEY).first()
         if row and row.value_json:
             stored = json.loads(row.value_json)
             if isinstance(stored, dict):
-                return _merge_stored(stored), True
-        return _default_config(), True
+                merged = _merge_stored(stored)
+                with _cache_lock:
+                    _runtime_config_cache[key] = (
+                        time.monotonic() + RUNTIME_CONFIG_CACHE_TTL_SECONDS,
+                        copy.deepcopy(merged),
+                        True,
+                    )
+                return merged, True
+        cfg = _default_config()
+        with _cache_lock:
+            _runtime_config_cache[key] = (
+                time.monotonic() + RUNTIME_CONFIG_CACHE_TTL_SECONDS,
+                copy.deepcopy(cfg),
+                True,
+            )
+        return cfg, True
     except Exception as exc:
         logger.warning("Failed to load persisted runtime_config: %s", exc)
         return _default_config(), False
@@ -209,7 +290,7 @@ def update_runtime_config(
 
     candidate["updated_at"] = datetime.now(timezone.utc).isoformat()
     _ensure_table()
-    db = SessionLocal()
+    db = _active_session_factory()()
     try:
         row = db.query(AppSetting).filter_by(key=CONFIG_ROW_KEY).first()
         serialized = json.dumps(candidate, ensure_ascii=False)
@@ -219,6 +300,7 @@ def update_runtime_config(
         else:
             row.value_json = serialized
         db.commit()
+        invalidate_runtime_config_cache()
         return "UPDATED", candidate, unknown, True
     except Exception as exc:
         db.rollback()
@@ -231,7 +313,8 @@ def update_runtime_config(
 def reset_runtime_config() -> None:
     """Delete persisted runtime config row (primarily for test isolation)."""
     _ensure_table()
-    db = SessionLocal()
+    invalidate_runtime_config_cache()
+    db = _active_session_factory()()
     try:
         db.query(AppSetting).filter_by(key=CONFIG_ROW_KEY).delete()
         db.commit()
@@ -239,3 +322,4 @@ def reset_runtime_config() -> None:
         db.rollback()
     finally:
         db.close()
+        invalidate_runtime_config_cache()

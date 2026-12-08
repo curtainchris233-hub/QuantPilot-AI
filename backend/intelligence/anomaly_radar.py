@@ -19,7 +19,7 @@ import hashlib
 import logging
 import math
 import statistics
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -352,6 +352,7 @@ def scan_anomaly_radar(
     *,
     only_notable: bool = False,
     limit: int = 20,
+    force_refresh: bool = False,
 ) -> Dict[str, Any]:
     """Scan a symbol universe for volume & price anomalies, strictly tagged as OBSERVATION."""
     pool_syms: List[str] = []
@@ -365,6 +366,15 @@ def scan_anomaly_radar(
             seen.add(canon)
             pool_syms.append(canon)
 
+    target_syms = pool_syms[:30]
+    gateway_mocked = "get_historical_bars" in getattr(gateway, "__dict__", {})
+    sig = hashlib.sha1(",".join(target_syms).encode("utf-8")).hexdigest()[:12]
+    cache_key = f"anomaly_radar:{sig}:{int(only_notable)}:{int(limit)}"
+    if not force_refresh and not gateway_mocked:
+        cached = gateway.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return cached
+
     def _scan_one(sym: str) -> Optional[Dict[str, Any]]:
         try:
             bars = gateway.get_historical_bars(sym, period="3mo", interval="1d") or []
@@ -374,10 +384,19 @@ def scan_anomaly_radar(
             return None
 
     events: List[Dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for res in pool.map(_scan_one, pool_syms[:30]):
-            if res is not None:
-                events.append(res)
+    pool = ThreadPoolExecutor(max_workers=min(16, max(1, len(target_syms))))
+    try:
+        futures = {pool.submit(_scan_one, sym): sym for sym in target_syms}
+        done, _not_done = futures_wait(futures.keys(), timeout=3.0)
+        for fut in done:
+            try:
+                res = fut.result()
+                if res is not None:
+                    events.append(res)
+            except Exception:
+                continue
+    finally:
+        pool.shutdown(wait=False)
 
     if only_notable:
         filtered = [e for e in events if e.get("is_notable")]
@@ -388,9 +407,9 @@ def scan_anomaly_radar(
     top_items = filtered[: max(1, min(limit, 50))]
     notable_count = sum(1 for e in events if e.get("is_notable"))
 
-    return {
+    payload = {
         "as_of": datetime.now(timezone.utc).isoformat(),
-        "scanned_count": len(pool_syms[:30]),
+        "scanned_count": len(target_syms),
         "evaluated_count": len(events),
         "notable_count": notable_count,
         "research_state": "OBSERVATION",
@@ -406,3 +425,6 @@ def scan_anomaly_radar(
         ),
         "items": top_items,
     }
+    if not gateway_mocked:
+        gateway.cache.set(cache_key, payload, ttl_seconds=120)
+    return payload

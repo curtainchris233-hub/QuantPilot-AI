@@ -139,10 +139,25 @@ def verify_local_session_token(
 
 
 # Routes strictly forbidden in RUNTIME_MODE == "local_research" (cloud admin, live OMS/brokers,
-# formal live approvals, autonomous live bots, and cloud worker outbound dispatch).
+# broker account mutations, risk-policy / unlock-live, formal live approvals, autonomous bots,
+# and cloud worker outbound dispatch).
+#
+# Note (P2-B decision): local_paper simulation order intent / confirm / cancel and local_paper-scoped
+# kill-switch are allowed in `local_research` ONLY after strict target-account/order validation in
+# `LOCAL_PAPER_SCOPED_ROUTES` (`enforce_local_paper_*` helpers below). Any attempt to target a
+# non-`local_paper` or `LIVE` account/order still returns 403 LOCAL_ADMIN_FORBIDDEN.
+LOCAL_PAPER_SCOPED_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/trading/orders/intent"),
+        ("POST", "/api/trading/orders/{order_id}/confirm"),
+        ("POST", "/api/trading/orders/{order_id}/cancel"),
+        ("POST", "/api/trading/kill-switch"),
+    }
+)
+
 LOCAL_ADMIN_FORBIDDEN_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
     {
-        # Broker accounts, vault mutations, live risk-policy, unlock-live & kill-switch
+        # Broker accounts, vault mutations, live risk-policy & unlock-live
         ("POST", "/api/trading/accounts"),
         ("PATCH", "/api/trading/accounts/{account_id}"),
         ("DELETE", "/api/trading/accounts/{account_id}"),
@@ -150,11 +165,7 @@ LOCAL_ADMIN_FORBIDDEN_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
         ("POST", "/api/trading/accounts/{account_id}/sync"),
         ("POST", "/api/trading/risk-policy"),
         ("POST", "/api/trading/unlock-live"),
-        ("POST", "/api/trading/kill-switch"),
-        # Live / OMS order execution & reconciliation
-        ("POST", "/api/trading/orders/intent"),
-        ("POST", "/api/trading/orders/{order_id}/confirm"),
-        ("POST", "/api/trading/orders/{order_id}/cancel"),
+        # Live / OMS reconciliation & signal-direct order confirmation
         ("POST", "/api/trading/orders/reconcile"),
         ("POST", "/api/trading/accounts/{account_id}/reconcile"),
         ("POST", "/api/signals/confirm-order"),
@@ -185,6 +196,95 @@ LOCAL_ADMIN_FORBIDDEN_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
         ("POST", "/api/predictions/train"),
     }
 )
+
+
+def is_local_paper_account(account: Any) -> bool:
+    """Return True iff `account` is strictly the built-in local_paper PAPER account."""
+    if account is None:
+        return False
+    broker = str(getattr(account, "broker", "") or "").strip().lower()
+    env = str(getattr(account, "environment", "") or "").strip().upper()
+    return broker == "local_paper" and env == "PAPER"
+
+
+def enforce_local_paper_account_scope(account: Any) -> None:
+    """In `local_research` mode, block any trading write targeting non-`local_paper` / LIVE accounts."""
+    if not is_local_research_mode():
+        return
+    if not is_local_paper_account(account):
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
+
+
+def enforce_local_paper_order_scope(
+    order: Any,
+    account: Any = None,
+    *,
+    require_account: bool = True,
+) -> None:
+    """In `local_research` mode, block order confirm/cancel unless both order and bound account are `local_paper / PAPER`."""
+    if not is_local_research_mode():
+        return
+    if order is None:
+        return
+    ord_broker = str(getattr(order, "broker", "") or "").strip().lower()
+    ord_env = str(getattr(order, "environment", "") or "").strip().upper()
+    if ord_broker != "local_paper" or ord_env != "PAPER":
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
+    if require_account:
+        if not is_local_paper_account(account):
+            raise QuantPilotHttpError(
+                status_code=403,
+                code="LOCAL_ADMIN_FORBIDDEN",
+                detail="LOCAL_ADMIN_FORBIDDEN",
+            )
+    elif account is not None and not is_local_paper_account(account):
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
+
+
+def enforce_local_paper_kill_switch_payload(payload: Optional[Dict[str, Any]], account: Any = None) -> None:
+    """In `local_research` mode, reject kill-switch calls targeting live/non-local_paper scopes or accounts."""
+    if not is_local_research_mode():
+        return
+    body = payload if isinstance(payload, dict) else {}
+    raw_broker = str(body.get("broker") or "").strip().lower()
+    if raw_broker and raw_broker != "local_paper":
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
+    raw_env = str(body.get("environment") or "").strip().upper()
+    if raw_env and raw_env != "PAPER":
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
+    raw_scope = str(body.get("scope") or "").strip().lower()
+    if raw_scope and raw_scope not in ("local_paper", "paper"):
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
+    if body.get("account_id") is not None and not is_local_paper_account(account):
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
 
 
 def _extract_strict_local_token_from_request(request: Request) -> Optional[str]:

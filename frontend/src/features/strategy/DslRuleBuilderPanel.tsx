@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CopyPlus, Layers, Play, Plus } from "lucide-react";
+import { CopyPlus, Layers, Play, Plus, Save } from "lucide-react";
 import {
   ApiError,
   createEngineSource,
   evaluateEngineDsl,
   fetchEngineUniverses,
+  updateEngineSource,
   type EngineDslEvaluateResponse,
   type EngineUniverseGroup,
 } from "@/lib/api";
@@ -19,6 +20,7 @@ import {
   CardHeader,
   EmptyBlock,
   ErrorBlock,
+  Notice,
   Pill,
   TableWrap,
   Td,
@@ -26,15 +28,23 @@ import {
   fmtNumber,
 } from "@/components/ui";
 import { useViewer } from "@/lib/viewer";
+import {
+  buildDslSpecObject,
+  type DslRebalance,
+  type DslRuleSeed,
+  type DslWeightScheme,
+} from "./dslRuleSeed";
 
-export type DslRuleSeed = {
-  nameZh?: string;
-  universe?: string;
-  filter?: string;
-  orderBy?: string;
-  topN?: number;
-  weightScheme?: "equal" | "inverse_vol" | "score_weighted";
-};
+export type { DslRuleSeed };
+
+const BUILTIN_POOL_IDS = new Set([
+  "pool:US",
+  "pool:US_BROAD",
+  "pool:CN",
+  "pool:HK",
+  "pool:CRYPTO",
+  "watchlist:all",
+]);
 
 const FILTER_CHIPS = [
   { label: "站稳 50 日均线", expr: "close > sma_50" },
@@ -76,45 +86,60 @@ export function DslRuleBuilderPanel({
   const { canMutate } = useViewer();
 
   const [groups, setGroups] = useState<EngineUniverseGroup[]>([]);
-  const [ruleName, setRuleName] = useState(initialSeed?.nameZh || "多因子截面轮动规则");
-  const [dslUniverse, setDslUniverse] = useState(initialSeed?.universe || "pool:US");
+  const [editingSourceId, setEditingSourceId] = useState<number | null>(initialSeed?.sourceId ?? null);
+  const [parseWarnings, setParseWarnings] = useState<string[]>(initialSeed?.parseWarnings ?? []);
+  const [ruleName, setRuleName] = useState(initialSeed?.nameZh ?? "多因子截面轮动规则");
+  const [dslUniverse, setDslUniverse] = useState(
+    initialSeed?.universe !== undefined ? initialSeed.universe : "pool:US",
+  );
   const [dslFilter, setDslFilter] = useState(
-    initialSeed?.filter || "close > sma_50 and rsi_14 < 72 and volume_ratio_5_20 >= 0.75",
+    initialSeed?.filter !== undefined
+      ? initialSeed.filter
+      : "close > sma_50 and rsi_14 < 72 and volume_ratio_5_20 >= 0.75",
   );
   const [dslOrderBy, setDslOrderBy] = useState(
-    initialSeed?.orderBy || "0.55 * rank(ret_20d) + 0.25 * rank(cmf_20) - 0.20 * rank(volatility_20d)",
+    initialSeed?.orderBy !== undefined
+      ? initialSeed.orderBy
+      : "0.55 * rank(ret_20d) + 0.25 * rank(cmf_20) - 0.20 * rank(volatility_20d)",
   );
   const [dslTopN, setDslTopN] = useState(initialSeed?.topN ?? 6);
-  const [dslRebalance, setDslRebalance] = useState<"weekly" | "monthly" | "daily">("weekly");
-  const [dslWeight, setDslWeight] = useState<"equal" | "inverse_vol" | "score_weighted">(
-    initialSeed?.weightScheme || "inverse_vol",
-  );
+  const [dslRebalance, setDslRebalance] = useState<DslRebalance>(initialSeed?.rebalance ?? "weekly");
+  const [dslWeight, setDslWeight] = useState<DslWeightScheme>(initialSeed?.weightScheme ?? "inverse_vol");
   const [dslLoading, setDslLoading] = useState(false);
-  const [savingSource, setSavingSource] = useState(false);
+  const [savingMode, setSavingMode] = useState<"update" | "create" | null>(null);
   const [dslResult, setDslResult] = useState<EngineDslEvaluateResponse | null>(null);
   const [dslError, setDslError] = useState<string | null>(null);
+
+  const hasCustomUniverseOption = useMemo(() => {
+    if (!dslUniverse) return false;
+    if (BUILTIN_POOL_IDS.has(dslUniverse)) return false;
+    return !groups.some((g) => g.id === dslUniverse);
+  }, [dslUniverse, groups]);
 
   useEffect(() => {
     fetchEngineUniverses()
       .then((u) => {
         const list = u.watchlist_groups || [];
         setGroups(list);
-        if (!initialSeed?.universe && list.length > 0) {
+        if (!initialSeed && list.length > 0) {
           const semi = list.find((g) => g.label_zh.includes("半导体")) || list[0];
           setDslUniverse(semi.id);
         }
       })
       .catch(() => {});
-  }, [initialSeed?.universe]);
+  }, [initialSeed]);
 
   useEffect(() => {
     if (!initialSeed) return;
-    if (initialSeed.nameZh) setRuleName(initialSeed.nameZh);
-    if (initialSeed.universe) setDslUniverse(initialSeed.universe);
+    setEditingSourceId(initialSeed.sourceId ?? null);
+    setParseWarnings(initialSeed.parseWarnings ?? []);
+    if (initialSeed.nameZh !== undefined) setRuleName(initialSeed.nameZh);
+    if (initialSeed.universe !== undefined) setDslUniverse(initialSeed.universe);
     if (initialSeed.filter !== undefined) setDslFilter(initialSeed.filter);
     if (initialSeed.orderBy !== undefined) setDslOrderBy(initialSeed.orderBy);
     if (initialSeed.topN !== undefined) setDslTopN(initialSeed.topN);
-    if (initialSeed.weightScheme) setDslWeight(initialSeed.weightScheme);
+    if (initialSeed.rebalance !== undefined) setDslRebalance(initialSeed.rebalance);
+    if (initialSeed.weightScheme !== undefined) setDslWeight(initialSeed.weightScheme);
     setDslResult(null);
     setDslError(null);
   }, [initialSeed]);
@@ -150,33 +175,58 @@ export function DslRuleBuilderPanel({
     }
   };
 
-  const handleSaveRule = async () => {
+  const handleSaveRule = async (mode: "update" | "create") => {
     if (!canMutate) {
       toast({ tone: "info", title: "保存自定义策略需管理员登录或使用本地研究模式" });
       return;
     }
-    setSavingSource(true);
+    if (!dslUniverse.trim()) {
+      setDslError("请先选择目标股票池后再保存规则。");
+      return;
+    }
+    setSavingMode(mode);
+    setDslError(null);
     try {
       const label = ruleName.trim() || `条件规则 · ${dslUniverse}`;
-      await createEngineSource({
-        kind: "dsl_cross_section",
-        name_zh: label,
-        dsl_spec: {
-          name_zh: label,
-          universe: dslUniverse,
-          filter: dslFilter,
-          order_by: dslOrderBy,
-          top_n: dslTopN,
-          rebalance: dslRebalance,
-          weight_scheme: dslWeight,
-        },
+      const dslSpec = buildDslSpecObject({
+        nameZh: label,
+        universe: dslUniverse,
+        filter: dslFilter,
+        orderBy: dslOrderBy,
+        topN: dslTopN,
+        rebalance: dslRebalance,
+        weightScheme: dslWeight,
       });
-      toast({ tone: "success", title: "已保存至「我的策略」规则库" });
+      if (mode === "update" && editingSourceId !== null) {
+        const updated = await updateEngineSource(editingSourceId, {
+          name_zh: label,
+          universe_ref: dslUniverse,
+          dsl_spec: dslSpec,
+          params: { top_n: dslTopN, rebalance: dslRebalance, weight_scheme: dslWeight },
+        });
+        setEditingSourceId(updated.id);
+        setParseWarnings([]);
+        toast({ tone: "success", title: `已更新原策略「${updated.name_zh}」` });
+      } else {
+        const created = await createEngineSource({
+          kind: "dsl_cross_section",
+          name_zh: label,
+          universe_ref: dslUniverse,
+          dsl_spec: dslSpec,
+          params: { top_n: dslTopN, rebalance: dslRebalance, weight_scheme: dslWeight },
+        });
+        setEditingSourceId(created.id);
+        setParseWarnings([]);
+        toast({
+          tone: "success",
+          title: editingSourceId !== null ? `已另存为新副本「${created.name_zh}」` : "已保存至「我的策略」规则库",
+        });
+      }
       onSaved?.();
     } catch (e) {
       toast({ tone: "danger", title: (e as ApiError).message || "保存规则失败" });
     } finally {
-      setSavingSource(false);
+      setSavingMode(null);
     }
   };
 
@@ -213,6 +263,9 @@ export function DslRuleBuilderPanel({
           <span className="flex flex-wrap items-center gap-1.5">
             <Layers className="h-4 w-4 text-accent" aria-hidden />
             <span>可视化条件规则 (DSL)</span>
+            {editingSourceId !== null ? (
+              <Pill tone="accent">编辑已保存策略 #{editingSourceId}</Pill>
+            ) : null}
             <InfoTip text={DSL_HELP_TEXT} />
           </span>
         }
@@ -228,15 +281,41 @@ export function DslRuleBuilderPanel({
             >
               试算最新截面选股
             </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={savingSource}
-              onClick={() => void handleSaveRule()}
-              icon={<CopyPlus className="h-3.5 w-3.5" aria-hidden />}
-            >
-              保存至我的策略
-            </Button>
+            {editingSourceId !== null ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={savingMode === "update"}
+                  disabled={savingMode !== null}
+                  onClick={() => void handleSaveRule("update")}
+                  icon={<Save className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  更新原策略
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={savingMode === "create"}
+                  disabled={savingMode !== null}
+                  onClick={() => void handleSaveRule("create")}
+                  icon={<CopyPlus className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  另存为新副本
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={savingMode === "create"}
+                disabled={savingMode !== null}
+                onClick={() => void handleSaveRule("create")}
+                icon={<CopyPlus className="h-3.5 w-3.5" aria-hidden />}
+              >
+                保存至我的策略
+              </Button>
+            )}
             {onSendToPortfolio ? (
               <Button
                 size="sm"
@@ -252,6 +331,15 @@ export function DslRuleBuilderPanel({
       />
 
       <div className="space-y-3.5 border-t border-line px-4 py-3.5 text-micro">
+        {parseWarnings.length > 0 ? (
+          <Notice tone="warn" title="部分已保存规则字段未能自动解析（已避免使用默认值静默覆盖）">
+            <ul className="list-disc space-y-0.5 pl-4 text-micro">
+              {parseWarnings.map((w, idx) => (
+                <li key={idx}>{w}</li>
+              ))}
+            </ul>
+          </Notice>
+        ) : null}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <label className="block min-w-0 lg:col-span-2">
             <span className="mb-1 block font-medium text-muted">规则名称</span>
@@ -266,10 +354,15 @@ export function DslRuleBuilderPanel({
           <label className="block min-w-0 lg:col-span-2">
             <span className="mb-1 block font-medium text-muted">目标股票池 / 主题分组</span>
             <select
+              aria-label="目标股票池 / 主题分组"
               value={dslUniverse}
               onChange={(e) => setDslUniverse(e.target.value)}
               className="w-full min-w-[160px] rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-micro text-ink outline-none focus:border-accent"
             >
+              {hasCustomUniverseOption ? (
+                <option value={dslUniverse}>已保存标的池 ({dslUniverse})</option>
+              ) : null}
+              {!dslUniverse ? <option value="">请选择目标股票池</option> : null}
               {groups.length > 0 ? (
                 <optgroup label={`主题分组（${groups.length} 组）`}>
                   {groups.map((g) => (

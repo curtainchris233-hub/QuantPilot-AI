@@ -162,12 +162,16 @@ export function useStrategyLabState() {
     (seed: CreatorEditSeed) => {
       if (seed.mode === "dsl") {
         setDslSeed({
+          sourceId: seed.sourceId,
           nameZh: seed.nameZh,
           universe: seed.universe,
           filter: seed.filter,
           orderBy: seed.orderBy,
           topN: seed.topN,
+          rebalance: seed.rebalance,
           weightScheme: seed.weightScheme,
+          rawSourceCode: seed.rawSourceCode,
+          parseWarnings: seed.parseWarnings,
         });
         handleCreateModeChange("dsl");
       } else {

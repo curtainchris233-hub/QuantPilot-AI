@@ -31,6 +31,7 @@ import {
 import { InfoTip, useToast } from "@/components/motion";
 import { useViewer } from "@/lib/viewer";
 import type { PortfolioDraftPrefill } from "@/components/PortfolioBacktestEvolutionPanel";
+import { parseSavedDslRuleSeed, type DslRebalance, type DslWeightScheme } from "@/features/strategy/dslRuleSeed";
 
 export type SingleBacktestPrefill = {
   symbol?: string;
@@ -41,12 +42,16 @@ export type SingleBacktestPrefill = {
 export type CreatorEditSeed =
   | {
       mode: "dsl";
+      sourceId?: number;
       nameZh: string;
       universe?: string;
       filter?: string;
       orderBy?: string;
       topN?: number;
-      weightScheme?: "equal" | "inverse_vol" | "score_weighted";
+      rebalance?: DslRebalance;
+      weightScheme?: DslWeightScheme;
+      rawSourceCode?: string;
+      parseWarnings?: string[];
     }
   | {
       mode: "sandbox";
@@ -237,6 +242,8 @@ export function UnifiedStrategyStudioPanel({
         kind: src.kind === "dsl_cross_section" ? "dsl_cross_section" : "strategy_v2",
         nameZh: src.name_zh,
         sourceCode: src.source_code,
+        universeRef: src.universe_ref || undefined,
+        benchmarkSymbol: src.benchmark_symbol || undefined,
         params: src.params || {},
         autoAction: "backtest",
       });
@@ -253,6 +260,12 @@ export function UnifiedStrategyStudioPanel({
         filter: typeof item.dsl_spec.filter === "string" ? item.dsl_spec.filter : undefined,
         orderBy: typeof item.dsl_spec.order_by === "string" ? item.dsl_spec.order_by : undefined,
         topN: typeof item.dsl_spec.top_n === "number" ? item.dsl_spec.top_n : undefined,
+        rebalance:
+          item.dsl_spec.rebalance === "weekly" ||
+          item.dsl_spec.rebalance === "monthly" ||
+          item.dsl_spec.rebalance === "daily"
+            ? item.dsl_spec.rebalance
+            : undefined,
         weightScheme:
           item.dsl_spec.weight_scheme === "equal" ||
           item.dsl_spec.weight_scheme === "inverse_vol" ||
@@ -769,18 +782,31 @@ export function UnifiedStrategyStudioPanel({
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() =>
-                            onEditInCreator({
-                              mode: selectedSource.kind === "dsl_cross_section" ? "dsl" : "sandbox",
-                              ...(selectedSource.kind === "dsl_cross_section"
-                                ? { nameZh: selectedSource.name_zh }
-                                : {
-                                    kind: selectedSource.kind === "indicator_v2" ? "indicator_v2" : "strategy_v2",
-                                    nameZh: selectedSource.name_zh,
-                                    sourceCode: selectedSource.source_code,
-                                  }),
-                            } as CreatorEditSeed)
-                          }
+                          onClick={() => {
+                            if (selectedSource.kind === "dsl_cross_section") {
+                              const parsedSeed = parseSavedDslRuleSeed(selectedSource);
+                              onEditInCreator({
+                                mode: "dsl",
+                                sourceId: parsedSeed.sourceId,
+                                nameZh: parsedSeed.nameZh || selectedSource.name_zh,
+                                universe: parsedSeed.universe,
+                                filter: parsedSeed.filter,
+                                orderBy: parsedSeed.orderBy,
+                                topN: parsedSeed.topN,
+                                rebalance: parsedSeed.rebalance,
+                                weightScheme: parsedSeed.weightScheme,
+                                rawSourceCode: parsedSeed.rawSourceCode,
+                                parseWarnings: parsedSeed.parseWarnings,
+                              });
+                            } else {
+                              onEditInCreator({
+                                mode: "sandbox",
+                                kind: selectedSource.kind === "indicator_v2" ? "indicator_v2" : "strategy_v2",
+                                nameZh: selectedSource.name_zh,
+                                sourceCode: selectedSource.source_code,
+                              });
+                            }
+                          }}
                           icon={<Code2 className="h-3.5 w-3.5" aria-hidden />}
                         >
                           在创建页编辑

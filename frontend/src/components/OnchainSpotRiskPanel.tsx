@@ -21,6 +21,7 @@ import {
   type DexPretradeCheckResult,
   type OnchainAssetItem,
 } from "@/lib/api";
+import { resolveTradingWriteCapabilities } from "@/lib/tradingWritePolicy";
 import { useViewer } from "@/lib/viewer";
 import { Collapsible, InfoTip, useToast } from "@/components/motion";
 import {
@@ -59,7 +60,8 @@ function shortAddr(addr: string): string {
 
 export default function OnchainSpotRiskPanel() {
   const { toast } = useToast();
-  const { canAccessPrivate } = useViewer();
+  const { canAccessPrivate, runtimeMode } = useViewer();
+  const writeCaps = resolveTradingWriteCapabilities(runtimeMode);
 
   const [assets, setAssets] = useState<OnchainAssetItem[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(true);
@@ -190,6 +192,10 @@ export default function OnchainSpotRiskPanel() {
 
   const handleUpsert = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!writeCaps.canMutateOnchainRegistry) {
+      toast({ tone: "warn", title: "本地研究模式已禁用", description: writeCaps.frozenAdminReasonZh });
+      return;
+    }
     setUpserting(true);
     try {
       const res = await upsertOnchainAssetApi({
@@ -517,6 +523,8 @@ export default function OnchainSpotRiskPanel() {
                       size="sm"
                       variant="secondary"
                       onClick={() => setShowUpsert((v) => !v)}
+                      disabled={!writeCaps.canMutateOnchainRegistry}
+                      title={!writeCaps.canMutateOnchainRegistry ? writeCaps.frozenAdminReasonZh : undefined}
                       icon={<Plus className="h-3.5 w-3.5" aria-hidden />}
                     >
                       {showUpsert ? "收起" : "登记合约"}
@@ -531,8 +539,16 @@ export default function OnchainSpotRiskPanel() {
               }
             />
 
+            {canAccessPrivate && !writeCaps.canMutateOnchainRegistry ? (
+              <div className="px-3 pb-2">
+                <Notice tone="info" title="本地研究模式已禁用链上注册表写入">
+                  {writeCaps.frozenAdminReasonZh}
+                </Notice>
+              </div>
+            ) : null}
+
             {canAccessPrivate ? (
-              <Collapsible open={showUpsert}>
+              <Collapsible open={showUpsert && writeCaps.canMutateOnchainRegistry}>
                 <form
                   onSubmit={handleUpsert}
                   className="mx-3 mb-3 space-y-2.5 rounded-control border border-accent/35 bg-panelAlt p-3"

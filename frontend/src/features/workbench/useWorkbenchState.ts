@@ -164,7 +164,7 @@ export function useWorkbenchState() {
     } catch (e) {
       const err = e as ApiError;
       setPulse((prev) =>
-        prev.state === "ready" && force
+        prev.state === "ready"
           ? prev
           : { state: "error", error: err?.message || "获取跨市场脉搏失败", code: err?.code },
       );
@@ -329,7 +329,9 @@ export function useWorkbenchState() {
   }, []);
 
   const handleAutoPulseTick = useCallback(() => {
-    void loadPulse(true);
+    // Non-blocking background refresh: reuse backend quote cache (refresh=false)
+    // so the 60s rhythm never forces cache bypass or triggers full-page reload states.
+    void loadPulse(false);
   }, [loadPulse]);
 
   const refreshAll = useCallback(async () => {

@@ -6,10 +6,12 @@ import hashlib
 import inspect
 import json
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
+import database
 from backtest.strategies import BaseStrategy, get_available_strategies
 from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal, ensure_bot_tables, ensure_monitor_tables, ensure_shadow_tables, ensure_strategy_tables
@@ -42,6 +44,9 @@ DEFAULT_FROZEN_THRESHOLDS: Dict[str, Any] = {
 }
 
 FORMAL_SIGNAL_STATES = frozenset({"VALIDATED", "SHADOW_RUNNING", "SHADOW_PASSED", "APPROVED_LIVE"})
+
+_registered_versions_lock = threading.Lock()
+_registered_versions_ready_engine_id: Optional[int] = None
 
 
 def _utc_naive_now() -> datetime:
@@ -343,14 +348,61 @@ def get_or_create_strategy_version(
         db.close()
 
 
-def ensure_registered_strategy_versions() -> List[Dict[str, Any]]:
-    """Seed baseline `v1` StrategyVersion rows for every registered strategy idempotently."""
+def ensure_registered_strategy_versions(*, skip_if_ready: bool = False) -> List[Dict[str, Any]]:
+    """Seed baseline `v1` StrategyVersion rows for every registered strategy idempotently in 1 query."""
+    global _registered_versions_ready_engine_id
+    eng_id = id(database.engine)
+    if skip_if_ready and _registered_versions_ready_engine_id == eng_id:
+        return []
+
     ensure_strategy_tables()
     catalog = get_available_strategies()
-    out: List[Dict[str, Any]] = []
-    for sid, meta in catalog.items():
-        out.append(get_or_create_strategy_version(sid, params=meta.get("default_params") or {}, timeframe="1d"))
-    return out
+    with _registered_versions_lock:
+        if skip_if_ready and _registered_versions_ready_engine_id == id(database.engine):
+            return []
+
+        expected_keys: Dict[str, tuple[str, str]] = {}
+        for sid, meta in catalog.items():
+            default_params = dict(meta.get("default_params") or {})
+            expected_keys[sid] = (
+                compute_strategy_code_hash(meta["class"]),
+                compute_params_hash(default_params, timeframe="1d"),
+            )
+
+        existing_by_key: Dict[tuple[str, str, str], StrategyVersion] = {}
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(StrategyVersion)
+                .filter(
+                    StrategyVersion.timeframe == "1d",
+                    StrategyVersion.strategy_id.in_(list(catalog.keys())),
+                )
+                .all()
+            )
+            for r in rows:
+                existing_by_key[(r.strategy_id, r.code_hash, r.params_hash)] = r
+            out: List[Dict[str, Any]] = []
+            missing_sids: List[str] = []
+            for sid in catalog.keys():
+                code_h, params_h = expected_keys[sid]
+                hit = existing_by_key.get((sid, code_h, params_h))
+                if hit is not None:
+                    if not skip_if_ready:
+                        out.append(serialize_strategy_version(hit))
+                else:
+                    missing_sids.append(sid)
+        finally:
+            db.close()
+
+        for sid in missing_sids:
+            meta = catalog[sid]
+            created = get_or_create_strategy_version(sid, params=meta.get("default_params") or {}, timeframe="1d")
+            if not skip_if_ready:
+                out.append(created)
+
+        _registered_versions_ready_engine_id = id(database.engine)
+        return out
 
 
 def get_cumulative_trials(strategy_id: str, market: Optional[str] = None) -> int:
@@ -540,23 +592,37 @@ def promote_version_to_shadow(
         db.close()
 
 
-def inspect_shadow_gate_for_version(ver: StrategyVersion, db) -> Dict[str, Any]:
+def inspect_shadow_gate_for_version(
+    ver: StrategyVersion,
+    db,
+    *,
+    sessions_by_id: Optional[Dict[int, ShadowSession]] = None,
+    latest_session_by_ver: Optional[Dict[int, ShadowSession]] = None,
+    trades_by_session: Optional[Dict[int, List[ShadowTrade]]] = None,
+) -> Dict[str, Any]:
     """Evaluate Stage 11 Shadow Verification gate for a StrategyVersion."""
-    ensure_shadow_tables()
+    if sessions_by_id is None:
+        ensure_shadow_tables()
     thresh = _parse_json(ver.frozen_thresholds_json, DEFAULT_FROZEN_THRESHOLDS)
     min_days = int(thresh.get("min_shadow_days") or 14)
     min_trades = int(thresh.get("min_shadow_trades") or 10)
 
     sess: Optional[ShadowSession] = None
-    if ver.linked_shadow_session_id:
-        sess = db.query(ShadowSession).filter_by(id=ver.linked_shadow_session_id).first()
-    if sess is None:
-        sess = (
-            db.query(ShadowSession)
-            .filter(ShadowSession.strategy_version_id == ver.id)
-            .order_by(ShadowSession.id.desc())
-            .first()
-        )
+    if sessions_by_id is not None and latest_session_by_ver is not None:
+        if ver.linked_shadow_session_id:
+            sess = sessions_by_id.get(int(ver.linked_shadow_session_id))
+        if sess is None:
+            sess = latest_session_by_ver.get(int(ver.id))
+    else:
+        if ver.linked_shadow_session_id:
+            sess = db.query(ShadowSession).filter_by(id=ver.linked_shadow_session_id).first()
+        if sess is None:
+            sess = (
+                db.query(ShadowSession)
+                .filter(ShadowSession.strategy_version_id == ver.id)
+                .order_by(ShadowSession.id.desc())
+                .first()
+            )
     if sess is None:
         return {
             "passed": False,
@@ -568,7 +634,11 @@ def inspect_shadow_gate_for_version(ver: StrategyVersion, db) -> Dict[str, Any]:
             "min_trades": min_trades,
         }
 
-    trades = db.query(ShadowTrade).filter_by(session_id=sess.id).all()
+    trades = (
+        trades_by_session.get(int(sess.id), [])
+        if trades_by_session is not None
+        else db.query(ShadowTrade).filter_by(session_id=sess.id).all()
+    )
     closed = [t for t in trades if t.pnl is not None]
     now = _utc_naive_now()
     elapsed_days = max(0.0, (now - sess.created_at).total_seconds() / 86400.0) if sess.created_at else 0.0
@@ -1184,19 +1254,34 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
     """Build objective Strategy Research Center leaderboard & Continue-vs-Retire governance triage."""
     ensure_strategy_tables()
     ensure_shadow_tables()
-    ensure_registered_strategy_versions()
+    ensure_registered_strategy_versions(skip_if_ready=True)
 
     db = SessionLocal()
     try:
         versions = db.query(StrategyVersion).order_by(StrategyVersion.updated_at.desc(), StrategyVersion.id.desc()).all()
-        validations = {
-            r.id: r
-            for r in db.query(StrategyValidationReport).all()
-        }
-        # Also map latest validation per version
+        if len(versions) < len(get_available_strategies()):
+            db.close()
+            ensure_registered_strategy_versions(skip_if_ready=False)
+            db = SessionLocal()
+            versions = db.query(StrategyVersion).order_by(StrategyVersion.updated_at.desc(), StrategyVersion.id.desc()).all()
+        all_validations = db.query(StrategyValidationReport).order_by(StrategyValidationReport.id.asc()).all()
+        validations = {r.id: r for r in all_validations}
         latest_val_by_ver: Dict[int, StrategyValidationReport] = {}
-        for r in db.query(StrategyValidationReport).order_by(StrategyValidationReport.id.asc()).all():
+        for r in all_validations:
             latest_val_by_ver[r.strategy_version_id] = r
+
+        # Bulk-load shadow sessions & trades once instead of 2-3 N+1 queries per StrategyVersion
+        all_sessions = db.query(ShadowSession).order_by(ShadowSession.id.asc()).all()
+        sessions_by_id: Dict[int, ShadowSession] = {int(s.id): s for s in all_sessions}
+        latest_session_by_ver: Dict[int, ShadowSession] = {}
+        for s in all_sessions:
+            if s.strategy_version_id is not None:
+                latest_session_by_ver[int(s.strategy_version_id)] = s
+        trades_by_session: Dict[int, List[ShadowTrade]] = {}
+        if all_sessions:
+            sess_ids = list(sessions_by_id.keys())
+            for tr in db.query(ShadowTrade).filter(ShadowTrade.session_id.in_(sess_ids)).all():
+                trades_by_session.setdefault(int(tr.session_id), []).append(tr)
 
         trial_counts_by_strat: Dict[str, int] = {}
         failed_by_strat: Dict[str, int] = {}
@@ -1227,7 +1312,13 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
         for ver in versions:
             v_dict = serialize_strategy_version(ver)
             val = validations.get(ver.latest_validation_id) if ver.latest_validation_id else latest_val_by_ver.get(ver.id)
-            shadow_gate = inspect_shadow_gate_for_version(ver, db)
+            shadow_gate = inspect_shadow_gate_for_version(
+                ver,
+                db,
+                sessions_by_id=sessions_by_id,
+                latest_session_by_ver=latest_session_by_ver,
+                trades_by_session=trades_by_session,
+            )
             drift = drift_by_ver.get(ver.id)
             cum_trials = trial_counts_by_strat.get(ver.strategy_id, 0)
 

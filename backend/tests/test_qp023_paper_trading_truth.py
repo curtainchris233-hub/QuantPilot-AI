@@ -49,6 +49,17 @@ def qp023_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(database, "resolve_user_data_dir", lambda: None)
     database.rebind_database_engine(f"sqlite:///{tmp_path / 'qp023.sqlite3'}")
     database.init_db()
+    monkeypatch.setattr(
+        execution_service.gateway,
+        "get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 100.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     client = TestClient(app)
     try:
         yield client
@@ -93,6 +104,17 @@ def test_normal_fill_cash_and_fill_ledgers_reconcile_without_live_adapter(
     assert order["environment"] == "PAPER"
     assert adapter_calls and set(adapter_calls) == {"local_paper"}
 
+    monkeypatch.setattr(
+        execution_service.gateway,
+        "get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 110.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+        },
+    )
     sell_response = qp023_client.post(
         "/api/trading/orders/intent",
         json=_order_payload(
@@ -119,8 +141,10 @@ def test_normal_fill_cash_and_fill_ledgers_reconcile_without_live_adapter(
                 fill.notional - fill.commission
             )
             assert fill.cash_after == pytest.approx(expected_cash, abs=1e-4)
-        assert simulated[0].filled_price == pytest.approx(100.0 * (1.0 + 0.0003), abs=1e-9)
-        assert simulated[1].filled_price == pytest.approx(110.0 * (1.0 - 0.0003), abs=1e-9)
+        # Limit orders include slippage without ever breaching user limit price:
+        # BUY LIMIT @ 100.0 (market 100.0) caps at 100.0; SELL LIMIT @ 110.0 (market 110.0) floors at 110.0.
+        assert simulated[0].filled_price == pytest.approx(100.0, abs=1e-9)
+        assert simulated[1].filled_price == pytest.approx(110.0, abs=1e-9)
         assert simulated[0].commission == pytest.approx(1.0)
         assert simulated[1].commission == pytest.approx(1.0)
 
