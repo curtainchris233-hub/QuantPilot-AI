@@ -222,6 +222,155 @@ def _call_llm_synthesis(
         return None, "error_fallback", err_msg
 
 
+_STANCE_LABEL: Dict[str, str] = {"BULLISH": "偏多", "NEUTRAL": "中性", "BEARISH": "偏空"}
+
+
+def _research_stance(
+    decision: Dict[str, Any],
+    inv_score: float,
+    tim_score: float,
+    rsk_score: float,
+) -> str:
+    """把研究结论压成三档立场（确定性规则，可被测试与审计）。
+
+    与决策矩阵同源：阈值优先取 decision["thresholds"]，改配置即改口径。
+    - L1 或风险 >= L1 警戒线 → 偏空；
+    - L2 或 (投资 >= L2 线 且 时机 >= L2 线 且 风险 <= L2 线) → 偏多；
+    - 其余 → 中性。
+    """
+    thresholds = (decision or {}).get("thresholds") or {}
+    l1_risk = float(thresholds.get("l1_max_risk_trigger", 75.0))
+    l2_inv = float(thresholds.get("l2_min_investment", 75.0))
+    l2_tim = float(thresholds.get("l2_min_timing", 68.0))
+    l2_risk = float(thresholds.get("l2_max_risk", 45.0))
+    level = str((decision or {}).get("level") or "").upper()
+    if level == "L1" or rsk_score >= l1_risk:
+        return "BEARISH"
+    if level == "L2" or (inv_score >= l2_inv and tim_score >= l2_tim and rsk_score <= l2_risk):
+        return "BULLISH"
+    return "NEUTRAL"
+
+
+def _signal_direction(action: Optional[str]) -> str:
+    act = str(action or "").strip().upper()
+    if act in ("ENTRY", "INCREASE", "BUY", "LONG"):
+        return "LONG"
+    if act in ("EXIT", "REDUCE", "SELL", "STOP", "CLOSE"):
+        return "EXIT"
+    return "UNKNOWN"
+
+
+def _latest_formal_signal(
+    canonical: str,
+) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """最新一条策略账本信号，返回 `(signal, error)`。
+
+    必须区分"没有信号"与"账本读不到"：前者是 NO_FORMAL_SIGNAL，后者只能说
+    账本不可用，绝不能把取数失败写成"没有信号"（红线：缺数据不得伪装成结论）。
+    """
+    try:
+        from engine.deployments.deployment_runner import list_formal_signals_ledger
+
+        res = list_formal_signals_ledger(symbol=canonical, limit=1)
+        items = res.get("items") or []
+        if items and isinstance(items[0], dict):
+            return items[0], None
+        return None, None
+    except Exception as exc:  # 账本不可用不应影响研究简报
+        logger.debug("Research signal ledger unavailable for %s: %s", canonical, exc)
+        return None, type(exc).__name__
+
+
+def _signal_consistency(
+    stance: str,
+    signal: Optional[Dict[str, Any]],
+    ledger_error: Optional[str] = None,
+) -> Dict[str, Any]:
+    """研究立场与策略账本的方向对照。
+
+    严格区分"正式策略信号"与"研究观察"：只有 classification == "FORMAL" 才叫正式信号。
+    方向相反时按更保守的一方处理，并如实写"冲突"，不强行统一口径。
+    """
+    label = _STANCE_LABEL.get(stance, "中性")
+    if ledger_error:
+        return {
+            "research_stance": stance,
+            "research_stance_label_zh": label,
+            "status": "LEDGER_UNAVAILABLE",
+            "status_label_zh": "账本不可用",
+            "formal": False,
+            "formal_signal": None,
+            "explanation_zh": (
+                f"无法读取策略账本（{ledger_error}），本次不能判断研究结论与信号是否一致；"
+                "这不等同于「没有信号」。"
+            ),
+        }
+    if not signal:
+        return {
+            "research_stance": stance,
+            "research_stance_label_zh": label,
+            "status": "NO_FORMAL_SIGNAL",
+            "status_label_zh": "无策略信号",
+            "formal": False,
+            "formal_signal": None,
+            "explanation_zh": "策略账本当前没有该标的的信号可对照；本结论仅为研究观察。",
+        }
+
+    classification = str(signal.get("classification") or "").upper()
+    is_formal = classification == "FORMAL"
+    prefix = "正式策略信号" if is_formal else "研究观察信号"
+    direction = _signal_direction(signal.get("action"))
+    formal = {
+        "id": signal.get("id"),
+        "uid": signal.get("signal_uid"),
+        "strategy_name_zh": signal.get("strategy_name_zh"),
+        "classification": classification,
+        "is_formal": is_formal,
+        "action": signal.get("action"),
+        "direction": direction,
+        "bar_date": signal.get("bar_date"),
+        "valid_until_date": signal.get("valid_until_date"),
+        "timeframe": signal.get("timeframe"),
+        "reference_price": signal.get("reference_price"),
+        "invalidation_price": signal.get("invalidation_price"),
+        "opportunity_status": signal.get("opportunity_status"),
+        "reason_zh": signal.get("reason_zh"),
+    }
+
+    if stance == "NEUTRAL":
+        status, status_label = "RESEARCH_NEUTRAL", "研究未确认"
+        explanation = (
+            f"研究立场中性；最新{prefix}为 {signal.get('action')}（{signal.get('bar_date')}），"
+            "未形成同向确认。"
+        )
+    elif direction == "UNKNOWN":
+        status, status_label = "UNKNOWN_DIRECTION", "方向未标注"
+        explanation = f"最新{prefix}未标注可比较的方向（action={signal.get('action')}）。"
+    elif (stance == "BULLISH" and direction == "LONG") or (
+        stance == "BEARISH" and direction == "EXIT"
+    ):
+        status, status_label = "ALIGNED", "方向一致"
+        explanation = (
+            f"研究立场{label}，与最新{prefix}（{signal.get('action')}，{signal.get('bar_date')}）方向一致。"
+        )
+    else:
+        status, status_label = "CONFLICT", "方向冲突"
+        explanation = (
+            f"研究立场{label}，但最新{prefix}为 {signal.get('action')}（{signal.get('bar_date')}）："
+            "两者方向相反，按更保守的一方处理。"
+        )
+
+    return {
+        "research_stance": stance,
+        "research_stance_label_zh": label,
+        "status": status,
+        "status_label_zh": status_label,
+        "formal": is_formal,
+        "formal_signal": formal,
+        "explanation_zh": explanation,
+    }
+
+
 def generate_research_brief(
     raw_symbol: str,
     force_refresh: bool = False,
@@ -354,6 +503,14 @@ def generate_research_brief(
     tim_score = score_res["timing_score"]
     rsk_score = score_res["risk_score"]
     comp_score = score_res["composite_score"]
+
+    # 研究立场 vs 策略账本：只做对照，不强行统一；正式信号与研究观察严格区分。
+    _latest_signal, _ledger_error = _latest_formal_signal(canonical)
+    signal_consistency = _signal_consistency(
+        _research_stance(decision, inv_score, tim_score, rsk_score),
+        _latest_signal,
+        _ledger_error,
+    )
     consensus = score_res.get("consensus") or {}
     digestion = score_res.get("valuation_digestion") or {}
     inv_bd = (score_res.get("breakdown") or {}).get("investment") or {}
@@ -563,6 +720,8 @@ def generate_research_brief(
             "content": (
                 f"综合评分 {comp_score:.1f}/100，触发 {decision['level']} ({decision['type']})："
                 f"{decision['rationale']}（仅作规则复核参考，非买入指令）[E6]。"
+                f"策略账本对照：{signal_consistency['status_label_zh']} —— "
+                f"{signal_consistency['explanation_zh']}"
             ),
             "evidence_refs": ["E6"],
         },
@@ -758,6 +917,7 @@ def generate_research_brief(
         "llm_status": llm_status,
         "llm_error": llm_error,
         "executive_summary": executive_summary,
+        "signal_consistency": signal_consistency,
         "evidences": evidences,
         "ten_dimensions": ten_dimensions,
         "facts": facts,

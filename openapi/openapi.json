@@ -14904,6 +14904,18 @@
             ],
             "title": "Name"
           },
+          "signal_consistency": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Consistency"
+          },
           "symbol": {
             "title": "Symbol",
             "type": "string"

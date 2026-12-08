@@ -461,6 +461,38 @@ def test_t3_18b_research_scores_equal_the_canonical_rating_api(client, provider_
     assert ev["data_quality"]["bar_window"] == "closed_only"
     assert ev["data_quality"]["unclosed_bars_dropped"] >= 0
     assert ev["score_kind"] == "rating"
+
+    # 研究立场必须与策略账本对照，并把结论写进第 9 维（不能研报说多、信号说空却无人提示）。
+    consistency = research["signal_consistency"]
+    assert consistency["status"] in {
+        "NO_FORMAL_SIGNAL",
+        "ALIGNED",
+        "CONFLICT",
+        "RESEARCH_NEUTRAL",
+        "UNKNOWN_DIRECTION",
+        "LEDGER_UNAVAILABLE",
+    }
+    assert consistency["research_stance"] in {"BULLISH", "NEUTRAL", "BEARISH"}
+    decision = research["scores"]["decision"]
+    expected_stance = (
+        "BEARISH"
+        if decision["level"] == "L1"
+        or research["scores"]["risk_score"] >= float(decision["thresholds"]["l1_max_risk_trigger"])
+        else (
+            "BULLISH"
+            if decision["level"] == "L2"
+            or (
+                research["scores"]["investment_score"] >= float(decision["thresholds"]["l2_min_investment"])
+                and research["scores"]["timing_score"] >= float(decision["thresholds"]["l2_min_timing"])
+                and research["scores"]["risk_score"] <= float(decision["thresholds"]["l2_max_risk"])
+            )
+            else "NEUTRAL"
+        )
+    )
+    assert consistency["research_stance"] == expected_stance
+    matrix_dim = next(d for d in research["ten_dimensions"] if d["index"] == 9)
+    assert "策略账本对照" in matrix_dim["content"]
+
     # 6D research view must not claim to be the rating.
     qa = client.get("/api/engine/quant-analysis/NVDA")
     if qa.status_code == 200:

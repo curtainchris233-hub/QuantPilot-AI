@@ -2272,6 +2272,7 @@ export interface components {
       market?: string | null;
       market_timezone?: string | null;
       name?: string | null;
+      signal_consistency?: Record<string, unknown> | null;
       symbol: string;
       ten_dimensions?: Array<Record<string, unknown>> | null;
       [key: string]: unknown;

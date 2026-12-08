@@ -24,6 +24,8 @@ class ResearchBriefResponse(FlexibleSchema):
     facts: List[Dict[str, Any]] = []
     inferences: List[Dict[str, Any]] = []
     falsification_conditions: List[Any] = []
+    #: 研究立场与策略账本的一致性（五态 + 正式/观察区分 + 人话解释）。
+    signal_consistency: Optional[Dict[str, Any]] = None
     ten_dimensions: Optional[List[Dict[str, Any]]] = None
     ai_interpretation: Optional[Dict[str, Any]] = None
 
