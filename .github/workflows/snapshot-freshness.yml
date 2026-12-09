@@ -1,0 +1,27 @@
+name: Public Snapshot Freshness Watchdog
+
+# W3：定时任务漏跑时，页面仍返回 200 且「看起来有数据」。
+# 这个看门狗只做一件事：快照过期就报警，避免把过期数据当最新行情。
+
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freshness:
+    name: Check public snapshot age
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the public snapshot
+        run: curl -fsS --max-time 25 https://quantpilot-web.871238480.workers.dev/api/market/overview -o /tmp/overview.json
+      - name: Fail if the public snapshot is stale
+        run: python scripts/check_snapshot_freshness.py --input-json /tmp/overview.json --max-age-hours 36
