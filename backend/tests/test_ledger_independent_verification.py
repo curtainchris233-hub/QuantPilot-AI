@@ -29,11 +29,46 @@ def _init() -> None:
 
 
 def test_seeded_ledger_is_self_consistent():
-    result = ledger.verify()
-    assert result["deployments"] >= 1
-    failures = [item for item in result["checks"] if item["level"] == "FAIL"]
-    assert failures == [], failures
-    assert result["ok"] is True
+    """不依赖本机残留数据：自建一个无成交、现金=净值的部署，必须通过复算。
+
+    CI 上是全新数据库；旧断言要求"至少一个部署"，在干净环境会失败。
+    """
+    db = database.SessionLocal()
+    try:
+        dep = EngineDeployment(
+            name_zh="账本自检-空账户",
+            version_id=999_000,
+            mode="VIRTUAL_PAPER",
+            universe_ref="custom",
+            benchmark_symbol="QQQ",
+            timeframe="1d",
+            initial_capital=100000.0,
+            cash=100000.0,
+            current_equity=100000.0,
+            peak_equity=100000.0,
+            status="RUNNING",
+            guardian_state="HEALTHY",
+        )
+        db.add(dep)
+        db.commit()
+        db.refresh(dep)
+        dep_id = int(dep.id)
+    finally:
+        db.close()
+
+    try:
+        result = ledger.verify(deployment_id=dep_id)
+        assert result["deployments"] == 1
+        failures = [item for item in result["checks"] if item["level"] == "FAIL"]
+        assert failures == [], failures
+        assert result["ok"] is True
+    finally:
+        db = database.SessionLocal()
+        try:
+            db.query(EngineDeployment).filter(EngineDeployment.id == dep_id).delete()
+            db.commit()
+        finally:
+            db.close()
 
 
 def test_tampered_equity_is_detected():
