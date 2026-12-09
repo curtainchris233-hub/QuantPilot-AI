@@ -467,6 +467,21 @@ def _last_expected_trading_day(today_local: date) -> date:
     return today_local
 
 
+def _contract_interval(raw_interval: str) -> str:
+    """Map a user interval to the contract's token.
+
+    `1M` (monthly) and `1m` (one minute) differ only by case, so the raw string must be
+    inspected before lowercasing; otherwise monthly bars are judged as one-minute bars.
+    """
+    raw = str(raw_interval or "1d").strip()
+    if raw in ("1M", "1MO", "1Mo"):
+        return "1mo"
+    low = raw.lower()
+    if low in ("1w", "1wk"):
+        return "1wk"
+    return low
+
+
 def _is_bar_closed_for_market(bar_date_str: str, market: Optional[str], now_utc: Optional[datetime] = None) -> bool:
     """Return True if the daily bar `bar_date_str` has completed its trading session."""
     try:
@@ -2343,6 +2358,9 @@ class MarketDataGateway:
             interval=interval,
             force_refresh=force_refresh,
         )
+        if (interval or "").strip().lower() in ("4h", "240m") and bars:
+            bars = self._enforce_4h_contract(symbol, bars)
+        bars = self._audit_outgoing_bars(symbol, interval or "1d", bars)
         if not closed_only or not bars:
             return bars
         mkt = prov.get("market")
@@ -2368,22 +2386,121 @@ class MarketDataGateway:
         closed_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """Unified OHLCV bar accessor (`1d`/`1wk`/`1mo`/`1m`/`5m`/`15m`/`30m`/`1h`/`4h`)."""
-        raw_iv = (interval or "1d").strip().lower()
-        if raw_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m"):
+        raw_interval_text = (interval or "1d").strip()
+        raw_iv = raw_interval_text.lower()
+        # "1M" is monthly; lowercasing first would turn it into one-minute data.
+        if raw_interval_text not in ("1M", "1MO", "1Mo") and raw_iv in (
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "60m",
+            "1h",
+            "4h",
+            "240m",
+        ):
             bars, _ = self.get_trend_bars(
                 symbol,
                 interval=raw_iv,
                 period=period,
                 force_refresh=force_refresh,
             )
+            if raw_iv in ("4h", "240m"):
+                # The cache path can hold a series produced before the contract existed,
+                # so the 4h gate must sit on the way out, not only on aggregation.
+                bars = self._enforce_4h_contract(symbol, bars)
+            return self._audit_outgoing_bars(symbol, raw_interval_text, bars)
+
+    #: Violations that make a series unusable as *evidence* (as opposed to merely thin).
+    _HARD_BAR_VIOLATIONS = frozenset(
+        {
+            "OHLC_INVALID",
+            "DUPLICATE_TIMESTAMP",
+            "UNSORTED",
+            "NON_POSITIVE_PRICE",
+            "NEGATIVE_VOLUME",
+            "INTERVAL_MISMATCH",
+            "MISSING_FIELD",
+            "TIME_UNPARSEABLE",
+        }
+    )
+
+    def _audit_outgoing_bars(
+        self, symbol: str, interval: str, bars: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """W1 §04: chart, scoring and backtest must share one bar contract.
+
+        Hard violations (inverted OHLC, duplicate timestamps, a daily series labelled 4h,
+        non-positive prices) are refused here instead of being multiplied by every caller.
+        Soft issues (thin history, coverage gaps, inferred daily close) stay as warnings so a
+        newly listed symbol still charts — but they are reported, never hidden.
+        """
+        if not bars:
             return bars
-        return self.get_historical_bars(
+        from data_gateway.bar_contract import audit_bars
+
+        audit = audit_bars(bars, interval=_contract_interval(interval), symbol=symbol)
+        hard = [
+            issue
+            for issue in audit["issues"]
+            if issue["severity"] == "error" and issue["code"] in self._HARD_BAR_VIOLATIONS
+        ]
+        if hard:
+            raise ValueError(
+                f"{symbol} {interval} 行情不满足契约：" + "; ".join(f"[{i['code']}] {i['detail']}" for i in hard)[:400]
+            )
+        return bars
+
+    def _enforce_4h_contract(self, symbol: str, bars: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Every 4h series leaving the gateway must satisfy the bar contract."""
+        from data_gateway.bar_contract import audit_bars
+        from data_gateway.bar_validation import UnsupportedAggregationError
+
+        if not bars:
+            # Empty is "no data", which callers already report as INTERVAL_UNAVAILABLE.
+            return bars
+        audit = audit_bars(bars, interval="4h", symbol=symbol)
+        if not audit["ok"]:
+            codes = [issue["code"] for issue in audit["issues"] if issue["severity"] == "error"]
+            raise UnsupportedAggregationError(
+                "INVALID_4H_SERIES",
+                "4h 序列不满足行情契约（" + ", ".join(codes) + "），按不可用处理，不以日线冒充。",
+            )
+        return bars
+        bars = self.get_historical_bars(
             symbol,
             period=period,
             interval=interval,
             force_refresh=force_refresh,
             closed_only=closed_only,
         )
+        return self._stamp_daily_closed_flags(symbol, interval, bars)
+
+    def _stamp_daily_closed_flags(
+        self, symbol: str, interval: str, bars: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """D2: make `is_closed` explicit on every daily/weekly bar.
+
+        Providers return daily bars without a closure flag, so each consumer had to guess
+        (and one of them guessed wrong during the session). Stamping it here means the
+        chart, the rating engine and the backtest all read the same boolean.
+        """
+        raw_iv = (interval or "1d").strip().lower()
+        if raw_iv not in ("1d", "1wk", "1mo") or not bars:
+            return bars
+        try:
+            market = resolve_symbol_identity(symbol)["market"]
+        except Exception:
+            market = None
+        now_utc = datetime.now(timezone.utc)
+        out: List[Dict[str, Any]] = []
+        for bar in bars:
+            if bar.get("is_closed") is not None or bar.get("closed") is not None:
+                out.append(bar)
+                continue
+            closed = _is_bar_closed_for_market(str(bar.get("date") or ""), market, now_utc)
+            out.append({**bar, "is_closed": closed, "closed": closed})
+        return out
 
     def get_trend_bars(
         self,
@@ -2463,12 +2580,29 @@ class MarketDataGateway:
                     market=ident["market"],
                     require_closed=True,
                 )
-                if not aggregation.bars:
+                from data_gateway.bar_validation import (
+                    UnsupportedAggregationError,
+                    four_hour_unavailable_reason,
+                    has_usable_4h_history,
+                )
+
+                if not has_usable_4h_history(aggregation):
+                    raise UnsupportedAggregationError(
+                        aggregation.error_code or "INSUFFICIENT_4H_HISTORY",
+                        four_hour_unavailable_reason(aggregation),
+                        aggregation,
+                    )
+                from data_gateway.bar_contract import audit_bars as _audit_contract
+
+                _contract = _audit_contract(aggregation.bars, interval="4h", symbol=canonical)
+                if not _contract["ok"]:
+                    _bad = [i["code"] for i in _contract["issues"] if i["severity"] == "error"]
                     from data_gateway.bar_validation import UnsupportedAggregationError
 
                     raise UnsupportedAggregationError(
-                        aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
-                        aggregation.error_message or "60m source bars cannot form complete 4h bars",
+                        "INVALID_4H_SERIES",
+                        f"聚合出的 4h 序列不满足行情契约（{', '.join(_bad)}），按不可用处理，不以日线冒充："
+                        + "; ".join(i["detail"] for i in _contract["issues"] if i["severity"] == "error")[:300],
                         aggregation,
                     )
                 return BarFetchResult(
@@ -2952,13 +3086,28 @@ class MarketDataGateway:
                                 market=ident["market"],
                                 require_closed=True,
                             )
-                            if not aggregation.bars:
-                                from data_gateway.bar_validation import UnsupportedAggregationError
+                            from data_gateway.bar_validation import (
+                                UnsupportedAggregationError,
+                                four_hour_unavailable_reason,
+                                has_usable_4h_history,
+                            )
 
+                            if not has_usable_4h_history(aggregation):
                                 raise UnsupportedAggregationError(
-                                    aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
-                                    aggregation.error_message
-                                    or "60m source bars cannot form complete 4h bars",
+                                    aggregation.error_code or "INSUFFICIENT_4H_HISTORY",
+                                    four_hour_unavailable_reason(aggregation),
+                                    aggregation,
+                                )
+                            from data_gateway.bar_contract import audit_bars as _audit_contract2
+
+                            _contract2 = _audit_contract2(aggregation.bars, interval="4h", symbol=canonical)
+                            if not _contract2["ok"]:
+                                _bad2 = [i["code"] for i in _contract2["issues"] if i["severity"] == "error"]
+                                raise UnsupportedAggregationError(
+                                    "INVALID_4H_SERIES",
+                                    "聚合出的 4h 序列不满足行情契约（"
+                                    + ", ".join(_bad2)
+                                    + "），按不可用处理，不以日线冒充。",
                                     aggregation,
                                 )
                             fetched_bars = list(aggregation.bars)

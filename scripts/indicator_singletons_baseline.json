@@ -1,0 +1,7 @@
+{
+  "backend/backtest/metrics.py": 6,
+  "backend/engine/indicators_builtin.py": 1,
+  "backend/strategy_lab/indicators.py": 5,
+  "frontend/cloudflare-quant-engine.mjs": 18,
+  "frontend/src/features/trend/trendHelpers.ts": 1
+}

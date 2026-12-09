@@ -167,14 +167,11 @@ def test_get_trend_bars_uses_tencent_60m_fallback_for_a_share_4h(monkeypatch):
     monkeypatch.setattr(local_market_store, "commit_snapshot", lambda **kwargs: {"source_id": "x", "dataset_version": "v1"})
     monkeypatch.setattr(local_market_store, "query_snapshot", lambda *args, **kwargs: None)
 
-    bars, provenance = gateway_singleton.get_trend_bars("600519.SH", interval="4h", force_refresh=True)
-    assert calls["tencent"] == 1, "the Tencent 60m feed must be tried as a fallback"
-    assert len(bars) == 1, bars
-    assert "tencent_cn_toolkit" in provenance["fallback_chain_tried"]
-    assert provenance["aggregation"]["aggregated_count"] == 1
-    bucket = bars[0]
-    assert bucket["bucket_minutes"] == 240
-    assert bucket["volume"] == pytest.approx(400.0)
+    # W1: 单日 4 根 60m 只能凑出 1 个 4h 桶，按新口径属于「不可用」，
+    # 不得把 1 根 K 线当历史交给评分/回测。
+    bars, _provenance = gateway_singleton.get_trend_bars("600519.SH", interval="4h", force_refresh=True)
+    assert calls["tencent"] == 1, "the Tencent 60m feed must still be tried as a fallback"
+    assert bars == [], "不足 20 个可对齐桶时不得返回 4h 序列"
 
 
 def test_hk_tencent_60m_keeps_time():

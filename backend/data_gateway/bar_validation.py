@@ -579,6 +579,24 @@ def _aggregate_group(
     }, None
 
 
+#: A 4h series shorter than this cannot support rating or backtesting. One or two tiny
+#: buckets (for example lunch-break markets where the 240-minute boundary cannot align with
+#: hourly source bars) must be reported as unavailable rather than served as history.
+MIN_USABLE_4H_BARS = 20
+
+
+def has_usable_4h_history(result: "AggregationResult") -> bool:
+    return bool(result.bars) and len(result.bars) >= MIN_USABLE_4H_BARS
+
+
+def four_hour_unavailable_reason(result: "AggregationResult") -> str:
+    produced = len(result.bars or [])
+    return (
+        f"该市场只产生 {produced} 根可对齐的 4h 桶（午休等交易时段结构导致 240 分钟边界无法与小时线对齐），"
+        f"少于可用的 {MIN_USABLE_4H_BARS} 根。按不可用处理，不以少量 K 线充数。"
+    )
+
+
 def aggregate_60m_bars_to_4h_result(
     bars_60m: List[Dict[str, Any]],
     tz_name: str,
