@@ -2334,6 +2334,38 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
     }
   }
 
+  // W2/Q06: when the Python backend is available, public compute is served by it so the
+  // same strategy inputs cannot produce two different answers (edge JS vs Python).
+  // Falls back to the edge engine if the backend is unreachable, and the response always
+  // declares which engine produced it.
+  if (env.PUBLIC_BACKEND_COMPUTE === "true" && PUBLIC_STATELESS_POST_PATHS.has(pathStr.toLowerCase())) {
+    const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
+    if (backendUrl && !isLoopbackUrl(backendUrl)) {
+      const headers = new Headers(request.headers);
+      headers.delete("host");
+      if (env.INTERNAL_SERVICE_SECRET) {
+        headers.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
+      }
+      if (!headers.has("X-QuantPilot-User-Role")) headers.set("X-QuantPilot-User-Role", "public");
+      try {
+        const upstream = await fetchImpl(`${backendUrl}/api/${pathStr}${url.search}`, {
+          method,
+          headers,
+          body: method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer(),
+          signal: AbortSignal.timeout(25_000),
+        });
+        if (upstream.ok) {
+          const respHeaders = new Headers(upstream.headers);
+          respHeaders.set("x-quantpilot-engine", "python-backend");
+          respHeaders.set("cache-control", "no-store");
+          return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+        }
+      } catch {
+        // fall through to the edge implementation below
+      }
+    }
+  }
+
   const showcaseResp = await handlePublicShowcaseRoute(request, env, url, pathStr, method, fetchImpl);
   if (showcaseResp) return showcaseResp;
 
