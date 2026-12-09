@@ -198,3 +198,43 @@ def test_single_bar_cannot_claim_a_usable_period():
     result = audit_bars(_intraday(count=1), interval="4h")
     assert result["ok"] is False
     assert "INSUFFICIENT_HISTORY" in _codes(result)
+
+
+def _hk_hourly_days(days: int = 10) -> list[dict]:
+    """Hong Kong 60m bars: 09:30-12:00 + 13:00-16:00, i.e. a lunch break in the middle."""
+    bars = []
+    for day in range(days):
+        base = datetime(2026, 11, 2, 9, 30, 0) + timedelta(days=day)
+        for hour, minute in ((9, 30), (10, 30), (11, 30), (13, 30), (14, 30), (15, 30)):
+            ts = base.replace(hour=hour, minute=minute)
+            price = 100.0 + day + hour / 10.0
+            bars.append(
+                {
+                    "date": ts.strftime("%Y-%m-%d %H:%M"),
+                    "open": price,
+                    "high": price + 1,
+                    "low": price - 1,
+                    "close": price + 0.5,
+                    "volume": 1000,
+                    "is_closed": True,
+                }
+            )
+    return bars
+
+
+def test_lunch_break_market_cannot_fake_a_4h_history():
+    """W1/D1: 午休市场产生不了足够的 4h 桶时，必须报不可用，而不是交出一根 K 线。"""
+    from data_gateway.bar_validation import (
+        MIN_USABLE_4H_BARS,
+        aggregate_60m_bars_to_4h_result,
+        four_hour_unavailable_reason,
+        has_usable_4h_history,
+    )
+
+    result = aggregate_60m_bars_to_4h_result(
+        _hk_hourly_days(10), "Asia/Hong_Kong", market="hk_equity", require_closed=True
+    )
+    assert not has_usable_4h_history(result)
+    assert len(result.bars) < MIN_USABLE_4H_BARS
+    reason = four_hour_unavailable_reason(result)
+    assert "4h" in reason and "不可用" in reason

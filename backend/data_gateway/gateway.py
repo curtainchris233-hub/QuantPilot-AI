@@ -2463,12 +2463,29 @@ class MarketDataGateway:
                     market=ident["market"],
                     require_closed=True,
                 )
-                if not aggregation.bars:
+                from data_gateway.bar_validation import (
+                    UnsupportedAggregationError,
+                    four_hour_unavailable_reason,
+                    has_usable_4h_history,
+                )
+
+                if not has_usable_4h_history(aggregation):
+                    raise UnsupportedAggregationError(
+                        aggregation.error_code or "INSUFFICIENT_4H_HISTORY",
+                        four_hour_unavailable_reason(aggregation),
+                        aggregation,
+                    )
+                from data_gateway.bar_contract import audit_bars as _audit_contract
+
+                _contract = _audit_contract(aggregation.bars, interval="4h", symbol=canonical)
+                if not _contract["ok"]:
+                    _bad = [i["code"] for i in _contract["issues"] if i["severity"] == "error"]
                     from data_gateway.bar_validation import UnsupportedAggregationError
 
                     raise UnsupportedAggregationError(
-                        aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
-                        aggregation.error_message or "60m source bars cannot form complete 4h bars",
+                        "INVALID_4H_SERIES",
+                        f"聚合出的 4h 序列不满足行情契约（{', '.join(_bad)}），按不可用处理，不以日线冒充："
+                        + "; ".join(i["detail"] for i in _contract["issues"] if i["severity"] == "error")[:300],
                         aggregation,
                     )
                 return BarFetchResult(
@@ -2952,13 +2969,28 @@ class MarketDataGateway:
                                 market=ident["market"],
                                 require_closed=True,
                             )
-                            if not aggregation.bars:
-                                from data_gateway.bar_validation import UnsupportedAggregationError
+                            from data_gateway.bar_validation import (
+                                UnsupportedAggregationError,
+                                four_hour_unavailable_reason,
+                                has_usable_4h_history,
+                            )
 
+                            if not has_usable_4h_history(aggregation):
                                 raise UnsupportedAggregationError(
-                                    aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
-                                    aggregation.error_message
-                                    or "60m source bars cannot form complete 4h bars",
+                                    aggregation.error_code or "INSUFFICIENT_4H_HISTORY",
+                                    four_hour_unavailable_reason(aggregation),
+                                    aggregation,
+                                )
+                            from data_gateway.bar_contract import audit_bars as _audit_contract2
+
+                            _contract2 = _audit_contract2(aggregation.bars, interval="4h", symbol=canonical)
+                            if not _contract2["ok"]:
+                                _bad2 = [i["code"] for i in _contract2["issues"] if i["severity"] == "error"]
+                                raise UnsupportedAggregationError(
+                                    "INVALID_4H_SERIES",
+                                    "聚合出的 4h 序列不满足行情契约（"
+                                    + ", ".join(_bad2)
+                                    + "），按不可用处理，不以日线冒充。",
                                     aggregation,
                                 )
                             fetched_bars = list(aggregation.bars)

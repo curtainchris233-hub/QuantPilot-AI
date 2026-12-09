@@ -32,7 +32,8 @@ PERIOD_FOR = {"1h": "1mo", "4h": "6mo", "1d": "1y"}
 
 def fetch(symbol: str, interval: str) -> tuple[list[dict], str | None]:
     try:
-        bars = gateway.get_bars(symbol, period=PERIOD_FOR[interval], interval=interval)
+        # 用页面实际走的取数路径（get_historical_bars），否则矩阵与用户看到的不是同一份数据
+        bars = gateway.get_historical_bars(symbol, period=PERIOD_FOR[interval], interval=interval)
         return list(bars or []), None
     except Exception as exc:  # 取数失败要如实记录，不能当成空数据
         return [], f"{type(exc).__name__}: {exc}"[:200]
@@ -52,15 +53,28 @@ def main(argv: list[str] | None = None) -> int:
         for interval in INTERVALS:
             bars, error = fetch(symbol, interval)
             if error:
+                # 明确返回「不可用」是符合口径的结果（不能以日线/少量 K 线冒充），
+                # 与「数据坏了」要分开记录。
+                unavailable = any(
+                    code in error
+                    for code in ("INSUFFICIENT_4H_HISTORY", "UNSUPPORTED_4H_AGGREGATION", "INVALID_4H_SERIES")
+                )
                 result = {
-                    "ok": False,
-                    "issues": [{"code": "FETCH_FAILED", "severity": "error", "detail": error}],
+                    "ok": unavailable,
+                    "unavailable": unavailable,
+                    "issues": [
+                        {
+                            "code": "INTERVAL_UNAVAILABLE" if unavailable else "FETCH_FAILED",
+                            "severity": "warn" if unavailable else "error",
+                            "detail": error,
+                        }
+                    ],
                     "stats": {"symbol": symbol, "interval": interval, "bars": 0},
                 }
             else:
                 result = audit_bars(bars, interval=interval, symbol=symbol)
             stats = result["stats"]
-            verdict = "PASS" if result["ok"] else "FAIL"
+            verdict = "UNAVAILABLE" if result.get("unavailable") else ("PASS" if result["ok"] else "FAIL")
             if result["ok"] and any(i["severity"] == "warn" for i in result["issues"]):
                 verdict = "PASS*"
             print(

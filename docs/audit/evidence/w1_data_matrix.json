@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-09T05:21:45.365774+00:00",
+  "generated_at": "2026-12-09T05:26:14.166577+00:00",
   "generated_by": "scripts/verify_market_data_matrix.py",
   "symbols": [
     "NVDA",
@@ -20,14 +20,14 @@
     "failed": 2,
     "errors": [
       {
-        "code": "INSUFFICIENT_HISTORY",
+        "code": "EMPTY",
         "severity": "error",
-        "detail": "只有 1 根 K 线（至少 20 根），不足以支撑该周期的评级/回测，应明确标记不可用而不是给出一根的结果。"
+        "detail": "没有任何 K 线：不能把空数据当成可用数据。"
       },
       {
-        "code": "INSUFFICIENT_HISTORY",
+        "code": "INTERVAL_MISMATCH",
         "severity": "error",
-        "detail": "只有 1 根 K 线（至少 20 根），不足以支撑该周期的评级/回测，应明确标记不可用而不是给出一根的结果。"
+        "detail": "标注为 4h，但只有 0% 的间隔接近 240 分钟（最小 1440、中位 1440），可能是用其他周期冒充。"
       }
     ],
     "warnings": [
@@ -75,6 +75,11 @@
         "code": "COVERAGE_GAP",
         "severity": "warn",
         "detail": "存在 22 处超过 360 分钟的缺口（最大 4020 分钟），需按停牌/假期解释。"
+      },
+      {
+        "code": "COVERAGE_GAP",
+        "severity": "warn",
+        "detail": "存在 17 处超过 1440 分钟的缺口（最大 11520 分钟），需按停牌/假期解释。"
       },
       {
         "code": "COVERAGE_GAP",
@@ -291,18 +296,18 @@
       "ok": false,
       "issues": [
         {
-          "code": "INSUFFICIENT_HISTORY",
+          "code": "EMPTY",
           "severity": "error",
-          "detail": "只有 1 根 K 线（至少 20 根），不足以支撑该周期的评级/回测，应明确标记不可用而不是给出一根的结果。"
+          "detail": "没有任何 K 线：不能把空数据当成可用数据。"
         }
       ],
       "stats": {
         "symbol": "0700.HK",
         "market": "",
         "interval": "4h",
-        "bars": 1,
-        "first": "2026-12-09T09:30:00",
-        "last": "2026-12-09T09:30:00",
+        "bars": 0,
+        "first": null,
+        "last": null,
         "gaps": 0,
         "duplicates": 0,
         "unclosed_bars": 0,
@@ -370,22 +375,29 @@
       "ok": false,
       "issues": [
         {
-          "code": "INSUFFICIENT_HISTORY",
+          "code": "INTERVAL_MISMATCH",
           "severity": "error",
-          "detail": "只有 1 根 K 线（至少 20 根），不足以支撑该周期的评级/回测，应明确标记不可用而不是给出一根的结果。"
+          "detail": "标注为 4h，但只有 0% 的间隔接近 240 分钟（最小 1440、中位 1440），可能是用其他周期冒充。"
+        },
+        {
+          "code": "COVERAGE_GAP",
+          "severity": "warn",
+          "detail": "存在 17 处超过 1440 分钟的缺口（最大 11520 分钟），需按停牌/假期解释。"
         }
       ],
       "stats": {
         "symbol": "600519.SH",
         "market": "",
         "interval": "4h",
-        "bars": 1,
-        "first": "2026-12-09T09:30:00",
-        "last": "2026-12-09T09:30:00",
-        "gaps": 0,
+        "bars": 80,
+        "first": "2026-08-11T09:30:00",
+        "last": "2026-12-08T09:30:00",
+        "gaps": 17,
         "duplicates": 0,
         "unclosed_bars": 0,
-        "median_spacing_minutes": null
+        "median_spacing_minutes": 1440.0,
+        "min_spacing_minutes": 1440.0,
+        "matching_spacing_ratio": 0.0
       }
     },
     {
