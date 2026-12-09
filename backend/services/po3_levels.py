@@ -205,6 +205,7 @@ def compute_po3_levels(
     *,
     market: Optional[str] = None,
     currency: Optional[str] = None,
+    session: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     cleaned = _clean_bars(bars)
     n = len(cleaned)
@@ -269,9 +270,29 @@ def compute_po3_levels(
             }
         )
 
-    # 1) 最近已收盘交易日的高/低/收：最直接的流动性参考
-    add(kind="PREV_DAY_HIGH", label="最近收盘日高（买侧流动性参考）", price=last["high"], side="high", formed_index=n - 1)
-    add(kind="PREV_DAY_LOW", label="最近收盘日低（卖侧流动性参考）", price=last["low"], side="low", formed_index=n - 1)
+    # 1) 前一交易日高/低：有盘中数据时用真正的"前一时段"，否则退回最近已收盘日线
+    prior_high = (session or {}).get("prior_session_high")
+    prior_low = (session or {}).get("prior_session_low")
+    prior_date = (session or {}).get("prior_session_date")
+    if (session or {}).get("available") and prior_high and prior_low:
+        prior_index = index_of_date.get(str(prior_date), max(0, n - 2))
+        add(
+            kind="PREV_DAY_HIGH",
+            label="前一交易日高（买侧流动性）",
+            price=float(prior_high),
+            side="high",
+            formed_index=prior_index,
+        )
+        add(
+            kind="PREV_DAY_LOW",
+            label="前一交易日低（卖侧流动性）",
+            price=float(prior_low),
+            side="low",
+            formed_index=prior_index,
+        )
+    else:
+        add(kind="PREV_DAY_HIGH", label="最近收盘日高（买侧流动性参考）", price=last["high"], side="high", formed_index=n - 1)
+        add(kind="PREV_DAY_LOW", label="最近收盘日低（卖侧流动性参考）", price=last["low"], side="low", formed_index=n - 1)
     add(kind="PREV_DAY_CLOSE", label="最近收盘价", price=last["close"], side="none", formed_index=n - 1)
 
     # 2) 20 日区间上下沿：PO3 里"区间"的可量化代理
@@ -386,7 +407,24 @@ def get_po3_levels(
             cached = _CACHE.get(cache_key)
             if cached and now - cached[0] < _CACHE_TTL_SECONDS:
                 return dict(cached[1])
-    payload = compute_po3_levels(canonical, closed, market=market, currency=currency)
+    # 盘中时段结构（前一时段高低、开盘首小时、午夜开盘、亚洲区间）——只在拿得到 1h 数据时给。
+    digits = _digits_for_price(closed[-1]["close"]) if closed else 2
+    session: Dict[str, Any] = {"available": False, "reason": "未获取到 1 小时 K 线"}
+    try:
+        hour_bars, _ = gateway.get_bars_with_provenance(canonical, period="1mo", interval="1h")
+        session = compute_po3_session(canonical, hour_bars, market=market, digits=digits)
+    except Exception as exc:  # 1h 数据不可用不影响日线结构位
+        session = {"available": False, "reason": f"1 小时数据不可用：{type(exc).__name__}", "levels": [], "sweeps": []}
+
+    payload = compute_po3_levels(canonical, closed, market=market, currency=currency, session=session)
+    payload["session"] = session
+    if session.get("available") and session.get("levels"):
+        merged = {round(float(level["price"]), digits): level for level in payload.get("levels") or []}
+        for level in session["levels"]:
+            merged.setdefault(round(float(level["price"]), digits), level)
+        ref = float(payload.get("reference_close") or 0.0)
+        payload["levels"] = sorted(merged.values(), key=lambda item: abs(float(item["price"]) - ref))[:_MAX_LEVELS]
+
     payload["provenance"] = {
         "source": (provenance or {}).get("source"),
         "is_stale": (provenance or {}).get("is_stale"),
@@ -398,3 +436,138 @@ def get_po3_levels(
             _CACHE.clear()
         _CACHE[cache_key] = (now, dict(payload))
     return payload
+
+
+# ---------------------------------------------------------------------------
+# 盘中时段结构：前一时段高低、开盘首小时、纽约午夜开盘、亚洲区间（PO3 的时段维度）
+# ---------------------------------------------------------------------------
+
+from zoneinfo import ZoneInfo as _ZoneInfo
+
+_ET = _ZoneInfo("America/New_York")
+
+
+def _parse_hour_bars(bars: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for bar in bars or []:
+        raw = str((bar or {}).get("date") or "").strip()
+        if not raw or " " not in raw:
+            continue
+        if bar.get("synthetic_close"):
+            continue
+        try:
+            stamp = datetime.strptime(raw[:16], "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        o = _finite(bar.get("open")); h = _finite(bar.get("high"))
+        l = _finite(bar.get("low")); c = _finite(bar.get("close"))
+        if None in (o, h, l, c) or min(o, h, l, c) <= 0:
+            continue
+        out.append({"stamp": stamp, "date": raw[:10], "hour": stamp.hour,
+                    "open": o, "high": h, "low": l, "close": c})
+    out.sort(key=lambda item: item["stamp"])
+    return out
+
+
+def _level_entry(kind: str, label: str, price: float, ref_close: float, digits: int, *, side: str, date: str) -> Dict[str, Any]:
+    return {
+        "kind": kind,
+        "label_zh": label,
+        "price": round(price, digits),
+        "liquidity_side": "BUY_SIDE" if side == "high" else "SELL_SIDE" if side == "low" else "NONE",
+        "role": "resistance" if price > ref_close else "support" if price < ref_close else "pivot",
+        "touches": 0,
+        "last_touch": date,
+        "formed_at": date,
+        "swept_at": None,
+        "sweep_direction": None,
+        "strength": 55,
+        "source": "INTRADAY",
+    }
+
+
+def compute_po3_session(
+    symbol: str,
+    hour_bars: Sequence[Dict[str, Any]],
+    *,
+    market: Optional[str] = None,
+    digits: int = 2,
+) -> Dict[str, Any]:
+    """从 1 小时 K 线提取 PO3 的时段结构。
+
+    美股/港股/A 股：按本地交易日分组，取最近两个时段 → 前一时段高低、当段开盘首小时区间；
+    加密（24/7）：按纽约时区分组 → 前一日高低、午夜开盘（00:00 ET）、亚洲区间（20:00–24:00 ET）。
+    只输出事实与价位，不判定阶段。样本不足返回 available=False。
+    """
+    bars = _parse_hour_bars(hour_bars)
+    if len(bars) < 4:
+        return {"available": False, "reason": "1 小时 K 线不足，无法提取时段结构。", "levels": [], "sweeps": []}
+
+    is_crypto = str(market or "").lower() == "crypto"
+    sessions: Dict[str, List[Dict[str, Any]]] = {}
+    if is_crypto:
+        for bar in bars:
+            et = bar["stamp"].replace(tzinfo=_ZoneInfo("UTC")).astimezone(_ET)
+            bar["et_date"] = et.date().isoformat()
+            bar["et_hour"] = et.hour
+            sessions.setdefault(bar["et_date"], []).append(bar)
+    else:
+        for bar in bars:
+            sessions.setdefault(bar["date"], []).append(bar)
+
+    dates = sorted(sessions)
+    if len(dates) < 2:
+        return {"available": False, "reason": "不足两个交易日，无法比较前一时段。", "levels": [], "sweeps": []}
+
+    current_date = dates[-1]
+    prior_date = dates[-2]
+    current = sessions[current_date]
+    prior = sessions[prior_date]
+    ref_close = current[-1]["close"]
+    prior_high = max(bar["high"] for bar in prior)
+    prior_low = min(bar["low"] for bar in prior)
+    levels: List[Dict[str, Any]] = []
+    sweeps: List[Dict[str, Any]] = []
+    extra: Dict[str, Any] = {"session_date": current_date, "prior_session_date": prior_date,
+                             "prior_session_high": round(prior_high, digits),
+                             "prior_session_low": round(prior_low, digits)}
+
+    if is_crypto:
+        midnight = next((bar for bar in current if bar.get("et_hour") == 0), None)
+        if midnight is not None:
+            extra["midnight_open"] = round(midnight["open"], digits)
+            levels.append(_level_entry("SESSION_MIDNIGHT_OPEN", "纽约午夜开盘", midnight["open"], ref_close, digits, side="none", date=current_date))
+        asia_prev = [bar for bar in prior if bar.get("et_hour") in (20, 21, 22, 23)]
+        if asia_prev:
+            asia_high = max(bar["high"] for bar in asia_prev)
+            asia_low = min(bar["low"] for bar in asia_prev)
+            extra["asia_range"] = {"high": round(asia_high, digits), "low": round(asia_low, digits)}
+            levels.append(_level_entry("SESSION_ASIA_HIGH", "亚洲区间高", asia_high, ref_close, digits, side="high", date=prior_date))
+            levels.append(_level_entry("SESSION_ASIA_LOW", "亚洲区间低", asia_low, ref_close, digits, side="low", date=prior_date))
+        hours_label = "纽约时段"
+    else:
+        first_hour = current[0]
+        levels.append(_level_entry("SESSION_OPEN_HIGH", "开盘首小时高", first_hour["high"], ref_close, digits, side="high", date=current_date))
+        levels.append(_level_entry("SESSION_OPEN_LOW", "开盘首小时低", first_hour["low"], ref_close, digits, side="low", date=current_date))
+        extra["opening_range"] = {"high": round(first_hour["high"], digits), "low": round(first_hour["low"], digits)}
+        hours_label = "本地时段"
+
+    for bar in current:
+        if bar["high"] > prior_high and bar["close"] < prior_high:
+            sweeps.append({"date": bar["stamp"].isoformat(), "level_kind": "PRIOR_SESSION_HIGH",
+                           "price": round(prior_high, digits), "direction": "BEARISH",
+                           "close": round(bar["close"], digits)})
+        if bar["low"] < prior_low and bar["close"] > prior_low:
+            sweeps.append({"date": bar["stamp"].isoformat(), "level_kind": "PRIOR_SESSION_LOW",
+                           "price": round(prior_low, digits), "direction": "BULLISH",
+                           "close": round(bar["close"], digits)})
+
+    extra["levels"] = levels
+    extra["sweeps"] = sweeps[-6:]
+    extra["available"] = True
+    extra["note_zh"] = (
+        f"按{hours_label}分组：前一时段高 {prior_high:.{digits}f} / 低 {prior_low:.{digits}f}；"
+        "当前时段是否扫过这两个位置，以收盘是否收回为准。"
+    )
+    return extra
+

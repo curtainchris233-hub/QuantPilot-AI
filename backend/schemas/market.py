@@ -353,6 +353,8 @@ class Po3LevelsResponse(FlexibleSchema):
     range_20d: Optional[Dict[str, Any]] = None
     levels: List[Dict[str, Any]] = []
     recent_sweeps: List[Dict[str, Any]] = []
+    #: 盘中时段结构（1h）：前一时段高低、开盘首小时区间 / 午夜开盘 / 亚洲区间。
+    session: Optional[Dict[str, Any]] = None
     context_zh: Optional[str] = None
     lens_zh: Optional[str] = None
     disclaimer_zh: Optional[str] = None

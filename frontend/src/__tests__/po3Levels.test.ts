@@ -32,6 +32,19 @@ describe("PO3 结构位 → 图表价格线", () => {
     expect(lines[0].kind).toBe("EQUAL_HIGHS");
   });
 
+  it("盘中时段位有独立标签：开盘区间 / 亚盘 / 午夜开盘", () => {
+    const lines = selectChartLevels(
+      [
+        { kind: "SESSION_OPEN_HIGH", price: 105, role: "resistance", strength: 55 },
+        { kind: "SESSION_ASIA_LOW", price: 95, role: "support", strength: 55 },
+        { kind: "SESSION_MIDNIGHT_OPEN", price: 100, role: "pivot", strength: 55 },
+      ],
+      100,
+    );
+    expect(lines.find((line) => line.kind === "SESSION_OPEN_HIGH")?.title).toBe("开盘高");
+    expect(lines.find((line) => line.kind === "SESSION_ASIA_LOW")?.title).toBe("亚盘低");
+  });
+
   it("破位后的顶底互换标注为反压，不冒充同向信号", () => {
     const lines = selectChartLevels(
       [

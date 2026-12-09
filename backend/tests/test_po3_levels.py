@@ -112,3 +112,72 @@ def test_sweep_detection_labels_bullish_and_bearish_correctly():
     result = compute_po3_levels("TEST", bars)
     sweeps = result["recent_sweeps"]
     assert any(item.get("sweep_direction") == "BULLISH" for item in sweeps), sweeps
+
+
+def _hour(day: str, clock: str, o: float, h: float, l: float, c: float) -> dict:
+    return {"date": f"{day} {clock}", "open": o, "high": h, "low": l, "close": c, "volume": 100.0}
+
+
+def test_equity_session_extracts_opening_range_and_prior_high_sweep():
+    from services.po3_levels import compute_po3_session
+
+    bars = [
+        _hour("2026-12-07", "09:30", 100, 105, 99, 104),
+        _hour("2026-12-07", "10:30", 104, 110, 103, 108),
+        _hour("2026-12-07", "15:30", 108, 109, 90, 95),
+        _hour("2026-12-08", "09:30", 96, 100, 95, 99),
+        _hour("2026-12-08", "10:30", 99, 112, 98, 108),  # 上破前日高 110 后收回
+    ]
+    result = compute_po3_session("TEST", bars, market="us_equity")
+    assert result["available"] is True
+    assert result["prior_session_high"] == 110.0
+    assert result["prior_session_low"] == 90.0
+    assert result["opening_range"] == {"high": 100.0, "low": 95.0}
+    kinds = {level["kind"] for level in result["levels"]}
+    assert {"SESSION_OPEN_HIGH", "SESSION_OPEN_LOW"} <= kinds
+    assert any(
+        sweep["direction"] == "BEARISH" and sweep["level_kind"] == "PRIOR_SESSION_HIGH"
+        for sweep in result["sweeps"]
+    )
+
+
+def test_crypto_session_uses_new_york_time_for_midnight_and_asia_range():
+    from services.po3_levels import compute_po3_session
+
+    # 2026-07 为 EDT（UTC-4）：UTC 04:00 = 纽约 00:00；前一日 20:00-24:00 ET = UTC 00:00-04:00
+    bars = [
+        _hour("2026-06-30", "05:00", 118, 130, 105, 125),
+        _hour("2026-06-30", "12:00", 125, 128, 115, 120),
+        # 前一日纽约晚间（亚洲区间）
+        _hour("2026-07-01", "00:00", 115, 120, 112, 118),
+        _hour("2026-07-01", "01:00", 118, 119, 110, 116),
+        _hour("2026-07-01", "03:00", 116, 118, 113, 115),
+        # 当前纽约交易日：午夜开盘 + 扫前日高
+        _hour("2026-07-01", "04:00", 115, 118, 114, 117),
+        _hour("2026-07-01", "05:00", 117, 132, 116, 128),
+    ]
+    result = compute_po3_session("BTC-USDT", bars, market="crypto")
+    assert result["available"] is True
+    assert result["midnight_open"] == 115.0
+    assert result["asia_range"] == {"high": 120.0, "low": 110.0}
+    assert result["prior_session_high"] == 130.0
+    assert any(sweep["direction"] == "BEARISH" for sweep in result["sweeps"])
+
+
+def test_intraday_prior_session_overrides_the_last_daily_bar_for_prev_day_levels():
+    from services.po3_levels import compute_po3_levels
+
+    bars = _bars(45)
+    bars[-1]["high"] = 120.0  # 今日自己的高点，不应冒充"前一交易日高"
+    session = {
+        "available": True,
+        "prior_session_high": 110.0,
+        "prior_session_low": 90.0,
+        "prior_session_date": bars[-2]["date"],
+    }
+    result = compute_po3_levels("TEST", bars, session=session)
+    pdh = next(level for level in result["levels"] if level["kind"] == "PREV_DAY_HIGH")
+    pdl = next(level for level in result["levels"] if level["kind"] == "PREV_DAY_LOW")
+    assert pdh["price"] == 110.0
+    assert pdl["price"] == 90.0
+    assert "前一交易日" in pdh["label_zh"]

@@ -2044,6 +2044,7 @@ export interface components {
       reason?: string | null;
       recent_sweeps?: Array<Record<string, unknown>>;
       reference_close?: number | null;
+      session?: Record<string, unknown> | null;
       symbol: string;
       tolerance?: number | null;
       [key: string]: unknown;

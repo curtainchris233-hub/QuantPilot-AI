@@ -13333,6 +13333,18 @@
             ],
             "title": "Reference Close"
           },
+          "session": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
           "symbol": {
             "title": "Symbol",
             "type": "string"

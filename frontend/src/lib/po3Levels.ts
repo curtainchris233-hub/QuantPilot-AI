@@ -39,6 +39,11 @@ const SHORT_LABEL: Record<string, string> = {
   SWING_LOW: "摆动低",
   EQUAL_HIGHS: "等高池",
   EQUAL_LOWS: "等低池",
+  SESSION_OPEN_HIGH: "开盘高",
+  SESSION_OPEN_LOW: "开盘低",
+  SESSION_ASIA_HIGH: "亚盘高",
+  SESSION_ASIA_LOW: "亚盘低",
+  SESSION_MIDNIGHT_OPEN: "午夜开",
 };
 
 function shortTitle(level: Po3LevelLike): string {
