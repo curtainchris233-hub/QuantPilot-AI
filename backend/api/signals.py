@@ -1073,13 +1073,19 @@ def api_ingest_tradingview_webhook(payload: Dict[str, Any] = Body(...)):
     `ai_veto` -> `18-Law Gate`), and strictly enforces human confirmation before any fill.
     """
     from data_gateway.symbols import InvalidSymbolError
-    from services.tv_webhook import WebhookAuthError, ingest_tradingview_webhook
+    from services.tv_webhook import WebhookAuthError, WebhookPayloadError, ingest_tradingview_webhook
 
     try:
         return ingest_tradingview_webhook(payload, is_admin_simulation=False)
     except WebhookAuthError as exc:
         raise HTTPException(
             status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        )
+    except WebhookPayloadError as exc:
+        # Q04: rejected before any database write or outbound action.
+        raise HTTPException(
+            status_code=422,
             detail={"code": exc.code, "message": exc.message},
         )
     except InvalidSymbolError as exc:

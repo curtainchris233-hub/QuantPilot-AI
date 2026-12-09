@@ -44,6 +44,54 @@ def _fresh_bars(base_px: float = 120.0, count: int = 45):
     return bars
 
 
+def _seed_formal_evidence(symbol: str, *, wins: int = 6, losses: int = 4) -> None:
+    """Give the server real evidence: a persisted score + >=10 settled signal outcomes.
+
+    Q03: formal signals require server-side evidence. Tests must create it explicitly
+    instead of relying on default equity / default scores / score-mapped win rates.
+    """
+    from models.score import ScoreRecord
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    db = SessionLocal()
+    try:
+        db.add(
+            ScoreRecord(
+                symbol=symbol,
+                date=today,
+                investment_score=72.0,
+                timing_score=68.0,
+                risk_score=30.0,
+                composite_score=70.0,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+        )
+        # Losses first: the 18-law gate enforces a cool-down after consecutive losses.
+        outcomes = ["LOSS"] * losses + ["WIN"] * wins
+        for idx, outcome in enumerate(outcomes):
+            db.add(
+                SignalLedgerEntry(
+                    dedupe_key=f"test-evidence:{symbol}:{idx}",
+                    source="TRADINGVIEW_PINE",
+                    signal_type="PINE_ENTRY_BREAKOUT",
+                    direction="LONG",
+                    symbol=symbol,
+                    market="us_equity",
+                    title="evidence seed",
+                    trigger_date=today,
+                    triggered_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    entry_price=100.0,
+                    p_pred=0.55,
+                    t1_stop_outcome=outcome,
+                    t1_stop_resolved_date=today,
+                    status="COMPLETE",
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+
 @pytest.fixture(autouse=True)
 def _clean_webhook_state(monkeypatch):
     init_db()
@@ -112,11 +160,14 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
     last_px = bars[-1]["close"]
     def _mock_quote(sym, **kw):
         s = str(sym).upper()
+        now_iso = datetime.now(timezone.utc).isoformat()
         if s == "^VIX":
-            return {"symbol": "^VIX", "price": 16.2, "source": "mock", "quality_status": "LIVE"}
+            return {"symbol": "^VIX", "price": 16.2, "source": "mock", "quality_status": "LIVE", "updated_at": now_iso}
         if s == "^VIX3M":
-            return {"symbol": "^VIX3M", "price": 18.4, "source": "mock", "quality_status": "LIVE"}
-        return {"symbol": sym, "price": last_px, "source": "mock", "quality_status": "LIVE"}
+            return {"symbol": "^VIX3M", "price": 18.4, "source": "mock", "quality_status": "LIVE", "updated_at": now_iso}
+        if s in ("0700.HK", "HKEX:700"):
+            return {"symbol": sym, "price": 400.0, "source": "mock", "quality_status": "LIVE", "updated_at": now_iso}
+        return {"symbol": sym, "price": last_px, "source": "mock", "quality_status": "LIVE", "updated_at": now_iso}
 
     import intelligence.news_service as news_svc
     import services.macro_calendar as macro_cal
@@ -188,6 +239,9 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
     db = SessionLocal()
     sim_orders_before = db.query(SimulatedOrder).count()
     db.close()
+
+    _seed_formal_evidence("NVDA")
+    _seed_formal_evidence("0700.HK")
 
     valid_payload = {
         "webhook_secret": raw_secret,

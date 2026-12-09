@@ -160,6 +160,8 @@ class WebhookIngestResponse(FlexibleSchema):
     duplicate: bool = False
     human_confirm_required: bool = True
     auto_executed: bool = False
+    research_only: bool = False
+    blocking_reasons: List[str] = []
     event: Dict[str, Any]
 
 

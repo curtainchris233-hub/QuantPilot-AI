@@ -464,6 +464,302 @@ def verify_webhook_secret(provided_secret: Optional[str]) -> None:
         )
 
 
+FORMAL_MIN_SETTLED_SAMPLES = 10
+"""Formal signals need at least this many settled (WIN/LOSS) outcomes on the server.
+
+10 is the display floor from the product red line, NOT proof that a strategy works.
+"""
+
+_TEST_INJECTION_ENV = "QUANTPILOT_ISOLATED_TEST_ENV"
+_TEST_FIELDS = ("_test_fundamentals", "_test_news_items", "_test_market_regime", "_test_metrics")
+
+_PRICE_MAX_AGE_MINUTES = {"1h": 90, "4h": 300, "1d": 1560, "1wk": 10080, "1mo": 43200}
+_PRICE_MAX_DEVIATION = 0.05
+
+
+class WebhookPayloadError(ValueError):
+    """A payload that must be rejected before any database write or outbound action."""
+
+    code = "INVALID_WEBHOOK_PAYLOAD"
+
+    def __init__(self, message: str, *, code: str = "INVALID_WEBHOOK_PAYLOAD"):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _test_injection_allowed() -> bool:
+    return str(os.environ.get(_TEST_INJECTION_ENV) or "").strip() == "1"
+
+
+def _reject_test_injection_fields(payload: Dict[str, Any], *, is_admin_simulation: bool) -> None:
+    """Q04: `_test_*` fields exist only for isolated tests, never for external callers."""
+    injected = sorted(k for k in payload.keys() if str(k).startswith("_test_"))
+    if not injected:
+        return
+    if is_admin_simulation and _test_injection_allowed():
+        return
+    raise WebhookPayloadError(
+        "外部请求不允许携带测试注入字段：" + ", ".join(injected) + "（仅隔离测试环境可用）",
+        code="TEST_FIELDS_FORBIDDEN",
+    )
+
+
+def _parse_quote_ts(raw: Any) -> Optional[datetime]:
+    if raw in (None, ""):
+        return None
+    text = str(raw).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except Exception:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _price_evidence_issues(
+    trigger_price: float,
+    quote: Dict[str, Any],
+    interval: str,
+    now_utc: datetime,
+) -> List[str]:
+    """Q03: the trigger price must be verifiable against real market data, and fresh."""
+    issues: List[str] = []
+    quote = quote or {}
+    quote_px = _safe_float(quote.get("price"))
+    if quote_px is None or quote_px <= 0:
+        issues.append("PRICE_UNVERIFIED: 无法取得该标的行情报价，触发价不能与市场数据核对。")
+        return issues
+    deviation = abs(float(trigger_price) - float(quote_px)) / float(quote_px)
+    if deviation > _PRICE_MAX_DEVIATION:
+        issues.append(
+            f"PRICE_INCONSISTENT: 触发价 {trigger_price} 与行情报价 {quote_px} 相差 "
+            f"{deviation * 100:.2f}%，超过 {_PRICE_MAX_DEVIATION * 100:.0f}% 上限。"
+        )
+    ts = _parse_quote_ts(quote.get("updated_at"))
+    if ts is None:
+        issues.append("PRICE_TIMESTAMP_MISSING: 报价缺少更新时间，无法判断价格是否新鲜。")
+        return issues
+    age_minutes = (now_utc - ts).total_seconds() / 60.0
+    max_age = int(_PRICE_MAX_AGE_MINUTES.get(str(interval or "").lower(), 1560))
+    if age_minutes > max_age:
+        issues.append(
+            f"PRICE_STALE: 报价更新于 {int(age_minutes)} 分钟前，超过 {interval} 周期 {max_age} 分钟上限。"
+        )
+    return issues
+
+
+def _settled_outcomes(signal_type: str, direction: str, symbol: Optional[str], limit: int = 400) -> List[str]:
+    from models.signal_ledger import SignalLedgerEntry
+
+    db = SessionLocal()
+    try:
+        query = db.query(SignalLedgerEntry).filter(
+            SignalLedgerEntry.signal_type == signal_type,
+            SignalLedgerEntry.direction == direction,
+        )
+        if symbol:
+            query = query.filter(SignalLedgerEntry.symbol == symbol)
+        rows = query.order_by(SignalLedgerEntry.id.desc()).limit(limit).all()
+        return [str(getattr(row, "t1_stop_outcome", "") or "").upper() for row in rows]
+    finally:
+        db.close()
+
+
+def _server_signal_sample(symbol: str, signal_type: str, direction: str) -> Dict[str, Any]:
+    """Server-computed settled-sample evidence, never caller-supplied.
+
+    Symbol-specific history is preferred. If this symbol does not have enough settled
+    trades yet, the same rule's history on other symbols is used and labelled explicitly,
+    so a brand-new ticker can still rely on the rule's own track record.
+    """
+    try:
+        symbol_outcomes = _settled_outcomes(signal_type, direction, symbol)
+    except Exception as exc:
+        logger.warning("signal sample read failed for %s: %s", symbol, exc)
+        return {"available": False, "settled": 0, "required": FORMAL_MIN_SETTLED_SAMPLES, "reason": "LEDGER_UNREADABLE"}
+
+    symbol_settled = [o for o in symbol_outcomes if o in ("WIN", "LOSS")]
+    if len(symbol_settled) >= FORMAL_MIN_SETTLED_SAMPLES:
+        settled, scope = symbol_settled, "SYMBOL_HISTORY"
+    else:
+        try:
+            family_outcomes = _settled_outcomes(signal_type, direction, None)
+        except Exception:
+            family_outcomes = []
+        settled = [o for o in family_outcomes if o in ("WIN", "LOSS")]
+        scope = "SIGNAL_FAMILY_HISTORY"
+
+    count = len(settled)
+    if count < FORMAL_MIN_SETTLED_SAMPLES:
+        return {
+            "available": False,
+            "settled": count,
+            "symbol_settled": len(symbol_settled),
+            "required": FORMAL_MIN_SETTLED_SAMPLES,
+            "reason": "SAMPLE_BELOW_FLOOR",
+        }
+    wins = sum(1 for o in settled if o == "WIN")
+    return {
+        "available": True,
+        "settled": count,
+        "symbol_settled": len(symbol_settled),
+        "wins": wins,
+        "hit_rate": round(wins / float(count), 4),
+        "scope": scope,
+        "source": "SERVER_SIGNAL_LEDGER",
+    }
+
+
+def _provisional_brackets(symbol: str, price: float) -> Optional[Dict[str, float]]:
+    """ATR-derived brackets used only to make a research observation measurable.
+
+    They are NOT a trade plan: nothing is ordered, sized or notified from them. They exist
+    so the observation later settles as WIN/LOSS and becomes real evidence.
+    """
+    try:
+        import pandas as pd
+
+        from quant_core.indicators import atr as _qp_atr
+
+        bars = gateway.get_historical_bars(symbol, period="6mo", interval="1d", closed_only=True) or []
+        if len(bars) < 20:
+            return None
+        df = pd.DataFrame(
+            [
+                {
+                    "open": float(bar.get("open") or bar["close"]),
+                    "high": float(bar.get("high") or bar["close"]),
+                    "low": float(bar.get("low") or bar["close"]),
+                    "close": float(bar["close"]),
+                }
+                for bar in bars
+                if bar.get("close")
+            ]
+        )
+        if len(df) < 20:
+            return None
+        atr_value = float(_qp_atr(df, 14).iloc[-1])
+        if not math.isfinite(atr_value) or atr_value <= 0:
+            return None
+        stop = round(max(0.0001, price - 2.0 * atr_value), 4)
+        target = round(price + 3.0 * atr_value, 4)
+        if stop >= price or target <= price:
+            return None
+        return {"stop_loss": stop, "target_1": target, "atr_14": round(atr_value, 4)}
+    except Exception:
+        return None
+
+
+def _record_research_observation(
+    *,
+    dedupe_key: str,
+    raw_symbol: str,
+    canonical: str,
+    market: str,
+    interval: str,
+    signal_type: str,
+    direction: str,
+    trigger_price: float,
+    received_at: datetime,
+    is_admin_simulation: bool,
+    note: str,
+    evidence: Dict[str, Any],
+    blocking_reasons: List[str],
+    brackets: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
+    """Persist an evidence-incomplete alert as a research observation only.
+
+    Never writes the formal signal ledger, never drafts an order, never sends anything.
+    """
+    trade_plan: Dict[str, Any] = {
+        "symbol": canonical,
+        "status": "UNAVAILABLE",
+        "method": "tradingview_pine_v6_bridge",
+        "entry_price": round(float(trigger_price), 4),
+        "missing_fields": [reason.split(":", 1)[0] for reason in blocking_reasons],
+        "evidence": evidence,
+        "note_zh": "证据不完整：仅记录为研究观察，不生成正式计划、不写入正式信号账本、不创建订单草案。",
+    }
+    ledger_id: Optional[int] = None
+    if brackets:
+        # Research observations must be measurable, otherwise evidence can never accumulate.
+        # This is a research-tier ledger entry only: no order, no size, no notification.
+        try:
+            entry = record_signal_event(
+                dedupe_key=f"RESEARCH:{dedupe_key}"[:155],
+                source="TV_PINE_RESEARCH",
+                signal_type=signal_type,
+                direction=direction,
+                symbol=canonical,
+                market=market,
+                title=f"[研究观察] {canonical} {signal_type} ({interval})",
+                entry_price=round(float(trigger_price), 4),
+                reference_level=brackets.get("stop_loss"),
+                stop_loss_price=brackets.get("stop_loss"),
+                target_1_price=brackets.get("target_1"),
+                triggered_at=received_at,
+                signal_tier="RESEARCH_CANDIDATE",
+                is_simulation=bool(is_admin_simulation),
+            )
+            if isinstance(entry, dict) and entry.get("id") is not None:
+                ledger_id = int(entry["id"])
+                evidence["research_ledger_entry_id"] = ledger_id
+        except Exception as exc:
+            logger.warning("research observation ledger write failed for %s: %s", canonical, exc)
+
+    row = TradingViewWebhookEvent(
+        dedupe_key=dedupe_key,
+        raw_symbol=raw_symbol[:48],
+        canonical_symbol=canonical[:32],
+        market=market[:24],
+        interval=interval[:16],
+        signal_type=signal_type[:48],
+        direction=direction[:16],
+        trigger_price=round(float(trigger_price), 4),
+        verdict="NO_GO",
+        status="RESEARCH_ONLY",
+        execution_policy="RESEARCH_ONLY",
+        auto_executed=False,
+        source_mode="LOCAL_SIMULATION" if is_admin_simulation else "EXTERNAL_WEBHOOK",
+        ledger_entry_id=ledger_id,
+        blocking_reasons_json=json.dumps(blocking_reasons, ensure_ascii=False),
+        trade_plan_json=json.dumps(trade_plan, ensure_ascii=False),
+        note=(note or "")[:240],
+        received_at=received_at.replace(tzinfo=None),
+    )
+    db = SessionLocal()
+    try:
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        serialized = _serialize_event(row)
+    except Exception:
+        db.rollback()
+        race_existing = db.query(TradingViewWebhookEvent).filter_by(dedupe_key=dedupe_key).first()
+        if race_existing is not None:
+            return {
+                "duplicate": True,
+                "human_confirm_required": False,
+                "auto_executed": False,
+                "research_only": True,
+                "blocking_reasons": blocking_reasons,
+                "event": _serialize_event(race_existing),
+            }
+        raise
+    finally:
+        db.close()
+    return {
+        "duplicate": False,
+        "human_confirm_required": False,
+        "auto_executed": False,
+        "research_only": True,
+        "blocking_reasons": blocking_reasons,
+        "event": serialized,
+    }
+
+
 def ingest_tradingview_webhook(
     payload: Dict[str, Any],
     *,
@@ -478,6 +774,8 @@ def ingest_tradingview_webhook(
 
     if not is_admin_simulation:
         verify_webhook_secret(payload.get("webhook_secret"))
+    # Q04: reject test-injection fields from every non-isolated caller, before any write.
+    _reject_test_injection_fields(payload, is_admin_simulation=is_admin_simulation)
 
     ensure_tv_webhook_tables()
     ensure_trading_tables()
@@ -498,14 +796,22 @@ def ingest_tradingview_webhook(
     direction = "BEAR_DEFENSE" if "STOP" in sig_type else ("SHORT" if raw_dir in ("SHORT", "SELL") else "LONG")
     order_side = "SELL" if is_defense else "BUY"
 
-    # Resolve trigger price (explicit payload price first, fallback to live quote)
-    quote = {}
+    # Resolve trigger price (explicit payload price first, fallback to live quote).
+    # The quote is ALWAYS fetched so the trigger price can be verified against real data.
+    quote: Dict[str, Any] = {}
+    try:
+        quote = gateway.get_quote(canonical) or {}
+    except Exception as exc:
+        logger.warning("quote fetch failed for %s: %s", canonical, exc)
+        quote = {}
     px = _safe_float(payload.get("price") if "price" in payload else payload.get("entry_price"))
     if px is None or px <= 0:
-        quote = gateway.get_quote(canonical) or {}
         px = _safe_float(quote.get("price"))
     if px is None or px <= 0:
-        raise ValueError(f"无法获取 {canonical} 的有效价格，拒绝生成交易计划。")
+        raise WebhookPayloadError(
+            f"无法获取 {canonical} 的有效价格，拒绝生成交易计划。",
+            code="TRIGGER_PRICE_UNAVAILABLE",
+        )
 
     px = quantize_order_price(px, market)
     now_utc = datetime.now(timezone.utc)
@@ -546,13 +852,12 @@ def ingest_tradingview_webhook(
     finally:
         db.close()
 
-    equity_usd = float(risk_ctx.get("current_equity") or 100_000.0)
+    # Q03: equity comes from the account ledger or not at all. There is no "$100,000 default".
+    equity_usd = _safe_float(risk_ctx.get("current_equity"))
     fx_snap = get_units_per_usd_snapshot()
     usd_to_native = cross_rate("USD", native_ccy, fx_snap["rates_per_usd"])
-    equity_native = max(1000.0, equity_usd * usd_to_native)
 
-    # Evaluate scores using fast DB cache first (skipping corporate fundamentals for crypto
-    # and avoiding slow external scrapes when caller already supplies p_win)
+    # Scores come from persisted server-side evaluation only; no neutral constants.
     from models.score import ScoreRecord
 
     scores: Optional[Dict[str, Any]] = None
@@ -568,15 +873,15 @@ def ingest_tradingview_webhook(
             if rec is not None and rec.investment_score is not None:
                 scores = {
                     "investment_score": float(rec.investment_score),
-                    "timing_score": float(rec.timing_score or 65.0),
-                    "risk_score": float(rec.risk_score or 32.0),
-                    "composite_score": float(rec.composite_score or 66.0),
+                    "timing_score": None if rec.timing_score is None else float(rec.timing_score),
+                    "risk_score": None if rec.risk_score is None else float(rec.risk_score),
+                    "composite_score": None if rec.composite_score is None else float(rec.composite_score),
                     "data_quality": {"quote_source": quote.get("source") or "db_cache", "quote_quality": "CACHED"},
                 }
         finally:
             db_s.close()
 
-        if scores is None and payload.get("p_win") is None:
+        if scores is None:
             try:
                 evaluated = ScoreFusionEngine.evaluate_symbol(canonical, save_to_db=False)
                 if isinstance(evaluated, dict) and evaluated.get("investment_score") is not None:
@@ -584,14 +889,75 @@ def ingest_tradingview_webhook(
             except Exception:
                 scores = None
 
-    if scores is None:
-        scores = {
-            "investment_score": 65.0,
-            "timing_score": 66.0,
-            "risk_score": 32.0,
-            "composite_score": 66.0,
-            "data_quality": {"quote_source": quote.get("source") or "webhook", "quote_quality": "DELAYED"},
-        }
+    # ---------------- Q03 evidence gate: no formal plan without proof ----------------
+    evidence: Dict[str, Any] = {
+        "equity_usd": None,
+        "equity_source": "ACCOUNT_LEDGER",
+        "trigger_price": round(float(px), 4),
+        "quote_price": _safe_float((quote or {}).get("price")),
+        "quote_source": (quote or {}).get("source"),
+        "quote_as_of": (quote or {}).get("updated_at"),
+        "quote_quality": (quote or {}).get("quality_status"),
+        "score_available": scores is not None,
+        "p_win": None,
+        "settled_samples": 0,
+        "required_samples": FORMAL_MIN_SETTLED_SAMPLES,
+    }
+    evidence_issues: List[str] = []
+
+    if equity_usd is None or equity_usd <= 0:
+        evidence_issues.append("ACCOUNT_EQUITY_UNAVAILABLE: 账户权益缺失或为 0，无法计算仓位与最大风险。")
+    else:
+        evidence["equity_usd"] = round(float(equity_usd), 2)
+
+    if market != "crypto" and scores is None:
+        evidence_issues.append("SCORE_EVIDENCE_MISSING: 服务端没有该标的的有效评分记录，实时评估也未成功。")
+    elif market == "crypto":
+        evidence["score_available"] = True
+        evidence["score_note"] = "加密现货不适用股票多维评分，本条不构成正式信号证据。"
+
+    # Price freshness/consistency and settled-sample evidence gate the EXTERNAL path only.
+    # Admin simulations stay runnable (they are labelled LOCAL_SIMULATION and never formal).
+    if not is_admin_simulation:
+        evidence_issues.extend(_price_evidence_issues(px, quote, interval, now_utc))
+
+    sample = _server_signal_sample(canonical, sig_type, direction)
+    evidence["settled_samples"] = int(sample.get("settled") or 0)
+    evidence["sample_source"] = sample.get("source") or sample.get("reason")
+    if sample.get("available"):
+        evidence["p_win"] = sample["hit_rate"]
+        evidence["sample_scope"] = sample.get("scope")
+        evidence["sample_min_hit_rate_note"] = "p_win 由服务端已结算样本计算，非调用方自报。"
+    elif not is_admin_simulation:
+        evidence_issues.append(
+            f"SIGNAL_SAMPLE_INSUFFICIENT: 该信号已结算样本 {sample.get('settled', 0)} 笔，"
+            f"少于正式信号门槛 {FORMAL_MIN_SETTLED_SAMPLES} 笔。"
+        )
+
+    if evidence_issues:
+        logger.info(
+            "TradingView alert for %s recorded as research observation only: %s",
+            canonical,
+            "; ".join(evidence_issues)[:300],
+        )
+        return _record_research_observation(
+            dedupe_key=dedupe_key,
+            raw_symbol=raw_sym,
+            canonical=canonical,
+            market=market,
+            interval=interval,
+            signal_type=sig_type,
+            direction=direction,
+            trigger_price=px,
+            received_at=now_utc,
+            is_admin_simulation=is_admin_simulation,
+            note=str(payload.get("note") or f"TradingView {sig_type} ({interval})"),
+            evidence=evidence,
+            blocking_reasons=evidence_issues,
+            brackets=_provisional_brackets(canonical, px),
+        )
+
+    equity_native = float(equity_usd) * usd_to_native
 
     base_plan = TradePlanGenerator.generate_plan(
         canonical,
@@ -704,10 +1070,14 @@ def ingest_tradingview_webhook(
 
     # ---------------- Gate 3: 18-Law Pre-Trade Gate ----------------
     rr_actual = round(abs(t1_px - px) / max(abs(px - stop_px), 1e-9), 2)
-    p_win_in = _safe_float(payload.get("p_win"))
-    if p_win_in is None:
-        comp = float(scores.get("composite_score") or 62.0)
-        p_win_in = round(min(0.68, max(0.52, 0.45 + comp * 0.0028)), 4)
+    # Q03: p_win is computed from settled server-side samples. Caller-supplied or
+    # score-mapped win rates are never used for a formal verdict.
+    if evidence.get("p_win") is not None:
+        p_win_in = float(evidence["p_win"])
+    else:
+        # Admin simulation only (never an external/formal signal): explicit assumption.
+        p_win_in = 0.5
+        evidence["p_win_assumption"] = "SIMULATION_ONLY_NEUTRAL_0.5"
 
     laws_payload: Dict[str, Any] = {
         "symbol": canonical,
@@ -764,6 +1134,10 @@ def ingest_tradingview_webhook(
     final_verdict = combine_verdicts(combine_verdicts(risk_verdict, veto_verdict), laws_verdict)
 
     blocking_reasons: List[str] = []
+    if evidence.get("p_win_assumption") == "SIMULATION_ONLY_NEUTRAL_0.5":
+        blocking_reasons.append(
+            "SIMULATION_ONLY: 模拟推演未提供已结算样本，p_win 按 0.5 中性假设计算，仅用于闸门演示。"
+        )
     if not risk_eval.allowed:
         for chk in risk_eval.checks:
             if not chk.passed:
@@ -813,6 +1187,7 @@ def ingest_tradingview_webhook(
         ),
         "invalidation_condition": laws_payload["invalidation"],
         "missing_fields": [] if (final_verdict != "NO_GO" and modal_shares) else ["human_override_blocked"],
+        "evidence": evidence,
     }
 
     status_str = "PENDING_CONFIRM" if final_verdict in ("GO", "GO_SMALLER") else "BLOCKED_BY_GATE"
