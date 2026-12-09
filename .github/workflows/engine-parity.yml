@@ -1,0 +1,28 @@
+name: Dual Engine Parity Check
+
+# W2/Q06：切换公开计算到后端之前，必须证明两个引擎对同一输入给出相同答案。
+# 手动触发，不在每次推送运行（依赖生产后端与真实行情）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      body:
+        description: "回测请求体 JSON"
+        required: false
+        default: '{"symbol":"NVDA","strategy_id":"tsmom_vol_target","period":"1y"}'
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Compare edge JS engine vs Python backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the two engines
+        env:
+          BACKEND_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
+          BODY: ${{ inputs.body }}
+        run: bash scripts/verify_engine_parity.sh
