@@ -290,3 +290,13 @@ def test_gateway_refuses_hard_invalid_series_but_allows_thin_history():
     with pytest.raises(ValueError) as dup:
         gateway._audit_outgoing_bars("NVDA", "1d", duplicated)
     assert "DUPLICATE_TIMESTAMP" in str(dup.value)
+
+
+def test_monthly_interval_is_not_treated_as_one_minute():
+    """Regression: "1M" (monthly) and "1m" (minute) differ only by case."""
+    from data_gateway.gateway import _contract_interval
+
+    assert _contract_interval("1M") == "1mo"
+    assert _contract_interval("1MO") == "1mo"
+    assert _contract_interval("1m") == "1m"
+    assert _contract_interval("1W") == "1wk"

@@ -467,6 +467,21 @@ def _last_expected_trading_day(today_local: date) -> date:
     return today_local
 
 
+def _contract_interval(raw_interval: str) -> str:
+    """Map a user interval to the contract's token.
+
+    `1M` (monthly) and `1m` (one minute) differ only by case, so the raw string must be
+    inspected before lowercasing; otherwise monthly bars are judged as one-minute bars.
+    """
+    raw = str(raw_interval or "1d").strip()
+    if raw in ("1M", "1MO", "1Mo"):
+        return "1mo"
+    low = raw.lower()
+    if low in ("1w", "1wk"):
+        return "1wk"
+    return low
+
+
 def _is_bar_closed_for_market(bar_date_str: str, market: Optional[str], now_utc: Optional[datetime] = None) -> bool:
     """Return True if the daily bar `bar_date_str` has completed its trading session."""
     try:
@@ -2345,7 +2360,7 @@ class MarketDataGateway:
         )
         if (interval or "").strip().lower() in ("4h", "240m") and bars:
             bars = self._enforce_4h_contract(symbol, bars)
-        bars = self._audit_outgoing_bars(symbol, (interval or "1d").strip().lower(), bars)
+        bars = self._audit_outgoing_bars(symbol, interval or "1d", bars)
         if not closed_only or not bars:
             return bars
         mkt = prov.get("market")
@@ -2371,8 +2386,19 @@ class MarketDataGateway:
         closed_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """Unified OHLCV bar accessor (`1d`/`1wk`/`1mo`/`1m`/`5m`/`15m`/`30m`/`1h`/`4h`)."""
-        raw_iv = (interval or "1d").strip().lower()
-        if raw_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m"):
+        raw_interval_text = (interval or "1d").strip()
+        raw_iv = raw_interval_text.lower()
+        # "1M" is monthly; lowercasing first would turn it into one-minute data.
+        if raw_interval_text not in ("1M", "1MO", "1Mo") and raw_iv in (
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "60m",
+            "1h",
+            "4h",
+            "240m",
+        ):
             bars, _ = self.get_trend_bars(
                 symbol,
                 interval=raw_iv,
@@ -2383,7 +2409,7 @@ class MarketDataGateway:
                 # The cache path can hold a series produced before the contract existed,
                 # so the 4h gate must sit on the way out, not only on aggregation.
                 bars = self._enforce_4h_contract(symbol, bars)
-            return self._audit_outgoing_bars(symbol, raw_iv, bars)
+            return self._audit_outgoing_bars(symbol, raw_interval_text, bars)
 
     #: Violations that make a series unusable as *evidence* (as opposed to merely thin).
     _HARD_BAR_VIOLATIONS = frozenset(
@@ -2413,7 +2439,7 @@ class MarketDataGateway:
             return bars
         from data_gateway.bar_contract import audit_bars
 
-        audit = audit_bars(bars, interval=interval, symbol=symbol)
+        audit = audit_bars(bars, interval=_contract_interval(interval), symbol=symbol)
         hard = [
             issue
             for issue in audit["issues"]
