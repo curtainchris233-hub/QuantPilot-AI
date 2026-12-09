@@ -13,24 +13,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import pathlib
 import sys
-import urllib.request
 from datetime import datetime, timezone
 
-DEFAULT_URL = "https://quantpilot-web.871238480.workers.dev/api/market/overview"
-
-
-def fetch(url: str) -> tuple[int, dict, dict]:
-    request = urllib.request.Request(url, headers={"User-Agent": "QuantPilot-Freshness/1.0"})
-    with urllib.request.urlopen(request, timeout=25) as response:
-        body = response.read().decode("utf-8", errors="ignore")
-        headers = {k.lower(): v for k, v in response.headers.items()}
-        status = response.status
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError:
-        payload = {}
-    return status, headers, payload
+# 本脚本不做网络请求：快照 JSON 由 CI 用 curl 取好后传入，避免新增出网面。
 
 
 def _parse(value: str) -> datetime | None:
@@ -58,18 +45,20 @@ def evaluate_snapshot(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="公开快照新鲜度看门狗")
-    parser.add_argument("--url", default=DEFAULT_URL)
+    parser.add_argument("--input-json", required=True, help="公开站 /api/market/overview 的响应体")
     parser.add_argument("--max-age-hours", type=float, default=36.0)
     parser.add_argument("--json-out", default=None)
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
-    result: dict = {"url": args.url, "checked_at": datetime.now(timezone.utc).isoformat(), "status": "UNKNOWN"}
+    result: dict = {"checked_at": datetime.now(timezone.utc).isoformat(), "status": "UNKNOWN"}
     try:
-        status, headers, payload = fetch(args.url)
+        payload = json.loads(pathlib.Path(args.input_json).read_text(encoding="utf-8"))
     except Exception as exc:
-        result.update({"status": "UNREACHABLE", "detail": f"{type(exc).__name__}: {exc}"[:200]})
-        print(f"[FAIL] 公开站不可达：{result['detail']}")
+        result.update({"status": "UNREADABLE", "detail": f"{type(exc).__name__}: {exc}"[:200]})
+        print(f"[FAIL] 读不到快照 JSON：{result['detail']}")
         return 1
+    headers: dict = {}
+    status = 200
 
     generated = _parse(str(payload.get("snapshot_generated_at") or ""))
     age_hours = None
