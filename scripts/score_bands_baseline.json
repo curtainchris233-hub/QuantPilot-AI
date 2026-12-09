@@ -1,0 +1,10 @@
+{
+  "frontend/src/app/stock/[symbol]/page.tsx": 4,
+  "frontend/src/components/MarketThermometerCard.tsx": 3,
+  "frontend/src/features/home/HomeBottomRow.tsx": 6,
+  "frontend/src/features/home/useHomeData.ts": 3,
+  "frontend/src/features/screener/ScreenerPreviewPanel.tsx": 1,
+  "frontend/src/features/screener/screenerHelpers.ts": 2,
+  "frontend/src/features/trend/TrendSignalTable.tsx": 2,
+  "frontend/src/features/trend/TrendVerdictColumn.tsx": 2
+}

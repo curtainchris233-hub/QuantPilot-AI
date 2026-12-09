@@ -28,6 +28,8 @@ jobs:
         run: python scripts/check_noqa_budget.py
       - name: Enforce single-source indicator math (ratchet)
         run: python scripts/check_indicator_singletons.py
+      - name: Enforce single score-band table (ratchet)
+        run: python scripts/check_score_bands.py
 
   backend:
     name: Backend Tests (Python 3.12)
