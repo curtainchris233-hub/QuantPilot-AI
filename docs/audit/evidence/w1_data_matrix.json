@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-09T05:26:14.166577+00:00",
+  "generated_at": "2026-12-09T05:30:15.651043+00:00",
   "generated_by": "scripts/verify_market_data_matrix.py",
   "symbols": [
     "NVDA",
@@ -16,20 +16,9 @@
   ],
   "summary": {
     "series": 18,
-    "passed": 16,
-    "failed": 2,
-    "errors": [
-      {
-        "code": "EMPTY",
-        "severity": "error",
-        "detail": "没有任何 K 线：不能把空数据当成可用数据。"
-      },
-      {
-        "code": "INTERVAL_MISMATCH",
-        "severity": "error",
-        "detail": "标注为 4h，但只有 0% 的间隔接近 240 分钟（最小 1440、中位 1440），可能是用其他周期冒充。"
-      }
-    ],
+    "passed": 18,
+    "failed": 0,
+    "errors": [],
     "warnings": [
       {
         "code": "COVERAGE_GAP",
@@ -67,6 +56,11 @@
         "detail": "存在 22 处超过 360 分钟的缺口（最大 3960 分钟），需按停牌/假期解释。"
       },
       {
+        "code": "INTERVAL_UNAVAILABLE",
+        "severity": "warn",
+        "detail": "UnsupportedAggregationError: INVALID_4H_SERIES: 4h 序列不满足行情契约（INSUFFICIENT_HISTORY），按不可用处理，不以日线冒充。"
+      },
+      {
         "code": "MISSING_CLOSED_FLAG",
         "severity": "warn",
         "detail": "247/247 根 K 线没有 is_closed 标记（日线按交易日推断收盘，需在契约中说明）。"
@@ -77,9 +71,9 @@
         "detail": "存在 22 处超过 360 分钟的缺口（最大 4020 分钟），需按停牌/假期解释。"
       },
       {
-        "code": "COVERAGE_GAP",
+        "code": "INTERVAL_UNAVAILABLE",
         "severity": "warn",
-        "detail": "存在 17 处超过 1440 分钟的缺口（最大 11520 分钟），需按停牌/假期解释。"
+        "detail": "UnsupportedAggregationError: INVALID_4H_SERIES: 4h 序列不满足行情契约（INTERVAL_MISMATCH），按不可用处理，不以日线冒充。"
       },
       {
         "code": "COVERAGE_GAP",
@@ -279,8 +273,8 @@
         "market": "",
         "interval": "1h",
         "bars": 154,
-        "first": "2026-11-09T12:30:00",
-        "last": "2026-12-09T11:30:00",
+        "first": "2026-11-09T13:30:00",
+        "last": "2026-12-09T12:30:00",
         "gaps": 22,
         "duplicates": 0,
         "unclosed_bars": 0,
@@ -293,25 +287,19 @@
     {
       "symbol": "0700.HK",
       "interval": "4h",
-      "ok": false,
+      "ok": true,
+      "unavailable": true,
       "issues": [
         {
-          "code": "EMPTY",
-          "severity": "error",
-          "detail": "没有任何 K 线：不能把空数据当成可用数据。"
+          "code": "INTERVAL_UNAVAILABLE",
+          "severity": "warn",
+          "detail": "UnsupportedAggregationError: INVALID_4H_SERIES: 4h 序列不满足行情契约（INSUFFICIENT_HISTORY），按不可用处理，不以日线冒充。"
         }
       ],
       "stats": {
         "symbol": "0700.HK",
-        "market": "",
         "interval": "4h",
-        "bars": 0,
-        "first": null,
-        "last": null,
-        "gaps": 0,
-        "duplicates": 0,
-        "unclosed_bars": 0,
-        "median_spacing_minutes": null
+        "bars": 0
       }
     },
     {
@@ -358,8 +346,8 @@
         "market": "",
         "interval": "1h",
         "bars": 123,
-        "first": "2026-11-09T12:30:00",
-        "last": "2026-12-09T11:30:00",
+        "first": "2026-11-09T13:30:00",
+        "last": "2026-12-09T12:30:00",
         "gaps": 22,
         "duplicates": 0,
         "unclosed_bars": 0,
@@ -372,32 +360,19 @@
     {
       "symbol": "600519.SH",
       "interval": "4h",
-      "ok": false,
+      "ok": true,
+      "unavailable": true,
       "issues": [
         {
-          "code": "INTERVAL_MISMATCH",
-          "severity": "error",
-          "detail": "标注为 4h，但只有 0% 的间隔接近 240 分钟（最小 1440、中位 1440），可能是用其他周期冒充。"
-        },
-        {
-          "code": "COVERAGE_GAP",
+          "code": "INTERVAL_UNAVAILABLE",
           "severity": "warn",
-          "detail": "存在 17 处超过 1440 分钟的缺口（最大 11520 分钟），需按停牌/假期解释。"
+          "detail": "UnsupportedAggregationError: INVALID_4H_SERIES: 4h 序列不满足行情契约（INTERVAL_MISMATCH），按不可用处理，不以日线冒充。"
         }
       ],
       "stats": {
         "symbol": "600519.SH",
-        "market": "",
         "interval": "4h",
-        "bars": 80,
-        "first": "2026-08-11T09:30:00",
-        "last": "2026-12-08T09:30:00",
-        "gaps": 17,
-        "duplicates": 0,
-        "unclosed_bars": 0,
-        "median_spacing_minutes": 1440.0,
-        "min_spacing_minutes": 1440.0,
-        "matching_spacing_ratio": 0.0
+        "bars": 0
       }
     },
     {

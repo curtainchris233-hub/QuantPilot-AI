@@ -238,3 +238,30 @@ def test_lunch_break_market_cannot_fake_a_4h_history():
     assert len(result.bars) < MIN_USABLE_4H_BARS
     reason = four_hour_unavailable_reason(result)
     assert "4h" in reason and "不可用" in reason
+
+
+def test_daily_bars_get_explicit_closed_flags(monkeypatch):
+    """D2: daily bars must carry is_closed so no consumer has to guess during the session."""
+    from data_gateway.gateway import gateway
+
+    bars = [
+        {"date": "2026-12-08", "open": 1, "high": 2, "low": 1, "close": 1.5, "volume": 10},
+        {"date": "2099-01-01", "open": 1, "high": 2, "low": 1, "close": 1.5, "volume": 10},
+    ]
+    stamped = gateway._stamp_daily_closed_flags("NVDA", "1d", bars)
+    assert stamped[0]["is_closed"] is True
+    assert stamped[0]["closed"] is True
+    assert stamped[1]["is_closed"] is False, "未来/未收盘的日线必须显式标记为未收盘"
+
+
+def test_open_daily_bar_is_excluded_from_ratings_input():
+    """A partially formed daily bar must never reach the rating engine as a close."""
+    from scoring.fusion import filter_closed_bars
+
+    bars = [
+        {"date": "2026-12-08", "close": 100.0, "is_closed": True},
+        {"date": "2026-12-09", "close": 101.0, "is_closed": False},
+    ]
+    kept, dropped = filter_closed_bars(bars, "us_equity")
+    assert [b["date"] for b in kept] == ["2026-12-08"]
+    assert dropped == 1

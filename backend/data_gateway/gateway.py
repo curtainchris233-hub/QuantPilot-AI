@@ -2343,6 +2343,8 @@ class MarketDataGateway:
             interval=interval,
             force_refresh=force_refresh,
         )
+        if (interval or "").strip().lower() in ("4h", "240m") and bars:
+            bars = self._enforce_4h_contract(symbol, bars)
         if not closed_only or not bars:
             return bars
         mkt = prov.get("market")
@@ -2376,14 +2378,59 @@ class MarketDataGateway:
                 period=period,
                 force_refresh=force_refresh,
             )
+            if raw_iv in ("4h", "240m"):
+                # The cache path can hold a series produced before the contract existed,
+                # so the 4h gate must sit on the way out, not only on aggregation.
+                return self._enforce_4h_contract(symbol, bars)
             return bars
-        return self.get_historical_bars(
+
+    def _enforce_4h_contract(self, symbol: str, bars: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Every 4h series leaving the gateway must satisfy the bar contract."""
+        from data_gateway.bar_contract import audit_bars
+        from data_gateway.bar_validation import UnsupportedAggregationError
+
+        audit = audit_bars(bars, interval="4h", symbol=symbol)
+        if not audit["ok"]:
+            codes = [issue["code"] for issue in audit["issues"] if issue["severity"] == "error"]
+            raise UnsupportedAggregationError(
+                "INVALID_4H_SERIES",
+                "4h 序列不满足行情契约（" + ", ".join(codes) + "），按不可用处理，不以日线冒充。",
+            )
+        return bars
+        bars = self.get_historical_bars(
             symbol,
             period=period,
             interval=interval,
             force_refresh=force_refresh,
             closed_only=closed_only,
         )
+        return self._stamp_daily_closed_flags(symbol, interval, bars)
+
+    def _stamp_daily_closed_flags(
+        self, symbol: str, interval: str, bars: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """D2: make `is_closed` explicit on every daily/weekly bar.
+
+        Providers return daily bars without a closure flag, so each consumer had to guess
+        (and one of them guessed wrong during the session). Stamping it here means the
+        chart, the rating engine and the backtest all read the same boolean.
+        """
+        raw_iv = (interval or "1d").strip().lower()
+        if raw_iv not in ("1d", "1wk", "1mo") or not bars:
+            return bars
+        try:
+            market = resolve_symbol_identity(symbol)["market"]
+        except Exception:
+            market = None
+        now_utc = datetime.now(timezone.utc)
+        out: List[Dict[str, Any]] = []
+        for bar in bars:
+            if bar.get("is_closed") is not None or bar.get("closed") is not None:
+                out.append(bar)
+                continue
+            closed = _is_bar_closed_for_market(str(bar.get("date") or ""), market, now_utc)
+            out.append({**bar, "is_closed": closed, "closed": closed})
+        return out
 
     def get_trend_bars(
         self,

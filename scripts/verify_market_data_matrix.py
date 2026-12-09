@@ -55,9 +55,11 @@ def main(argv: list[str] | None = None) -> int:
             if error:
                 # 明确返回「不可用」是符合口径的结果（不能以日线/少量 K 线冒充），
                 # 与「数据坏了」要分开记录。
-                unavailable = any(
-                    code in error
-                    for code in ("INSUFFICIENT_4H_HISTORY", "UNSUPPORTED_4H_AGGREGATION", "INVALID_4H_SERIES")
+                # 4h 明确拒绝（午休无法对齐 / 契约不满足 / 无真实小时数据）是符合口径的结果；
+                # 只有「本该有数据却坏了」才算 FAIL。
+                unavailable = interval in ("4h", "1h") and (
+                    any(code in error for code in ("INSUFFICIENT_4H_HISTORY", "UNSUPPORTED_4H_AGGREGATION", "INVALID_4H_SERIES"))
+                    or "empty node" in error.lower()
                 )
                 result = {
                     "ok": unavailable,
