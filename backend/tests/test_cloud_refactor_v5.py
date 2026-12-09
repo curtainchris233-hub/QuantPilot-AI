@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
@@ -185,17 +186,33 @@ def test_ten_year_period_support_across_gateway_and_backtest():
 
 
 def test_pa01_morning_brief_cron_uses_real_daily_report_module(monkeypatch):
+    """The 08:00 slot must run the real autopilot pipeline and report its real output.
+
+    Q02 changed the contract: the old version asserted a frozen 7-symbol loop calling
+    `generate_daily_report` directly and called that SUCCESS even with no closed bars.
+    """
     import uuid
-    import decision.daily_report as dr
+
+    import services.realtime_monitor as realtime_monitor
 
     called = {}
 
-    def _fake_generate_daily_report(**kw):
+    def _fake_tick(**kw):
         called.update(kw)
-        return {"id": 9901, "date": "2026-12-07"}
+        return {
+            "ok": True,
+            "mode": kw.get("mode"),
+            "autopilot": {"ok": True, "total_new_signals": 2, "filled_virtual_orders": 1, "errors": []},
+            "morning_brief": {"id": 9901},
+        }
 
-    monkeypatch.setattr(gateway, "get_bars", lambda *a, **kw: [{"date": "2026-12-04", "close": 100.0}])
-    monkeypatch.setattr(dr, "generate_daily_report", _fake_generate_daily_report)
+    monkeypatch.setattr("engine.autonomous_hub.run_autopilot_cron_tick", _fake_tick)
+    monkeypatch.setattr(realtime_monitor, "_build_monitor_universe", lambda *a, **kw: ["NVDA"])
+    monkeypatch.setattr(
+        gateway,
+        "get_bars",
+        lambda *a, **kw: [{"date": "2026-12-08", "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "is_closed": True}],
+    )
 
     slot = f"2026-12-07T00:{uuid.uuid4().int % 59:02d}"
     r = client.post(
@@ -206,8 +223,11 @@ def test_pa01_morning_brief_cron_uses_real_daily_report_module(monkeypatch):
     body = r.json()
     assert body["status"] == "SUCCESS"
     assert body["errors_count"] == 0
-    assert body["summary"]["daily_brief_id"] == 9901
-    assert called.get("persist") is True
+    assert body["events_created"] == 2
+    assert called.get("mode") == "morning_brief"
+    assert called.get("dispatch_email") is True
+    signals_stage = [s for s in body["summary"]["stages"] if s["stage"] == "signals"][0]
+    assert signals_stage["daily_brief_id"] == 9901
 
 
 def test_pa02_resend_webhook_fail_closed_and_unified_vault_consumers(monkeypatch):
@@ -218,23 +238,26 @@ def test_pa02_resend_webhook_fail_closed_and_unified_vault_consumers(monkeypatch
     from sentinel.email_providers import OutgoingEmail, ResendProvider
     from services.tv_webhook import resolve_webhook_secret
 
-    # 1. Resend webhook fails closed when header is missing or mismatched
+    # 1. Q05: the shared internal secret is NOT an accepted substitute for a provider signature.
     monkeypatch.setattr(cfg_settings, "INTERNAL_SERVICE_SECRET", "super-secret-token-123")
-    r_missing = client.post("/api/webhooks/resend", json={"type": "email.delivered", "data": {"id": "m1"}})
-    assert r_missing.status_code == 401
-    r_wrong = client.post(
+    gateway_headers = {"X-QuantPilot-Service-Secret": "super-secret-token-123"}
+    monkeypatch.setattr(cfg_settings, "RESEND_WEBHOOK_SECRET", "")
+    r_unconfigured = client.post(
+        "/api/webhooks/resend", headers=gateway_headers, json={"type": "email.delivered", "data": {"id": "m1"}}
+    )
+    assert r_unconfigured.status_code == 503
+    assert r_unconfigured.json()["detail"]["code"] == "WEBHOOK_SECRET_UNCONFIGURED"
+
+    monkeypatch.setattr(
+        cfg_settings, "RESEND_WEBHOOK_SECRET", "whsec_" + base64.b64encode(b"shared-secret-bypass-test").decode()
+    )
+    r_shared_secret = client.post(
         "/api/webhooks/resend",
-        headers={"X-QuantPilot-Service-Secret": "wrong-token"},
+        headers=gateway_headers,
         json={"type": "email.delivered", "data": {"id": "m1"}},
     )
-    assert r_wrong.status_code == 401
-    r_ok = client.post(
-        "/api/webhooks/resend",
-        headers={"X-QuantPilot-Service-Secret": "super-secret-token-123"},
-        json={"type": "email.delivered", "data": {"id": "nonexistent_msg_id"}},
-    )
-    assert r_ok.status_code == 200
-    assert r_ok.json()["mapped_status"] == "DELIVERED"
+    assert r_shared_secret.status_code == 401
+    assert r_shared_secret.json()["detail"]["code"] == "SIGNATURE_MISSING"
 
     # 2. Unified ServiceConnection vault consumers (LLM, Resend, TradingView)
     monkeypatch.setattr(cfg_settings, "LLM_API_KEY", "")

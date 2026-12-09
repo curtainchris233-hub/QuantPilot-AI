@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -10,11 +11,11 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 import database
-from models.monitor import BackgroundJobRun, NotificationDelivery
+from models.monitor import BackgroundJobRun, NotificationDelivery, ProviderWebhookEvent
 from schemas.signals import WebhookIngestResponse
 from security.service_auth import require_admin_service
 from services.service_connections import (
@@ -27,6 +28,8 @@ from services.service_connections import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Cloud Service Connections & Cron"])
+
+MAX_CRON_UNIVERSE = 60
 
 
 class ServiceConnectionSaveRequest(BaseModel):
@@ -116,11 +119,14 @@ class InternalCronTickOut(BaseModel):
 
 class ResendWebhookOut(BaseModel):
     ok: bool
+    duplicate: bool = False
     event_type: str
     provider_message_id: Optional[str] = None
     svix_id: Optional[str] = None
     mapped_status: str
     updated_rows: int
+    skipped_regression: int = 0
+    ignored_reason: Optional[str] = None
 
 
 @router.get("/api/settings/connections", response_model=ServiceConnectionsListOut)
@@ -218,54 +224,138 @@ def run_internal_cron_tick(
     finally:
         db.close()
 
-    summary: Dict[str, Any] = {"mode": mode, "slot": slot_iso, "steps": []}
+    summary: Dict[str, Any] = {"mode": mode, "slot": slot_iso, "stages": [], "universe": {}}
     errors_count = 0
     scanned_count = 0
+    empty_count = 0
     events_created = 0
+    expected_count = 0
+    err_text: Optional[str] = None
+
+    intervals = ("1h", "4h") if mode == "intraday_4h" else ("1d",)
 
     try:
         from data_gateway.gateway import gateway
+        from scoring.fusion import filter_closed_bars
+        from services.realtime_monitor import _build_monitor_universe
 
-        core_syms = ["NVDA", "AAPL", "MSFT", "0700.HK", "600519.SH", "BTC-USDT", "ETH-USDT"]
-        iv_target = "4h" if mode == "intraday_4h" else "1d"
-        for sym in core_syms:
+        # Q02: the universe is read from real user scope (holdings + watchlist + configured
+        # defaults) every tick. A frozen seven-symbol list is never used.
+        try:
+            full_universe = [str(x).strip() for x in (_build_monitor_universe() or []) if str(x).strip()]
+        except Exception as exc:
+            full_universe = []
+            summary["universe"]["error"] = f"{type(exc).__name__}: {exc}"[:200]
+        universe = full_universe[:MAX_CRON_UNIVERSE]
+        expected_count = len(universe)
+        summary["universe"] = {
+            "source": "HOLDINGS+WATCHLIST+CONFIGURED_DEFAULTS",
+            "count": expected_count,
+            "truncated": len(full_universe) > expected_count,
+            "symbols_sample": universe[:12],
+            "intervals": list(intervals),
+        }
+
+        if expected_count == 0:
+            status_final = "FAILED"
+            err_text = "EMPTY_UNIVERSE: 股票池为空，本次任务不计成功。"
+            summary["stages"].append({"stage": "universe", "status": "EMPTY", "count": 0})
+        else:
+            # Stage 1: closed-bar availability per symbol/interval (empty data is NOT success).
+            data_samples: Dict[str, List[str]] = {"empty": [], "error": []}
+            checked = 0
+            for sym in universe:
+                for interval in intervals:
+                    checked += 1
+                    try:
+                        bars = gateway.get_bars(
+                            sym, period="3mo" if interval in ("1h", "4h") else "1y", interval=interval
+                        )
+                        try:
+                            closed, _dropped = filter_closed_bars(bars or [], None)
+                        except Exception:
+                            closed = [b for b in (bars or []) if b.get("is_closed") or b.get("closed")]
+                        if not closed:
+                            empty_count += 1
+                            if len(data_samples["empty"]) < 8:
+                                data_samples["empty"].append(f"{sym}:{interval}")
+                        else:
+                            scanned_count += 1
+                    except Exception as exc:
+                        errors_count += 1
+                        if len(data_samples["error"]) < 8:
+                            data_samples["error"].append(f"{sym}:{interval} {type(exc).__name__}")
+            summary["stages"].append(
+                {
+                    "stage": "market_data",
+                    "checked": checked,
+                    "ok": scanned_count,
+                    "empty": empty_count,
+                    "errors": errors_count,
+                    "samples": data_samples,
+                }
+            )
+
+            # Stage 2: the real strategy/shadow pipeline (signals + simulated fills).
+            signal_stage: Dict[str, Any] = {"stage": "signals", "ok": False}
             try:
-                bars = gateway.get_bars(sym, period="3mo" if iv_target == "4h" else "1y", interval=iv_target)
-                if bars:
-                    scanned_count += 1
-            except Exception as exc:
-                errors_count += 1
-                summary["steps"].append({"symbol": sym, "interval": iv_target, "error": str(exc)[:120]})
+                from engine.autonomous_hub import run_autopilot_cron_tick
 
-        if mode == "morning_brief":
-            try:
-                from decision.daily_report import generate_daily_report
-
-                rep = generate_daily_report(
-                    universe=core_syms,
-                    markets=["US", "HK", "CN", "CRYPTO"],
-                    persist=True,
+                tick = run_autopilot_cron_tick(
+                    mode="morning_brief" if mode == "morning_brief" else "autopilot",
+                    dispatch_email=True,
                 )
-                summary["daily_brief_id"] = rep.get("id") if isinstance(rep, dict) else None
-                summary["steps"].append({"step": "daily_brief", "status": "ok"})
+                cycle = (tick or {}).get("autopilot") or {}
+                new_signals = int(cycle.get("total_new_signals") or 0)
+                fills = int(cycle.get("total_filled_orders") or 0)
+                cycle_errors = list(cycle.get("errors") or [])
+                events_created = new_signals
+                errors_count += len(cycle_errors)
+                signal_stage.update(
+                    {
+                        "ok": bool(cycle.get("ok")),
+                        "deployments_scanned": int(cycle.get("deployments_scanned") or 0),
+                        "new_signals": new_signals,
+                        "filled_virtual_orders": fills,
+                        "errors": len(cycle_errors),
+                        "email_delivery": (cycle.get("email_delivery") or {}).get("status")
+                        or (cycle.get("email_delivery") or {}).get("delivery_stage"),
+                    }
+                )
+                brief = (tick or {}).get("morning_brief") or {}
+                if brief:
+                    signal_stage["daily_brief_id"] = brief.get("id")
             except Exception as exc:
+                signal_stage.update({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]})
                 errors_count += 1
-                summary["steps"].append({"step": "daily_brief", "error": str(exc)[:180]})
+            summary["stages"].append(signal_stage)
 
-        status_final = "SUCCESS" if errors_count == 0 else "PARTIAL_SUCCESS"
-        err_text = None
+            if scanned_count == 0:
+                status_final = "FAILED"
+                err_text = "NO_CLOSED_DATA: 全部标的都没有可用闭合K线，本次任务不计成功。"
+            elif errors_count or empty_count or not signal_stage.get("ok"):
+                status_final = "PARTIAL_SUCCESS"
+            else:
+                status_final = "SUCCESS"
     except Exception as exc:
         status_final = "FAILED"
         errors_count += 1
-        err_text = str(exc)[:240]
+        err_text = f"{type(exc).__name__}: {exc}"[:240]
 
     dur_ms = round((time.monotonic() - t0) * 1000.0, 1)
+    summary["result"] = {
+        "expected_symbols": expected_count,
+        "scanned": scanned_count,
+        "empty": empty_count,
+        "errors": errors_count,
+        "events_created": events_created,
+    }
     db2 = database.SessionLocal()
     try:
         row = db2.query(BackgroundJobRun).filter(BackgroundJobRun.id == job_id).first()
         if row is not None:
             row.status = status_final
-            row.stage = "COMPLETED"
+            row.stage = "COMPLETED" if status_final != "FAILED" else "FAILED"
             row.finished_at = datetime.now(timezone.utc).replace(tzinfo=None)
             row.duration_ms = dur_ms
             row.scanned_count = scanned_count
@@ -278,82 +368,221 @@ def run_internal_cron_tick(
         db2.close()
 
     return {
-        "ok": status_final != "FAILED",
+        "ok": status_final == "SUCCESS",
         "deduplicated": False,
         "job_run_id": job_id,
         "business_key": business_key,
         "status": status_final,
         "mode": mode,
         "duration_ms": dur_ms,
+        "expected_count": expected_count,
         "scanned_count": scanned_count,
+        "empty_count": empty_count,
         "errors_count": errors_count,
+        "events_created": events_created,
         "summary": summary,
     }
 
 
+# ---------------------------------------------------------------------------
+# Q05: Resend delivery receipts (Svix-signed) with replay & ordering protection
+# ---------------------------------------------------------------------------
+
+_DELIVERY_STATUS_RANK = {
+    "PENDING": 0,
+    "NOT_CONFIGURED": 0,
+    "PROVIDER_ACCEPTED": 1,
+    "DELIVERED": 2,
+    "FAILED": 2,
+    "BOUNCED": 3,
+    "COMPLAINED": 4,
+}
+
+
+def _delivery_status_rank(status: str) -> int:
+    return _DELIVERY_STATUS_RANK.get((status or "").strip().upper(), -1)
+
+
+def _resend_signing_key(secret: str) -> bytes:
+    raw = (secret or "").strip()
+    if raw.startswith("whsec_"):
+        raw = raw.split("_", 1)[1]
+    return base64.b64decode(raw)
+
+
+def _verify_resend_signature(
+    raw_body: bytes,
+    *,
+    svix_id: str,
+    svix_timestamp: str,
+    svix_signature: str,
+    secret: str,
+    tolerance_seconds: int,
+) -> None:
+    """Verify a Resend/Svix webhook exactly as the provider signs it.
+
+    Signed content is `{svix-id}.{svix-timestamp}.{raw body}`; the `v1,` entries are
+    base64 HMAC-SHA256 signatures keyed by the decoded `whsec_` secret.
+    """
+    if not svix_id or not svix_timestamp or not svix_signature:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "SIGNATURE_MISSING", "message": "缺少 svix-id / svix-timestamp / svix-signature，拒绝处理。"},
+        )
+    try:
+        timestamp = int(svix_timestamp)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail={"code": "SIGNATURE_INVALID", "message": "签名时间戳格式不正确。"})
+    if abs(time.time() - timestamp) > max(60, int(tolerance_seconds)):
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "SIGNATURE_EXPIRED", "message": "签名时间戳超出允许窗口，拒绝处理（防重放）。"},
+        )
+    try:
+        key = _resend_signing_key(secret)
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "WEBHOOK_SECRET_INVALID", "message": "RESEND_WEBHOOK_SECRET 不是有效的 whsec_ 密钥。"},
+        )
+    signed_payload = b".".join([svix_id.encode("utf-8"), svix_timestamp.encode("utf-8"), raw_body])
+    expected = base64.b64encode(hmac.new(key, signed_payload, hashlib.sha256).digest()).decode("utf-8")
+    candidates = [
+        part.split(",", 1)[1].strip()
+        for part in (svix_signature or "").split()
+        if part.startswith("v1,") and "," in part
+    ]
+    if not candidates or not any(hmac.compare_digest(expected, candidate) for candidate in candidates):
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "SIGNATURE_INVALID", "message": "签名校验失败，请求体或签名不匹配。"},
+        )
+
+
 @router.post("/api/webhooks/resend", response_model=ResendWebhookOut)
-async def receive_resend_delivery_webhook(
-    request: Request,
-    x_quantpilot_service_secret: Optional[str] = Header(default=None),
-):
-    """Receive Resend delivery receipt events (delivered / bounced / complained) and update ledger (C05 / E12)."""
+async def receive_resend_delivery_webhook(request: Request):
+    """Receive Resend delivery receipts (svix-signed) and advance the delivery ledger.
+
+    Rules: verify signature first; dedupe by svix-id; never move a delivery backwards;
+    keep "delayed" distinct from "bounced"; return a retryable 5xx when the DB write fails.
+    """
     from config import settings
 
-    expected_internal = (settings.INTERNAL_SERVICE_SECRET or "").strip()
-    svix_id = request.headers.get("svix-id", "")
-    # Fail closed: webhook MUST authenticate with INTERNAL_SERVICE_SECRET (constant-time comparison).
-    if not expected_internal:
-        raise HTTPException(status_code=401, detail={"code": "WEBHOOK_UNCONFIGURED"})
-    provided = (x_quantpilot_service_secret or "").strip()
-    if not provided or not hmac.compare_digest(provided, expected_internal):
-        raise HTTPException(status_code=401, detail={"code": "INVALID_WEBHOOK_SECRET"})
+    secret = (getattr(settings, "RESEND_WEBHOOK_SECRET", "") or "").strip()
+    if not secret:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "WEBHOOK_SECRET_UNCONFIGURED", "message": "未配置 RESEND_WEBHOOK_SECRET，无法验签，拒绝处理。"},
+        )
+
+    raw_body = await request.body()
+    svix_id = (request.headers.get("svix-id") or "").strip()
+    svix_timestamp = (request.headers.get("svix-timestamp") or "").strip()
+    svix_signature = (request.headers.get("svix-signature") or "").strip()
+    _verify_resend_signature(
+        raw_body,
+        svix_id=svix_id,
+        svix_timestamp=svix_timestamp,
+        svix_signature=svix_signature,
+        secret=secret,
+        tolerance_seconds=int(getattr(settings, "RESEND_WEBHOOK_TOLERANCE_SECONDS", 300) or 300),
+    )
 
     try:
-        payload = await request.json()
+        payload = json.loads(raw_body.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be an object")
     except Exception:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_JSON"})
+        raise HTTPException(status_code=400, detail={"code": "INVALID_JSON", "message": "回执请求体不是合法 JSON 对象。"})
 
     event_type = str(payload.get("type") or "").strip().lower()
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     provider_msg_id = str(data.get("email_id") or data.get("id") or "").strip()
 
-    mapped_status = (
-        "DELIVERED"
-        if event_type == "email.delivered"
-        else "BOUNCED"
-        if event_type in ("email.bounced", "email.complained", "email.delivery_delayed")
-        else "PROVIDER_ACCEPTED"
-        if event_type == "email.sent"
-        else "UNKNOWN"
-    )
+    mapped_status = {
+        "email.sent": "PROVIDER_ACCEPTED",
+        "email.delivered": "DELIVERED",
+        "email.bounced": "BOUNCED",
+        "email.complained": "COMPLAINED",
+    }.get(event_type, "")
+    ignored_reason = None
+    if event_type == "email.delivery_delayed":
+        ignored_reason = "DELIVERY_DELAYED_IS_NOT_A_FAILURE"
+    elif not mapped_status:
+        ignored_reason = "UNSUPPORTED_EVENT_TYPE"
 
-    updated = 0
-    if provider_msg_id and mapped_status != "UNKNOWN":
-        db = database.SessionLocal()
-        try:
+    db = database.SessionLocal()
+    try:
+        existing = (
+            db.query(ProviderWebhookEvent)
+            .filter(ProviderWebhookEvent.provider == "resend", ProviderWebhookEvent.event_id == svix_id)
+            .first()
+        )
+        if existing is not None:
+            return {
+                "ok": True,
+                "duplicate": True,
+                "event_type": event_type,
+                "provider_message_id": provider_msg_id or None,
+                "svix_id": svix_id,
+                "mapped_status": existing.event_type or mapped_status or "UNKNOWN",
+                "updated_rows": 0,
+                "skipped_regression": 0,
+                "ignored_reason": "REPLAYED_EVENT",
+            }
+
+        db.add(
+            ProviderWebhookEvent(
+                provider="resend",
+                event_id=svix_id[:128],
+                event_type=(mapped_status or event_type or "UNKNOWN")[:64],
+                payload_sha256=hashlib.sha256(raw_body).hexdigest(),
+                received_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+        )
+
+        updated = 0
+        skipped = 0
+        if provider_msg_id and mapped_status:
             rows = (
                 db.query(NotificationDelivery)
                 .filter(NotificationDelivery.provider_message_id == provider_msg_id)
                 .all()
             )
             for row in rows:
+                current = str(row.status or "").upper()
+                if _delivery_status_rank(mapped_status) <= _delivery_status_rank(current):
+                    skipped += 1
+                    continue
                 row.status = mapped_status
                 row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 updated += 1
-            db.commit()
-        except Exception:
-            db.rollback()
-        finally:
-            db.close()
 
-    return {
-        "ok": True,
-        "event_type": event_type,
-        "provider_message_id": provider_msg_id or None,
-        "svix_id": svix_id or None,
-        "mapped_status": mapped_status,
-        "updated_rows": updated,
-    }
+        db.commit()
+        return {
+            "ok": True,
+            "duplicate": False,
+            "event_type": event_type,
+            "provider_message_id": provider_msg_id or None,
+            "svix_id": svix_id,
+            "mapped_status": mapped_status or "IGNORED",
+            "updated_rows": updated,
+            "skipped_regression": skipped,
+            "ignored_reason": ignored_reason,
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        logger.warning("resend webhook persistence failed: %s", exc)
+        # Q05: never answer "ok" when the state was not stored; let the provider retry.
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "WEBHOOK_DB_RETRY", "message": "投递状态写入失败，请稍后重试。"},
+        )
+    finally:
+        db.close()
 
 
 @router.post(

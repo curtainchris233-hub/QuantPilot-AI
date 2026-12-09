@@ -2315,10 +2315,13 @@ export interface components {
       [key: string]: unknown;
     };
     ResendWebhookOut: {
+      duplicate?: boolean;
       event_type: string;
+      ignored_reason?: string | null;
       mapped_status: string;
       ok: boolean;
       provider_message_id?: string | null;
+      skipped_regression?: number;
       svix_id?: string | null;
       updated_rows: number;
     };
@@ -3662,9 +3665,11 @@ export interface components {
     };
     WebhookIngestResponse: {
       auto_executed?: boolean;
+      blocking_reasons?: Array<string>;
       duplicate?: boolean;
       event: Record<string, unknown>;
       human_confirm_required?: boolean;
+      research_only?: boolean;
       [key: string]: unknown;
     };
     WebhookPushTestResponse: {
@@ -9560,20 +9565,13 @@ export interface operations {
     parameters: {
       path?: never;
       query?: never;
-      header?: {
-        "x-quantpilot-service-secret"?: string | null;
-      };
+      header?: never;
     };
     requestBody?: never;
     responses: {
       "200": {
         content: {
           "application/json": components["schemas"]["ResendWebhookOut"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

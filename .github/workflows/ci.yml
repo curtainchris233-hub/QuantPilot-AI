@@ -65,6 +65,45 @@ jobs:
       - name: Run pytest
         run: python -m pytest -v
 
+  postgres-integrity:
+    name: PostgreSQL 17 Integrity (transactions, concurrency, replay)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: qp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # SQLite cannot prove row-level locking; quota reservation must be tested on the
+      # same major version as production (Neon PostgreSQL 17).
+      - name: Quota reservation & concurrency on PostgreSQL 17
+        env:
+          QUANTPILOT_TEST_PG_DSN: postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/qp_test
+        run: python -m pytest tests/test_q01_quota_reservation.py -q
+
   frontend:
     name: Frontend Typecheck, Lint, Unit Tests, Build & Playwright E2E (Node 22)
     # 基线生成和比对使用同一 Ubuntu 版本及锁定的 Playwright/Chromium 版本。
@@ -141,7 +180,7 @@ jobs:
 
   deploy-cloudflare:
     name: Deploy web edge to Cloudflare Workers
-    needs: [security-scan, backend, frontend]
+    needs: [security-scan, backend, postgres-integrity, frontend]
     if: >-
       github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
       github.ref == 'refs/heads/main' &&
@@ -162,14 +201,27 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          # Q09: a skipped release must never look like a completed one. If main cannot be
+          # published, this job fails loudly instead of reporting green.
           if [[ -n "$CLOUDFLARE_API_TOKEN" && -n "$CLOUDFLARE_ACCOUNT_ID" ]]; then
             echo 'configured=true' >> "$GITHUB_OUTPUT"
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo '::error::Explicit deploy requested, but CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are not configured (QPR-006: never report silent green deploy).'
-            exit 1
+            {
+              echo '### 发布状态：已配置凭据'
+              echo ''
+              echo 'Cloudflare 凭据存在，本次将真实部署 Worker 与静态资源。'
+            } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo '::warning::Cloudflare automatic deploy skipped in CI because CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are unset — run manual release or configure secrets.'
             echo 'configured=false' >> "$GITHUB_OUTPUT"
+            {
+              echo '### 发布状态：未发布（NOT DEPLOYED）'
+              echo ''
+              echo '代码检查通过，但 **没有任何内容发布到线上**：'
+              echo '缺少仓库机密 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。'
+              echo ''
+              echo '这不是成功发布。请配置两个机密后重新运行，或由负责人手动执行 `scripts/deploy_cloudflare.sh`。'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::NOT DEPLOYED — 检查通过但没有发布：缺少 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID。'
+            exit 1
           fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         if: steps.cf_credentials.outputs.configured == 'true'

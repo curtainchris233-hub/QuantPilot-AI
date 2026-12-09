@@ -20,9 +20,56 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from data_gateway.gateway import gateway  # noqa: E402
 from strategy_lab.factors import FACTOR_CATALOG, audit_factor_causality  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 
 DEFAULT_SYMBOLS = ("NVDA", "0700.HK", "600519.SH", "BTC-USDT")
 MAX_BARS = 400
+
+
+def auditor_selfcheck() -> tuple[bool, str]:
+    """Prove the auditor still detects a leak before trusting any PASS it prints (Q09).
+
+    A detector that silently stops working would report every factor as clean. We inject a
+    factor that peeks 3 bars ahead and require the auditor to flag it.
+    """
+
+    count = 180
+    rng = np.random.default_rng(11)
+    price = 100.0
+    bars = []
+    for i in range(count):
+        price = max(5.0, price * (1.0 + float(rng.normal(0.0005, 0.01))))
+        bars.append(
+            {
+                "date": f"2025-01-{1 + (i % 28):02d}",
+                "open": price * 0.998,
+                "high": price * 1.01,
+                "low": price * 0.99,
+                "close": price,
+                "volume": 1_000_000 + i,
+            }
+        )
+
+    def _leaky(df: pd.DataFrame) -> pd.Series:
+        return df["close"].shift(-3)
+
+    FACTOR_CATALOG["_selfcheck_future_peek"] = {
+        "name_zh": "自检：未来函数",
+        "category": "SELFCHECK",
+        "formula": "shift(close, -3)",
+        "economic_rationale": "auditor self-check",
+        "applicable_markets": ["US"],
+        "fn": _leaky,
+    }
+    try:
+        result = audit_factor_causality(bars, factor_ids=["_selfcheck_future_peek"], sample_points=3)
+    finally:
+        FACTOR_CATALOG.pop("_selfcheck_future_peek", None)
+
+    if result.get("passed") is not False or int(result.get("leaks_count") or 0) <= 0:
+        return False, f"审计器自检失败：注入的未来函数未被识别（{result.get('reason_zh')}）"
+    return True, "审计器自检通过：注入的未来函数被正确识别为泄漏"
 
 
 def check_symbol(symbol: str) -> dict:
@@ -52,6 +99,12 @@ def check_symbol(symbol: str) -> dict:
 def main(argv: list[str] | None = None) -> int:
     symbols = list((argv or sys.argv)[1:] or DEFAULT_SYMBOLS)
     failed = 0
+
+    selfcheck_ok, selfcheck_msg = auditor_selfcheck()
+    print(f"[{'PASS' if selfcheck_ok else 'FAIL'}] 审计器自检 · {selfcheck_msg}")
+    if not selfcheck_ok:
+        print("\n结论：FAIL（审计器不可信，本次结果不作数）")
+        return 1
     for symbol in symbols:
         try:
             outcome = check_symbol(symbol)

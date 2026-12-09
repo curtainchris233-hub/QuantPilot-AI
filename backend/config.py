@@ -138,6 +138,8 @@ class Settings(BaseSettings):
     R2_SECRET_ACCESS_KEY: str = ""
     R2_BUCKET: str = ""
     RESEND_API_KEY: str = ""
+    RESEND_WEBHOOK_SECRET: str = ""  # Svix signing secret (whsec_...) for delivery receipts
+    RESEND_WEBHOOK_TOLERANCE_SECONDS: int = 300
     ALERT_EMAIL_FROM: str = ""
     ALERT_EMAIL_TO: str = ""
     PUSHPLUS_TOKEN: str = ""
