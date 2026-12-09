@@ -2345,6 +2345,7 @@ class MarketDataGateway:
         )
         if (interval or "").strip().lower() in ("4h", "240m") and bars:
             bars = self._enforce_4h_contract(symbol, bars)
+        bars = self._audit_outgoing_bars(symbol, (interval or "1d").strip().lower(), bars)
         if not closed_only or not bars:
             return bars
         mkt = prov.get("market")
@@ -2381,14 +2382,57 @@ class MarketDataGateway:
             if raw_iv in ("4h", "240m"):
                 # The cache path can hold a series produced before the contract existed,
                 # so the 4h gate must sit on the way out, not only on aggregation.
-                return self._enforce_4h_contract(symbol, bars)
+                bars = self._enforce_4h_contract(symbol, bars)
+            return self._audit_outgoing_bars(symbol, raw_iv, bars)
+
+    #: Violations that make a series unusable as *evidence* (as opposed to merely thin).
+    _HARD_BAR_VIOLATIONS = frozenset(
+        {
+            "OHLC_INVALID",
+            "DUPLICATE_TIMESTAMP",
+            "UNSORTED",
+            "NON_POSITIVE_PRICE",
+            "NEGATIVE_VOLUME",
+            "INTERVAL_MISMATCH",
+            "MISSING_FIELD",
+            "TIME_UNPARSEABLE",
+        }
+    )
+
+    def _audit_outgoing_bars(
+        self, symbol: str, interval: str, bars: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """W1 §04: chart, scoring and backtest must share one bar contract.
+
+        Hard violations (inverted OHLC, duplicate timestamps, a daily series labelled 4h,
+        non-positive prices) are refused here instead of being multiplied by every caller.
+        Soft issues (thin history, coverage gaps, inferred daily close) stay as warnings so a
+        newly listed symbol still charts — but they are reported, never hidden.
+        """
+        if not bars:
             return bars
+        from data_gateway.bar_contract import audit_bars
+
+        audit = audit_bars(bars, interval=interval, symbol=symbol)
+        hard = [
+            issue
+            for issue in audit["issues"]
+            if issue["severity"] == "error" and issue["code"] in self._HARD_BAR_VIOLATIONS
+        ]
+        if hard:
+            raise ValueError(
+                f"{symbol} {interval} 行情不满足契约：" + "; ".join(f"[{i['code']}] {i['detail']}" for i in hard)[:400]
+            )
+        return bars
 
     def _enforce_4h_contract(self, symbol: str, bars: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Every 4h series leaving the gateway must satisfy the bar contract."""
         from data_gateway.bar_contract import audit_bars
         from data_gateway.bar_validation import UnsupportedAggregationError
 
+        if not bars:
+            # Empty is "no data", which callers already report as INTERVAL_UNAVAILABLE.
+            return bars
         audit = audit_bars(bars, interval="4h", symbol=symbol)
         if not audit["ok"]:
             codes = [issue["code"] for issue in audit["issues"] if issue["severity"] == "error"]

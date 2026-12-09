@@ -265,3 +265,28 @@ def test_open_daily_bar_is_excluded_from_ratings_input():
     kept, dropped = filter_closed_bars(bars, "us_equity")
     assert [b["date"] for b in kept] == ["2026-12-08"]
     assert dropped == 1
+
+
+def test_gateway_refuses_hard_invalid_series_but_allows_thin_history():
+    """W1 §04: one contract for chart, scoring and backtest."""
+    import pytest
+
+    from data_gateway.gateway import gateway
+
+    good = _daily(40)
+    assert gateway._audit_outgoing_bars("NVDA", "1d", good) == good
+
+    thin = _daily(5)
+    assert gateway._audit_outgoing_bars("NEWIPO", "1d", thin) == thin, "新上市标的仍要能画图"
+
+    broken = _daily(40)
+    broken[7]["high"], broken[7]["low"] = broken[7]["low"], broken[7]["high"]
+    with pytest.raises(ValueError) as excinfo:
+        gateway._audit_outgoing_bars("NVDA", "1d", broken)
+    assert "OHLC_INVALID" in str(excinfo.value)
+
+    duplicated = _daily(40)
+    duplicated[9]["date"] = duplicated[8]["date"]
+    with pytest.raises(ValueError) as dup:
+        gateway._audit_outgoing_bars("NVDA", "1d", duplicated)
+    assert "DUPLICATE_TIMESTAMP" in str(dup.value)
