@@ -1,0 +1,86 @@
+{
+  "purpose": "W2/Q06 双引擎迁移台账：边缘计算的公开路由与后端对应关系，只减不增。",
+  "switch": "PUBLIC_BACKEND_COMPUTE",
+  "routes": [
+    {
+      "edge_route": "screener/scan",
+      "backend_route": "/api/screener/scan",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "backtest/run",
+      "backend_route": "/api/backtest/run",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "backtest/walk-forward",
+      "backend_route": "/api/backtest/walk-forward",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "backtest/batch-validate",
+      "backend_route": "/api/backtest/batch-validate",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "backtest/param-heatmap",
+      "backend_route": "/api/backtest/param-heatmap",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "backtest/monte-carlo",
+      "backend_route": "/api/backtest/monte-carlo",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "engine/backtest/portfolio",
+      "backend_route": "/api/engine/backtest/portfolio",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "engine/portfolio/backtest",
+      "backend_route": null,
+      "status": "EDGE_ONLY"
+    },
+    {
+      "edge_route": "engine/copilot/synthesize",
+      "backend_route": "/api/engine/copilot/synthesize",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "engine/patterns/scan",
+      "backend_route": "/api/engine/patterns/scan",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "engine/signals/scan",
+      "backend_route": "/api/engine/signals/scan",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "engine/signals/backtest",
+      "backend_route": "/api/engine/signals/backtest",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "engine/factors/evaluate",
+      "backend_route": "/api/engine/factors/evaluate",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "trading/portfolio/diagnostics",
+      "backend_route": "/api/trading/portfolio/diagnostics",
+      "status": "MIGRATED"
+    },
+    {
+      "edge_route": "trading/onchain/pretrade-check",
+      "backend_route": "/api/trading/onchain/pretrade-check",
+      "status": "MIGRATED"
+    }
+  ],
+  "summary": {
+    "total": 15,
+    "migrated": 14,
+    "edge_only": 1
+  }
+}
