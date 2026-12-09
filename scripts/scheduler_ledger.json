@@ -1,0 +1,36 @@
+{
+  "purpose": "W3 单一调度台账：每个真实存在的计划任务都要登记角色。新增未登记的 cron 会让 CI 失败。",
+  "intended_single_source": "cloudflare-cron",
+  "effective_source": "github-actions-cron-daily-pipeline",
+  "known_gap": "Cloudflare Cron 已声明但依赖 Worker 的 BACKEND_URL/INTERNAL_SERVICE_SECRET，线上未验证生效；实际刷新数据的是 GitHub Actions，且实测漏跑过一次（2026-12-08T23:30Z）。",
+  "entries": [
+    {
+      "id": "cloudflare-cron",
+      "location": "frontend/wrangler.jsonc",
+      "expressions": ["0 0 * * *", "5 2,7,9,14,18,21 * * 1-5", "10 */4 * * *"],
+      "role": "INTENDED_PRIMARY",
+      "evidence": "Worker scheduled() 会 POST /api/internal/cron/tick；缺配置时抛 CRON_BACKEND_UNCONFIGURED"
+    },
+    {
+      "id": "github-actions-cron-daily-pipeline",
+      "location": ".github/workflows/cron-daily-pipeline.yml",
+      "expressions": ["30 23 * * 1-5", "30 8 * * 1-5"],
+      "role": "EFFECTIVE_PRODUCTION",
+      "evidence": "最近 5 次运行中 4 次成功刷新 KV 快照；2026-12-08T23:30Z 班次缺失"
+    },
+    {
+      "id": "github-actions-quant-worker",
+      "location": ".github/workflows/quant_worker.yml",
+      "expressions": ["15 21 * * 5", "0 1 * * 6"],
+      "role": "SECONDARY_ENGINEERING",
+      "evidence": "周末唤醒检查，不承担常规刷新"
+    },
+    {
+      "id": "github-actions-snapshot-freshness",
+      "location": ".github/workflows/snapshot-freshness.yml",
+      "expressions": ["15 */6 * * *"],
+      "role": "WATCHDOG",
+      "evidence": "只读检查快照年龄，不产生业务数据"
+    }
+  ]
+}
