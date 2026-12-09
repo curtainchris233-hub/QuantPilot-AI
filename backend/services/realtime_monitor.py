@@ -215,6 +215,12 @@ def _load_historical_stats_cache() -> Dict[str, Any]:
         return {"LONG": {}, "EXIT": {}}
 
 
+#: 持仓保护性止损红线（相对持仓均价）。这是明示的风控政策参数，不是分析结论。
+PROTECTIVE_STOP_PCT = 0.05
+#: 已获利持仓的保护性移动止损回撤幅度（同样明示的政策参数）。
+PROTECTIVE_TRAIL_PCT = 0.05
+
+
 def _build_monitor_universe(explicit: Optional[Sequence[str]] = None) -> List[str]:
     if explicit:
         out: List[str] = []
@@ -1228,8 +1234,34 @@ def run_monitor_cycle(
                                     exp_m = json.loads(ver_row.expected_metrics_json or "{}")
                                     v_dir = "LONG" if last_sig > 0 else "EXIT"
                                     v_lvl = "L2" if last_sig > 0 else "L1"
-                                    sl_v = round(price * 0.94, 4) if last_sig > 0 else None
-                                    tp1_v = round(price * 1.13, 4) if last_sig > 0 else None
+                                    # Position geometry comes from real volatility through the
+                                    # single indicator source. A fixed -6% / +13% / "2.15 R:R"
+                                    # pair is a constant pretending to be analysis.
+                                    sl_v = None
+                                    tp1_v = None
+                                    rr_v = None
+                                    if last_sig > 0:
+                                        from quant_core.indicators import atr as _qp_atr
+
+                                        atr_series = _qp_atr(df_v, 14)
+                                        try:
+                                            atr_last = float(atr_series.iloc[-1])
+                                        except Exception:
+                                            atr_last = None
+                                        if atr_last is None or not math.isfinite(atr_last) or atr_last <= 0:
+                                            logger.info(
+                                                "Formal signal skipped for %s: ATR unavailable, refusing constant brackets",
+                                                canon,
+                                            )
+                                            continue
+                                        sl_v = round(max(0.01, price - 2.0 * atr_last), 4)
+                                        tp1_v = round(price + 3.0 * atr_last, 4)
+                                        risk_per_unit = price - sl_v
+                                        if risk_per_unit <= 0:
+                                            continue
+                                        rr_v = round((tp1_v - price) / risk_per_unit, 2)
+                                        if rr_v is None or rr_v < 1.5:
+                                            continue
                                     series_f = f"{canon}:{ver_row.version_tag}:{v_dir}"
                                     active_series.add(series_f)
                                     f_res = upsert_signal_event(
@@ -1258,7 +1290,7 @@ def run_monitor_cycle(
                                             "entry_high": round(price * 1.004, 4) if last_sig > 0 else None,
                                             "stop_loss": sl_v,
                                             "target_1": tp1_v,
-                                            "risk_reward_ratio": 2.15 if last_sig > 0 else None,
+                                            "risk_reward_ratio": rr_v,
                                             "risk_budget_pct": float(ver_row.risk_budget_pct or 1.0),
                                             "invalidation_condition": ver_row.invalidation_conditions,
                                             "valid_until": (started.date() + timedelta(days=5)).isoformat(),
@@ -1462,9 +1494,14 @@ def run_monitor_cycle(
                                     "title": f"持仓止损警戒：{canon} 浮亏 {pnl_pct:+.2f}%",
                                     "trigger_price": price,
                                     "currency": ccy,
-                                    "trigger_basis": f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，浮亏触发 -5% 风控红线",
-                                    "stop_loss": round(avg_cost * 0.945, 4),
-                                    "invalidation_condition": "执行减仓/止损或浮亏收窄至 -5% 以内",
+                                    "trigger_basis": (
+                                        f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，"
+                                        f"浮亏触发 -{PROTECTIVE_STOP_PCT * 100:.0f}% 风控红线"
+                                    ),
+                                    "stop_loss": round(avg_cost * (1.0 - PROTECTIVE_STOP_PCT), 4),
+                                    "invalidation_condition": (
+                                        f"执行减仓/止损或浮亏收窄至 -{PROTECTIVE_STOP_PCT * 100:.0f}% 以内"
+                                    ),
                                     "valid_until": (started.date() + timedelta(days=3)).isoformat(),
                                     "data_source": src,
                                     "data_quality": qual,
@@ -1495,8 +1532,11 @@ def run_monitor_cycle(
                                     "title": f"持仓止盈复核：{canon} 浮盈 {pnl_pct:+.2f}%",
                                     "trigger_price": price,
                                     "currency": ccy,
-                                    "trigger_basis": f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，达到 +15% 分批止盈/移动止损复核线",
-                                    "stop_loss": round(price * 0.95, 4),
+                                    "trigger_basis": (
+                                        f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，"
+                                        f"达到 +15% 分批止盈/移动止损复核线（保护性止损 = 现价 -{PROTECTIVE_TRAIL_PCT * 100:.0f}%）"
+                                    ),
+                                    "stop_loss": round(price * (1.0 - PROTECTIVE_TRAIL_PCT), 4),
                                     "invalidation_condition": "已完成分批止盈或上移保护性止损",
                                     "valid_until": (started.date() + timedelta(days=5)).isoformat(),
                                     "data_source": src,

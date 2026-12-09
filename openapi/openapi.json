@@ -15278,9 +15278,25 @@
       },
       "ResendWebhookOut": {
         "properties": {
+          "duplicate": {
+            "default": false,
+            "title": "Duplicate",
+            "type": "boolean"
+          },
           "event_type": {
             "title": "Event Type",
             "type": "string"
+          },
+          "ignored_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ignored Reason"
           },
           "mapped_status": {
             "title": "Mapped Status",
@@ -15300,6 +15316,11 @@
               }
             ],
             "title": "Provider Message Id"
+          },
+          "skipped_regression": {
+            "default": 0,
+            "title": "Skipped Regression",
+            "type": "integer"
           },
           "svix_id": {
             "anyOf": [
@@ -24546,6 +24567,14 @@
             "title": "Auto Executed",
             "type": "boolean"
           },
+          "blocking_reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocking Reasons",
+            "type": "array"
+          },
           "duplicate": {
             "default": false,
             "title": "Duplicate",
@@ -24559,6 +24588,11 @@
           "human_confirm_required": {
             "default": true,
             "title": "Human Confirm Required",
+            "type": "boolean"
+          },
+          "research_only": {
+            "default": false,
+            "title": "Research Only",
             "type": "boolean"
           }
         },
@@ -39629,26 +39663,8 @@
     },
     "/api/webhooks/resend": {
       "post": {
-        "description": "Receive Resend delivery receipt events (delivered / bounced / complained) and update ledger (C05 / E12).",
+        "description": "Receive Resend delivery receipts (svix-signed) and advance the delivery ledger.\n\nRules: verify signature first; dedupe by svix-id; never move a delivery backwards;\nkeep \"delayed\" distinct from \"bounced\"; return a retryable 5xx when the DB write fails.",
         "operationId": "receive_resend_delivery_webhook_api_webhooks_resend_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-quantpilot-service-secret",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Quantpilot-Service-Secret"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -39659,16 +39675,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Receive Resend Delivery Webhook",

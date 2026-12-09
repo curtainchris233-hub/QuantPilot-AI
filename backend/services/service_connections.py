@@ -13,8 +13,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import text
 
 import database
 from models.monitor import BackgroundJobRun
@@ -269,13 +272,257 @@ def record_provider_usage(provider: str, count: int = 1) -> Dict[str, Any]:
         }
     except Exception as exc:
         db.rollback()
-        logger.debug("record_provider_usage failed for %s: %s", prov, exc)
-        return {"provider": prov, "window_key": wkey, "used_count": 0, "quota_limit": limit, "warn_level": "NORMAL"}
+        logger.warning("record_provider_usage failed for %s: %s", prov, exc)
+        # Q01: never report a fake zero usage. Accounting unavailable => caller must not spend.
+        raise QuotaUnavailable(prov, "用量统计写入失败，无法确认是否超额") from exc
     finally:
         db.close()
 
 
+class QuotaGuardError(RuntimeError):
+    """Quota accounting could not prove a request is affordable.
+
+    Callers MUST treat this as a hard block for billable / outbound calls (fail closed).
+    """
+
+    code = "QUOTA_GUARD_ERROR"
+
+    def __init__(self, provider: str, reason_zh: str, *, level: str = "UNKNOWN"):
+        super().__init__(f"{provider}: {reason_zh}")
+        self.provider = provider
+        self.reason_zh = reason_zh
+        self.level = level
+
+
+class QuotaExhausted(QuotaGuardError):
+    """The requested amount would exceed the provider's daily quota or breaker level."""
+
+    code = "QUOTA_EXHAUSTED"
+
+
+class QuotaUnavailable(QuotaGuardError):
+    """Quota accounting itself failed (DB down, schema missing, lock timeout)."""
+
+    code = "QUOTA_UNAVAILABLE"
+
+
+@dataclass
+class QuotaReservation:
+    """A pre-reserved slice of today's provider quota (Q01 atomic reservation)."""
+
+    provider: str
+    window_key: str
+    amount: int
+    used_count: int
+    quota_limit: int
+    warn_level: str
+    priority: str = "normal"
+    settled: bool = False
+    refunded: bool = False
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "window_key": self.window_key,
+            "amount": self.amount,
+            "used_count": self.used_count,
+            "quota_limit": self.quota_limit,
+            "warn_level": self.warn_level,
+            "settled": self.settled,
+            "refunded": self.refunded,
+        }
+
+
+# Single-statement reserve: both PostgreSQL 17 and SQLite (>=3.35) support
+# INSERT ... ON CONFLICT DO UPDATE ... WHERE ... RETURNING, so the check and the
+# increment cannot interleave with a concurrent request.
+_RESERVE_SQL = text(
+    """
+    INSERT INTO provider_usage_counters
+        (provider, window_key, used_count, quota_limit, warn_level, updated_at)
+    VALUES (:provider, :window_key, :amount, :quota_limit, :warn_level, :now)
+    ON CONFLICT (provider, window_key) DO UPDATE
+    SET used_count = provider_usage_counters.used_count + :amount,
+        quota_limit = :quota_limit,
+        updated_at = :now
+    WHERE provider_usage_counters.used_count + :amount <= :quota_limit
+    RETURNING used_count
+    """
+)
+
+_RELEASE_SQL = text(
+    """
+    UPDATE provider_usage_counters
+    SET used_count = CASE WHEN used_count >= :amount THEN used_count - :amount ELSE 0 END,
+        updated_at = :now
+    WHERE provider = :provider AND window_key = :window_key
+    RETURNING used_count
+    """
+)
+
+
+def _quota_level_blocks(warn_level: str, priority: str) -> bool:
+    """Breaker policy for THIS reservation.
+
+    STOP_100 is enforced by the SQL hard cap itself: the reservation that consumes the
+    last unit is allowed, the next one finds no affordable row and is rejected. So the
+    usable daily quota stays exactly `daily_quota_limit` instead of silently losing one.
+    """
+    if warn_level == "CRITICAL_95" and priority not in ("critical", "core"):
+        return True
+    if warn_level == "THROTTLE_85" and priority == "background":
+        return True
+    return False
+
+
+def reserve_provider_usage(provider: str, count: int = 1, priority: str = "normal") -> QuotaReservation:
+    """Atomically reserve `count` units of today's provider quota BEFORE the billable call.
+
+    Raises `QuotaExhausted` when the reservation would breach the limit or the breaker
+    level for this priority, and `QuotaUnavailable` when accounting cannot be read or
+    written. Both mean "do not call the provider".
+    """
+    ensure_service_connection_tables()
+    prov = (provider or "").strip().lower()
+    spec = PROVIDER_SPECS.get(prov)
+    limit = int(spec["daily_quota_limit"]) if spec else 1000
+    amount = max(1, int(count or 1))
+    if amount > limit:
+        # The INSERT branch has no WHERE clause, so an oversized single reservation must be
+        # rejected before it runs (a caller passing count=limit+1 would otherwise bypass the cap).
+        raise QuotaExhausted(prov, f"单次预留 {amount} 超过日额度 {limit}", level="STOP_100")
+    wkey = _today_key()
+    now = _utc_now_naive()
+    db = database.SessionLocal()
+    try:
+        row = db.execute(
+            _RESERVE_SQL,
+            {
+                "provider": prov,
+                "window_key": wkey,
+                "amount": amount,
+                "quota_limit": limit,
+                "warn_level": _compute_warn_level(amount, limit),
+                "now": now,
+            },
+        ).first()
+        if row is None:
+            db.rollback()
+            current = db.execute(
+                text(
+                    "SELECT used_count, quota_limit FROM provider_usage_counters "
+                    "WHERE provider = :provider AND window_key = :window_key"
+                ),
+                {"provider": prov, "window_key": wkey},
+            ).first()
+            used_now = int(current[0]) if current is not None else limit
+            raise QuotaExhausted(
+                prov,
+                f"今日额度不足（已用 {used_now}/{limit}，本次需要 {amount}）",
+                level="STOP_100",
+            )
+        used = int(row[0])
+        warn_level = _compute_warn_level(used, limit)
+        db.execute(
+            text(
+                "UPDATE provider_usage_counters SET warn_level = :warn_level "
+                "WHERE provider = :provider AND window_key = :window_key"
+            ),
+            {"warn_level": warn_level, "provider": prov, "window_key": wkey},
+        )
+        conn_row = (
+            db.query(ServiceConnection)
+            .filter(ServiceConnection.owner_scope == DEFAULT_OWNER_SCOPE, ServiceConnection.provider == prov)
+            .first()
+        )
+        if conn_row is not None:
+            conn_row.last_used_at = now
+        db.commit()
+        if _quota_level_blocks(warn_level, priority):
+            # Reserved above the policy line: give the units back and refuse the call.
+            release_provider_usage(
+                QuotaReservation(prov, wkey, amount, used, limit, warn_level, priority)
+            )
+            raise QuotaExhausted(
+                prov,
+                f"额度熔断（{warn_level}）不允许 {priority} 级调用",
+                level=warn_level,
+            )
+        return QuotaReservation(prov, wkey, amount, used, limit, warn_level, priority)
+    except QuotaGuardError:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        logger.warning("reserve_provider_usage failed for %s: %s", prov, exc)
+        raise QuotaUnavailable(prov, "用量统计不可用，已阻止本次计费调用") from exc
+    finally:
+        db.close()
+
+
+def release_provider_usage(reservation: QuotaReservation) -> bool:
+    """Refund a reservation whose billable call definitely did not happen."""
+    if reservation is None or reservation.settled or reservation.refunded:
+        return False
+    db = database.SessionLocal()
+    try:
+        db.execute(
+            _RELEASE_SQL,
+            {
+                "amount": reservation.amount,
+                "now": _utc_now_naive(),
+                "provider": reservation.provider,
+                "window_key": reservation.window_key,
+            },
+        )
+        row = db.execute(
+            text(
+                "SELECT used_count FROM provider_usage_counters "
+                "WHERE provider = :provider AND window_key = :window_key"
+            ),
+            {"provider": reservation.provider, "window_key": reservation.window_key},
+        ).first()
+        if row is not None:
+            db.execute(
+                text(
+                    "UPDATE provider_usage_counters SET warn_level = :warn_level "
+                    "WHERE provider = :provider AND window_key = :window_key"
+                ),
+                {
+                    "warn_level": _compute_warn_level(int(row[0]), reservation.quota_limit),
+                    "provider": reservation.provider,
+                    "window_key": reservation.window_key,
+                },
+            )
+        db.commit()
+        reservation.refunded = True
+        return True
+    except Exception as exc:
+        db.rollback()
+        logger.warning("release_provider_usage failed for %s: %s", reservation.provider, exc)
+        return False
+    finally:
+        db.close()
+
+
+def settle_provider_usage(reservation: QuotaReservation, *, refund: bool = False) -> Dict[str, Any]:
+    """Finalize a reservation. `refund=True` only when the call provably never happened."""
+    if reservation is None:
+        raise QuotaUnavailable("unknown", "缺少额度预留凭据，拒绝结算")
+    if refund:
+        release_provider_usage(reservation)
+    reservation.settled = True
+    return reservation.to_dict()
+
+
 def check_provider_quota(provider: str, priority: str = "normal") -> Tuple[bool, str]:
+    """Read-only quota preview (UI & guidance). Accounting failure is reported as UNKNOWN, never NORMAL."""
     """Quota circuit breaker (70% warn, 85% pause non-core, 95% core-only, 100% stop)."""
     ensure_service_connection_tables()
     prov = (provider or "").strip().lower()
@@ -297,8 +544,10 @@ def check_provider_quota(provider: str, priority: str = "normal") -> Tuple[bool,
         if lvl == "THROTTLE_85" and priority == "background":
             return False, "THROTTLE_85"
         return True, lvl
-    except Exception:
-        return True, "NORMAL"
+    except Exception as exc:
+        # Q01: a quota read failure must never be reported as "free quota available".
+        logger.warning("check_provider_quota failed for %s: %s", prov, exc)
+        return False, "UNKNOWN"
     finally:
         db.close()
 
@@ -546,6 +795,20 @@ def test_service_connection(
     key = (api_key_override or creds.get("api_key") or "").strip()
     result: Dict[str, Any]
 
+    # Q01: a connectivity test is a real billable HTTP call. Reserve first or refuse.
+    metered = prov in ("twelvedata", "finnhub", "crypto_public")
+    reservation: Optional[QuotaReservation] = None
+    if metered:
+        try:
+            reservation = reserve_provider_usage(prov, 1, priority="core")
+        except QuotaGuardError as exc:
+            return {
+                "ok": False,
+                "status": "QUOTA_BLOCKED",
+                "message": f"免费额度守卫拒绝本次连接测试：{exc.reason_zh}",
+                "provider": prov,
+            }
+
     try:
         if prov == "twelvedata":
             from data_gateway.commercial_providers import test_twelvedata_connection
@@ -581,8 +844,12 @@ def test_service_connection(
     except Exception as exc:
         result = {"ok": False, "status": "ERROR", "message": str(exc)[:180]}
 
-    if result.get("ok") and prov in ("twelvedata", "finnhub", "crypto_public"):
-        record_provider_usage(prov, 1)
+    if reservation is not None:
+        try:
+            # The HTTP call happened regardless of the verdict, so the unit stays consumed.
+            settle_provider_usage(reservation)
+        except Exception:
+            pass
 
     db = database.SessionLocal()
     try:

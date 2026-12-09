@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, Float, Integer, String, Text
+from sqlalchemy import UniqueConstraint, Column, DateTime, Float, Integer, String, Text
 
 from database import Base
 
@@ -75,6 +75,27 @@ class SignalEvent(Base):
     invalidation_reason = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utc_naive_now, nullable=False)
     updated_at = Column(DateTime, default=_utc_naive_now, onupdate=_utc_naive_now, nullable=False)
+
+
+class ProviderWebhookEvent(Base):
+    """Deduplication ledger for signed provider callbacks (Q05: replay protection).
+
+    A controller/provider must be able to retry a webhook safely. The unique
+    (provider, event_id) constraint is the replay guard: a repeated delivery is
+    acknowledged but never re-applied.
+    """
+
+    __tablename__ = "provider_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "event_id", name="uq_provider_webhook_events_provider_event"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String(32), nullable=False, index=True)
+    event_id = Column(String(128), nullable=False, index=True)
+    event_type = Column(String(64), nullable=True)
+    payload_sha256 = Column(String(64), nullable=True)
+    received_at = Column(DateTime, default=_utc_naive_now, nullable=False)
 
 
 class NotificationDelivery(Base):

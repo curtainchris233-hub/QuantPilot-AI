@@ -2497,14 +2497,27 @@ const worker = {
     return handleFetch(request, env);
   },
   async scheduled(controller, env) {
-    // Authoritative zero-Mac-mini cloud cron trigger (C01 / Section 10)
+    // Authoritative zero-Mac-mini cloud cron trigger (C01 / Section 10).
+    // Q02: never fail silently. An unconfigured or failing scheduler must surface as a
+    // failed invocation instead of looking like a quiet success.
     const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
     const secret = typeof env.INTERNAL_SERVICE_SECRET === "string" ? env.INTERNAL_SERVICE_SECRET.trim() : "";
-    if (!backendUrl || isLoopbackUrl(backendUrl) || !secret) return;
+    if (!backendUrl || isLoopbackUrl(backendUrl) || !secret) {
+      console.error(
+        JSON.stringify({
+          event: "cloudflare_cron_unconfigured",
+          cron: String(controller?.cron || ""),
+          has_backend_url: Boolean(backendUrl),
+          has_secret: Boolean(secret),
+        }),
+      );
+      throw new Error("CRON_BACKEND_UNCONFIGURED");
+    }
     const cron = String(controller?.cron || "");
     const mode = cron === "0 0 * * *" ? "morning_brief" : cron.includes("*/4") ? "intraday_4h" : "market_tick";
+    let response;
     try {
-      await fetch(`${backendUrl}/api/internal/cron/tick`, {
+      response = await fetch(`${backendUrl}/api/internal/cron/tick`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2518,7 +2531,18 @@ const worker = {
         }),
         signal: AbortSignal.timeout(28_000),
       });
-    } catch {}
+    } catch (error) {
+      console.error(JSON.stringify({ event: "cloudflare_cron_request_failed", cron, error: String(error).slice(0, 200) }));
+      throw error;
+    }
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      console.error(
+        JSON.stringify({ event: "cloudflare_cron_rejected", cron, status: response.status, body: text.slice(0, 240) }),
+      );
+      throw new Error(`CRON_TICK_FAILED_${response.status}`);
+    }
+    return { ok: true, cron, mode };
   },
 };
 

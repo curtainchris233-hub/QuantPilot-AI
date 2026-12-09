@@ -379,21 +379,43 @@ class ResendProvider:
         self.timeout = timeout
 
     def send(self, msg: OutgoingEmail) -> EmailSendResult:
-        try:
-            from services.service_connections import check_provider_quota, record_provider_usage
+        # Q01: reserve quota BEFORE the billable call. If accounting cannot prove the
+        # request is affordable, the email is not sent at all.
+        quota = None
+        reservation = None
 
-            allowed, warn_level = check_provider_quota("resend", priority="normal")
-            if not allowed:
+        def _refund_quota() -> None:
+            """Refund only when the provider provably did not accept the message."""
+            try:
+                if quota is not None and reservation is not None:
+                    quota.release_provider_usage(reservation)
+            except Exception:
+                pass
+
+        try:
+            from services import service_connections as _quota_module
+
+            quota = _quota_module
+            reservation = quota.reserve_provider_usage("resend", 1, priority="normal")
+        except Exception as exc:
+            if quota is not None and isinstance(exc, quota.QuotaExhausted):
                 return EmailSendResult(
                     ok=False,
                     status="FAILED",
                     provider=self.name,
-                    error=f"Resend 今日免费额度已达保护上限（{warn_level}），已自动熔断以防超额扣费。",
+                    error=f"Resend 今日免费额度已达保护上限（{exc.level}），已自动熔断以防超额扣费。",
                     retryable=False,
                     delivery_stage="QUOTA_GUARD",
                 )
-        except Exception:
-            record_provider_usage = None  # type: ignore[assignment]
+            reason = getattr(exc, "reason_zh", None) or f"{type(exc).__name__}: {exc}"
+            return EmailSendResult(
+                ok=False,
+                status="FAILED",
+                provider=self.name,
+                error=f"发信前无法确认 Resend 免费额度（{reason}），已阻止本次发信以防超额。",
+                retryable=True,
+                delivery_stage="QUOTA_UNAVAILABLE",
+            )
 
         api_key = _resolve_resend_api_key()
         headers = {
@@ -445,8 +467,8 @@ class ResendProvider:
             body = {"raw": resp.text[:300]}
         if resp.status_code < 300 and isinstance(body, dict) and body.get("id"):
             try:
-                if record_provider_usage is not None:
-                    record_provider_usage("resend", 1)
+                if quota is not None and reservation is not None:
+                    quota.settle_provider_usage(reservation)
             except Exception:
                 pass
             return EmailSendResult(
@@ -472,6 +494,8 @@ class ResendProvider:
             k in clean_err.lower()
             for k in ("bounce", "suppressed", "invalid `to`", "only send testing emails", "recipient")
         )
+        # Provider answered with a non-2xx status: the message was definitely not accepted.
+        _refund_quota()
         return EmailSendResult(
             ok=False,
             status="FAILED",

@@ -14,11 +14,20 @@ QuantPilot AI 现已运行在全云端架构，脱离本地常驻依赖与 Verce
    - 健康探针：`GET /healthz?deep=true`（校验 PostgreSQL 连通性、延迟、`git_sha` 与实盘锁状态）。
 3. **云端数据库（Neon PostgreSQL 17）**：
    - 持久化存储历史多周期 K 线（`historical_bars`，含 `interval`、`bar_end`、`is_closed` 与 `(symbol, interval, date)` 唯一约束，美/港股拆股标的已按 Yahoo v8 前复权校准）、虚拟模拟盘账本（`engine_virtual_orders` / `engine_formal_signals`）、加密服务连接保险箱（`service_connections`，Fernet 密文存储，前端只写不回显）、免费额度守卫（`provider_usage_counters`）与定时任务幂等流水（`background_job_runs`）。
-4. **网页端服务密钥与邮件推送**：
+4. **告警邮件回执验签（Q05，必配才能收状态）**：
+   - 在 Resend 控制台为本应用配置 Webhook，签名密钥写入 Railway 环境变量 `RESEND_WEBHOOK_SECRET`（形如 `whsec_…`，可用 `RESEND_WEBHOOK_TOLERANCE_SECONDS` 调整 ±300 秒默认窗口）。
+   - 回调地址：`https://<你的后端域名>/api/webhooks/resend`；Cloudflare 边缘会同时注入 `X-QuantPilot-Service-Secret`。
+   - 未配置签名密钥时该接口返回 `503 WEBHOOK_SECRET_UNCONFIGURED`，**不会**接受仅凭共享密钥的请求；重复回执按 `svix-id` 去重，状态只前进不回退。
+5. **网页端服务密钥与邮件推送**：
    - 私人工作台 `/settings` 的「服务连接与密钥」支持在线配置 Twelve Data、Finnhub、Gemini、DeepSeek、OpenAI 兼容接口与 Resend 邮件密钥，并在保存后提供真实连通测试与免费额度用量统计。
    - 未配置 Resend 密钥及已验证发信域前，每日早报仅站内生成，真实收件箱投递明确标记为未配置/阻塞。
 
 ---
+
+### 发布真实性（Q09）
+
+- 主分支推送若缺少 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`，`deploy-cloudflare` 作业会**失败**并在 Job Summary 写明「未发布（NOT DEPLOYED）」。检查通过不再等同于上线。
+- 合并前新增 `postgres-integrity` 作业：用 PostgreSQL 17 服务容器执行额度并发与事务测试，SQLite 结果不能替它。部署作业依赖该作业通过。
 
 ## 历史参考：独立空库与本地工作站部署
 

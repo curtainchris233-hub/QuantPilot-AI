@@ -16,6 +16,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
+#: 缠论结构止损缓冲（-0.8%）：低于结构低点/上沿才判定结构失效，是明示的模型参数。
+STRUCTURE_STOP_BUFFER = 0.008
+#: 盈亏比分母下限（现价的 1%），防止止损距离趋零时算出发散的比值。
+RR_FLOOR_PCT = 0.01
 
 INTERVAL_NAME: Dict[str, str] = {
     "1mo": "月线",
@@ -286,7 +290,7 @@ def generate_structural_plan(
             anchor_low = float(recent_sig["price"])
             zone_low = round(max(anchor_low, close_p - avg_bar_range * 0.9), 2)
             zone_high = round(max(zone_low * 1.006, min(close_p * 1.008, anchor_low + avg_bar_range * 1.3)), 2)
-            stop_loss = round(min(anchor_low * 0.992, zone_low - avg_bar_range * 0.8), 2)
+            stop_loss = round(min(anchor_low * (1.0 - STRUCTURE_STOP_BUFFER), zone_low - avg_bar_range * 0.8), 2)
             trigger_price = round(last_bot["fractal_high"] if last_bot else zone_high, 2)
             trigger_cond = (
                 f"基于 {recent_sig['name']}，价格在区间内企稳且向上突破底分型上沿 {trigger_price:.2f}（或小级别底分型确认）"
@@ -336,13 +340,13 @@ def generate_structural_plan(
             zone_high = round(close_p + avg_bar_range * 0.35, 2)
             if zone_low > zone_high:
                 zone_low, zone_high = zone_high, zone_low
-            stop_loss = round(min(support_ref * 0.992, zone_low - avg_bar_range * 1.1), 2)
+            stop_loss = round(min(support_ref * (1.0 - STRUCTURE_STOP_BUFFER), zone_low - avg_bar_range * 1.1), 2)
             trigger_price = round(last_bot["fractal_high"] if last_bot and last_bot["fractal_high"] >= zone_low else zone_high, 2)
             trigger_cond = f"价格在 [{zone_low:.2f}, {zone_high:.2f}] 企稳并突破近端分型确认位 {trigger_price:.2f}"
             inv_cond = f"跌破近端底分型保护位 {stop_loss:.2f} 时止损离场。"
 
         mid_entry = (zone_low + zone_high) / 2.0
-        risk_per_unit = max(mid_entry - stop_loss, close_p * 0.01)
+        risk_per_unit = max(mid_entry - stop_loss, close_p * RR_FLOOR_PCT)
 
         # Natural structural resistance vs minimum 2.0R projection
         struct_high = max(
@@ -428,12 +432,12 @@ def generate_structural_plan(
 
         # Bidirectional mode (`allow_short=True`) -> construct disciplined SHORT setup
         zone_high = round(min(resist_ref, close_p + avg_bar_range * 1.0), 2)
-        zone_low = round(max(zone_high - avg_bar_range * 0.9, close_p * 0.992), 2)
+        zone_low = round(max(zone_high - avg_bar_range * 0.9, close_p * (1.0 - STRUCTURE_STOP_BUFFER)), 2)
         if zone_low > zone_high:
             zone_low, zone_high = zone_high, zone_low
         stop_loss = round(max(resist_ref * 1.008, zone_high + avg_bar_range * 1.1), 2)
         mid_entry = (zone_low + zone_high) / 2.0
-        risk_per_unit = max(stop_loss - mid_entry, close_p * 0.01)
+        risk_per_unit = max(stop_loss - mid_entry, close_p * RR_FLOOR_PCT)
         struct_low = min(
             [
                 p
@@ -488,11 +492,11 @@ def generate_structural_plan(
                 f"当前处于{last_zs['label']} [{zd:.2f}, {zg:.2f}] 中部拉锯："
                 f"稳健策略等待向上放量突破 ZG ({zg:.2f}) 回踩确认三买，或靠近下沿 ZD ({zd:.2f}) 出现底分型再试仓。"
             ),
-            "stop_loss": round(last_zs["dd"] * 0.992, 2),
+            "stop_loss": round(last_zs["dd"] * (1.0 - STRUCTURE_STOP_BUFFER), 2),
             "target_1": round(last_zs["gg"], 2),
             "target_2": round(zg + (zg - zd), 2),
             "risk_reward_ratio": round(
-                (last_zs["gg"] - zd) / max(zd - last_zs["dd"] * 0.992, close_p * 0.01),
+                (last_zs["gg"] - zd) / max(zd - last_zs["dd"] * (1.0 - STRUCTURE_STOP_BUFFER), close_p * RR_FLOOR_PCT),
                 2,
             ),
             "invalidation_condition": f"放量跌破中枢下沿 ZD ({zd:.2f}) 且反抽不回中枢（三卖）时彻底离场观望。",
