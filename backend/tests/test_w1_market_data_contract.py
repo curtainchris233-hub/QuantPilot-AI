@@ -1,0 +1,200 @@
+"""W1: the bar contract auditor must catch every corruption it claims to catch.
+
+Each test injects one real-world defect and asserts the specific code. This is the
+"test the detector" layer: a checker that silently stops working would let broken data
+into ratings while every downstream test still passed.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from data_gateway.bar_contract import audit_bars, summarize_matrix
+
+
+def _daily(count: int = 30, *, start: datetime | None = None) -> list[dict]:
+    start = start or datetime(2026, 10, 1, 0, 0, 0)
+    bars = []
+    for i in range(count):
+        day = start + timedelta(days=i)
+        base = 100.0 + i
+        bars.append(
+            {
+                "date": day.strftime("%Y-%m-%d"),
+                "open": base,
+                "high": base + 2,
+                "low": base - 2,
+                "close": base + 1,
+                "volume": 1_000_000,
+            }
+        )
+    return bars
+
+
+def _intraday(count: int = 20, *, interval_minutes: int = 240) -> list[dict]:
+    start = datetime(2026, 12, 1, 9, 30, 0)
+    bars = []
+    cursor = start
+    for i in range(count):
+        base = 100.0 + i * 0.5
+        bars.append(
+            {
+                "date": cursor.strftime("%Y-%m-%d %H:%M"),
+                "open": base,
+                "high": base + 1,
+                "low": base - 1,
+                "close": base + 0.5,
+                "volume": 500_000,
+                "is_closed": True,
+            }
+        )
+        cursor = cursor + timedelta(minutes=interval_minutes)
+    return bars
+
+
+def _codes(result) -> set[str]:
+    return {issue["code"] for issue in result["issues"]}
+
+
+def test_healthy_daily_series_passes_with_only_a_flag_warning():
+    result = audit_bars(_daily(), interval="1d", symbol="NVDA", market="us_equity")
+    assert result["ok"] is True
+    assert "MISSING_CLOSED_FLAG" in _codes(result)
+    assert result["stats"]["bars"] == 30
+
+
+def test_healthy_intraday_series_with_flags_passes():
+    result = audit_bars(_intraday(), interval="4h", symbol="NVDA", market="us_equity")
+    assert result["ok"] is True
+    assert not _codes(result)
+
+
+def test_empty_series_is_an_error_not_an_empty_result():
+    result = audit_bars([], interval="1d")
+    assert result["ok"] is False
+    assert _codes(result) == {"EMPTY"}
+
+
+def test_inverted_high_low_is_rejected():
+    bars = _daily()
+    bars[3]["high"], bars[3]["low"] = bars[3]["low"], bars[3]["high"]
+    result = audit_bars(bars, interval="1d")
+    assert result["ok"] is False
+    assert "OHLC_INVALID" in _codes(result)
+
+
+def test_duplicate_timestamp_is_rejected():
+    bars = _daily()
+    bars[5]["date"] = bars[4]["date"]
+    result = audit_bars(bars, interval="1d")
+    assert result["ok"] is False
+    assert "DUPLICATE_TIMESTAMP" in _codes(result)
+
+
+def test_out_of_order_series_is_rejected():
+    bars = _daily()
+    bars[2], bars[6] = bars[6], bars[2]
+    result = audit_bars(bars, interval="1d")
+    assert result["ok"] is False
+    assert "UNSORTED" in _codes(result)
+
+
+def test_daily_bars_labelled_four_hour_are_rejected():
+    """The 'fake intraday' failure mode: a daily series must not pass as 4h."""
+    result = audit_bars(_daily(), interval="4h")
+    assert result["ok"] is False
+    assert "INTERVAL_MISMATCH" in _codes(result)
+
+
+def test_missing_closed_flag_on_intraday_is_an_error():
+    bars = _intraday()
+    for bar in bars:
+        bar.pop("is_closed")
+    result = audit_bars(bars, interval="4h")
+    assert result["ok"] is False
+    assert "MISSING_CLOSED_FLAG" in _codes(result)
+
+
+def test_unclosed_daily_bar_is_an_error():
+    bars = _daily()
+    bars[-1]["is_closed"] = False
+    result = audit_bars(bars, interval="1d")
+    assert result["ok"] is False
+    assert "UNCLOSED_BARS_PRESENT" in _codes(result)
+
+
+def test_negative_volume_is_rejected():
+    bars = _daily()
+    bars[4]["volume"] = -1
+    result = audit_bars(bars, interval="1d")
+    assert result["ok"] is False
+    assert "NEGATIVE_VOLUME" in _codes(result)
+
+
+def test_non_positive_price_is_rejected():
+    bars = _daily()
+    bars[4]["close"] = 0.0
+    bars[4]["low"] = -1.0
+    result = audit_bars(bars, interval="1d")
+    assert result["ok"] is False
+    assert "NON_POSITIVE_PRICE" in _codes(result)
+
+
+def test_missing_field_is_rejected():
+    bars = _daily()
+    bars[4].pop("high")
+    result = audit_bars(bars, interval="1d")
+    assert result["ok"] is False
+    assert "MISSING_FIELD" in _codes(result)
+
+
+def test_coverage_gap_is_a_warning_not_a_failure():
+    bars = _daily()
+    del bars[10:20]  # 10-day hole
+    result = audit_bars(bars, interval="1d")
+    assert "COVERAGE_GAP" in _codes(result)
+    assert result["ok"] is True, "缺口要如实披露，但不该把数据判为不可用"
+
+
+def test_summary_counts_errors_and_warnings():
+    good = audit_bars(_daily(), interval="1d")
+    bad = audit_bars(_daily(), interval="4h")
+    summary = summarize_matrix([good, bad])
+    assert summary["series"] == 2
+    assert summary["passed"] == 1
+    assert summary["failed"] == 1
+    assert summary["errors"]
+
+
+def test_four_hour_series_with_overnight_gaps_is_not_flagged():
+    """Regression: a real 4h series has a 240-minute gap plus a long overnight gap.
+
+    Judging by the median spacing would wrongly accuse the series of being daily bars.
+    """
+    bars = []
+    cursor = datetime(2026, 12, 1, 9, 30, 0)
+    for day in range(10):
+        day_start = cursor + timedelta(days=day)
+        for slot in range(2):
+            ts = day_start + timedelta(hours=4 * slot)
+            base = 100.0 + day + slot
+            bars.append(
+                {
+                    "date": ts.strftime("%Y-%m-%d %H:%M"),
+                    "open": base,
+                    "high": base + 1,
+                    "low": base - 1,
+                    "close": base + 0.5,
+                    "volume": 1000,
+                    "is_closed": True,
+                }
+            )
+    result = audit_bars(bars, interval="4h")
+    assert "INTERVAL_MISMATCH" not in _codes(result)
+    assert result["ok"] is True
+
+
+def test_single_bar_cannot_claim_a_usable_period():
+    result = audit_bars(_intraday(count=1), interval="4h")
+    assert result["ok"] is False
+    assert "INSUFFICIENT_HISTORY" in _codes(result)
