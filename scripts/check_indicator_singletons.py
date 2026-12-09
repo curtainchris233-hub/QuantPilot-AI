@@ -72,6 +72,53 @@ def _iter_files():
             yield path, rel
 
 
+INDICATOR_FUNCTION_NAMES = frozenset({"rsi", "atr", "sma", "ema", "macd", "bollinger", "bollinger_bands"})
+#: 交易统计里也会出现 avg_loss（平均亏损额），它是指标伪阳性，因此 Python 只按
+#: 明确的指标函数名、真波幅与 Wilder 平滑判定；JS/TS 才按 avgGain/trSum 这类命名判定。
+PY_MATH_IDENTIFIERS = frozenset({"tr_sum", "true_range"})
+JS_MATH_IDENTIFIERS = frozenset(
+    {"avg_gain", "avg_loss", "avgGain", "avgLoss", "tr_sum", "trSum", "true_range", "trueRange"}
+)
+
+
+def _count_python_ast(source: str) -> int:
+    """Count executable occurrences only.
+
+    Docstrings and comments used to match the plain-text regex, which inflated the debt
+    ledger and hid which files actually compute their own math.
+    """
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return 0
+    hits = 0
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name in INDICATOR_FUNCTION_NAMES:
+                hits += 1
+        elif isinstance(node, ast.Name):
+            if node.id in PY_MATH_IDENTIFIERS:
+                hits += 1
+        elif isinstance(node, ast.Attribute):
+            if node.attr in PY_MATH_IDENTIFIERS:
+                hits += 1
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "ewm":
+                for keyword in node.keywords:
+                    if keyword.arg == "alpha":
+                        hits += 1
+                        break
+    return hits
+
+
+def _strip_js_comments(source: str) -> str:
+    source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    return re.sub(r"(?m)//.*$", "", source)
+
+
 def scan() -> dict[str, int]:
     counts: dict[str, int] = {}
     for path, rel in _iter_files():
@@ -79,7 +126,18 @@ def scan() -> dict[str, int]:
             text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        hits = sum(len(pattern.findall(text)) for pattern in COMPILED)
+        if path.suffix == ".py":
+            hits = _count_python_ast(text)
+        else:
+            cleaned = _strip_js_comments(text)
+            hits = 0
+            for pattern in COMPILED:
+                for match in pattern.findall(cleaned):
+                    token = match if isinstance(match, str) else "".join(match)
+                    if token in JS_MATH_IDENTIFIERS or token in INDICATOR_FUNCTION_NAMES or token == "":
+                        hits += 1
+                    elif pattern.pattern.startswith("ewm") or pattern.pattern.startswith("def"):
+                        hits += 1
         if hits:
             counts[rel] = hits
     return counts
