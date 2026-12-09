@@ -34,6 +34,29 @@ def _numeric(node: ast.AST) -> bool:
     return False
 
 
+_PRICE_WORDS = ("price", "px", "close", "open", "cost", "entry")
+
+
+def _is_price_like(node: ast.AST) -> bool:
+    name = ""
+    if isinstance(node, ast.Name):
+        name = node.id.lower()
+    elif isinstance(node, ast.Attribute):
+        name = node.attr.lower()
+    return any(word in name for word in _PRICE_WORDS)
+
+
+def _multiplies_price_by_constant(node: ast.AST) -> bool:
+    """Catch `price * 0.94` / `avg_cost * 0.945` shapes, which a bare-literal check misses."""
+    for sub in ast.walk(node):
+        if not isinstance(sub, ast.BinOp) or not isinstance(sub.op, ast.Mult):
+            continue
+        left, right = sub.left, sub.right
+        if (_is_price_like(left) and _numeric(right)) or (_is_price_like(right) and _numeric(left)):
+            return True
+    return False
+
+
 def test_no_dict_literal_ships_a_constant_bracket():
     violations = []
     for path in _iter_python_files():
@@ -50,7 +73,13 @@ def test_no_dict_literal_ships_a_constant_bracket():
                 if key.value not in GUARDED_KEYS:
                     continue
                 if _numeric(value):
-                    violations.append(f"{path.relative_to(BACKEND_ROOT)}:{getattr(key, 'lineno', '?')} {key.value}={value.value}")
+                    violations.append(
+                        f"{path.relative_to(BACKEND_ROOT)}:{getattr(key, 'lineno', '?')} {key.value}=常量 {getattr(value, 'value', value)}"
+                    )
+                elif _multiplies_price_by_constant(value):
+                    violations.append(
+                        f"{path.relative_to(BACKEND_ROOT)}:{getattr(key, 'lineno', '?')} {key.value}=价格×常数"
+                    )
     assert not violations, "常量冒充分析结果（必须由真实数据推导）:\n" + "\n".join(violations)
 
 

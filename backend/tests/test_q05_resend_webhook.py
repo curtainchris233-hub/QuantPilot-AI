@@ -236,3 +236,15 @@ def test_database_failure_returns_retryable_error(monkeypatch):
     resp = _post(client, {"type": "email.delivered", "data": {"email_id": "re_msg_1"}}, msg_id="msg_db_down")
     assert resp.status_code == 503
     assert resp.json()["detail"]["code"] == "WEBHOOK_DB_RETRY"
+
+
+def test_delivered_receipt_can_correct_a_failed_row():
+    """FAILED must not be ranked above DELIVERED: a real delivery outranks a send failure."""
+    client = TestClient(app)
+    row_id = _delivery_row(status="FAILED")
+    resp = _post(client, {"type": "email.delivered", "data": {"email_id": "re_msg_1"}}, msg_id="msg_failed_then_delivered")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["updated_rows"] == 1
+    assert body["skipped_regression"] == 0
+    assert _status_of(row_id) == "DELIVERED"

@@ -387,6 +387,10 @@ def reserve_provider_usage(provider: str, count: int = 1, priority: str = "norma
     spec = PROVIDER_SPECS.get(prov)
     limit = int(spec["daily_quota_limit"]) if spec else 1000
     amount = max(1, int(count or 1))
+    if amount > limit:
+        # The INSERT branch has no WHERE clause, so an oversized single reservation must be
+        # rejected before it runs (a caller passing count=limit+1 would otherwise bypass the cap).
+        raise QuotaExhausted(prov, f"单次预留 {amount} 超过日额度 {limit}", level="STOP_100")
     wkey = _today_key()
     now = _utc_now_naive()
     db = database.SessionLocal()
@@ -791,6 +795,20 @@ def test_service_connection(
     key = (api_key_override or creds.get("api_key") or "").strip()
     result: Dict[str, Any]
 
+    # Q01: a connectivity test is a real billable HTTP call. Reserve first or refuse.
+    metered = prov in ("twelvedata", "finnhub", "crypto_public")
+    reservation: Optional[QuotaReservation] = None
+    if metered:
+        try:
+            reservation = reserve_provider_usage(prov, 1, priority="core")
+        except QuotaGuardError as exc:
+            return {
+                "ok": False,
+                "status": "QUOTA_BLOCKED",
+                "message": f"免费额度守卫拒绝本次连接测试：{exc.reason_zh}",
+                "provider": prov,
+            }
+
     try:
         if prov == "twelvedata":
             from data_gateway.commercial_providers import test_twelvedata_connection
@@ -826,8 +844,12 @@ def test_service_connection(
     except Exception as exc:
         result = {"ok": False, "status": "ERROR", "message": str(exc)[:180]}
 
-    if result.get("ok") and prov in ("twelvedata", "finnhub", "crypto_public"):
-        record_provider_usage(prov, 1)
+    if reservation is not None:
+        try:
+            # The HTTP call happened regardless of the verdict, so the unit stays consumed.
+            settle_provider_usage(reservation)
+        except Exception:
+            pass
 
     db = database.SessionLocal()
     try:

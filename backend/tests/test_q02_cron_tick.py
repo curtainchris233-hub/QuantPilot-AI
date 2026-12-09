@@ -184,3 +184,33 @@ def test_same_scheduled_slot_is_idempotent(client, monkeypatch):
     second = client.post("/api/internal/cron/tick", json=_payload("2026-12-09T13:00")).json()
     assert second["deduplicated"] is True
     assert second["job_run_id"] == first["job_run_id"]
+
+
+def test_crashed_running_row_is_not_reported_as_success(client, monkeypatch):
+    """A stale RUNNING row proves nothing: the tick must not answer ok=True for it."""
+    import hashlib
+    from datetime import datetime as _dt
+
+    slot = "2026-12-09T14:00"
+    business_key = hashlib.sha256(f"cloud_cron:market_tick:{slot}".encode()).hexdigest()[:48]
+    db = SessionLocal()
+    try:
+        db.add(
+            BackgroundJobRun(
+                job_name="cloud_cron_market_tick",
+                business_key=business_key,
+                status="RUNNING",
+                stage="STARTED",
+                started_at=_dt(2026, 12, 9, 14, 0, 0),
+                attempts=1,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.post("/api/internal/cron/tick", json={"mode": "market_tick", "scheduled_time": slot})
+    body = resp.json()
+    assert body["deduplicated"] is True
+    assert body["status"] == "RUNNING"
+    assert body["ok"] is False, "a crashed RUNNING row must never be reported as success"

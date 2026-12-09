@@ -201,7 +201,8 @@ def run_internal_cron_tick(
         )
         if existing is not None and existing.status in ("RUNNING", "SUCCESS"):
             return {
-                "ok": True,
+                # Q02: a crashed RUNNING row is not evidence of success.
+                "ok": existing.status == "SUCCESS",
                 "deduplicated": True,
                 "job_run_id": existing.id,
                 "business_key": business_key,
@@ -391,9 +392,9 @@ def run_internal_cron_tick(
 _DELIVERY_STATUS_RANK = {
     "PENDING": 0,
     "NOT_CONFIGURED": 0,
+    "FAILED": 1,
     "PROVIDER_ACCEPTED": 1,
     "DELIVERED": 2,
-    "FAILED": 2,
     "BOUNCED": 3,
     "COMPLAINED": 4,
 }

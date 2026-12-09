@@ -567,6 +567,18 @@ def _settled_outcomes(signal_type: str, direction: str, symbol: Optional[str], l
         db.close()
 
 
+_SCORE_MAX_AGE_DAYS = 7
+
+def _score_is_fresh(record: Any) -> bool:
+    """Q03: a months-old cached score is not evidence about today's setup."""
+    created = getattr(record, "created_at", None)
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - created).days <= _SCORE_MAX_AGE_DAYS
+
+
 def _server_signal_sample(symbol: str, signal_type: str, direction: str) -> Dict[str, Any]:
     """Server-computed settled-sample evidence, never caller-supplied.
 
@@ -601,15 +613,36 @@ def _server_signal_sample(symbol: str, signal_type: str, direction: str) -> Dict
             "reason": "SAMPLE_BELOW_FLOOR",
         }
     wins = sum(1 for o in settled if o == "WIN")
+    # Laplace smoothing keeps the estimate strictly inside (0,1): the 18-law gate rejects
+    # p_win of exactly 1.0/0.0, and a 10/10 sample must not imply certainty anyway.
+    smoothed = (wins + 0.5) / (count + 1.0)
     return {
         "available": True,
         "settled": count,
         "symbol_settled": len(symbol_settled),
         "wins": wins,
-        "hit_rate": round(wins / float(count), 4),
+        "hit_rate": round(smoothed, 4),
+        "raw_hit_rate": round(wins / float(count), 4),
         "scope": scope,
         "source": "SERVER_SIGNAL_LEDGER",
     }
+
+
+def _research_brackets(
+    symbol: str,
+    trigger_price: float,
+    quote: Dict[str, Any],
+    evidence_issues: List[str],
+) -> Optional[Dict[str, float]]:
+    """Only measure a research observation built on a verified market price.
+
+    Otherwise an external caller could POST ten wrong-priced alerts, let them settle
+    against real bars, and manufacture its own "win rate" (Q03 evidence poisoning).
+    """
+    if any(issue.startswith(("PRICE_UNVERIFIED", "PRICE_INCONSISTENT", "PRICE_STALE", "PRICE_TIMESTAMP_MISSING")) for issue in evidence_issues):
+        return None
+    reference = _safe_float((quote or {}).get("price")) or trigger_price
+    return _provisional_brackets(symbol, float(reference))
 
 
 def _provisional_brackets(symbol: str, price: float) -> Optional[Dict[str, float]]:
@@ -668,6 +701,7 @@ def _record_research_observation(
     evidence: Dict[str, Any],
     blocking_reasons: List[str],
     brackets: Optional[Dict[str, float]] = None,
+    ledger_entry_price: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Persist an evidence-incomplete alert as a research observation only.
 
@@ -695,7 +729,7 @@ def _record_research_observation(
                 symbol=canonical,
                 market=market,
                 title=f"[研究观察] {canonical} {signal_type} ({interval})",
-                entry_price=round(float(trigger_price), 4),
+                entry_price=round(float(ledger_entry_price or trigger_price), 4),
                 reference_level=brackets.get("stop_loss"),
                 stop_loss_price=brackets.get("stop_loss"),
                 target_1_price=brackets.get("target_1"),
@@ -870,7 +904,7 @@ def ingest_tradingview_webhook(
                 .order_by(ScoreRecord.created_at.desc())
                 .first()
             )
-            if rec is not None and rec.investment_score is not None:
+            if rec is not None and rec.investment_score is not None and _score_is_fresh(rec):
                 scores = {
                     "investment_score": float(rec.investment_score),
                     "timing_score": None if rec.timing_score is None else float(rec.timing_score),
@@ -954,7 +988,8 @@ def ingest_tradingview_webhook(
             note=str(payload.get("note") or f"TradingView {sig_type} ({interval})"),
             evidence=evidence,
             blocking_reasons=evidence_issues,
-            brackets=_provisional_brackets(canonical, px),
+            brackets=_research_brackets(canonical, px, quote, evidence_issues),
+            ledger_entry_price=_safe_float((quote or {}).get("price")) or px,
         )
 
     equity_native = float(equity_usd) * usd_to_native
@@ -976,9 +1011,16 @@ def ingest_tradingview_webhook(
     t2_in = _safe_float(payload.get("target_2") if "target_2" in payload else payload.get("target_2_price"))
 
     if order_side == "BUY":
-        stop_px = quantize_order_price(sl_in, market) if (sl_in and 0 < sl_in < px) else quantize_order_price(
-            float(base_plan.get("stop_loss") or px * 0.945), market
-        )
+        plan_stop = _safe_float(base_plan.get("stop_loss"))
+        if sl_in and 0 < sl_in < px:
+            stop_px = quantize_order_price(sl_in, market)
+        elif plan_stop is not None and 0 < plan_stop < px:
+            stop_px = quantize_order_price(plan_stop, market)
+        else:
+            raise WebhookPayloadError(
+                "缺少可验证的止损位：请求未提供有效止损，服务端计划也未给出，拒绝生成交易计划。",
+                code="STOP_EVIDENCE_MISSING",
+            )
         risk_per_unit = max(px - stop_px, px * 0.01)
         t1_px = quantize_order_price(t1_in, market) if (t1_in and t1_in > px) else quantize_order_price(
             px + 2.2 * risk_per_unit, market
@@ -987,9 +1029,16 @@ def ingest_tradingview_webhook(
             px + 3.5 * risk_per_unit, market
         )
     else:
-        stop_px = quantize_order_price(sl_in, market) if (sl_in and sl_in > px) else quantize_order_price(
-            px * 1.055, market
-        )
+        plan_stop = _safe_float(base_plan.get("stop_loss"))
+        if sl_in and sl_in > px:
+            stop_px = quantize_order_price(sl_in, market)
+        elif plan_stop is not None and plan_stop > px:
+            stop_px = quantize_order_price(plan_stop, market)
+        else:
+            raise WebhookPayloadError(
+                "缺少可验证的止损位：请求未提供有效止损，服务端计划也未给出，拒绝生成交易计划。",
+                code="STOP_EVIDENCE_MISSING",
+            )
         risk_per_unit = max(stop_px - px, px * 0.01)
         t1_px = quantize_order_price(t1_in, market) if (t1_in and 0 < t1_in < px) else quantize_order_price(
             max(0.01, px - 2.2 * risk_per_unit), market

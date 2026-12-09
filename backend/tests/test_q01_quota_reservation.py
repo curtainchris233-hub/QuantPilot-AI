@@ -243,3 +243,12 @@ def test_concurrent_reservations_never_exceed_the_daily_limit():
         service_connections.PROVIDER_SPECS["resend"]["daily_quota_limit"] = original_limit
         service_connections.database.SessionLocal = original
         engine.dispose()
+
+
+def test_single_oversized_reservation_is_rejected():
+    limit = int(service_connections.PROVIDER_SPECS["resend"]["daily_quota_limit"])
+    with pytest.raises(QuotaExhausted):
+        reserve_provider_usage("resend", limit + 5)
+    # Nothing may have been written for the rejected request.
+    after = reserve_provider_usage("resend", 1)
+    assert after.used_count == 1

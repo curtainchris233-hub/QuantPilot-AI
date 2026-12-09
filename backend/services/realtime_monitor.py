@@ -215,6 +215,12 @@ def _load_historical_stats_cache() -> Dict[str, Any]:
         return {"LONG": {}, "EXIT": {}}
 
 
+#: 持仓保护性止损红线（相对持仓均价）。这是明示的风控政策参数，不是分析结论。
+PROTECTIVE_STOP_PCT = 0.05
+#: 已获利持仓的保护性移动止损回撤幅度（同样明示的政策参数）。
+PROTECTIVE_TRAIL_PCT = 0.05
+
+
 def _build_monitor_universe(explicit: Optional[Sequence[str]] = None) -> List[str]:
     if explicit:
         out: List[str] = []
@@ -1488,9 +1494,14 @@ def run_monitor_cycle(
                                     "title": f"持仓止损警戒：{canon} 浮亏 {pnl_pct:+.2f}%",
                                     "trigger_price": price,
                                     "currency": ccy,
-                                    "trigger_basis": f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，浮亏触发 -5% 风控红线",
-                                    "stop_loss": round(avg_cost * 0.945, 4),
-                                    "invalidation_condition": "执行减仓/止损或浮亏收窄至 -5% 以内",
+                                    "trigger_basis": (
+                                        f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，"
+                                        f"浮亏触发 -{PROTECTIVE_STOP_PCT * 100:.0f}% 风控红线"
+                                    ),
+                                    "stop_loss": round(avg_cost * (1.0 - PROTECTIVE_STOP_PCT), 4),
+                                    "invalidation_condition": (
+                                        f"执行减仓/止损或浮亏收窄至 -{PROTECTIVE_STOP_PCT * 100:.0f}% 以内"
+                                    ),
                                     "valid_until": (started.date() + timedelta(days=3)).isoformat(),
                                     "data_source": src,
                                     "data_quality": qual,
@@ -1521,8 +1532,11 @@ def run_monitor_cycle(
                                     "title": f"持仓止盈复核：{canon} 浮盈 {pnl_pct:+.2f}%",
                                     "trigger_price": price,
                                     "currency": ccy,
-                                    "trigger_basis": f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，达到 +15% 分批止盈/移动止损复核线",
-                                    "stop_loss": round(price * 0.95, 4),
+                                    "trigger_basis": (
+                                        f"持仓均价 {avg_cost:.2f}，现价 {price:.2f}，"
+                                        f"达到 +15% 分批止盈/移动止损复核线（保护性止损 = 现价 -{PROTECTIVE_TRAIL_PCT * 100:.0f}%）"
+                                    ),
+                                    "stop_loss": round(price * (1.0 - PROTECTIVE_TRAIL_PCT), 4),
                                     "invalidation_condition": "已完成分批止盈或上移保护性止损",
                                     "valid_until": (started.date() + timedelta(days=5)).isoformat(),
                                     "data_source": src,

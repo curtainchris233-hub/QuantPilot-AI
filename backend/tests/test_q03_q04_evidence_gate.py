@@ -35,7 +35,9 @@ def _clean_state(monkeypatch):
     try:
         db.query(TradingViewWebhookEvent).delete()
         db.query(AppSetting).filter(AppSetting.key == "tv_webhook_bridge_config").delete()
-        db.query(SignalLedgerEntry).filter(SignalLedgerEntry.source == "TRADINGVIEW_PINE").delete()
+        db.query(SignalLedgerEntry).filter(
+            SignalLedgerEntry.source.in_(["TRADINGVIEW_PINE", "TV_PINE_RESEARCH"])
+        ).delete(synchronize_session=False)
         db.query(ScoreRecord).filter(ScoreRecord.symbol.in_(["NVDA", "MSFT"])).delete()
         db.commit()
     finally:
@@ -287,5 +289,54 @@ def test_caller_p_win_is_ignored_in_favour_of_server_evidence(monkeypatch):
     assert resp.status_code == 200
     event = resp.json()["event"]
     evidence = (event.get("trade_plan") or {}).get("evidence") or {}
-    assert evidence.get("p_win") == pytest.approx(0.6), "p_win must come from the server ledger"
+    assert evidence.get("p_win") == pytest.approx(0.5909), "p_win must come from the smoothed server ledger"
     assert evidence.get("sample_source") == "SERVER_SIGNAL_LEDGER"
+
+
+def test_nine_settled_samples_are_still_not_enough(monkeypatch):
+    """The 10-sample floor must be enforced at 9, not just seeded at 10."""
+    client = TestClient(app)
+    secret = _configured_secret(client)
+    _patch_market(monkeypatch)
+    _seed_score("NVDA")
+    _seed_samples("NVDA", wins=5, losses=4)
+
+    resp = client.post("/api/signals/webhook/tradingview", json=_payload(secret))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["research_only"] is True
+    assert any("SIGNAL_SAMPLE_INSUFFICIENT" in r for r in body["event"]["blocking_reasons"])
+
+
+def test_inconsistent_price_cannot_seed_measurable_evidence(monkeypatch):
+    """A wrong-priced alert must not create a ledger row that later counts as a win."""
+    client = TestClient(app)
+    secret = _configured_secret(client)
+    _patch_market(monkeypatch, price=100.0)
+    _seed_score("NVDA")
+    _seed_samples("NVDA")
+
+    before = SessionLocal()
+    try:
+        from models.signal_ledger import SignalLedgerEntry as _Entry
+
+        count_before = _Entry.query.filter(_Entry.source == "TV_PINE_RESEARCH").count() if hasattr(_Entry, "query") else 0
+    finally:
+        before.close()
+
+    resp = client.post("/api/signals/webhook/tradingview", json=_payload(secret, price=50.0))
+    assert resp.status_code == 200
+    event = resp.json()["event"]
+    assert any("PRICE_INCONSISTENT" in r for r in event["blocking_reasons"])
+    assert event["ledger_entry_id"] is None, "wrong-priced alerts must not seed measurable evidence"
+
+    db = SessionLocal()
+    try:
+        new_rows = (
+            db.query(SignalLedgerEntry)
+            .filter(SignalLedgerEntry.source == "TV_PINE_RESEARCH", SignalLedgerEntry.symbol == "NVDA")
+            .all()
+        )
+        assert [row.entry_price for row in new_rows] == [], "no research ledger row for an unverifiable price"
+    finally:
+        db.close()
