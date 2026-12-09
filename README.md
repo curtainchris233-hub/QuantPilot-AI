@@ -8,6 +8,7 @@
   <a href="https://quantpilot-web.871238480.workers.dev/">在线体验（公开站）</a> ·
   <a href="#能力现状">能力现状</a> ·
   <a href="#核心功能">核心功能</a> ·
+  <a href="#验证与质量">验证与质量</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#开发与贡献">开发与贡献</a>
 </p>
@@ -28,8 +29,9 @@ QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场
 
 | 功能模块 | 状态 | 说明 |
 | --- | --- | --- |
-| 投资工作台与选股雷达（5+1 信息架构） | 已实现 | 覆盖美股、港股、A 股和加密现货。导航精简为 5 大一级工作台（工作台 `/`、选股雷达 `/screener`、策略中心 `/strategy`、信号中心 `/signals`、模拟交易 `/trading`）+ 底部「系统设置 `/settings`」与统一个股研究 `/stock/[symbol]`（旧 `/trend`、`/predictions`、`/research` 自动 308 重定向至对应页签）。首屏展示 4 市场基准指数、核心自选、模拟账户摘要、行业热力与财经快讯；公开站默认读取脱敏收盘快照与加密 1h/4h 真实闭合 K 线。 |
+| 投资工作台与选股雷达（5+1 信息架构） | 已实现 | 覆盖美股、港股、A 股和加密现货。导航精简为 5 大一级工作台（工作台 `/`、选股雷达 `/screener`、策略中心 `/strategy`、信号中心 `/signals`、模拟交易 `/trading`）+ 底部「系统设置 `/settings`」与统一个股研究 `/stock/[symbol]`（旧 `/trend`、`/predictions`、`/research` 自动跳到对应的统一个股页签；`/research` 走 308，其余为客户端跳转）。首屏展示 4 市场基准指数、核心自选、模拟账户摘要、行业热力与财经快讯；公开站默认读取脱敏收盘快照与加密 1h/4h 真实闭合 K 线。 |
 | 统一个股研究与 10 年历史回测 | 已实现 | `/stock/[symbol]` 严格按真实 URL 路由解析标的（消除静态壳串标），支持 1h/4h/日/周/月 真实周期（无真实分钟/小时闭合数据时明确返回 `422 INTERVAL_UNAVAILABLE`，绝不以日线冒充），支持最高 **10 年（`10y`）** 复权日线浏览与策略/组合/因子回测；已平仓交易不足 10 笔时强制隐藏统计胜率并标明样本不足；5 年概率预测未通过样本外门槛时隐藏方向概率与点位外推。 |
+| K 线关键价位（PO3 结构位） | 已实现 | 个股 K 线自动标注前一交易日高低、开盘首小时区间、20 日区间、等高/等低，以及“扫过又收回”的流动性事实；加密另给纽约午夜开盘与亚洲区间。只做结构标注，不判定 accumulation/manipulation/distribution 阶段，不参与评分与仓位。 |
 | 全云端架构（Cloudflare + Railway + Neon） | 已实现 | 公开站部署于 Cloudflare Workers + Static Assets + KV（零隐私泄露边界，未授权私有接口统一返回 `401`），私人工作台由 Cloudflare Access Zero Trust 保护；后端 FastAPI 常驻 Railway（`ENABLE_SCHEDULER=false`、`TRADING_LIVE_ENABLED=false`），由 Cloudflare Cron Triggers 统一幂等触发（`background_job_runs` 防重）；历史行情与运行账本持久化于 Neon PostgreSQL 17。网页「服务连接与密钥」支持服务端加密保险箱（只写不回显）与浏览器 BYOK 本地模式，并内置免费额度守卫。 |
 | 模拟交易（自动影子盘）与信号中心 | 已实现 | 内置跨市场自动影子盘策略、18 条风控铁律与全局急停（Kill-Switch），按已闭合日线次日开盘价与真实市场费用自动记账；信号中心统一呈现今日机会、早晚报、异动扫描与历史胜率账本。管理员配置已验证域名的 Resend 发信渠道后可启用早报与告警邮件推送（未配置时仅站内生成）。 |
 | 真实资金交易 | 未实现 / 未开放 | 仓库保留券商适配接口与独立管理员权限边界；生产与本地均锁定 `TRADING_LIVE_ENABLED=false`，禁止真实资金委托。 |
@@ -60,6 +62,8 @@ QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场
 
 - 在「投研分析」默认直达「五维量化体检」（顶部可携当前标的无缝切至「AI 证据链研报」或「5 年概率与情景」）：按市场或产业池并发扫描五维量化得分（趋势结构、动量强弱、量价资金、波动回撤、关键价位），查看 6 大实战信号近 2 年次日开盘价真实胜率，访客可将策略草案保存至浏览器本地沙箱，管理员可一键投入共享模拟盘。
 - 在「K 线趋势」切换时间周期，查看走势结构，回到历史时点按截断切片复盘，或叠加内置/自定义指标曲线及已入账的策略信号点位（回放时自动隐藏截断点之后的信号）。订单流页面会标明数据来自逐笔成交还是 K 线估算。
+- 个股 K 线自动叠加 PO3 结构位：只画现价上下各 3 条最近价位——前一交易日高/低、开盘首小时区间、20 日区间、等高/等低，破位后标“反压”；价位全部来自已收盘 K 线，1h 时段数据不可用时明确降级，不编造。只作结构参考，不预测阶段。[口径与边界](docs/PO3结构位说明.md)
+  ![个股 K 线叠加 PO3 结构位：前日高低、开盘首小时与等高/等低](docs/screenshots/readme-po3-levels.png)
 - 在「投研分析 → AI 证据链研报」或从个股详情进入深度研报，查看结论、风险和证据来源。基础研究使用内置确定性规则，配置大模型服务后启用深度解读。
 
 ![AI 研报展示个股结论、证据和风险说明](docs/screenshots/readme-research.jpg)
@@ -83,6 +87,13 @@ QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场
 ![独立本地环境中的模拟账户与交易安全档位](docs/screenshots/readme-paper-trading.jpg)
 
 图中金额是本机示例账户的初始虚拟资金。
+
+## 验证与质量
+
+- CI 每次推送执行安全与密钥扫描、后端 pytest、前端类型检查/单测/构建/Playwright 布局合同与视觉回归；当前状态见 [CI 流水线](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml)。
+- 仓库提供四个独立复算/审计脚本：账本与回测用独立实现重算，指标用独立数学实现复算，因子用前缀不变性审计未来函数——[verify_ledger_independent.py](scripts/verify_ledger_independent.py)、[verify_backtest_independent.py](scripts/verify_backtest_independent.py)、[verify_indicators_independent.py](scripts/verify_indicators_independent.py)、[verify_factor_causality.py](scripts/verify_factor_causality.py)。
+- 行情只用已收盘 K 线参与评级与信号；缺数据返回空值，不以 0 或中性常量冒充；胜率类指标有最小样本门槛。
+- 研究结论、观察提醒、正式信号、模拟成交与真实资金严格分层；真实资金委托默认关闭。
 
 ## 快速开始
 
@@ -139,7 +150,7 @@ npm run dev -- --hostname 127.0.0.1
 
 ## 路线图与更新
 
-后续将继续推进常驻容器化后端引擎演进、跨市场实时行情源韧性优化、独立审批灰度实盘执行验证，以及 macOS 与 Windows 真机签名桌面安装验收（以上为规划中方向，不属于当前已交付能力）。[统一策略与信号开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md) · [路线图](docs/ROADMAP.md) · [市场情报交付记录](docs/V46_MARKET_INTELLIGENCE_DELIVERY.md) · [开发档案](docs/V45_HANDOFF_PROGRESS.md)
+近期交付：PO3 结构位（日线 + 1h 时段）、账本/成本/风控一致性修复与独立复算脚本。后续将继续推进常驻容器化后端引擎演进、跨市场实时行情源韧性优化、独立审批灰度实盘执行验证，以及 macOS 与 Windows 真机签名桌面安装验收（以上为规划中方向，不属于当前已交付能力）。[统一策略与信号开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md) · [路线图](docs/ROADMAP.md) · [市场情报交付记录](docs/V46_MARKET_INTELLIGENCE_DELIVERY.md) · [开发档案](docs/V45_HANDOFF_PROGRESS.md)
 
 ## 许可与风险说明
 
