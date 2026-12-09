@@ -31,4 +31,7 @@ def test_new_file_with_inline_threshold_is_detected(tmp_path, monkeypatch):
     fake.mkdir(parents=True)
     (fake / "leaky.tsx").write_text("const x = score >= 70 ? 'a' : 'b';", encoding="utf-8")
     monkeypatch.setattr(mod, "SCAN", fake)
-    assert mod.scan().get("frontend/src/leaky.tsx") == 1
+    counts = mod.scan()
+    matches = {path: hits for path, hits in counts.items() if path.endswith("leaky.tsx")}
+    assert matches, f"临时目录里的内联分界没有被发现：{counts}"
+    assert sum(matches.values()) == 1
