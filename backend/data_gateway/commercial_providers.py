@@ -516,16 +516,17 @@ def fetch_twelvedata_bars(
     if not api_key or not td_sym:
         raise RuntimeError("Twelve Data API key not configured or symbol unsupported")
 
+    # Q01: atomic reserve before the billable request; accounting failure blocks the call.
+    quota = None
+    reservation = None
     try:
-        from services.service_connections import check_provider_quota, record_provider_usage
+        from services import service_connections as quota
 
-        allowed, warn_lvl = check_provider_quota("twelvedata", priority="normal")
-        if not allowed:
-            raise RuntimeError(f"Twelve Data daily quota circuit-breaker active ({warn_lvl})")
-    except RuntimeError:
-        raise
-    except Exception:
-        record_provider_usage = None  # type: ignore[assignment]
+        reservation = quota.reserve_provider_usage("twelvedata", 1, priority="normal")
+    except Exception as exc:
+        if quota is not None and isinstance(exc, quota.QuotaExhausted):
+            raise RuntimeError(f"Twelve Data daily quota circuit-breaker active ({exc.level})") from exc
+        raise RuntimeError("Twelve Data quota accounting unavailable; billable request blocked") from exc
 
     td_iv = _twelvedata_interval(interval)
     is_intraday = td_iv in ("1h", "4h")
@@ -555,8 +556,8 @@ def fetch_twelvedata_bars(
         timeout=timeout,
     )
     try:
-        if record_provider_usage is not None:
-            record_provider_usage("twelvedata", 1)
+        if quota is not None and reservation is not None:
+            quota.settle_provider_usage(reservation)
     except Exception:
         pass
     if resp.status_code == 429:

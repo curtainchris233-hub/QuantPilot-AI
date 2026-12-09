@@ -976,16 +976,11 @@ def fetch_finnhub_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str
     if not sym:
         raise RuntimeError(f"Finnhub quote unsupported for {ident['canonical']}")
 
+    # Q01: reserve before every billable attempt; accounting failure blocks the call.
     try:
-        from services.service_connections import check_provider_quota, record_provider_usage
-
-        allowed, warn_lvl = check_provider_quota("finnhub", priority="normal")
-        if not allowed:
-            raise RuntimeError(f"Finnhub daily quota circuit-breaker active ({warn_lvl})")
-    except RuntimeError:
-        raise
-    except Exception:
-        record_provider_usage = None  # type: ignore[assignment]
+        from services import service_connections as quota
+    except Exception as exc:  # pragma: no cover - import guard is fail-closed
+        raise RuntimeError("Finnhub 额度守卫不可用，已阻止计费请求") from exc
 
     attempts = max(1, min(3, pool.key_count()))
     last_err = "no active Finnhub API key"
@@ -993,6 +988,12 @@ def fetch_finnhub_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str
         api_key = pool.acquire()
         if not api_key:
             raise RuntimeError("All Finnhub API keys are currently cooling down (HTTP 429)")
+        try:
+            reservation = quota.reserve_provider_usage("finnhub", 1, priority="normal")
+        except Exception as exc:
+            if isinstance(exc, quota.QuotaExhausted):
+                raise RuntimeError(f"Finnhub daily quota circuit-breaker active ({exc.level})") from exc
+            raise RuntimeError("Finnhub quota accounting unavailable; billable request blocked") from exc
         resp = requests.get(
             "https://finnhub.io/api/v1/quote",
             params={"symbol": sym, "token": api_key},
@@ -1000,8 +1001,7 @@ def fetch_finnhub_quote(ident: Dict[str, str], timeout: float = 5.0) -> Dict[str
             timeout=timeout,
         )
         try:
-            if record_provider_usage is not None:
-                record_provider_usage("finnhub", 1)
+            quota.settle_provider_usage(reservation)
         except Exception:
             pass
         if resp.status_code == 429:
