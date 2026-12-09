@@ -28,7 +28,11 @@ def scan() -> dict[str, int]:
     for path in SCAN.rglob("*"):
         if path.suffix not in (".ts", ".tsx") or not path.is_file():
             continue
-        rel = path.relative_to(ROOT).as_posix()
+        try:
+            rel = path.relative_to(ROOT).as_posix()
+        except ValueError:
+            # 测试会把 SCAN 指向临时目录；此时用绝对路径标识即可。
+            rel = path.as_posix()
         if rel in ALLOWED or "__tests__" in rel:
             continue
         hits = len(PATTERN.findall(path.read_text(encoding="utf-8", errors="ignore")))
