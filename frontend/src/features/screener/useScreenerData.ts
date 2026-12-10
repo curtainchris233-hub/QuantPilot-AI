@@ -37,6 +37,7 @@ import {
   MARKET_GROUPS,
   SAVED_PRESETS_KEY,
   averageOf,
+  buildEmptyWatchlistResult,
   buildFilters,
   estimateScreenerSymbolCount,
   evaluateClientFilters,
@@ -177,6 +178,31 @@ export function useScreenerData() {
     try {
       const localWatchlistSymbols =
         !canAccessPrivate && next.pool === "watchlist:all" ? readVisitorWatchlist() : null;
+      // 自选池为空：不发起扫描，也不让后端回退到系统目录或其他股票池。
+      const watchlistEmpty =
+        next.pool === "watchlist:all" &&
+        (localWatchlistSymbols !== null
+          ? localWatchlistSymbols.length === 0
+          : (universe?.watchlist_total ?? watchSet.size) === 0);
+      if (watchlistEmpty) {
+        const emptyFilters = buildFilters(next);
+        const emptyLabel =
+          [...markets, ...themes, ...watchlistGroups].find(
+            (p) => p.id.toLowerCase() === next.pool.toLowerCase(),
+          )?.label_zh ||
+          (next.pool === "watchlist:all" ? "我的自选" : "自选池");
+        setResult({
+          state: "ready",
+          data: buildEmptyWatchlistResult({
+            filters: emptyFilters,
+            poolId: next.pool,
+            labelZh: emptyLabel,
+          }),
+        });
+        setBusy(false);
+        setScanProgress(null);
+        return;
+      }
       const filtersPayload =
         localWatchlistSymbols !== null
           ? ({ ...buildFilters(next), symbols: localWatchlistSymbols } as Parameters<typeof fetchScreener>[0])

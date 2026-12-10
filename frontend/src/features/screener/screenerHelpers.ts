@@ -58,6 +58,32 @@ export function isScreenerResult(value: unknown): value is ScreenerResult {
   );
 }
 
+/** 自选池为空时的结果：完成扫描但 0 只，明确说明未用其他股票池代替。 */
+export function buildEmptyWatchlistResult(input: {
+  filters: ScreenerFilters;
+  poolId: string;
+  labelZh: string;
+}): ScreenerResult {
+  const poolLabel = input.labelZh.trim() || "我的自选";
+  return {
+    status: "OK",
+    coverage_status: "COMPLETE",
+    pool: { id: input.poolId, label_zh: poolLabel, total_symbols: 0 },
+    total_scanned: 0,
+    evaluated_count: 0,
+    failed_count: 0,
+    matches_count: 0,
+    excluded: {},
+    filters_applied: input.filters,
+    errors: [],
+    items: [],
+    all_items: [],
+    near_misses: [],
+    score_note: "当前市场没有自选标的：本次扫描 0 只，未使用其他股票池或系统目录代替。请先到行情页添加自选。",
+    as_of: new Date().toISOString(),
+  };
+}
+
 export const SAVED_PRESETS_KEY = "qp.screener.savedPresets.v1";
 
 export const SORT_OPTIONS: { value: string; label: string }[] = [
