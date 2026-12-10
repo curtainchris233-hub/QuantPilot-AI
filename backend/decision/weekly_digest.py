@@ -95,8 +95,10 @@ def _collect_portfolio_multi_fx() -> Dict[str, Any]:
         account = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
         holdings = db.query(PortfolioHolding).all()
         acct_ccy = normalize_currency_code(account.base_currency if account else "USD", fallback="USD")
-        cash_raw = float(account.cash) if account is not None else 100_000.0
-        start_raw = float(account.starting_cash) if account is not None else 100_000.0
+        # 账户不可用时不再用 10 万美元顶替：资金记 0、收益率记 None，并显式标注。
+        account_available = account is not None
+        cash_raw = float(account.cash) if account_available else 0.0
+        start_raw = float(account.starting_cash) if account_available else 0.0
 
         holding_rows: List[Dict[str, Any]] = []
         for h in holdings:
@@ -161,7 +163,7 @@ def _collect_portfolio_multi_fx() -> Dict[str, Any]:
         tot_u = round(total_unreal, 2)
         alp_u = round(alpha_unreal, 2)
         fx_u = round(tot_u - alp_u, 2)  # Exact zero-residual decomposition
-        ret_pct = round(((nav_base - start_base) / start_base) * 100.0, 2) if start_base > 0 else 0.0
+        ret_pct = round(((nav_base - start_base) / start_base) * 100.0, 2) if start_base > 0 else None
 
         top_contributors.sort(key=lambda r: abs(float(r["total_pnl"])), reverse=True)
         views[target_ccy] = {
@@ -176,6 +178,7 @@ def _collect_portfolio_multi_fx() -> Dict[str, Any]:
             "fx_translation_pnl": fx_u,
             "holdings_count": len(holding_rows),
             "top_positions": top_contributors[:5],
+            "account_available": account_available,
         }
 
     return {
@@ -499,6 +502,13 @@ def _render_digest_markdown(
             f"| **{ccy}** | {_fmt_money_md(v['total_nav'], ccy)} | {_fmt_money_md(v['holdings_value'], ccy)} | "
             f"{_fmt_money_md(v['cash'], ccy)} | {_fmt_money_md(v['unrealized_total_pnl'], ccy, plus=True)} | "
             f"{_fmt_money_md(v['asset_alpha_pnl'], ccy, plus=True)} | {_fmt_money_md(v['fx_translation_pnl'], ccy, plus=True)} |"
+        )
+
+    if not cny_v.get("account_available", True):
+        lines.append("")
+        lines.append(
+            "> ⚠️ 账户资金不可用：本表净值与收益只按当前持仓市值估算，不含可用现金，"
+            "也不代表真实账户权益；收益率不计算。"
         )
 
     lines.append("")

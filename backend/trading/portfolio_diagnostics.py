@@ -267,10 +267,13 @@ def _resolve_basket(
             "items": items,
             "cash_by_ccy": {},
             "total_equity_usd": notional_usd,
+            "equity_basis": "NOTIONAL_100K",
         }
 
     # 2. Live / Paper Aggregated Holdings (when private access is permitted)
+    # 账户权益不可用时不假装有 10 万美元：保留名义推演，但必须标注口径。
     total_equity_usd = 100_000.0
+    account_equity_available = False
     cash_by_ccy: Dict[str, float] = {}
     if not public_only:
         try:
@@ -287,6 +290,7 @@ def _resolve_basket(
                     cash_by_ccy[norm_c] = cash_by_ccy.get(norm_c, 0.0) + cash_val
             if eq_usd_acc > 100.0:
                 total_equity_usd = eq_usd_acc
+                account_equity_available = True
 
             by_sym: Dict[str, Dict[str, Any]] = {}
             for pos in agg.get("positions") or []:
@@ -320,19 +324,32 @@ def _resolve_basket(
                     }
             if len(by_sym) >= 2:
                 holdings_usd = sum(x["value_usd"] for x in by_sym.values())
-                eff_equity_usd = max(total_equity_usd, holdings_usd)
+                eff_equity_usd = (
+                    max(total_equity_usd, holdings_usd)
+                    if account_equity_available
+                    else holdings_usd
+                )
                 return {
                     "source_mode": "HOLDINGS",
-                    "source_note_zh": f"基于当前账户真实/模拟持仓（共 {len(by_sym)} 只标的）实测组合相关性与情景冲击。",
+                    "source_note_zh": (
+                        f"基于当前账户真实/模拟持仓（共 {len(by_sym)} 只标的）实测组合相关性与情景冲击。"
+                        if account_equity_available
+                        else (
+                            f"基于当前账户持仓（共 {len(by_sym)} 只标的）估算；账户权益不可用，"
+                            "冲击金额按持仓市值口径，不含现金与融资，不等于真实账户权益。"
+                        )
+                    ),
                     "items": sorted(by_sym.values(), key=lambda x: x["value_usd"], reverse=True)[:12],
                     "cash_by_ccy": cash_by_ccy,
                     "total_equity_usd": eff_equity_usd,
+                    "equity_basis": "ACCOUNT" if account_equity_available else "HOLDINGS_VALUE",
                 }
         except Exception as exc:
             logger.warning("Portfolio holdings lookup degraded, falling back to watchlist preview: %s", exc)
 
     # 3. Watchlist / Demo Preview Fallback (when holdings < 2 or public visitor)
     preview_syms: List[Dict[str, str]] = []
+    used_sample_symbols = False
     if not public_only:
         try:
             from intelligence.workbench_service import get_watchlist
@@ -355,6 +372,7 @@ def _resolve_basket(
         if len(preview_syms) >= 6:
             break
         if all(x["symbol"] != sym for x in preview_syms):
+            used_sample_symbols = True
             try:
                 ident = resolve_symbol_identity(sym)
                 preview_syms.append(
@@ -376,10 +394,22 @@ def _resolve_basket(
     per_item_usd = total_equity_usd / float(max(len(preview_syms), 1))
     return {
         "source_mode": "WATCHLIST_PREVIEW",
-        "source_note_zh": "当前账户持仓少于 2 只标的，已自动按自选观察池等权篮子预演组合相关性与极端情景压力。",
+        "source_note_zh": (
+            "当前账户持仓少于 2 只标的，已自动按自选观察池等权篮子预演组合相关性与极端情景压力。"
+            if account_equity_available and not used_sample_symbols
+            else (
+                "自选为空，以下为示例篮子（不是你的自选）；"
+                + (
+                    "账户权益可用，按等权篮子预演组合相关性与情景压力。"
+                    if account_equity_available
+                    else "账户权益不可用，再叠加名义基准 $100,000 预演；冲击金额不是真实账户权益。"
+                )
+            )
+        ),
         "items": [{**p, "value_usd": per_item_usd} for p in preview_syms],
         "cash_by_ccy": {},
         "total_equity_usd": total_equity_usd,
+        "equity_basis": "ACCOUNT" if account_equity_available else "NOTIONAL_100K",
     }
 
 
@@ -732,6 +762,7 @@ def compute_portfolio_diagnostics(
             "reason": "历史收盘 K 线不足（至少需 2 只标具备 20 个共同交易日），暂无法构建稳健相关性矩阵。",
             "source_mode": basket["source_mode"],
             "source_note_zh": basket["source_note_zh"],
+            "equity_basis": basket.get("equity_basis", "ACCOUNT"),
             "display_currency": disp_ccy,
             "fx_quality": fx_snap["fx_quality"],
             "fx_rates_per_usd": rates_per_usd,
@@ -907,6 +938,7 @@ def compute_portfolio_diagnostics(
         "as_of": datetime.now(timezone.utc).isoformat(),
         "source_mode": basket["source_mode"],
         "source_note_zh": basket["source_note_zh"],
+        "equity_basis": basket.get("equity_basis", "ACCOUNT"),
         "alignment_mode": align_mode,
         "aligned_days": int(len(rets_df)),
         "date_range": f"{rets_df.index[0]} ~ {rets_df.index[-1]}",

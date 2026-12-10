@@ -104,7 +104,7 @@ function deliveryLabel(stageOrStatus: string, explicitLabelZh?: string | null): 
 }
 
 function kindLabel(kind: string): string {
-  if (kind === "SCHEDULED") return "定时 08:00";
+  if (kind === "SCHEDULED") return "定时生成";
   if (kind === "TEST") return "连通测试邮件";
   return "手动外发/补发";
 }
@@ -474,7 +474,7 @@ export function DailyReportCenter() {
                 </div>
                 {deliveries.length === 0 ? (
                   <p className="text-micro text-muted">
-                    当前处于「仅站内生成」状态，尚未向外发通道提交。定时任务每日 08:00 BJT 自动投递，或可点击右上角「发送至授权邮箱」。
+                    当前处于「仅站内生成」状态，尚未向外发通道提交。定时任务按系统设置的时间自动投递，或可点击右上角「发送至授权邮箱」。
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -684,7 +684,7 @@ function PublicShadowDailyBriefPanel() {
               <Badge tone="neutral">{brief.date_bjt} 北京时间</Badge>
             </span>
           }
-          description="每天早上 08:00 站内自动汇总跨市场模拟盘、多策略共识与高分观察标的；弱势市况直说「管住手」。"
+          description="每天早上自动汇总跨市场模拟盘、多策略共识与高分观察标的；弱势市况直说「管住手」。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Button

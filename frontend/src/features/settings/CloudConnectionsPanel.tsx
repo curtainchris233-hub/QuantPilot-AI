@@ -148,7 +148,7 @@ const GUEST_DEFAULT_PROVIDERS: ProviderItem[] = [
     masked_hint: null,
     config: {},
     placeholder: "填写 Resend API Key（需管理员登录）",
-    description_zh: "每日 08:00 早报与正式信号提醒（需管理员登录）。",
+    description_zh: "每日早报与正式信号提醒（需管理员登录）。",
     last_verified_at: null,
     last_used_at: null,
     last_error: null,
@@ -203,6 +203,8 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
   const [testMessages, setTestMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [hasLegacyLocalByok, setHasLegacyLocalByok] = useState(false);
   const [localVaultTick, setLocalVaultTick] = useState(0);
+  /** 管理员读取云端配置失败：状态是「未知」，不能退回访客默认列表或 0 用量。 */
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadConnections = useCallback(async () => {
     if (!canAccessPrivate) {
@@ -213,8 +215,10 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
     try {
       const res = await request<ConnectionsPayload>("/api/settings/connections");
       setPayload(res);
-    } catch {
+      setLoadError(null);
+    } catch (err) {
       setPayload(null);
+      setLoadError((err as ApiError)?.message || "网络请求失败，未取得任何云端配置");
     } finally {
       setLoading(false);
     }
@@ -337,6 +341,37 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
 
   if (loading) {
     return <LoadingBlock label="正在加载云端服务接入状态与免费额度…" rows={6} />;
+  }
+
+  if (canAccessPrivate && !payload) {
+    return (
+      <Card>
+        <CardHeader
+          title="服务接入"
+          description="云端配置由服务端加密保存；读取失败时不能用一个默认列表代替真实状态。"
+        />
+        <div className="border-t border-line p-4">
+          <Notice tone="danger" title="云端服务配置读取失败（本次未读取）">
+            服务端没有返回配置，页面不显示默认服务列表，也不把用量当作 0。
+            {loadError ? (
+              <span className="mt-1 block text-nano text-inkSoft">原因：{loadError}</span>
+            ) : null}
+          </Notice>
+          <div className="mt-3">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                void loadConnections();
+              }}
+            >
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+              重新读取配置
+            </Button>
+          </div>
+        </div>
+      </Card>
+    );
   }
 
   return (

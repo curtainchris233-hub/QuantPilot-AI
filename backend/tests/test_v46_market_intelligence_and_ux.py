@@ -541,14 +541,12 @@ def test_longbridge_708_watchlist_catalog_and_deferred_pulse_speed():
     with patch("intelligence.workbench_service.gateway.get_quote", side_effect=_mock_quote):
         pulse = get_workbench_pulse(refresh=True, public_only=True)
 
+    # 公开访客没有个人自选：系统目录不得再冒充「我的自选」
     wl_items = pulse["watchlist"]["items"]
-    assert len(wl_items) >= 700
+    assert wl_items == []
+    # 目录本身仍在（显式导入时用），并有真实公司名；但不进入访客个人自选
+    assert len(DEFAULT_STARTER_WATCHLIST) >= 700
+    assert all(it.get("name") for it in DEFAULT_STARTER_WATCHLIST)
     # Must NOT fetch 708 live quotes serially; bounded to benchmarks (~12) + MAX_PULSE_LIVE_QUOTES (36)
     assert len(calls) <= MAX_PULSE_LIVE_QUOTES + 16
-    live_count = sum(1 for it in wl_items if not it.get("quote_deferred"))
-    deferred_count = sum(1 for it in wl_items if it.get("quote_deferred"))
-    assert live_count == MAX_PULSE_LIVE_QUOTES
-    assert deferred_count >= 650
-    # Deferred items retain real company names from the Longbridge catalog
-    assert all(it.get("name") for it in wl_items)
 

@@ -70,11 +70,18 @@ def test_market_sessions_zoneinfo_accuracy():
 
 
 def test_personal_watchlist_crud_and_validation():
-    # Default starter list contains US + HK + A-Share
+    # 首次读取没有个人自选：系统核心池不再自动播种成「我的自选」
+    cleared = client.put("/api/workbench/watchlist", json={"items": []})
+    assert cleared.status_code == 200
     res = client.get("/api/workbench/watchlist")
     assert res.status_code == 200
-    body = res.json()
-    syms = [it["canonical_symbol"] for it in body["items"]]
+    assert res.json()["items"] == []
+
+    # 用户显式添加 US + HK + A-Share 后才存在
+    assert client.post("/api/workbench/watchlist/items", json={"symbol": "NVDA"}).status_code == 200
+    assert client.post("/api/workbench/watchlist/items", json={"symbol": "0700.HK"}).status_code == 200
+    assert client.post("/api/workbench/watchlist/items", json={"symbol": "600519.SH"}).status_code == 200
+    syms = [it["canonical_symbol"] for it in client.get("/api/workbench/watchlist").json()["items"]]
     assert "NVDA" in syms and "0700.HK" in syms and "600519.SH" in syms
 
     # Add HK ticker via shorthand 3690.HK and A-share bare 6-digit 000858

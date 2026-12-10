@@ -34,7 +34,11 @@ from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from database import SessionLocal, ensure_intelligence_tables
-from intelligence.workbench_service import _load_holding_map, _seed_default_items, get_watchlist
+from intelligence.workbench_service import (
+    DEFAULT_STARTER_WATCHLIST,
+    _load_holding_map,
+    get_watchlist,
+)
 from models.intelligence import MarketNewsItem
 
 logger = logging.getLogger(__name__)
@@ -936,7 +940,12 @@ def get_market_news(
         target_ident = resolve_symbol_identity(symbol)
 
     clamped_limit = max(1, min(60, int(limit)))
-    wl_items = _seed_default_items() if public_only else get_watchlist()["items"]
+    # 公开访客没有个人自选：只用系统目录判断新闻相关标的，绝不把它当成访客的自选。
+    wl_items = (
+        [{"canonical_symbol": str(it.get("symbol") or it.get("canonical_symbol") or "").upper()} for it in DEFAULT_STARTER_WATCHLIST]
+        if public_only
+        else get_watchlist()["items"]
+    )
     watchlist_ordered = [it["canonical_symbol"] for it in wl_items]
     watchlist_set = set(watchlist_ordered)
     holdings_map = {} if public_only else _load_holding_map()

@@ -380,6 +380,55 @@ export function totalPagesFor(total: number, pageSize: number): number {
   return Math.max(1, Math.ceil(Math.max(0, total) / size));
 }
 
+/* ---------------------------- 通知通道真实状态 ---------------------------- */
+
+export type NotificationChannelState = {
+  /** 顶部卡片上的短结论，只允许三种：已配置外发 / 仅站内归档 / 状态未知。 */
+  label: string;
+  detail: string | null;
+  /** true=确有外发通道；false=确认未配置；null=本次未读取。 */
+  configured: boolean | null;
+};
+
+/**
+ * 通知状态只认后端 `subsystems_v2.notification_channels`：
+ * 没读到健康数据时是「状态未知」，不能把影子盘接口连通当成「云端就绪」。
+ */
+export function resolveNotificationChannelState(
+  subsystem:
+    | {
+        status?: string | null;
+        label_zh?: string | null;
+        details?: unknown;
+      }
+    | null
+    | undefined,
+  healthError?: string | null,
+): NotificationChannelState {
+  if (healthError || !subsystem) {
+    return { label: "状态未知", detail: healthError || "本次未读取通知通道状态", configured: null };
+  }
+  const status = String(subsystem.status || "").trim().toLowerCase();
+  if (status === "unconfigured") {
+    return { label: "仅站内归档", detail: "未配置邮件或推送通道，不虚报外发", configured: false };
+  }
+  if (status === "healthy" || status === "ready") {
+    return {
+      label: "已配置外发",
+      detail: String(subsystem.label_zh || "").trim() || "外发通道已配置",
+      configured: true,
+    };
+  }
+  if (status === "degraded" || status === "error") {
+    return {
+      label: "通道异常",
+      detail: String(subsystem.label_zh || "").trim() || "外发通道异常，查看设置",
+      configured: true,
+    };
+  }
+  return { label: "状态未知", detail: "通知通道状态无法确认", configured: null };
+}
+
 /* ------------------------------ 账本派生纯函数 ---------------------------- */
 
 /** 账本一次最多取 200 条（后端上限）；触达上限时必须如实标注「只加载了上限部分」。 */

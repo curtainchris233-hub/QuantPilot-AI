@@ -712,7 +712,7 @@ export function NavBar({
       {
         key: "daily_report_scheduler",
         name: "每日早报定时",
-        fallbackDesc: "每天 08:00 自动生成跨市场行动早报",
+        fallbackDesc: "每天自动生成跨市场行动早报",
         fallbackStatus: runtimeMode === "local_research" ? "DISABLED_LOCAL" : "UNKNOWN",
       },
       {

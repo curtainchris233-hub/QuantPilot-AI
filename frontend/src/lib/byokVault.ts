@@ -100,17 +100,6 @@ export const BYOK_MARKET_META: Record<
   },
 };
 
-export const DEFAULT_VISITOR_WATCHLIST: string[] = [
-  "NVDA",
-  "AAPL",
-  "MSFT",
-  "0700.HK",
-  "9988.HK",
-  "600519.SH",
-  "300750.SZ",
-  "BTC-USDT",
-];
-
 export const DEFAULT_BYOK_VAULT: ByokVaultConfig = {
   marketProvider: "none",
   marketApiKey: "",
@@ -201,7 +190,8 @@ export function hasActiveLlmByok(cfg?: ByokVaultConfig): boolean {
 const LEGACY_LOCAL_WATCHLIST_KEY = "qp.localWatchlist.v70";
 
 export function readVisitorWatchlist(): string[] {
-  if (typeof window === "undefined") return [...DEFAULT_VISITOR_WATCHLIST];
+  // 首次访问没有自选就是空列表：不再用 8 只演示标的冒充「我的自选」。
+  if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(VISITOR_WATCHLIST_KEY);
     if (!raw) {
@@ -222,10 +212,10 @@ export function readVisitorWatchlist(): string[] {
           }
         }
       }
-      return [...DEFAULT_VISITOR_WATCHLIST];
+      return [];
     }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [...DEFAULT_VISITOR_WATCHLIST];
+    if (!Array.isArray(parsed)) return [];
     return Array.from(
       new Set(
         parsed
@@ -234,7 +224,7 @@ export function readVisitorWatchlist(): string[] {
       ),
     ).slice(0, 100);
   } catch {
-    return [...DEFAULT_VISITOR_WATCHLIST];
+    return [];
   }
 }
 

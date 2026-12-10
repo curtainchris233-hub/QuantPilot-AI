@@ -7,10 +7,18 @@ import { AlertCircle, ArrowRight, RefreshCw, ShieldAlert } from "lucide-react";
 import { Collapsible } from "@/components/motion";
 import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { Button, Card, CardHeader, EmptyBlock, LoadingBlock, Pill, Sparkline, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
-import { fetchBars, fetchDailyReportHistory, fetchEngineFormalSignals, type Bar, type WatchlistQuote } from "@/lib/api";
+import { fetchBars, fetchDailyReportHistory, fetchEngineFormalSignals, type Bar, type Quote, type WatchlistQuote } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
-import { useMarketTab, useMarketIndexQuotes } from "@/lib/marketPulse";
-import { marketLabel, type MarketTab } from "@/lib/markets";
+import { useMarketIndexQuotes, useMarketSessions, useMarketTab } from "@/lib/marketPulse";
+import { marketCodeForTab, marketLabel, type MarketTab } from "@/lib/markets";
+import {
+  deriveMarketStatuses,
+  filterWatchlistByMarket,
+  marketStatusPhrase,
+  selectHomeOpportunityRows,
+  selectHomeRiskRows,
+  summarizeMarketStatuses,
+} from "@/features/home/homeTruthfulness";
 import { useWorkbenchState } from "@/features/workbench/useWorkbenchState";
 import { resolvePaperSummary, type PaperSummaryLedger } from "@/features/workbench/paperSummaryHelper";
 import { buildAlertRows } from "@/features/home/NewsAlertsCard";
@@ -117,6 +125,7 @@ export default function HomeWorkbenchPage() {
   const { canAccessPrivate, policy, pulse, refreshing, refreshAll, allWatchItems } = wb;
 
   const { marketTab, setMarketTab, setSessions } = useMarketTab();
+  const { clocks } = useMarketSessions();
   const market: MarketTab = MARKET_ORDER.includes(marketTab as MarketTab) ? (marketTab as MarketTab) : "us";
 
   useEffect(() => {
@@ -135,7 +144,7 @@ export default function HomeWorkbenchPage() {
 
   const formalSignals = useResource({
     queryKey: ["home", "formal-signals"],
-    queryFn: () => fetchEngineFormalSignals({ limit: 8 }),
+    queryFn: () => fetchEngineFormalSignals({ opportunity_status: "ACTIVE_OR_NEW", limit: 40 }),
     freshness: "standard",
   });
 
@@ -149,16 +158,11 @@ export default function HomeWorkbenchPage() {
   const benchBars = useMiniBars(HOME_BENCHMARKS.map((b) => b.symbol));
 
   const benchmarkCards = useMemo(() => {
-    const bySym = new Map<string, { price: number | null; change: number | null; changePct: number | null; updatedAt?: string | null }>();
+    const bySym = new Map<string, Quote>();
     for (const r of [...usIndexRows, ...cnIndexRows]) {
       const q = r.quote;
       if (q && typeof q.price === "number" && Number.isFinite(q.price)) {
-        bySym.set(r.spec.symbol.toUpperCase(), {
-          price: q.price,
-          change: typeof q.change === "number" ? q.change : null,
-          changePct: typeof q.change_percent === "number" ? q.change_percent : null,
-          updatedAt: q.updated_at,
-        });
+        bySym.set(r.spec.symbol.toUpperCase(), q);
       }
     }
     if (pulse.state === "ready") {
@@ -172,10 +176,14 @@ export default function HomeWorkbenchPage() {
         const key = String(p.symbol || "").toUpperCase();
         if (key && !bySym.has(key) && typeof p.price === "number") {
           bySym.set(key, {
+            symbol: p.symbol,
+            name: p.name,
             price: p.price,
             change: typeof p.change === "number" ? p.change : null,
-            changePct: typeof p.change_percent === "number" ? p.change_percent : null,
-            updatedAt: p.updated_at,
+            change_percent: typeof p.change_percent === "number" ? p.change_percent : null,
+            quality_status: p.quality_status,
+            source: p.source,
+            updated_at: p.updated_at,
           });
         }
       }
@@ -187,105 +195,33 @@ export default function HomeWorkbenchPage() {
     }));
   }, [usIndexRows, cnIndexRows, pulse, benchBars]);
 
-  // Opportunities table (4-5 items): deduplicated, prioritizing active market & actionable entries/watch items
-  const opportunityRows = useMemo(() => {
-    const formal = formalSignals.data?.items || [];
-    if (formal.length > 0) {
-      const seen = new Set<string>();
-      const positiveCandidates: {
-        symbol: string;
-        name: string;
-        interval: string;
-        reason: string;
-        statusLabel: string;
-        statusTone: "positive" | "negative" | "accent" | "neutral";
-        inActiveMarket: boolean;
-      }[] = [];
-      for (const item of formal) {
-        const symKey = (item.symbol || "").trim().toUpperCase();
-        if (!symKey || seen.has(symKey)) continue;
-        const isLong = item.action === "ENTRY" || item.action === "INCREASE" || item.action === "BUY";
-        // Keep pure risk exits in 风险提醒 instead of crowding 今日机会
-        if (!isLong && item.classification === "FORMAL") continue;
-        seen.add(symKey);
-        positiveCandidates.push({
-          symbol: item.symbol,
-          name: item.symbol_name || item.strategy_name_zh || item.symbol,
-          interval: item.timeframe || "日线",
-          // 后端没给理由就写「未提供理由」，不替它编一句"趋势突破"
-          reason: item.reason_zh || "后端未提供理由",
-          statusLabel: item.classification === "FORMAL" ? "买入信号" : "策略观察",
-          statusTone: item.classification === "FORMAL" ? "positive" : "accent",
-          inActiveMarket: marketOfTicker(symKey) === market,
-        });
-      }
-      if (positiveCandidates.length > 0) {
-        positiveCandidates.sort((a, b) => Number(b.inActiveMarket) - Number(a.inActiveMarket));
-        return positiveCandidates.slice(0, 5);
-      }
-    }
-    if (pulse.state === "ready" && (pulse.data.movers || []).length > 0) {
-      const seen = new Set<string>();
-      const moverRows = [];
-      for (const m of pulse.data.movers || []) {
-        const symKey = (m.symbol || "").trim().toUpperCase();
-        if (!symKey || seen.has(symKey)) continue;
-        seen.add(symKey);
-        const pct = typeof m.change_percent === "number" ? m.change_percent : null;
-        moverRows.push({
-          symbol: m.symbol,
-          name: m.name || m.symbol,
-          interval: "日线",
-          reason: m.reason || `最近收盘涨跌 ${pct !== null ? fmtPct(pct) : "—"}，量价异动`,
-          statusLabel: pct !== null && pct >= 0 ? "动量观察" : "回撤关注",
-          statusTone: (pct !== null && pct >= 0 ? "accent" : "neutral") as "positive" | "negative" | "accent" | "neutral",
-          inActiveMarket: marketOfTicker(symKey) === market,
-        });
-      }
-      moverRows.sort((a, b) => Number(b.inActiveMarket) - Number(a.inActiveMarket));
-      return moverRows.slice(0, 5);
-    }
-    const alerts = trendAlerts.data?.items || [];
-    if (alerts.length > 0) {
-      const seen = new Set<string>();
-      return alerts
-        .filter((a) => {
-          const k = (a.symbol || "").trim().toUpperCase();
-          if (!k || seen.has(k)) return false;
-          seen.add(k);
-          return true;
-        })
-        .slice(0, 5)
-        .map((a) => ({
-          symbol: a.symbol,
-          name: a.symbol,
-          interval: "日线",
-          reason: a.summary || a.title || "走势结构变化",
-          statusLabel: "结构关注",
-          statusTone: "accent" as const,
-          inActiveMarket: marketOfTicker(a.symbol) === market,
-        }));
-    }
-    return [];
-  }, [formalSignals.data, trendAlerts.data, pulse, market]);
+  // 每个市场各自判定「交易状态 + 行情新鲜度」；不再由一个市场代表整页。
+  const marketStatuses = useMemo(
+    () =>
+      deriveMarketStatuses(
+        benchmarkCards.map((card) => ({
+          market: card.market,
+          label: marketLabel(card.market),
+          clock: clocks.find((c) => c.code === marketCodeForTab(card.market)) ?? null,
+          quote: card.quote,
+        })),
+      ),
+    [benchmarkCards, clocks],
+  );
+  const marketSummary = useMemo(() => summarizeMarketStatuses(marketStatuses), [marketStatuses]);
 
-  // Route formal EXIT/RISK_STOP signals into 风险提醒 ahead of generic movers
+  // 今日机会：只收正式入场与研究观察；没有就明确为空，不拿异动/涨跌榜充数。
+  const opportunityRows = useMemo(
+    () => selectHomeOpportunityRows(formalSignals.data?.items, market, { limit: 5 }),
+    [formalSignals.data, market],
+  );
+
+  // 风险提醒：正式风控/退出信号按 action 分开标注；异动不是风险，不再混入。
   const alertRows = useMemo(() => {
-    const riskSignals = (formalSignals.data?.items || [])
-      .filter((item) => item.classification === "FORMAL" && item.action !== "ENTRY" && item.action !== "INCREASE" && item.action !== "BUY")
-      .slice(0, 3)
-      .map((item, idx) => ({
-        key: `risk-sig-${item.symbol}-${idx}`,
-        href: `/stock/${encodeURIComponent(item.symbol)}?tab=signals`,
-        tag: "风控止损",
-        tagClass: "bg-negativeSoft text-negative",
-        symbol: item.symbol,
-        time: hhmm(item.created_at || item.bar_date) || null,
-        text: item.reason_zh || `${item.strategy_name_zh || "策略"}触发防守减仓/止损规则`,
-      }));
+    const riskSignals = selectHomeRiskRows(formalSignals.data?.items, { limit: 3 });
     const base = buildAlertRows(
       trendAlerts.data?.items,
-      pulse.state === "ready" ? pulse.data.movers || [] : undefined,
+      undefined,
       pulse.state === "ready" ? pulse.data.earnings_radar?.upcoming || [] : undefined,
       pulse.state === "ready" ? hhmm(pulse.data.as_of) : null,
     );
@@ -294,14 +230,13 @@ export default function HomeWorkbenchPage() {
     return merged.slice(0, 4);
   }, [formalSignals.data, trendAlerts.data, pulse]);
 
-  // Watchlist summary (5 rows for active market, fallback to top 5 overall)
+  // 自选严格按当前市场过滤；该市场没有就显示空，不拿别的市场补位。
   const watchRows = useMemo(() => {
     const usable = allWatchItems.filter((it) => it && it.canonical_symbol);
-    const inMarket = usable.filter((it) => marketOfSymbol(it) === market);
-    const source = inMarket.length > 0 ? inMarket : usable;
+    const inMarket = filterWatchlistByMarket(usable, marketOfSymbol, market);
     const seen = new Set<string>();
     const out: WatchlistQuote[] = [];
-    for (const it of source) {
+    for (const it of inMarket) {
       const k = it.canonical_symbol.toUpperCase();
       if (seen.has(k)) continue;
       seen.add(k);
@@ -324,6 +259,16 @@ export default function HomeWorkbenchPage() {
     }));
   }, [sectors.data]);
 
+  // 行业强弱的数据口径与新鲜度：明确是 ETF 代理还是样本计算，过期就标注，不冒充实时。
+  const sectorQualityLabel = useMemo(() => {
+    const items = (sectors.data?.items || []).filter((s) => s.available);
+    if (items.length === 0) return "无可用样本";
+    const stale = items.filter((s) => String(s.quality_status || "").toUpperCase() === "STALE").length;
+    if (stale > 0) return stale === items.length ? "缓存快照" : `${stale}/${items.length} 为缓存快照`;
+    const eod = items.filter((s) => String(s.quality_status || "").toUpperCase() === "EOD").length;
+    return eod === items.length ? "收盘价" : "已取到行情";
+  }, [sectors.data]);
+
   // Paper portfolio summary (strictly single-ledger: shadow fleet OR manual local_paper, never mixed)
   const [preferredPaperLedger, setPreferredPaperLedger] = useState<PaperSummaryLedger | null>(null);
   const paperSummary = useMemo(
@@ -337,26 +282,6 @@ export default function HomeWorkbenchPage() {
       }),
     [preferredPaperLedger, canAccessPrivate, wb.baseCurrency, wb.portfolio, autopilot.data],
   );
-
-  const dataStatus = useMemo(() => {
-    if (pulse.state === "loading") return { label: "数据加载中", tone: "neutral" as const };
-    if (pulse.state === "error") return { label: "离线快照", tone: "caution" as const };
-    const cards = [
-      ...(pulse.data.markets?.us || []),
-      ...(pulse.data.markets?.hk || []),
-      ...(pulse.data.markets?.cn || []),
-      ...(pulse.data.crypto_pulse || []),
-    ];
-    const asOfMs = pulse.data.as_of ? new Date(pulse.data.as_of).getTime() : NaN;
-    const isStaleAge = Number.isFinite(asOfMs) && Date.now() - asOfMs > 15 * 60 * 1000;
-    const quality = new Set(cards.map((c) => c.quality_status).filter(Boolean));
-    if (quality.has("REALTIME") && !isStaleAge) return { label: "实时行情", tone: "positive" as const };
-    if (quality.has("DELAYED") && !isStaleAge) return { label: "延迟行情", tone: "caution" as const };
-    if (quality.has("EOD") || isStaleAge) return { label: "收盘快照", tone: "neutral" as const };
-    if (quality.has("STALE")) return { label: "缓存快照", tone: "caution" as const };
-    if (quality.has("UNAVAILABLE")) return { label: "行情暂不可用", tone: "negative" as const };
-    return { label: "收盘快照", tone: "neutral" as const };
-  }, [pulse]);
 
   const handleRefreshWorkspace = () => {
     void refreshAll();
@@ -395,7 +320,9 @@ export default function HomeWorkbenchPage() {
           <h1 className="text-[24px] font-bold leading-8 tracking-tight text-ink">投资工作台</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-micro text-muted">
             <span>{formatDateZh()}</span>
-            <Pill tone={dataStatus.tone}>{dataStatus.label}</Pill>
+            <Pill tone={marketSummary.tone} title="每个市场单独判定；不再用一个市场代表整页">
+              {marketSummary.label}
+            </Pill>
             {updatedAt ? <span className="num">更新 {updatedAt}</span> : null}
           </div>
         </div>
@@ -416,9 +343,10 @@ export default function HomeWorkbenchPage() {
         data-design-region="市场概览"
         className="grid grid-cols-2 gap-3 xl:grid-cols-4"
       >
-        {benchmarkCards.map((item) => {
+        {benchmarkCards.map((item, idx) => {
           const active = item.market === market;
-          const pct = item.quote?.changePct ?? null;
+          const status = marketStatuses[idx];
+          const pct = item.quote?.change_percent ?? null;
           const chg = item.quote?.change ?? null;
           const isUp = pct !== null ? pct >= 0 : true;
           const curveUp =
@@ -443,6 +371,22 @@ export default function HomeWorkbenchPage() {
                 <div className={clsx("num mt-1 truncate text-nano sm:text-micro font-semibold", pct == null ? "text-muted" : isUp ? "text-up" : "text-down")}>
                   {chg != null ? `${chg >= 0 ? "+" : ""}${fmtNumber(chg, 2)}` : "—"}{" "}
                   {pct != null ? fmtPct(pct) : ""}
+                </div>
+                <div
+                  className={clsx(
+                    "mt-1 flex min-w-0 items-center gap-1 truncate text-[10px] leading-4",
+                    status?.conflict || status?.quality === "UNAVAILABLE" ? "text-caution" : "text-muted",
+                  )}
+                  title={[
+                    status?.asOfLabel ? `报价时间 ${status.asOfLabel}` : "报价时间未提供",
+                    status?.sourceLabel ? `来源 ${status.sourceLabel}` : "来源未提供",
+                    status?.conflict ? "交易所日历显示休市，行情源却标记实时，需复核" : null,
+                  ]
+                    .filter(Boolean)
+                    .join("｜")}
+                >
+                  <span className="truncate">{status ? marketStatusPhrase(status) : "状态未知"}</span>
+                  {status?.sourceLabel ? <span className="shrink-0 text-muted/80">· {status.sourceLabel}</span> : null}
                 </div>
               </div>
               <div className="hidden w-[84px] shrink-0 sm:block" title="近 30 日走势">
@@ -472,7 +416,10 @@ export default function HomeWorkbenchPage() {
             {formalSignals.loading && opportunityRows.length === 0 ? (
               <LoadingBlock label="加载今日机会…" rows={4} />
             ) : opportunityRows.length === 0 ? (
-              <EmptyBlock title="暂无新的交易机会" description="可在「行情与选股」或「信号与提醒」查看全市场信号。" />
+              <EmptyBlock
+                title="本次无有效正式信号"
+                description="正式入场与研究观察都为空；市场异动不等于交易机会，可到「信号与提醒」查看完整账本。"
+              />
             ) : (
               <>
                 <div className="space-y-2 sm:hidden">
@@ -576,13 +523,9 @@ export default function HomeWorkbenchPage() {
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12 xl:items-stretch">
         <Card data-design-region="我的自选" className="flex flex-col xl:col-span-4">
           <CardHeader
-            title={
-              watchRows.length > 0 && watchRows.every((w) => marketOfSymbol(w) === market)
-                ? `我的自选（${marketLabel(market)}）`
-                : "我的自选"
-            }
+            title={`我的自选（${marketLabel(market)}）`}
             aside={
-              <Link href="/screener?tab=watchlist" className="text-micro font-medium text-accent hover:underline">
+              <Link href={`/screener?tab=watchlist&market=${market}`} className="text-micro font-medium text-accent hover:underline">
                 管理自选
               </Link>
             }
@@ -590,8 +533,12 @@ export default function HomeWorkbenchPage() {
           <div className="flex-1 px-4 pb-3">
             {watchRows.length === 0 ? (
               <EmptyBlock
-                title="暂无自选标的"
-                description={wb.isVisitor ? "公开访客模式可在行情页浏览市场选股。" : "在「行情与选股」中将关注标的加入自选。"}
+                title={`${marketLabel(market)}暂无自选标的`}
+                description={
+                  wb.isVisitor
+                    ? "公开访客模式可在行情页浏览市场选股；首页不会用其他市场的标的补位。"
+                    : "当前市场没有自选；首页不会用其他市场补位。可在「行情与选股」把关注的标的加入自选。"
+                }
               />
             ) : (
               <table className="w-full text-left text-label">
@@ -638,6 +585,9 @@ export default function HomeWorkbenchPage() {
               </Link>
             }
           />
+          <div className="px-4 pb-1 text-[10px] leading-4 text-muted">
+            口径：{sectors.data?.basis || "未提供"}；数据状态：{sectorQualityLabel}
+          </div>
           <div className="flex-1 space-y-2.5 px-4 pb-4">
             {sectors.loading && sectorRows.length === 0 ? (
               <LoadingBlock label="加载行业强弱…" rows={4} />

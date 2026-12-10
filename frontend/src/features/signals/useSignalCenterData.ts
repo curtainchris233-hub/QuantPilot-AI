@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import {
   fetchBars,
   fetchEngineFormalSignals,
+  fetchHealth,
   fetchQuote,
   fetchShadowAutopilotStatus,
   type Bar,
@@ -28,6 +29,7 @@ export {
   deriveOverviewStats,
   deriveStrategyOptions,
   filterSignalsByDirection,
+  resolveNotificationChannelState,
 } from "./signalTabs";
 
 export type SignalLedgerParams = {
@@ -122,4 +124,13 @@ export function useSelectedSignal(
     if (!signalUid) return items[0] || null;
     return items.find((item) => item.signal_uid === signalUid) || items[0] || null;
   }, [items, signalUid]);
+}
+
+/** 通知通道状态：只认后端 subsystems_v2.notification_channels，没读到就是未知。 */
+export function useSignalHealth() {
+  return useResource<Awaited<ReturnType<typeof fetchHealth>>>({
+    queryKey: ["signals", "settings-health"],
+    queryFn: async () => fetchHealth(),
+    freshness: "slow",
+  });
 }
