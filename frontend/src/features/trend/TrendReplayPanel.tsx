@@ -15,6 +15,7 @@ import {
   Square,
 } from "lucide-react";
 import { Badge, Button, Pill, fmtMoney, fmtNumber, fmtPct } from "@/components/ui";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 import { IconSwap } from "@/components/motion";
 import type { TrendWorkbenchState } from "./useTrendWorkbenchState";
 import { outcomeMeta } from "./trendHelpers";
@@ -274,7 +275,8 @@ export function TrendReplayPanel({ tw }: { tw: TrendWorkbenchState }) {
                 <div key={item.label} className="rounded-control border border-line bg-panelAlt/50 px-1.5 py-1">
                   <div className="text-nano text-muted">{item.label}</div>
                   <div className="num text-nano font-semibold text-ink">
-                    {item.win != null ? `${fmtNumber(item.win, 0)}%` : "不可用"}
+                    {formatWinRateText(item.win, stats.settled_count) ??
+                      `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`}
                     {item.avg !== null ? (
                       <span className={clsx("ml-1", (item.avg ?? 0) >= 0 ? "text-up" : "text-down")}>
                         {fmtOptPct(item.avg)}

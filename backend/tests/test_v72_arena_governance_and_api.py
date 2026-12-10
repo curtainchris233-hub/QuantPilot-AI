@@ -248,8 +248,25 @@ def test_v72_cooldown_per_market_floor_and_non_virtual_isolation():
         _restore_previously_active_deps(prev_deps)
 
 
-def test_v72_auto_promotion_correlation_guard_and_hard_cap():
-    """Verify auto-promotion rejects corr >= 0.75, promotes orthogonal PASS (< 0.75), and enforces active cap."""
+def test_v72_auto_promotion_correlation_guard_and_hard_cap(monkeypatch):
+    """Verify auto-promotion rejects corr >= 0.75, promotes orthogonal PASS (< 0.75), and enforces active cap.
+
+    竞技场现在要求服务端证据复核 PASS；本用例聚焦相关性与上限逻辑，用桩代替证据台账，
+    单独的证据门槛由 test_v2_w2_unified_engine 与源码守卫覆盖。
+    """
+    import engine.strategy_verdict as strategy_verdict
+
+    monkeypatch.setattr(
+        strategy_verdict,
+        "evaluate_version_rows",
+        lambda rows: {
+            int(v.id): {
+                "verdict": str(v.verdict or "WARN"),
+                "formal_eligible": str(v.verdict or "") == "PASS",
+            }
+            for v in rows
+        },
+    )
     audit_mark = _snapshot_max_audit_id()
     # Temporarily archive pre-existing PASS versions too so only our 3 test candidates compete cleanly
     database.ensure_engine_tables()

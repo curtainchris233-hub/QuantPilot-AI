@@ -142,6 +142,22 @@ export function TrendPlanDrawer({ tw }: { tw: TrendWorkbenchState }) {
           ) : null}
 
           <p className="text-nano leading-relaxed text-muted">{plan.rationale}</p>
+          {typeof plan.rule_disclosure_zh === "string" && plan.rule_disclosure_zh ? (
+            <p className="text-nano leading-relaxed text-muted">{plan.rule_disclosure_zh}</p>
+          ) : null}
+          {Array.isArray(plan.fallback_used) && plan.fallback_used.length > 0 ? (
+            <p className="text-nano leading-relaxed text-caution">
+              本次使用兜底口径：
+              {plan.fallback_used
+                .map((code: unknown) => {
+                  if (code === "risk_floor_1pct") return "结构风险不足，按收盘价 1% 计最小风险距离";
+                  if (code === "target_close_plus_5pct") return "没有结构高点，按收盘价 +5% 作为最低参考";
+                  if (code === "target_close_minus_6pct") return "没有结构低点，按收盘价 -6% 作为最低参考";
+                  return String(code);
+                })
+                .join("；")}
+            </p>
+          ) : null}
 
           {isReplayActive ? (
             <div className="flex items-start gap-2 rounded-control border border-caution/45 bg-cautionSoft/40 px-2.5 py-2 text-nano text-ink">

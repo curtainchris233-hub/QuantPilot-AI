@@ -16,8 +16,6 @@ import {
   computeShowcaseTrendAnalysis,
   inferSymbolMeta,
   normalizeShowcaseSymbol,
-  runShowcaseBacktest,
-  runShowcaseWalkForward,
   synthesizeShowcaseCopilot,
 } from "../../cloudflare-quant-engine.mjs";
 import type { Bar, Quote } from "./api/core";
@@ -806,19 +804,9 @@ export async function tryResolveByokAfterNotPreloaded<T>(
     return brief as unknown as T;
   }
 
+  // 回测/验证必须走后端统一引擎：BYOK 只允许替代行情读取，不允许在浏览器里跑第二套策略算法。
   if ((clean === "backtest/run" || clean === "backtest/walk-forward") && method === "POST") {
-    let body: Record<string, unknown> = {};
-    try {
-      body = JSON.parse(String(init?.body || "{}"));
-    } catch {}
-    const sym = String(body.symbol || "NVDA");
-    const fetched = await fetchByokBars(sym, String(body.period || "1y"), init?.signal);
-    if (!fetched) return null;
-    const meta = inferSymbolMeta(sym);
-    if (clean === "backtest/run") {
-      return runShowcaseBacktest(meta, fetched.bars, [], body, []) as unknown as T;
-    }
-    return runShowcaseWalkForward(meta, fetched.bars, [], body, []) as unknown as T;
+    return null;
   }
 
   return null;

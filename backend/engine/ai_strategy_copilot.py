@@ -606,9 +606,9 @@ def deploy_copilot_draft_to_shadow(
     benchmark = str(payload.get("benchmark_symbol") or compiled.benchmark_symbol or "QQQ").strip().upper()[:32]
     init_cap = max(5000.0, float(payload.get("initial_capital") or 100000.0))
     max_dd = min(50.0, max(5.0, float(payload.get("max_allowed_dd_pct") or 15.0)))
-    verdict = str(payload.get("verdict") or "WARN").strip().upper()
-    if verdict not in ("PASS", "WARN", "REJECT"):
-        verdict = "WARN"
+    # 客户端提交的 verdict / metrics 一律不能作为准入依据：Copilot 草稿只能以 WARN 进入研究跟踪，
+    # 正式资格必须由独立回测写入服务端证据台账后重新冻结版本。
+    verdict = "WARN"
 
     database.ensure_engine_tables()
     db = database.SessionLocal()
@@ -633,11 +633,12 @@ def deploy_copilot_draft_to_shadow(
                 ensure_ascii=False,
                 sort_keys=True,
             ),
-            metrics_full_json=json.dumps(payload["metrics_full"], ensure_ascii=False)
-            if payload.get("metrics_full") is not None
-            else None,
+            metrics_full_json=None,
             verdict=verdict,
-            verdict_summary_zh=str(payload.get("verdict_summary_zh") or "由 AI 策略副驾驶生成并投入自动影子虚拟盘前向检验。"),
+            verdict_summary_zh=(
+                "由 AI 策略副驾驶生成的草案：客户端指标与判定不被采信，"
+                "当前仅作研究观察；正式资格需服务端独立回测与证据复核。"
+            ),
             lifecycle_status="PAPER",
             note_zh=str(payload.get("note_zh") or payload.get("prompt") or "")[:300] or None,
             is_archived=False,

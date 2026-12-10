@@ -467,7 +467,7 @@ class LocalJobManager:
         interval: str = "1d",
         source_id: Optional[str] = None,
         adjustment: str = "raw",
-        closed_bars_only: bool = False,
+        closed_bars_only: bool = True,
     ) -> List[Dict[str, Any]]:
         from data_gateway.gateway import gateway
         from storage.local_market_store import LocalMarketStore
@@ -551,7 +551,7 @@ class LocalJobManager:
         trailing_stop = float(payload["trailing_stop_pct"]) if payload.get("trailing_stop_pct") else None
         partial_tp = float(payload["partial_tp_pct"]) if payload.get("partial_tp_pct") else None
         partial_tp_ratio = float(payload.get("partial_tp_ratio") or 0.5)
-        closed_bars_only = bool(payload.get("closed_bars_only", False))
+        closed_bars_only = bool(payload.get("closed_bars_only", True))
         source_id = str(payload.get("source_id") or "").strip() or None
         adjustment = str(payload.get("adjustment") or "raw").strip()
 

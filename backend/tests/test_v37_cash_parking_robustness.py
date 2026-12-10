@@ -233,7 +233,14 @@ def test_backtest_v37_fastapi_routes_and_public_compute_allowlist(monkeypatch):
     # 1. Cash parking endpoint
     r_cp = client.post(
         "/api/backtest/cash-parking",
-        json={"mode": "single", "symbol": "NVDA", "parking_symbol": "QQQ", "strategy_id": "ma_trend_cross", "period": "1y"},
+        json={
+            "mode": "single",
+            "symbol": "NVDA",
+            "parking_symbol": "QQQ",
+            "strategy_id": "ma_trend_cross",
+            "period": "1y",
+            "closed_bars_only": False,
+        },
     )
     assert r_cp.status_code == 200
     cp_body = r_cp.json()

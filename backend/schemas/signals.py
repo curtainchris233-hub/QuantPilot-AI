@@ -80,6 +80,8 @@ class TradePlanResponse(FlexibleSchema):
     missing_fields: Optional[List[str]] = None
     scores: Optional[Dict[str, float]] = None
     score_provenance: Optional[Dict[str, Any]] = None
+    rule_disclosure_zh: Optional[str] = None
+    fallback_used: Optional[List[str]] = None
 
 
 class SimulatedOrderResultResponse(FlexibleSchema):

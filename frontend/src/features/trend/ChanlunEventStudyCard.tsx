@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { BarChart3 } from "lucide-react";
 import type { ChanlunSignalEventStudy } from "@/lib/api";
 import { Badge, Card, CardHeader, Pill, TableWrap, Td, Th, fmtNumber } from "@/components/ui";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 
 export const ChanlunEventStudyCard = memo(function ChanlunEventStudyCard({
   stats,
@@ -55,7 +56,7 @@ export const ChanlunEventStudyCard = memo(function ChanlunEventStudyCard({
             <div className="rounded-control border border-line bg-panelAlt/60 p-2">
               <div className="text-nano text-muted">5 根 K 线扣费胜率 / 均值</div>
               <div className="num mt-0.5 font-semibold text-ink">
-                {stats.overall.win_rate_5b_pct != null ? `${stats.overall.win_rate_5b_pct.toFixed(0)}%` : "—"} ·{" "}
+                {formatWinRateText(stats.overall.win_rate_5b_pct, stats.settled_count) ?? `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`} ·{" "}
                 <span className={(stats.overall.avg_net_ret_5b_pct ?? 0) >= 0 ? "text-up" : "text-down"}>
                   {fmtOptPct(stats.overall.avg_net_ret_5b_pct)}
                 </span>
@@ -64,7 +65,7 @@ export const ChanlunEventStudyCard = memo(function ChanlunEventStudyCard({
             <div className="rounded-control border border-line bg-panelAlt/60 p-2">
               <div className="text-nano text-muted">10 根 K 线扣费胜率 / 均值</div>
               <div className="num mt-0.5 font-semibold text-ink">
-                {stats.overall.win_rate_10b_pct != null ? `${stats.overall.win_rate_10b_pct.toFixed(0)}%` : "—"} ·{" "}
+                {formatWinRateText(stats.overall.win_rate_10b_pct, stats.settled_count) ?? `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`} ·{" "}
                 <span className={(stats.overall.avg_net_ret_10b_pct ?? 0) >= 0 ? "text-up" : "text-down"}>
                   {fmtOptPct(stats.overall.avg_net_ret_10b_pct)}
                 </span>
@@ -73,9 +74,8 @@ export const ChanlunEventStudyCard = memo(function ChanlunEventStudyCard({
             <div className="rounded-control border border-line bg-panelAlt/60 p-2">
               <div className="text-nano text-muted">先达 2 倍盈亏比占比</div>
               <div className="num mt-0.5 font-semibold text-ink">
-                {stats.overall.hit_2r_before_stop_pct != null
-                  ? `${stats.overall.hit_2r_before_stop_pct.toFixed(0)}%`
-                  : "—"}
+                {formatWinRateText(stats.overall.hit_2r_before_stop_pct, stats.settled_count) ??
+                  `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`}
               </div>
             </div>
           </div>
