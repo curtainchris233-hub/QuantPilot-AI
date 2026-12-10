@@ -5,6 +5,7 @@ import {
   SIGNAL_LEDGER_LIMIT,
   SIGNAL_PAGE_SIZES,
   SIGNAL_TABS,
+  actionsQueryForDirection,
   classificationQueryForScope,
   clampPage,
   deriveOverviewStats,
@@ -326,5 +327,30 @@ describe("通知状态只认后端通道事实", () => {
   it("没有通知通道子系统时也是未知", () => {
     expect(resolveNotificationChannelState(undefined).label).toBe("状态未知");
     expect(resolveNotificationChannelState(undefined).configured).toBeNull();
+  });
+});
+
+
+describe("SIG-02 服务端分页与方向过滤", () => {
+  it("方向筛选映射到后端 action 参数，不在前端切片", () => {
+    expect(actionsQueryForDirection("ALL")).toBeNull();
+    expect(actionsQueryForDirection("LONG")).toBe("ENTRY,INCREASE");
+    expect(actionsQueryForDirection("REDUCE")).toBe("REDUCE");
+    expect(actionsQueryForDirection("EXIT")).toBe("EXIT");
+    expect(actionsQueryForDirection("RISK")).toBe("RISK_STOP");
+  });
+
+  it("列表使用后端 total_count 与 offset，不再对已加载 200 条切片", () => {
+    const fs = require("node:fs") as typeof import("node:fs");
+    const path = require("node:path") as typeof import("node:path");
+    const page = fs.readFileSync(path.resolve(__dirname, "../app/signals/page.tsx"), "utf-8");
+    const hook = fs.readFileSync(
+      path.resolve(__dirname, "../features/signals/useSignalCenterData.ts"),
+      "utf-8",
+    );
+    expect(page).toContain("total_count");
+    expect(page).not.toMatch(/filteredItems\.slice\(/);
+    expect(hook).toContain("actionsQueryForDirection");
+    expect(hook).toContain("offset: params.offset");
   });
 });

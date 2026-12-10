@@ -1124,6 +1124,10 @@ export type EngineFormalSignalItem = {
 
 export type EngineFormalSignalsListResponse = {
   count: number;
+  total_count?: number;
+  offset?: number;
+  limit?: number;
+  has_more?: boolean;
   scope_total_count?: number;
   formal_active_count: number;
   research_active_count: number;
@@ -1342,6 +1346,8 @@ export function fetchEngineFormalSignals(params?: {
   symbol?: string;
   before_or_on_date?: string;
   deployment_id?: number;
+  action?: string;
+  offset?: number;
   limit?: number;
 }): Promise<EngineFormalSignalsListResponse> {
   const qs = new URLSearchParams();
@@ -1351,6 +1357,8 @@ export function fetchEngineFormalSignals(params?: {
   if (params?.symbol) qs.set("symbol", params.symbol);
   if (params?.before_or_on_date) qs.set("before_or_on_date", params.before_or_on_date);
   if (params?.deployment_id !== undefined) qs.set("deployment_id", String(params.deployment_id));
+  if (params?.action) qs.set("action", params.action);
+  if (params?.offset !== undefined) qs.set("offset", String(params.offset));
   if (params?.limit !== undefined) qs.set("limit", String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return request(`/api/engine/formal-signals${suffix}`, { timeoutMs: 20_000 });

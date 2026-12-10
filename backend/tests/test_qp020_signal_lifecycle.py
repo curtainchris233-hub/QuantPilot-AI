@@ -207,3 +207,58 @@ def test_qp020_market_local_lifecycle_counts_and_idempotent_history(monkeypatch)
             db.close()
     finally:
         _cleanup(version_id, deployment_id)
+
+
+def test_qp020_ledger_server_side_pagination_and_action_filter(monkeypatch):
+    """SIG-02：分页与总数由后端统一，前端不得只对已加载 200 条切片。"""
+    monkeypatch.setattr(
+        "engine.deployments.deployment_runner.revoke_invalid_formal_signals",
+        lambda *_args, **_kwargs: 0,
+    )
+    version_id, deployment_id = _seed()
+    try:
+        page1 = list_formal_signals_ledger(
+            classification="ALL",
+            opportunity_status="ALL",
+            deployment_id=deployment_id,
+            offset=0,
+            limit=2,
+            as_of=AS_OF,
+        )
+        page2 = list_formal_signals_ledger(
+            classification="ALL",
+            opportunity_status="ALL",
+            deployment_id=deployment_id,
+            offset=2,
+            limit=2,
+            as_of=AS_OF,
+        )
+        assert page1["total_count"] == 5
+        assert page1["scope_total_count"] == 5
+        assert page1["offset"] == 0 and page1["limit"] == 2 and page1["has_more"] is True
+        assert len(page1["items"]) == 2 and len(page2["items"]) == 2
+        ids1 = {int(item["id"]) for item in page1["items"]}
+        ids2 = {int(item["id"]) for item in page2["items"]}
+        assert ids1.isdisjoint(ids2)
+
+        entry_only = list_formal_signals_ledger(
+            classification="ALL",
+            opportunity_status="ALL",
+            deployment_id=deployment_id,
+            actions="ENTRY",
+            limit=50,
+            as_of=AS_OF,
+        )
+        assert entry_only["total_count"] == 5
+        risk_only = list_formal_signals_ledger(
+            classification="ALL",
+            opportunity_status="ALL",
+            deployment_id=deployment_id,
+            actions="RISK_STOP",
+            limit=50,
+            as_of=AS_OF,
+        )
+        assert risk_only["total_count"] == 0
+        assert risk_only["items"] == []
+    finally:
+        _cleanup(version_id, deployment_id)
