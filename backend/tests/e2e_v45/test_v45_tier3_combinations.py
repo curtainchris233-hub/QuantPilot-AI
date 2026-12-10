@@ -55,6 +55,8 @@ def test_t3_c01_local_research_auth_parquet_snapshot_async_backtest_to_cloud_man
                 "strategy_id": "ma_trend_cross",
                 "params": {"fast_period": 10, "slow_period": 30},
                 "period": "1y",
+                # 该用例校验提交/复核同配置一致性，显式使用全量 bars；默认已改为只用收盘 bars。
+                "closed_bars_only": False,
             },
         },
     )
@@ -79,6 +81,7 @@ def test_t3_c01_local_research_auth_parquet_snapshot_async_backtest_to_cloud_man
                 "params": {"fast_period": 10, "slow_period": 30},
                 "period": "1y",
                 "interval": "1d",
+                "closed_bars_only": False,
             },
         },
     )

@@ -23,6 +23,7 @@ import {
   readByokVault,
   readVisitorWatchlist,
   saveByokVault,
+  tryResolveByokAfterNotPreloaded,
   toggleVisitorWatchlistSymbol,
 } from "../lib/byokVault";
 
@@ -284,7 +285,7 @@ describe("Browser-local BYOK vault & visitor local storage", () => {
     Object.defineProperty(globalThis, "window", { value: origWindow, configurable: true });
   });
 
-  it("saves BYOK keys locally, manages visitor watchlist, and exports redacted backups by default", () => {
+  it("saves BYOK keys locally, manages visitor watchlist, and exports redacted backups by default", async () => {
     expect(hasActiveMarketByok()).toBe(false);
     expect(hasActiveLlmByok()).toBe(false);
     // 首次访问没有自选就是空：不得用演示标的冒充「我的自选」。
@@ -299,6 +300,20 @@ describe("Browser-local BYOK vault & visitor local storage", () => {
     expect(hasActiveMarketByok()).toBe(true);
     expect(hasActiveLlmByok()).toBe(true);
     expect(readByokVault().marketProvider).toBe("twelvedata");
+
+    // BYOK 只能替代行情读取，不能在前端跑第二套回测引擎。
+    saveByokVault({ ...readByokVault(), preferLiveByok: true });
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { origin: "http://localhost:3000" },
+    });
+    expect(
+      await tryResolveByokAfterNotPreloaded("/api/backtest/run", {
+        method: "POST",
+        body: JSON.stringify({ symbol: "NVDA", strategy_id: "ma_trend_cross" }),
+      }),
+    ).toBeNull();
+    saveByokVault({ ...readByokVault(), preferLiveByok: false });
 
     const toggled = toggleVisitorWatchlistSymbol("PLTR");
     expect(toggled.added).toBe(true);

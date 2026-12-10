@@ -133,6 +133,8 @@ export type ScoreResult = {
 
 export type TradePlan = {
   symbol: string;
+  rule_disclosure_zh?: string | null;
+  fallback_used?: string[] | null;
   side: "BUY" | "SELL" | string;
   horizon: string;
   status: "PENDING" | "UNAVAILABLE" | "NO_EQUITY" | "TOO_SMALL";

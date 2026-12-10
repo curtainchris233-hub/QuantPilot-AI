@@ -22333,6 +22333,20 @@
             ],
             "title": "Expiry Date"
           },
+          "fallback_used": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Used"
+          },
           "horizon": {
             "anyOf": [
               {
@@ -22467,6 +22481,17 @@
               }
             ],
             "title": "Risk Reward Ratio"
+          },
+          "rule_disclosure_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Disclosure Zh"
           },
           "score_provenance": {
             "anyOf": [

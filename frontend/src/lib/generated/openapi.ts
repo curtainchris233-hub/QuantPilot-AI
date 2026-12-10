@@ -3319,6 +3319,7 @@ export interface components {
       entry_price?: number | null;
       estimated_allocation?: number | null;
       expiry_date?: string | null;
+      fallback_used?: Array<string> | null;
       horizon?: string | null;
       invalidation_condition?: string | null;
       max_risk_dollars?: number | null;
@@ -3331,6 +3332,7 @@ export interface components {
       reason?: string | null;
       risk_budget_pct?: number | null;
       risk_reward_ratio?: number | null;
+      rule_disclosure_zh?: string | null;
       score_provenance?: Record<string, unknown> | null;
       scores?: Record<string, number> | null;
       side?: string | null;

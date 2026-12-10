@@ -756,6 +756,23 @@ export function StockStrategyTab({
               ) : null}
             </div>
             {safePlan.reason ? <Notice tone="warn">{safePlan.reason}</Notice> : null}
+            {safePlan.rule_disclosure_zh ? (
+              <p className="text-nano leading-relaxed text-muted">{safePlan.rule_disclosure_zh}</p>
+            ) : null}
+            {safePlan.fallback_used?.length ? (
+              <p className="text-nano leading-relaxed text-caution">
+                本次使用兜底口径：
+                {safePlan.fallback_used
+                  .map((code) =>
+                    code === "risk_floor_1pct"
+                      ? "结构风险不足，按收盘价 1% 计最小风险距离"
+                      : code === "target_close_plus_5pct"
+                        ? "没有结构高点，按收盘价 +5% 作为最低参考"
+                        : code,
+                  )
+                  .join("；")}
+              </p>
+            ) : null}
             {safePlan.status === "PENDING" ? (
               <>
                 <dl className="grid gap-x-5 gap-y-1 text-label sm:grid-cols-2 xl:grid-cols-3">

@@ -33,6 +33,12 @@ class TradePlanGenerator:
     ) -> Dict[str, Any]:
         base = {
             "symbol": symbol,
+            "rule_disclosure_zh": (
+                f"规则口径（固定参数，非 AI/结构推导）：止损 {cls.STOP_LOSS_PCT * 100:.1f}%；"
+                f"第一目标 {cls.RR_TARGET_1:.1f}R；第二目标 {cls.RR_TARGET_2:.1f}R；"
+                f"单标的仓位上限 {cls.POSITION_CAP_PCT * 100:.0f}% 权益。"
+                "价位由当前报价按固定比例计算，不代表该标的的支撑压力结论。"
+            ),
             "side": "BUY",
             "horizon": horizon,
             "status": "PENDING",

@@ -206,7 +206,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     trailing_stop = float(payload.get("trailing_stop_pct")) if payload.get("trailing_stop_pct") else None
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
     partial_tp_ratio = float(payload.get("partial_tp_ratio") or 0.5)
-    closed_bars_only = bool(payload.get("closed_bars_only", False))
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
 
     if initial_capital <= 0:
         raise HTTPException(
@@ -583,7 +583,7 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
     cooldown_bars = int(payload.get("cooldown_bars") or 0)
     trailing_stop = float(payload.get("trailing_stop_pct")) if payload.get("trailing_stop_pct") else None
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
-    closed_bars_only = bool(payload.get("closed_bars_only", False))
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
 
     parking_fetch_period = "10y" if period == "10y" else ("5y" if period in ("2y", "3y", "5y") else "2y")
 

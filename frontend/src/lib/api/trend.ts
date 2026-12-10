@@ -270,6 +270,8 @@ export type StructuralPlan = {
   risk_reward_ratio: number | null;
   invalidation_condition: string | null;
   rationale: string;
+  rule_disclosure_zh?: string | null;
+  fallback_used?: string[] | null;
 };
 
 export type ReplayOutcome = {

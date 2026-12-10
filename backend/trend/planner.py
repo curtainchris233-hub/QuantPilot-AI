@@ -16,6 +16,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
+RULE_DISCLOSURE_ZH = (
+    "规则口径：止损优先取结构低点/高点并加缓冲；结构风险不足时按收盘价 1% 计最小风险距离；"
+    "目标优先取结构高低点，无结构参照时按收盘价 ±5% 作为最低参考；"
+    "第一目标最低 2R，第二目标最低约 3.3R。以上为固定规则参数，不是收益预测。"
+)
+
+
 #: 缠论结构止损缓冲（-0.8%）：低于结构低点/上沿才判定结构失效，是明示的模型参数。
 STRUCTURE_STOP_BUFFER = 0.008
 #: 盈亏比分母下限（现价的 1%），防止止损距离趋零时算出发散的比值。
@@ -365,6 +372,19 @@ def generate_structural_plan(
         target_2 = round(max(target_1 + avg_bar_range * 1.5, mid_entry + risk_per_unit * 3.3), 2)
         rr = round((target_1 - mid_entry) / risk_per_unit, 2)
 
+        fallback_used: list[str] = []
+        if (mid_entry - stop_loss) < close_p * RR_FLOOR_PCT:
+            fallback_used.append("risk_floor_1pct")
+        if not any(
+            p is not None
+            for p in (
+                last_zs["gg"] if last_zs else None,
+                last_top["price"] if last_top else None,
+                strokes[-1]["high"] if strokes else None,
+            )
+        ):
+            fallback_used.append("target_close_plus_5pct")
+
         action_code = "LONG_SETUP" if zone_low <= close_p <= zone_high * 1.015 else "WAIT_TRIGGER"
         action_label = "多头结构就绪 · 关注触发" if action_code == "LONG_SETUP" else "多头趋势 · 等待触发区间"
 
@@ -382,6 +402,8 @@ def generate_structural_plan(
             "target_1": target_1,
             "target_2": target_2,
             "risk_reward_ratio": rr,
+            "rule_disclosure_zh": RULE_DISCLOSURE_ZH,
+            "fallback_used": fallback_used,
             "invalidation_condition": inv_cond,
             "rationale": (
                 f"当前{INTERVAL_NAME.get(primary_interval, primary_interval)}处于「{stage['stage_label']}」，"
@@ -453,6 +475,17 @@ def generate_structural_plan(
         target_2 = round(max(0.01, min(target_1 - avg_bar_range * 1.5, mid_entry - risk_per_unit * 3.2)), 2)
         rr = round((mid_entry - target_1) / risk_per_unit, 2)
         trigger_price = round(last_top["fractal_low"] if last_top else zone_low, 2)
+        short_fallback: list[str] = []
+        if (stop_loss - mid_entry) < close_p * RR_FLOOR_PCT:
+            short_fallback.append("risk_floor_1pct")
+        if not any(
+            p is not None
+            for p in (
+                last_zs["dd"] if last_zs else None,
+                last_bot["price"] if last_bot else None,
+            )
+        ):
+            short_fallback.append("target_close_minus_6pct")
 
         return {
             "symbol": symbol,
@@ -470,6 +503,8 @@ def generate_structural_plan(
             "target_1": target_1,
             "target_2": target_2,
             "risk_reward_ratio": rr,
+            "rule_disclosure_zh": RULE_DISCLOSURE_ZH,
+            "fallback_used": short_fallback,
             "invalidation_condition": f"收盘放量站回结构止损位 {stop_loss:.2f} 上方，空头计划立即作废。",
             "rationale": f"已开启多空双向模式：依托中枢下沿/顶分型压制测算空头盈亏比 {rr}:1。",
         }
@@ -500,6 +535,7 @@ def generate_structural_plan(
                 2,
             ),
             "invalidation_condition": f"放量跌破中枢下沿 ZD ({zd:.2f}) 且反抽不回中枢（三卖）时彻底离场观望。",
+            "rule_disclosure_zh": RULE_DISCLOSURE_ZH,
             "rationale": "中枢内部胜率与盈亏比均不占优，明确标注上下边界，拒绝在震荡中轴盲目交易。",
         }
 

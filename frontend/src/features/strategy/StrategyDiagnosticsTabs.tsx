@@ -30,6 +30,7 @@ import {
   fmtNumber,
   fmtPct,
 } from "@/components/ui";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 import { METRIC_GRID, verdictTone, type LabTab, type LoadState } from "./strategyHelpers";
 
 interface StrategyDiagnosticsTabsProps {
@@ -323,7 +324,9 @@ export function StrategyDiagnosticsTabs({
                         {fmtPct(-f.oos_max_dd_pct)}
                       </Td>
                       <Td align="right" className="num text-nano">
-                        {f.oos_win_rate_pct == null ? "—" : fmtRate(f.oos_win_rate_pct)} · {f.oos_trades} 笔
+                        {formatWinRateText(f.oos_win_rate_pct, f.oos_trades) ??
+                          `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`}{" "}
+                        · {f.oos_trades} 笔
                       </Td>
                     </tr>
                   ))}

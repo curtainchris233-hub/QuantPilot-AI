@@ -1266,15 +1266,22 @@ def run_arena_governance_cycle(
                     }
                 )
 
-            pass_versions = (
+            # 不信任库里的 verdict 副本：每次晋级前按服务端证据重新评估。
+            from engine.strategy_verdict import evaluate_version_rows
+
+            candidate_versions = (
                 db.query(EngineStrategyVersion)
-                .filter(
-                    EngineStrategyVersion.is_archived.is_(False),
-                    EngineStrategyVersion.verdict == "PASS",
-                )
+                .filter(EngineStrategyVersion.is_archived.is_(False))
                 .order_by(EngineStrategyVersion.id.asc())
                 .all()
             )
+            evaluated = evaluate_version_rows(candidate_versions)
+            pass_versions = [
+                ver
+                for ver in candidate_versions
+                if (evaluated.get(int(ver.id)) or {}).get("verdict") == "PASS"
+                and (evaluated.get(int(ver.id)) or {}).get("formal_eligible") is True
+            ]
 
             eligible_cands: List[tuple[float, EngineStrategyVersion]] = []
             for ver in pass_versions:
