@@ -551,3 +551,52 @@ export function testWebhookPush(payload?: {
   });
 }
 
+
+/* --------------------------------------- Multi-timeframe analysis (ST-02) */
+
+export type TrendTimeframeDimension = {
+  state?: string | null;
+  label_zh?: string | null;
+  [key: string]: unknown;
+};
+
+export type TrendTimeframeItem = {
+  interval: string;
+  label_zh: string;
+  available: boolean;
+  reason_zh?: string | null;
+  bars_count: number;
+  last_closed_at?: string | null;
+  close?: number | null;
+  trend: TrendTimeframeDimension & { ema20?: number | null; ema60?: number | null };
+  momentum: TrendTimeframeDimension & { rsi14?: number | null; roc10_pct?: number | null };
+  volatility: TrendTimeframeDimension & { atr14?: number | null; atr14_pct?: number | null };
+  structure: TrendTimeframeDimension & { higher_highs?: boolean | null; higher_lows?: boolean | null };
+  quality: string;
+};
+
+export type TrendTimeframesResponse = {
+  symbol: string;
+  canonical_symbol: string;
+  name?: string | null;
+  market: string;
+  currency?: string | null;
+  generated_at: string;
+  timeframes: TrendTimeframeItem[];
+  note_zh?: string | null;
+};
+
+/** 逐周期分析：只用已闭合 K 线；缺数据时后端返回 available=false，不补默认值。 */
+export function fetchTrendTimeframes(
+  symbol: string,
+  params?: { intervals?: string[]; signal?: AbortSignal },
+): Promise<TrendTimeframesResponse> {
+  const sym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = new URLSearchParams();
+  if (params?.intervals?.length) qs.set("intervals", params.intervals.join(","));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<TrendTimeframesResponse>(`/api/trend/timeframes/${sym}${suffix}`, {
+    timeoutMs: 45_000,
+    signal: params?.signal,
+  });
+}

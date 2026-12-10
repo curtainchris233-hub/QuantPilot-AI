@@ -10,6 +10,7 @@
  */
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import clsx from "clsx";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ApiError, addWatchlistItem, fetchWatchlist, removeWatchlistItem } from "@/lib/api";
 import {
@@ -33,6 +34,13 @@ import { StockTechnicalTab } from "@/features/stock/StockTechnicalTab";
 import { StockResearchTab } from "@/features/stock/StockResearchTab";
 import { StockStrategyTab } from "@/features/stock/StockStrategyTab";
 import { qualityLabel } from "@/features/stock/stockHelpers";
+import {
+  chartTabForInterval,
+  timeframePrimaryText,
+  timeframeSecondaryText,
+  timeframeTrendLabel,
+  trendPillTone,
+} from "@/features/stock/timeframeSummary";
 import { useStockDetail } from "@/features/stock/useStockDetail";
 
 const KNOWN_ETF_SYMBOLS = new Set([
@@ -351,87 +359,60 @@ function StockResearchInner() {
             {/* Right 30% analysis rail matching 03-个股研究.png */}
             <div data-design-region="多周期与风控" className="min-w-0 space-y-3.5">
               <Card>
-                <CardHeader title="多周期切换" />
+                <CardHeader
+                  title="多周期分析"
+                  aside={<span className="text-nano text-muted">仅已闭合 K 线</span>}
+                />
                 <div className="space-y-2 px-4 pb-4 text-micro">
-                  {[
-                    {
-                      id: "day" as ChartTab,
-                      title: "日线趋势",
-                      sub: `综合评分 ${score?.composite_score != null ? Math.round(score.composite_score) : "—"}`,
-                      // 评分缺失时必须写「评分未就绪」，不能拿 50 分兜底说成"区间震荡"（那是编结论）
-                      badge:
-                        score?.timing_score == null
-                          ? "评分未就绪"
-                          : score.timing_score >= 60
-                            ? "偏多结构"
-                            : score.timing_score <= 40
-                              ? "偏弱整理"
-                              : "区间震荡",
-                      tone: (score?.timing_score == null
-                        ? "neutral"
-                        : score.timing_score >= 60
-                          ? "positive"
-                          : score.timing_score <= 40
-                            ? "negative"
-                            : "neutral") as "positive" | "negative" | "neutral" | "accent",
-                      disabled: false,
-                    },
-                    {
-                      id: "4h" as ChartTab,
-                      title: "4小时结构",
-                      // 数据能力必须如实说明：美股/加密是真正的 4 小时桶；A 股每天只有 4 小时
-                      // 连续交易，4h 必然等于当日全天一根；港股午休让 4h 桶跨段，暂不提供。
-                      sub:
-                        detail.marketCode === "CN"
-                          ? "A股每日连续交易 4 小时，4 小时线=当日全天一根"
-                          : detail.marketCode === "HK"
-                            ? "港股午休无法组成完整 4 小时桶，暂不提供"
-                            : "点击切换 4 小时闭合 K 线与短波段节奏",
-                      badge:
-                        detail.marketCode === "HK"
-                          ? "不可用"
-                          : chartTab === "4h"
-                            ? "当前查看"
-                            : "切换",
-                      tone: (detail.marketCode === "HK"
-                        ? "neutral"
-                        : chartTab === "4h"
-                          ? "accent"
-                          : "neutral") as "positive" | "negative" | "neutral" | "accent",
-                      disabled: detail.marketCode === "HK",
-                    },
-                    {
-                      id: "1h" as ChartTab,
-                      title: "1小时动量",
-                      sub: "点击切换 1 小时真实闭合 K 线",
-                      badge: chartTab === "1h" ? "当前查看" : "切换",
-                      tone: (chartTab === "1h" ? "accent" : "neutral") as "positive" | "negative" | "neutral" | "accent",
-                      disabled: false,
-                    },
-                  ].map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setChartTab(item.id)}
-                      disabled={item.disabled}
-                      aria-disabled={item.disabled}
-                      className={`flex w-full items-center justify-between rounded-subcard border px-3 py-2 text-left transition-colors ${
-                        item.disabled
-                          ? "cursor-not-allowed border-line/50 bg-panelAlt/40 opacity-70"
-                          : "pressable"
-                      } ${
-                        chartTab === item.id
-                          ? "border-accent/55 bg-accentSoft/40"
-                          : "border-line/70 bg-panelSolid/70 hover:border-accent/40"
-                      }`}
-                    >
-                      <div className="min-w-0 pr-2">
-                        <div className="font-semibold text-ink">{item.title}</div>
-                        <div className="truncate text-nano text-muted">{item.sub}</div>
-                      </div>
-                      <Pill tone={item.tone}>{item.badge}</Pill>
-                    </button>
-                  ))}
+                  {detail.timeframes.loading && !detail.timeframes.data ? (
+                    <LoadingBlock label="正在读取逐周期分析…" rows={3} />
+                  ) : detail.timeframes.error ? (
+                    <div className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
+                      多周期分析未读取：{detail.timeframes.error}。未用默认评分代替。
+                    </div>
+                  ) : !detail.timeframes.data?.timeframes?.length ? (
+                    <div className="rounded-subcard border border-line bg-panelAlt px-3 py-2 text-nano text-muted">
+                      该标的暂无逐周期分析数据。
+                    </div>
+                  ) : (
+                    detail.timeframes.data.timeframes.map((item) => {
+                      const tab = chartTabForInterval(item.interval);
+                      const disabled = !item.available || tab === null;
+                      const active = tab !== null && chartTab === tab;
+                      return (
+                        <button
+                          key={item.interval}
+                          type="button"
+                          onClick={() => tab && setChartTab(tab)}
+                          disabled={disabled}
+                          aria-disabled={disabled}
+                          className={clsx(
+                            "flex w-full items-start justify-between gap-2 rounded-subcard border px-3 py-2 text-left transition-colors",
+                            disabled
+                              ? "cursor-not-allowed border-line/50 bg-panelAlt/40 opacity-80"
+                              : active
+                                ? "border-accent/55 bg-accentSoft/40"
+                                : "border-line/70 bg-panelSolid/70 hover:border-accent/40",
+                          )}
+                        >
+                          <div className="min-w-0 pr-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-ink">{item.label_zh}</span>
+                              {active ? <span className="text-nano text-accent">当前查看</span> : null}
+                            </div>
+                            <div className="mt-0.5 line-clamp-2 text-nano text-inkSoft">
+                              {timeframePrimaryText(item)}
+                            </div>
+                            <div className="text-nano text-muted">{timeframeSecondaryText(item)}</div>
+                          </div>
+                          <Pill tone={trendPillTone(item.trend?.state)}>{timeframeTrendLabel(item)}</Pill>
+                        </button>
+                      );
+                    })
+                  )}
+                  {detail.timeframes.data?.note_zh ? (
+                    <p className="pt-1 text-[10px] leading-4 text-muted">{detail.timeframes.data.note_zh}</p>
+                  ) : null}
                 </div>
               </Card>
 

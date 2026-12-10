@@ -23057,6 +23057,167 @@
         "title": "TrendAnalysisResponse",
         "type": "object"
       },
+      "TrendTimeframeItemSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "bars_count": {
+            "default": 0,
+            "title": "Bars Count",
+            "type": "integer"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "label_zh": {
+            "title": "Label Zh",
+            "type": "string"
+          },
+          "last_closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Closed At"
+          },
+          "momentum": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Momentum",
+            "type": "object"
+          },
+          "quality": {
+            "default": "UNAVAILABLE",
+            "title": "Quality",
+            "type": "string"
+          },
+          "reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Zh"
+          },
+          "structure": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Structure",
+            "type": "object"
+          },
+          "trend": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Trend",
+            "type": "object"
+          },
+          "volatility": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Volatility",
+            "type": "object"
+          }
+        },
+        "required": [
+          "interval",
+          "label_zh",
+          "available"
+        ],
+        "title": "TrendTimeframeItemSchema",
+        "type": "object"
+      },
+      "TrendTimeframesResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "canonical_symbol": {
+            "title": "Canonical Symbol",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "note_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Zh"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TrendTimeframeItemSchema"
+            },
+            "title": "Timeframes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "canonical_symbol",
+          "market",
+          "generated_at"
+        ],
+        "title": "TrendTimeframesResponse",
+        "type": "object"
+      },
       "TwStockOverviewResponse": {
         "additionalProperties": true,
         "description": "Taiwan TWSE / TPEx official OpenAPI latest quote & valuation snapshot.",
@@ -40170,6 +40331,67 @@
           }
         },
         "summary": "Get Scorecard Judgment Detail",
+        "tags": [
+          "K-Line Trend Workbench"
+        ]
+      }
+    },
+    "/api/trend/timeframes/{symbol}": {
+      "get": {
+        "description": "Per-timeframe deterministic analysis using closed bars only (V2.0 ST-02).",
+        "operationId": "get_symbol_timeframes_api_trend_timeframes__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma separated intervals (1d,4h,1h); default all three",
+            "in": "query",
+            "name": "intervals",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma separated intervals (1d,4h,1h); default all three",
+              "title": "Intervals"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendTimeframesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Symbol Timeframes",
         "tags": [
           "K-Line Trend Workbench"
         ]

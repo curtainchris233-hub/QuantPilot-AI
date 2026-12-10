@@ -20,6 +20,7 @@ import {
   fetchQuote,
   fetchScore,
   fetchSymbolGuards,
+  fetchTrendTimeframes,
   type Bar,
   type EngineFormalSignalItem,
   type FundamentalSnapshot,
@@ -27,6 +28,7 @@ import {
   type Quote,
   type ScoreResult,
   type SymbolGuardsResponse,
+  type TrendTimeframesResponse,
 } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
@@ -94,6 +96,12 @@ export type StockDetail = {
     loading: boolean;
     error: string | null;
   };
+  /** 逐周期分析（1d/4h/1h，只用闭合 K 线）；不可用周期由后端给原因。 */
+  timeframes: {
+    data: TrendTimeframesResponse | null;
+    loading: boolean;
+    error: string | null;
+  };
   guards: SymbolGuardsResponse | null;
   refreshAll: () => Promise<void>;
   anyRefreshing: boolean;
@@ -144,6 +152,13 @@ export function useStockDetail(rawSymbol: string): StockDetail {
         researchCount: items.filter((i) => i.classification !== "FORMAL").length,
       };
     },
+    freshness: "standard",
+    enabled: Boolean(symbol),
+  });
+
+  const timeframesRes = useResource<TrendTimeframesResponse>({
+    queryKey: ["stock", "timeframes", symbol],
+    queryFn: ({ signal }) => fetchTrendTimeframes(symbol, { signal }),
     freshness: "standard",
     enabled: Boolean(symbol),
   });
@@ -275,10 +290,19 @@ export function useStockDetail(rawSymbol: string): StockDetail {
       loading: newsRes.loading,
       error: newsRes.errorMessage,
     },
+    timeframes: {
+      data: timeframesRes.data ?? null,
+      loading: timeframesRes.loading,
+      error: timeframesRes.errorMessage,
+    },
     guards: guardsRes.data ?? null,
     refreshAll,
     anyRefreshing:
-      restQuote.refreshing || scoreRes.refreshing || fundamentalsRes.refreshing || signalsRes.refreshing,
+      restQuote.refreshing ||
+      scoreRes.refreshing ||
+      fundamentalsRes.refreshing ||
+      signalsRes.refreshing ||
+      timeframesRes.refreshing,
   };
 }
 
