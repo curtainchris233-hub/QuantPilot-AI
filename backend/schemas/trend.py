@@ -29,6 +29,32 @@ class TrendAnalysisResponse(FlexibleSchema):
     replay: Optional[Dict[str, Any]] = None
 
 
+class TrendTimeframeItemSchema(FlexibleSchema):
+    interval: str
+    label_zh: str
+    available: bool
+    reason_zh: Optional[str] = None
+    bars_count: int = 0
+    last_closed_at: Optional[str] = None
+    close: Optional[float] = None
+    trend: Dict[str, Any] = {}
+    momentum: Dict[str, Any] = {}
+    volatility: Dict[str, Any] = {}
+    structure: Dict[str, Any] = {}
+    quality: str = "UNAVAILABLE"
+
+
+class TrendTimeframesResponse(FlexibleSchema):
+    symbol: str
+    canonical_symbol: str
+    name: Optional[str] = None
+    market: str
+    currency: Optional[str] = None
+    generated_at: str
+    timeframes: List[TrendTimeframeItemSchema] = []
+    note_zh: Optional[str] = None
+
+
 class WatchlistTrendSummaryResponse(FlexibleSchema):
     scanned_at: str
     count: int

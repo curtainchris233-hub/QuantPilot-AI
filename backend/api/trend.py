@@ -16,6 +16,7 @@ from schemas.trend import (
     TrendAlertsListResponse,
     TrendAlertsMarkReadResponse,
     TrendAnalysisResponse,
+    TrendTimeframesResponse,
     WatchlistTrendSummaryResponse,
 )
 from trend.direction_scorecard import (
@@ -25,6 +26,7 @@ from trend.direction_scorecard import (
     get_direction_scorecard,
 )
 from trend.monitor import list_trend_alerts, mark_trend_alerts_read, scan_watchlist_trends
+from trend.timeframes import analyze_symbol_timeframes
 from trend.service import (
     TrendDataUnavailableError,
     TrendIntervalUnavailableError,
@@ -89,6 +91,33 @@ def get_symbol_trend_analysis(
             status_code=422,
             detail={"code": "NO_TREND_DATA", "message": str(exc)},
         )
+
+
+@router.get(
+    "/timeframes/{symbol}",
+    response_model=TrendTimeframesResponse,
+    response_model_exclude_unset=True,
+)
+def get_symbol_timeframes(
+    symbol: str,
+    intervals: Optional[str] = Query(
+        None,
+        description="Comma separated intervals (1d,4h,1h); default all three",
+    ),
+):
+    """Per-timeframe deterministic analysis using closed bars only (V2.0 ST-02)."""
+    try:
+        parsed = (
+            [item.strip() for item in intervals.split(",") if item.strip()]
+            if intervals
+            else None
+        )
+        return analyze_symbol_timeframes(symbol, parsed)
+    except InvalidSymbolError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_SYMBOL", "message": str(exc)},
+        ) from exc
 
 
 @router.get(

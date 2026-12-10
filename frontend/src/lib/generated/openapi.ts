@@ -3425,6 +3425,32 @@ export interface components {
       symbol: string;
       [key: string]: unknown;
     };
+    TrendTimeframeItemSchema: {
+      available: boolean;
+      bars_count?: number;
+      close?: number | null;
+      interval: string;
+      label_zh: string;
+      last_closed_at?: string | null;
+      momentum?: Record<string, unknown>;
+      quality?: string;
+      reason_zh?: string | null;
+      structure?: Record<string, unknown>;
+      trend?: Record<string, unknown>;
+      volatility?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    TrendTimeframesResponse: {
+      canonical_symbol: string;
+      currency?: string | null;
+      generated_at: string;
+      market: string;
+      name?: string | null;
+      note_zh?: string | null;
+      symbol: string;
+      timeframes?: Array<components["schemas"]["TrendTimeframeItemSchema"]>;
+      [key: string]: unknown;
+    };
     TwStockOverviewResponse: {
       attribution?: string | null;
       available?: boolean;
@@ -4084,6 +4110,8 @@ export type TrainRadarRequest = components["schemas"]["TrainRadarRequest"];
 export type TrendAlertsListResponse = components["schemas"]["TrendAlertsListResponse"];
 export type TrendAlertsMarkReadResponse = components["schemas"]["TrendAlertsMarkReadResponse"];
 export type TrendAnalysisResponse = components["schemas"]["TrendAnalysisResponse"];
+export type TrendTimeframeItemSchema = components["schemas"]["TrendTimeframeItemSchema"];
+export type TrendTimeframesResponse = components["schemas"]["TrendTimeframesResponse"];
 export type TwStockOverviewResponse = components["schemas"]["TwStockOverviewResponse"];
 export type UnifiedDeliveriesListResponse = components["schemas"]["UnifiedDeliveriesListResponse"];
 export type UnifiedNotifyDispatchResponse = components["schemas"]["UnifiedNotifyDispatchResponse"];
@@ -8412,6 +8440,30 @@ export interface operations {
       };
     };
   };
+  get_symbol_timeframes_api_trend_timeframes__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        intervals?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TrendTimeframesResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_symbol_trend_analysis_api_trend_analyze__symbol__get: {
     parameters: {
       path: {
@@ -11749,6 +11801,9 @@ export interface paths {
   };
   "/api/trend/scorecard/{judgment_id}": {
     get: operations["get_scorecard_judgment_detail_api_trend_scorecard__judgment_id__get"];
+  };
+  "/api/trend/timeframes/{symbol}": {
+    get: operations["get_symbol_timeframes_api_trend_timeframes__symbol__get"];
   };
   "/api/trend/watchlist/scan": {
     post: operations["trigger_watchlist_delta_scan_api_trend_watchlist_scan_post"];
