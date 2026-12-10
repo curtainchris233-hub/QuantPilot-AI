@@ -61,12 +61,12 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function Box({ title, children }: { title: string; children: ReactNode }) {
+function Box({ title, children, aside = "参考" }: { title: string; children: ReactNode; aside?: string }) {
   return (
     <div className="glass-subcard min-w-0 p-2">
       <div className="mb-1 flex items-center justify-between gap-1">
         <span className="text-nano font-semibold tracking-wide text-ink">{title}</span>
-        <span className="text-[10px] text-muted">参考</span>
+        <span className="text-[10px] text-muted">{aside}</span>
       </div>
       {children}
     </div>
@@ -269,6 +269,42 @@ export function SignalDetailPanel({
             <Row label="数据质量" value={<Pill tone={quality.tone}>{quality.label}</Pill>} />
           </Box>
         </div>
+
+        {/* 来源与追踪：信号 → 策略版本 → 模拟委托 / 通知（SIG-02） */}
+        <Box title="来源与追踪" aside="可追溯">
+          <Row
+            label="策略版本"
+            value={`${signal.strategy_name_zh || "未标注"} · ${signal.version_tag || "版本未标注"}`}
+          />
+          <Row
+            label="信号 ID"
+            value={<span className="num text-[10px]">{signal.signal_uid || "未提供"}</span>}
+          />
+          <Row
+            label="来源部署"
+            value={
+              <Link href="/strategy" className="text-accent hover:underline">
+                查看策略与回测
+              </Link>
+            }
+          />
+          <Row
+            label="模拟委托"
+            value={
+              <Link href="/trading" className="text-accent hover:underline">
+                前往模拟交易核对委托与成交
+              </Link>
+            }
+          />
+          <Row
+            label="通知记录"
+            value={
+              <Link href="/settings?tab=notifications" className="text-accent hover:underline">
+                查看投递回执
+              </Link>
+            }
+          />
+        </Box>
 
         {/* 风险提示：只写来自数据的结论 */}
         <div className="flex flex-wrap items-baseline gap-x-1.5 rounded-[8px] border border-accent/25 bg-accentSoft/35 px-2.5 py-1.5 text-nano leading-snug text-inkSoft">
