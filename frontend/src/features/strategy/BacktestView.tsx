@@ -77,6 +77,7 @@ export function BacktestView({
 
   return (
     <>
+      <span hidden data-visual-ready="strategy-backtest" />
       {/* P1-01 / T10: First-Screen 4-State Research Verdict Banner */}
       {rv ? (
         <Notice

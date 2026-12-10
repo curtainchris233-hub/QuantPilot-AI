@@ -83,6 +83,14 @@ test.describe("视觉回归基线（真实实现 × 确定性数据）", () => {
         await freezeDeterministicClock(page);
         await installDeterministicApi(page);
         await page.goto(pageContract.route_entry, { waitUntil: "domcontentloaded", timeout: 45_000 });
+        if (pageContract.route_entry === "/strategy") {
+          // 策略页会先显示空态，再回放确定性回测结果。必须等真实回测面板完成挂载，
+          // 否则不同平台的字体和调度时序会让截图落在加载前后两个不同状态。
+          await page.locator('[data-visual-ready="strategy-backtest"]').waitFor({
+            state: "attached",
+            timeout: 15_000,
+          });
+        }
         await waitForVisualStable(page);
 
         const suppression = await suppressDynamicContent(page);
