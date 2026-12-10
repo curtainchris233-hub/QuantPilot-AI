@@ -719,6 +719,11 @@ export type SystemHealth = {
   database_connected: boolean;
   database_error?: string | null;
   database_url_masked?: string;
+  build?: {
+    backend_git_sha?: string | null;
+    backend_version?: string | null;
+    db_schema_version?: string | null;
+  };
   persistence_backend?: "postgresql" | "sqlite_local" | string;
   cache_type: string;
   redis_configured?: boolean;

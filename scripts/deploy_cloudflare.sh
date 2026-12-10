@@ -37,7 +37,10 @@ cd "${STAGE_DIR}"
 echo "[deploy_cloudflare] Installing frontend dependencies..."
 npm ci --prefer-offline --no-audit --no-fund
 
-echo "[deploy_cloudflare] Building Next.js production bundle..."
+# SET-04：把实际提交写入前端构建，供设置页与后端 /healthz 对照。
+export NEXT_PUBLIC_BUILD_SHA="${GITHUB_SHA:-${GIT_COMMIT_SHA:-local}}"
+
+echo "[deploy_cloudflare] Building Next.js production bundle (NEXT_PUBLIC_BUILD_SHA=${NEXT_PUBLIC_BUILD_SHA})..."
 NEXT_PUBLIC_RUNTIME_MODE=cloud RUNTIME_MODE=cloud npm run build
 
 echo "[deploy_cloudflare] Pre-rendering static HTML routes into cf-assets/ ..."

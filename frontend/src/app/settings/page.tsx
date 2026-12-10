@@ -44,6 +44,7 @@ import {
 import { SettingsStatusRail } from "@/features/settings/SettingsStatusRail";
 import { CloudConnectionsPanel } from "@/features/settings/CloudConnectionsPanel";
 import { CloudCronPipelinesCard } from "@/features/settings/CloudCronPipelinesCard";
+import { BuildVersionCard } from "@/features/settings/BuildVersionCard";
 import { NotificationPolicyPanel } from "@/features/settings/NotificationPolicyPanel";
 import { ScoringWeightsCard } from "@/features/settings/ScoringWeightsCard";
 import {
@@ -642,6 +643,8 @@ export default function SettingsPage() {
                   </span>
                 </Notice>
               ) : null}
+
+              <BuildVersionCard health={health.state === "ready" ? health.data : null} />
 
               {/* 账户身份与执行安全锁 */}
               <Card>

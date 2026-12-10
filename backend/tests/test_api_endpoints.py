@@ -14,6 +14,10 @@ def test_settings_health():
     assert response.status_code == 200
     data = response.json()
     assert data["database_connected"] is True
+    build = data.get("build") or {}
+    assert build.get("backend_version") == data["version"]
+    assert "backend_git_sha" in build
+    assert build.get("db_schema_version") == data.get("db_schema_version")
 
 def test_adapters_status():
     response = client.get("/api/settings/adapters")
