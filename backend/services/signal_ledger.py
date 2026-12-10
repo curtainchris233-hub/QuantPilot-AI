@@ -22,6 +22,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from database import Base, SessionLocal, _migrate_columns, _schema_lock, engine
 from models.signal_ledger import SignalLedgerEntry
+from services.sample_policy import (
+    MIN_WIN_RATE_SAMPLES,
+    rate_pct_if_sufficient,
+    sample_is_sufficient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -614,7 +619,16 @@ def compute_brier_calibration(
             "wins": t1_wins,
             "losses": t1_losses,
             "open": t1_open,
-            "win_rate_pct": round((t1_wins / t1_settled) * 100.0, 1) if t1_settled > 0 else None,
+            "win_rate_pct": rate_pct_if_sufficient(
+                t1_wins,
+                t1_settled,
+                minimum=MIN_WIN_RATE_SAMPLES,
+            ),
+            "win_rate_sample_sufficient": sample_is_sufficient(
+                t1_settled,
+                minimum=MIN_WIN_RATE_SAMPLES,
+            ),
+            "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
         },
         "bins": bins_out,
     }
@@ -766,7 +780,16 @@ def get_signal_ledger_summary(
                 "total": len(long_items),
                 "settled": len(long_settled),
                 "wins": len(long_wins),
-                "win_rate_pct": round((len(long_wins) / len(long_settled)) * 100.0, 1) if long_settled else None,
+                "win_rate_pct": rate_pct_if_sufficient(
+                    len(long_wins),
+                    len(long_settled),
+                    minimum=MIN_WIN_RATE_SAMPLES,
+                ),
+                "win_rate_sample_sufficient": sample_is_sufficient(
+                    len(long_settled),
+                    minimum=MIN_WIN_RATE_SAMPLES,
+                ),
+                "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
                 "avg_eod_pct": _avg([x["ret_eod_pct"] for x in long_items]),
                 "avg_t3_pct": _avg([x["ret_t3_pct"] for x in long_items]),
                 "avg_t5_pct": _avg([x["ret_t5_pct"] for x in long_items]),
@@ -777,7 +800,16 @@ def get_signal_ledger_summary(
                 "total": len(def_items),
                 "settled": len(def_settled),
                 "effective_hits": len(def_hits),
-                "effectiveness_pct": round((len(def_hits) / len(def_settled)) * 100.0, 1) if def_settled else None,
+                "effectiveness_pct": rate_pct_if_sufficient(
+                    len(def_hits),
+                    len(def_settled),
+                    minimum=MIN_WIN_RATE_SAMPLES,
+                ),
+                "effectiveness_sample_sufficient": sample_is_sufficient(
+                    len(def_settled),
+                    minimum=MIN_WIN_RATE_SAMPLES,
+                ),
+                "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
                 "avg_eod_pct": _avg([x["ret_eod_pct"] for x in def_items]),
                 "avg_t3_pct": _avg([x["ret_t3_pct"] for x in def_items]),
                 "avg_mae_pct": _avg([x["mae_pct"] for x in def_items]),

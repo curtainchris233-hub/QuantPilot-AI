@@ -448,11 +448,11 @@ def test_c11_c17_c18_trial_ledger_cancelled_runs_holdout_pollution_and_sandbox_i
         {
             "name_zh": "C11防污染测试策略",
             "universe": f"custom:c11_suite_{run_tag}",
-            "rebalance": "weekly",
+            "rebalance": "daily",
             "top_n": 2,
             "weight_scheme": "inverse_vol",
             "filter": "close > sma_20 and rsi_14 < 82",
-            "order_by": "0.6 * rank(ret_20d) + 0.4 * (1 - rank(volatility_20d))",
+            "order_by": "rank(ret_5d)",
         }
     )
 
@@ -484,6 +484,7 @@ def test_c11_c17_c18_trial_ledger_cancelled_runs_holdout_pollution_and_sandbox_i
             name_zh=f"重复解封尝试 #{attempt + 1}",
             universe_ref=repeat_ref,
             base_params={"top_n": 2 + (attempt % 2)},  # tweaking params does NOT clear pollution!
+            param_space={"rebalance": ["daily"], "weight_scheme": ["inverse_vol"]},
             max_trials=4,
         )
         verdicts_seen.append(evo_res["verdict"])

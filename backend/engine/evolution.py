@@ -23,7 +23,12 @@ import math
 import random
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+import numpy as np
+
+from backtest.metrics import compute_deflated_sharpe_ratio
+from backtest.validator import compute_cpcv_pbo_from_returns
 from engine.dsl_compiler import compile_strategy_dsl
+from engine.evidence_provenance import build_strategy_evidence_envelope
 from engine.param_parser import (
     compute_code_hash,
     compute_params_signature,
@@ -31,11 +36,223 @@ from engine.param_parser import (
     merge_and_coerce_params,
     parse_param_headers,
 )
+from engine.strategy_verdict import evaluate_strategy_evidence
 from engine.portfolio_backtester import (
     PreparedPortfolioData,
     _collect_v2_intents_by_date,
+    prepare_portfolio_data,
     run_portfolio_backtest,
 )
+from quant_core.markets import periods_per_year_for, risk_free_rate_for
+
+
+def _daily_returns_from_equity_curves(
+    curves: Sequence[Sequence[Mapping[str, Any]]],
+) -> Dict[str, float]:
+    """Convert one or more capital-reset equity curves into a date-keyed return map."""
+    out: Dict[str, float] = {}
+    for curve in curves:
+        points = sorted(
+            (
+                (str(point.get("date") or "")[:10], float(point.get("equity") or 0.0))
+                for point in (curve or [])
+                if point.get("date") and point.get("equity") is not None
+            ),
+            key=lambda item: item[0],
+        )
+        for (_, previous), (date_key, current) in zip(points, points[1:]):
+            if previous <= 0 or not math.isfinite(previous) or not math.isfinite(current):
+                continue
+            out[date_key] = (current / previous) - 1.0
+    return out
+
+
+def _parameter_return_matrix(
+    records: Sequence[Mapping[str, Any]],
+) -> Optional[np.ndarray]:
+    """Build a strictly aligned T×M matrix; return None instead of fabricating missing data."""
+    series: List[Dict[str, float]] = []
+    for record in records:
+        curves = record.get("_evidence_equity_curves")
+        if not isinstance(curves, (list, tuple)):
+            return None
+        returns = _daily_returns_from_equity_curves(curves)
+        if len(returns) < 89:
+            return None
+        series.append(returns)
+    if len(series) < 2:
+        return None
+    common_dates = set(series[0])
+    for values in series[1:]:
+        common_dates &= set(values)
+    ordered_dates = sorted(common_dates)
+    if len(ordered_dates) < 90:
+        return None
+    return np.asarray(
+        [[values[date_key] for date_key in ordered_dates] for values in series],
+        dtype=float,
+    ).T
+
+
+def _compute_evidence_dsr(
+    full_backtest: Mapping[str, Any],
+    *,
+    benchmark_symbol: str,
+    n_trials: int,
+) -> Dict[str, Any]:
+    curve = full_backtest.get("equity_curve")
+    if not isinstance(curve, (list, tuple)) or len(curve) < 31:
+        return {
+            "success": False,
+            "reason": "全样本净值曲线不足 31 个点，无法计算 DSR。",
+            "dsr_pct": None,
+        }
+    equity = np.asarray([float(point.get("equity") or 0.0) for point in curve], dtype=float)
+    if len(equity) < 31 or np.any(equity[:-1] <= 0):
+        return {
+            "success": False,
+            "reason": "全样本净值曲线无效，无法计算 DSR。",
+            "dsr_pct": None,
+        }
+    returns = np.diff(equity) / equity[:-1]
+    result = compute_deflated_sharpe_ratio(
+        returns,
+        periods_per_year=periods_per_year_for(benchmark_symbol, "1d"),
+        risk_free_rate=risk_free_rate_for(benchmark_symbol),
+        n_trials=max(1, int(n_trials)),
+    )
+    dsr_pct = result.get("dsr_pct")
+    return {
+        "success": dsr_pct is not None,
+        "dsr_pct": dsr_pct,
+        "dsr_prob": result.get("dsr_prob"),
+        "expected_max_sharpe": result.get("expected_max_sr"),
+        "n_trials": result.get("n_trials"),
+    }
+
+
+def _audit_champion_prefix_invariance(
+    *,
+    kind: str,
+    source_code: str,
+    prepared: PreparedPortfolioData,
+    champion_params: Mapping[str, Any],
+    champion_full_backtest: Mapping[str, Any],
+    name_zh: str,
+    universe_ref: str,
+    initial_capital: float,
+    max_single_weight: float,
+    realistic_costs: bool,
+    cost_multiplier: float,
+    stop_loss_pct: Optional[float],
+    warmup_bars: int,
+    start_date: str,
+    cancel_check: Optional[Callable[[], bool]],
+) -> Dict[str, Any]:
+    """Re-run the champion on a shorter, forward-hidden prefix and compare the invariant region."""
+    full_curve = champion_full_backtest.get("equity_curve")
+    if not isinstance(full_curve, (list, tuple)) or len(full_curve) < 30:
+        return {
+            "success": False,
+            "lookahead_flips": None,
+            "reason": "全样本净值曲线不足，无法执行前缀截断检验。",
+        }
+    checkpoint_index = max(1, min(len(full_curve) - 2, int(round(len(full_curve) * 0.70))))
+    cut_date = str(full_curve[checkpoint_index].get("date") or "")[:10]
+    if not cut_date:
+        return {
+            "success": False,
+            "lookahead_flips": None,
+            "reason": "无法确定前缀截断日期。",
+        }
+    truncated_bars = {
+        symbol: [
+            dict(bar)
+            for bar in bars
+            if str(bar.get("date") or "")[:10] <= cut_date
+        ]
+        for symbol, bars in prepared.bar_dicts_by_symbol.items()
+    }
+    benchmark_bars = [
+        {
+            "date": str(index)[:10],
+            "open": float(row["open"]),
+            "high": float(row["high"]),
+            "low": float(row["low"]),
+            "close": float(row["close"]),
+            "volume": float(row.get("volume") or 0.0),
+        }
+        for index, row in prepared.benchmark_df.iterrows()
+        if str(index)[:10] <= cut_date
+    ]
+    try:
+        truncated_prepared = prepare_portfolio_data(
+            truncated_bars,
+            benchmark_symbol=prepared.benchmark_symbol,
+            benchmark_bars=benchmark_bars,
+            min_bars_per_symbol=max(20, int(warmup_bars) + 1),
+        )
+        truncated_backtest = run_portfolio_backtest(
+            kind=kind,
+            source_code=source_code,
+            prepared=truncated_prepared,
+            name_zh=f"{name_zh} (前缀因果审计)",
+            universe_ref=universe_ref,
+            params=dict(champion_params),
+            initial_capital=initial_capital,
+            max_single_weight=max_single_weight,
+            realistic_costs=realistic_costs,
+            cost_multiplier=cost_multiplier,
+            stop_loss_pct=stop_loss_pct,
+            start_date=start_date,
+            end_date=cut_date,
+            warmup_bars=warmup_bars,
+            cancel_check=cancel_check,
+            lightweight=False,
+        )
+    except Exception as exc:
+        return {
+            "success": False,
+            "lookahead_flips": None,
+            "reason": f"前缀截断回测失败：{str(exc)[:180]}",
+            "cutoff_date": cut_date,
+        }
+
+    full_by_date = {
+        str(point.get("date") or "")[:10]: point for point in full_curve
+    }
+    mismatches: List[Dict[str, Any]] = []
+    for point in truncated_backtest.get("equity_curve") or []:
+        date_key = str(point.get("date") or "")[:10]
+        full_point = full_by_date.get(date_key)
+        if full_point is None:
+            mismatches.append({"date": date_key, "reason": "MISSING_IN_FULL_RUN"})
+        elif not math.isclose(
+            float(point.get("equity") or 0.0),
+            float(full_point.get("equity") or 0.0),
+            abs_tol=0.01,
+        ) or int(point.get("holdings_count") or 0) != int(
+            full_point.get("holdings_count") or 0
+        ):
+            mismatches.append({"date": date_key, "reason": "EQUITY_OR_HOLDINGS_CHANGED"})
+        if len(mismatches) >= 10:
+            break
+
+    full_trades_before_cut = [
+        trade
+        for trade in (champion_full_backtest.get("trades") or [])
+        if str(trade.get("date") or "")[:10] <= cut_date
+    ]
+    if full_trades_before_cut != list(truncated_backtest.get("trades") or []):
+        mismatches.append({"date": cut_date, "reason": "TRADE_SEQUENCE_CHANGED"})
+    return {
+        "success": True,
+        "lookahead_flips": len(mismatches),
+        "cutoff_date": cut_date,
+        "checkpoint_index": checkpoint_index,
+        "comparison_horizon_bars": len(truncated_backtest.get("equity_curve") or []),
+        "mismatches": mismatches,
+    }
 
 
 def _split_three_windows(
@@ -349,7 +566,13 @@ def run_strategy_evolution(
     cost_multiplier: float = 1.0,
     stop_loss_pct: Optional[float] = None,
     warmup_bars: int = 30,
+    interval: str = "1d",
     holdout_top_k: int = 3,
+    data_source: str = "UNKNOWN",
+    dataset_scope_fingerprint: Optional[str] = None,
+    dataset_content_fingerprint: Optional[str] = None,
+    data_as_of: Optional[str] = None,
+    evidence_config: Optional[Mapping[str, Any]] = None,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
@@ -368,6 +591,21 @@ def run_strategy_evolution(
     oos_start, oos_end = windows["oos"]
     h_start, h_end = windows["holdout"]
     full_start, full_end = windows["full"]
+    effective_evidence_config = {
+        **dict(evidence_config or {}),
+        "config_version": 1,
+        "interval": str(interval or "1d"),
+        "initial_capital": float(initial_capital),
+        "max_single_weight": float(max_single_weight),
+        "realistic_costs": bool(realistic_costs),
+        "cost_multiplier": float(cost_multiplier or 1.0),
+        "stop_loss_pct": float(stop_loss_pct) if stop_loss_pct is not None else None,
+        "warmup_bars": int(warmup_bars),
+        "search_method": method,
+        "max_trials": int(budget),
+        "holdout_top_k": int(holdout_top_k),
+        "windows": windows,
+    }
 
     if kind_norm == "dsl_cross_section":
         baseline, space = _build_dsl_candidate_space(
@@ -459,7 +697,7 @@ def run_strategy_evolution(
             warmup_bars=warmup_bars,
             precomputed_v2_intents=v2_intents_up_to_oos,
             cancel_check=cancel_check,
-            lightweight=True,
+            lightweight=False,
         )
         oos_res = run_portfolio_backtest(
             kind=kind_norm,
@@ -478,7 +716,7 @@ def run_strategy_evolution(
             warmup_bars=warmup_bars,
             precomputed_v2_intents=v2_intents_up_to_oos,
             cancel_check=cancel_check,
-            lightweight=True,
+            lightweight=False,
         )
         is_m = is_res["metrics"]
         oos_m = oos_res["metrics"]
@@ -494,6 +732,10 @@ def run_strategy_evolution(
             "decay_ratio": decay,
             "is_metrics": is_m,
             "oos_metrics": oos_m,
+            "_evidence_equity_curves": [
+                is_res.get("equity_curve") or [],
+                oos_res.get("equity_curve") or [],
+            ],
             "holdout_metrics": None,
             "verdict": None,
             "verdict_summary_zh": None,
@@ -517,6 +759,10 @@ def run_strategy_evolution(
         dataset_fingerprint=ds_fp,
     )
     holdout_entered = False
+    pbo_result: Dict[str, Any] = {}
+    dsr_result: Dict[str, Any] = {}
+    lookahead_result: Dict[str, Any] = {}
+    formal_evidence_result: Dict[str, Any] = {}
 
     try:
         # Stage 1: Coarse / Grid / Random IS + OOS search
@@ -592,6 +838,32 @@ def run_strategy_evolution(
         champion = audited_top[0] if audited_top else finalists[0]
         baseline_record = next((r for r in eval_records if r["is_baseline"]), champion)
 
+        pbo_records = [champion] + [
+            record
+            for record in eval_records
+            if record.get("signature") != champion.get("signature")
+        ]
+        benchmark_for_stats = str(
+            getattr(prepared, "benchmark_symbol", "") or "QQQ"
+        )
+        pbo_matrix = _parameter_return_matrix(pbo_records)
+        if pbo_matrix is None:
+            pbo_result = {
+                "success": False,
+                "pbo": None,
+                "reason": "候选配置缺少共同对齐的收益序列，无法计算 CPCV/PBO。",
+            }
+        else:
+            pbo_result = compute_cpcv_pbo_from_returns(
+                pbo_matrix,
+                periods_per_year=periods_per_year_for(benchmark_for_stats, "1d"),
+                risk_free_rate=risk_free_rate_for(benchmark_for_stats),
+            )
+        champion["oos_metrics"] = {
+            **dict(champion["oos_metrics"]),
+            "pbo": pbo_result.get("pbo"),
+        }
+
         # Full-window detailed curve + 2x Transaction Cost Stress Test for the champion (Manual §8.2 & §9.3)
         _emit_progress("FINALIZING_CHAMPION")
         champion_full_backtest = run_portfolio_backtest(
@@ -657,6 +929,55 @@ def run_strategy_evolution(
         }
         champion_full_backtest["cost_stress_2x"] = cost_stress_2x
 
+        dsr_result = _compute_evidence_dsr(
+            champion_full_backtest,
+            benchmark_symbol=benchmark_for_stats,
+            n_trials=len(eval_records),
+        )
+        lookahead_result = _audit_champion_prefix_invariance(
+            kind=kind_norm,
+            source_code=source_code,
+            prepared=prepared,
+            champion_params=champion["params"],
+            champion_full_backtest=champion_full_backtest,
+            name_zh=name_zh,
+            universe_ref=universe_ref,
+            initial_capital=initial_capital,
+            max_single_weight=max_single_weight,
+            realistic_costs=realistic_costs,
+            cost_multiplier=cost_multiplier,
+            stop_loss_pct=stop_loss_pct,
+            warmup_bars=warmup_bars,
+            start_date=full_start,
+            cancel_check=cancel_check,
+        )
+        champion["oos_metrics"] = {
+            **dict(champion["oos_metrics"]),
+            "dsr_pct": dsr_result.get("dsr_pct"),
+            "stress_2x_return_pct": float(cost_stress_2x["net_return_2x_pct"]),
+            "lookahead_flips": lookahead_result.get("lookahead_flips"),
+        }
+        champion_full_backtest["metrics"] = {
+            **dict(champion_full_backtest["metrics"]),
+            "dsr_pct": dsr_result.get("dsr_pct"),
+            "pbo": pbo_result.get("pbo"),
+            "stress_2x_return_pct": float(cost_stress_2x["net_return_2x_pct"]),
+            "lookahead_flips": lookahead_result.get("lookahead_flips"),
+        }
+        formal_evidence_result = evaluate_strategy_evidence(
+            metrics_is=champion["is_metrics"],
+            metrics_oos=champion["oos_metrics"],
+            metrics_holdout=champion["holdout_metrics"],
+            metrics_full=champion_full_backtest["metrics"],
+            interval=interval,
+        )
+        if champion["verdict"] != "REJECT" and formal_evidence_result["verdict"] != "PASS":
+            champion["verdict"] = formal_evidence_result["verdict"]
+            champion["verdict_summary_zh"] = formal_evidence_result["summary_zh"]
+        elif formal_evidence_result["verdict"] == "REJECT":
+            champion["verdict"] = "REJECT"
+            champion["verdict_summary_zh"] = formal_evidence_result["summary_zh"]
+
         done_steps = est_total_steps
         _emit_progress("COMPLETED")
     except InterruptedError:
@@ -678,6 +999,62 @@ def run_strategy_evolution(
         )
         raise
 
+    resolved_overlay = (
+        dict(champion_full_backtest.get("risk_overlay") or {})
+        if isinstance(champion_full_backtest.get("risk_overlay"), Mapping)
+        else {}
+    )
+    overlay_active = bool(
+        resolved_overlay.get("regime_cash_shield")
+        or resolved_overlay.get("daily_atr_stop_enabled")
+        or resolved_overlay.get("cash_parking_symbol")
+        or float(resolved_overlay.get("target_vol_pct") or 0.0) > 0.0
+    )
+    effective_max_single_weight = (
+        float(resolved_overlay.get("max_single_weight_pct") or 35.0) / 100.0
+        if overlay_active
+        else float(max_single_weight)
+    )
+    execution_config = {
+        "config_version": 1,
+        "kind": kind_norm,
+        "interval": str(interval or "1d").lower(),
+        "initial_capital": float(initial_capital),
+        "max_single_weight": effective_max_single_weight,
+        "stop_loss_pct": stop_loss_pct,
+        "realistic_costs": bool(realistic_costs),
+        "cost_multiplier": float(cost_multiplier or 1.0),
+        "warmup_bars": int(warmup_bars),
+        "rebalance": champion_full_backtest.get("rebalance"),
+        "top_n": champion_full_backtest.get("top_n"),
+        "weight_scheme": champion_full_backtest.get("weight_scheme"),
+        "risk_overlay": resolved_overlay,
+        "benchmark_symbol": str(
+            champion_full_backtest.get("benchmark_symbol")
+            or getattr(prepared, "benchmark_symbol", "")
+            or ""
+        ).upper(),
+        "backtest_start_date": full_start,
+        "backtest_end_date": full_end,
+    }
+    evidence_envelope = build_strategy_evidence_envelope(
+        kind=kind_norm,
+        code_hash=code_hash,
+        params=champion["params"],
+        interval=interval,
+        is_metrics=champion["is_metrics"],
+        oos_metrics=champion["oos_metrics"],
+        holdout_metrics=champion["holdout_metrics"],
+        full_metrics=champion_full_backtest["metrics"],
+        stress_2x_return_pct=float(cost_stress_2x["net_return_2x_pct"]),
+        dataset_scope_fingerprint=dataset_scope_fingerprint or ds_fp,
+        dataset_content_fingerprint=dataset_content_fingerprint,
+        data_source=data_source,
+        data_as_of=data_as_of,
+        evidence_config=effective_evidence_config,
+        execution_config=execution_config,
+        universe_symbols=sorted(prepared.ohlcv_by_symbol.keys()),
+    )
     trial_row = record_research_trial(
         run_kind="EVOLUTION_SEARCH",
         name_zh=name_zh,
@@ -693,11 +1070,7 @@ def run_strategy_evolution(
         verdict=champion["verdict"],
         holdout_polluted=pollution_info["holdout_polluted"],
         summary_zh=champion["verdict_summary_zh"],
-        metrics={
-            "oos_return_pct": champion["oos_metrics"]["total_return_pct"],
-            "holdout_return_pct": champion["holdout_metrics"]["total_return_pct"] if champion["holdout_metrics"] else None,
-            "net_return_2x_pct": cost_stress_2x["net_return_2x_pct"],
-        },
+        metrics=evidence_envelope,
     )
 
     leaderboard = [
@@ -741,10 +1114,21 @@ def run_strategy_evolution(
         "trial_governance": {
             "experiment_uid": trial_row.get("experiment_uid"),
             "dataset_fingerprint": ds_fp,
+            "dataset_content_fingerprint": dataset_content_fingerprint,
+            "data_source": str(data_source or "UNKNOWN").upper(),
+            "data_as_of": data_as_of,
+            "evidence_config": effective_evidence_config,
+            "execution_config": execution_config,
             "prior_holdout_unseals": pollution_info["prior_holdout_unseals"],
             "cumulative_trials_on_dataset": pollution_info["cumulative_trials_on_universe"] + len(eval_records),
             "holdout_polluted": pollution_info["holdout_polluted"],
             "warning_zh": pollution_info["warning_zh"],
+            "anti_overfit": {
+                "pbo": pbo_result,
+                "dsr": dsr_result,
+                "prefix_truncation": lookahead_result,
+                "formal_evidence": formal_evidence_result,
+            },
         },
         "champion": {
             "params": champion["params"],

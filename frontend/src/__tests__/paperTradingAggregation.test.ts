@@ -34,6 +34,8 @@ function deployment(overrides: Partial<EngineDeploymentItem>): EngineDeploymentI
     name_zh: "测试策略",
     version_id: 1,
     version_tag: "v1",
+    evidence_verified: true,
+    evidence_universe_symbols: ["SPY", "QQQ"],
     mode: "VIRTUAL_PAPER",
     classification: "FORMAL",
     universe_ref: "pool:US",

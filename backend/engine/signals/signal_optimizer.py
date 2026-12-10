@@ -27,12 +27,13 @@ from engine.signals.signal_registry import (
     get_signal_spec,
     save_effective_signal_config,
 )
+from services.sample_policy import MIN_WIN_RATE_SAMPLES
 
 
 def _score_summary(summary: Dict[str, Any], primary_horizon: int) -> float:
     p = (summary.get("horizons") or {}).get(f"{primary_horizon}d") or {}
     cnt = int(p.get("sample_count") or 0)
-    if cnt < 3:
+    if cnt < MIN_WIN_RATE_SAMPLES:
         return -999.0
     avg_ret = float(p.get("avg_return_pct") or 0.0)
     wr = float(p.get("win_rate_pct") or 0.0) / 100.0
@@ -154,10 +155,12 @@ def optimize_signal_on_bars_map(
                 "oos_score": oos_sc,
                 "is_samples": is_p["sample_count"],
                 "is_win_rate_pct": is_p["win_rate_pct"],
+                "is_win_rate_sample_sufficient": is_p["win_rate_sample_sufficient"],
                 "is_avg_return_pct": is_p["avg_return_pct"],
                 "is_profit_factor": is_p["profit_factor"],
                 "oos_samples": oos_p["sample_count"],
                 "oos_win_rate_pct": oos_p["win_rate_pct"],
+                "oos_win_rate_sample_sufficient": oos_p["win_rate_sample_sufficient"],
                 "oos_avg_return_pct": oos_p["avg_return_pct"],
                 "oos_profit_factor": oos_p["profit_factor"],
             }
@@ -169,7 +172,7 @@ def optimize_signal_on_bars_map(
 
     improved_oos = bool(
         best is not None
-        and best["oos_samples"] >= 3
+        and best["oos_samples"] >= MIN_WIN_RATE_SAMPLES
         and best["oos_score"] > base_oos_score
         and (best["oos_avg_return_pct"] or 0.0) > 0.0
     )
@@ -196,6 +199,11 @@ def optimize_signal_on_bars_map(
             f"胜率达到 {best['oos_win_rate_pct']}%、{primary_horizon}日平均净收益 {best['oos_avg_return_pct']:+.2f}%、"
             f"盈亏比 {best['oos_profit_factor']}，优于当前默认参数，可点击「一键应用生效」同步到扫描与回测。"
         )
+    elif int(best.get("oos_samples") or 0) < MIN_WIN_RATE_SAMPLES:
+        summary_zh = (
+            f"最佳候选的样本外事件仅 {int(best.get('oos_samples') or 0)} 次，"
+            f"少于 {MIN_WIN_RATE_SAMPLES} 次，暂不展示胜率结论，也不会自动改写当前参数。"
+        )
     else:
         summary_zh = (
             f"已完成 {len(trials)} 组参数的样本外对比，但候选参数在盲测（OOS）表现未稳定超过当前参数，"
@@ -209,6 +217,7 @@ def optimize_signal_on_bars_map(
         "primary_horizon": primary_horizon,
         "is_fraction": is_fraction,
         "trials_evaluated": len(trials),
+        "min_oos_samples_for_improvement": MIN_WIN_RATE_SAMPLES,
         "baseline": {
             "params": base_params,
             "rule_plain_zh": current_cfg["rule_plain_zh"],

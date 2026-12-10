@@ -46,6 +46,7 @@ import {
   resolvePatternUniverseScope,
   togglePatternSelection,
 } from "@/features/screener/patternRadarHelpers";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 
 type Props = {
   watchlistGroups: ScreenerPoolSpec[];
@@ -638,7 +639,9 @@ export function PatternRadarPanel({
                       </div>
                       <div className="num mt-1 flex items-baseline justify-between gap-2 text-micro">
                         <span className="font-semibold text-ink">
-                          胜率 {st.win_rate_pct !== null ? `${st.win_rate_pct}%` : "—"}
+                          胜率{" "}
+                          {formatWinRateText(st.win_rate_pct, st.sample_count) ??
+                            `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`}
                         </span>
                         <span
                           className={clsx(

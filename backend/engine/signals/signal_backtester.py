@@ -24,6 +24,11 @@ import pandas as pd
 
 from engine.signals.pattern_matrix import PATTERN_META_BY_KEY, evaluate_pattern_combo
 from engine.signals.signal_registry import evaluate_signal_series, get_effective_signal_config
+from services.sample_policy import (
+    MIN_WIN_RATE_SAMPLES,
+    rate_pct_if_sufficient,
+    sample_is_sufficient,
+)
 
 DEFAULT_HORIZONS: Tuple[int, ...] = (1, 5, 10, 20)
 #: Fallback only for callers that pass an explicit cost or an unknown symbol.
@@ -162,6 +167,8 @@ def summarize_signal_events(
                 "horizon_days": h,
                 "sample_count": 0,
                 "win_rate_pct": None,
+                "win_rate_sample_sufficient": False,
+                "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
                 "avg_return_pct": None,
                 "median_return_pct": None,
                 "profit_factor": None,
@@ -170,14 +177,23 @@ def summarize_signal_events(
         arr = np.array(vals, dtype=np.float64)
         wins = arr[arr > 0]
         losses = arr[arr < 0]
-        win_rate = float(len(wins) / cnt * 100.0)
         gross_win = float(np.sum(wins))
         gross_loss = abs(float(np.sum(losses)))
         pf = round(gross_win / gross_loss, 2) if gross_loss > 1e-9 else (9.99 if gross_win > 0 else 0.0)
         horizon_stats[key] = {
             "horizon_days": h,
             "sample_count": cnt,
-            "win_rate_pct": round(win_rate, 2),
+            "win_rate_pct": rate_pct_if_sufficient(
+                len(wins),
+                cnt,
+                minimum=MIN_WIN_RATE_SAMPLES,
+                digits=2,
+            ),
+            "win_rate_sample_sufficient": sample_is_sufficient(
+                cnt,
+                minimum=MIN_WIN_RATE_SAMPLES,
+            ),
+            "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
             "avg_return_pct": round(float(np.mean(arr)), 3),
             "median_return_pct": round(float(np.median(arr)), 3),
             "profit_factor": pf,
@@ -207,9 +223,12 @@ def summarize_signal_events(
         eq *= 1.0 + 0.25 * (float(ev["returns"][pkey]) / 100.0)
         curve.append({"date": ev["signal_date"], "equity": round(eq, 4), "symbol": ev["symbol"]})
 
-    if cnt < 5:
+    if not sample_is_sufficient(cnt, minimum=MIN_WIN_RATE_SAMPLES):
         grade = "INSUFFICIENT_SAMPLES"
-        verdict_zh = f"历史触发样本仅 {cnt} 次（少于 5 次），统计显著性不足，建议放宽阈值或扩大观察标的池后再验证。"
+        verdict_zh = (
+            f"历史触发样本仅 {cnt} 次（少于 {MIN_WIN_RATE_SAMPLES} 次），"
+            "暂不展示胜率结论；建议放宽阈值或扩大观察标的池后再验证。"
+        )
     elif (avg_r or 0.0) > 0.4 and (wr or 0.0) >= 52.0 and (pf or 0.0) >= 1.25:
         grade = "STRONG_EDGE"
         verdict_zh = (

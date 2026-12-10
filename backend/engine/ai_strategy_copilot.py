@@ -30,6 +30,7 @@ from config import settings
 from engine.deployments.deployment_runner import create_deployment, step_deployment
 from engine.dsl_compiler import DEFAULT_DSL_FIELDS, DslSyntaxError, compile_strategy_dsl
 from engine.portfolio_runner import execute_portfolio_backtest_request
+from engine.universe_scope import MAX_SCOPE_LIMIT
 from models.engine_models import EngineStrategyVersion
 
 logger = logging.getLogger(__name__)
@@ -543,7 +544,7 @@ def synthesize_strategy_from_prompt(
                 bt_payload["min_bars_per_symbol"] = 20
                 bt_payload["warmup_bars"] = 20
 
-            bt_res = execute_portfolio_backtest_request(bt_payload, max_symbols_cap=25)
+            bt_res = execute_portfolio_backtest_request(bt_payload, max_symbols_cap=MAX_SCOPE_LIMIT)
             readiness = _evaluate_shadow_readiness(bt_res)
             backtest_summary = {
                 "symbols_evaluated": bt_res.get("symbols_evaluated"),

@@ -19,6 +19,11 @@ from data_gateway.gateway import gateway
 from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal, ensure_shadow_tables
 from models.shadow import ShadowSession, ShadowTrade
+from services.sample_policy import (
+    MIN_WIN_RATE_SAMPLES,
+    rate_pct_if_sufficient,
+    sample_is_sufficient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +55,13 @@ def _compute_session_stats(session: ShadowSession, trades: List[ShadowTrade]) ->
     trade_count = len(closed)
     wins = [t for t in closed if (t.pnl or 0.0) > 0]
     losses = [t for t in closed if (t.pnl or 0.0) < 0]
-    win_rate = round((len(wins) / trade_count) * 100.0, 2) if trade_count > 0 else None
+    raw_win_rate = round((len(wins) / trade_count) * 100.0, 2) if trade_count > 0 else None
+    published_win_rate = rate_pct_if_sufficient(
+        len(wins),
+        trade_count,
+        minimum=MIN_WIN_RATE_SAMPLES,
+        digits=2,
+    )
     gross_profit = sum(float(t.pnl or 0.0) for t in wins)
     gross_loss = abs(sum(float(t.pnl or 0.0) for t in losses))
     profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 1e-9 else None
@@ -67,12 +78,12 @@ def _compute_session_stats(session: ShadowSession, trades: List[ShadowTrade]) ->
     exp_ret = getattr(session, "expected_return_pct", None)
     return_drift_pct = round(total_ret_pct - float(exp_ret), 2) if exp_ret is not None else None
 
-    min_req_trades = max(2, int(session.min_graduation_trades or 5))
+    min_req_trades = max(MIN_WIN_RATE_SAMPLES, int(session.min_graduation_trades or MIN_WIN_RATE_SAMPLES))
     pf_ok = (profit_factor is not None and profit_factor >= 1.25) or (gross_loss <= 1e-9 and trade_count >= min_req_trades)
     graduation_ready = bool(
         session.status == "RUNNING"
         and trade_count >= min_req_trades
-        and (win_rate or 0.0) >= 45.0
+        and (raw_win_rate or 0.0) >= 45.0
         and pf_ok
         and total_ret_pct > 0
         and float(session.max_drawdown_pct) < float(session.max_allowed_dd_pct) * 0.7
@@ -81,7 +92,13 @@ def _compute_session_stats(session: ShadowSession, trades: List[ShadowTrade]) ->
         "trade_count": trade_count,
         "winning_trades": len(wins),
         "losing_trades": len(losses),
-        "win_rate_pct": win_rate,
+        "win_rate_pct": published_win_rate,
+        "win_rate_sample_sufficient": sample_is_sufficient(
+            trade_count,
+            minimum=MIN_WIN_RATE_SAMPLES,
+        ),
+        "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
+        "effective_min_graduation_trades": min_req_trades,
         "profit_factor": profit_factor,
         "total_return_pct": total_ret_pct,
         "elapsed_days": elapsed_days,
@@ -160,7 +177,10 @@ def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], includ
         "current_equity": round(float(session.current_equity), 2),
         "max_drawdown_pct": round(float(session.max_drawdown_pct), 2),
         "max_allowed_dd_pct": round(float(session.max_allowed_dd_pct), 2),
-        "min_graduation_trades": int(session.min_graduation_trades),
+        "min_graduation_trades": max(
+            MIN_WIN_RATE_SAMPLES,
+            int(session.min_graduation_trades or MIN_WIN_RATE_SAMPLES),
+        ),
         "expected_return_pct": getattr(session, "expected_return_pct", None),
         "expected_sharpe": getattr(session, "expected_sharpe", None),
         "expected_win_rate_pct": getattr(session, "expected_win_rate_pct", None),
@@ -179,6 +199,125 @@ def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], includ
     if include_trades:
         out["trades"] = [_serialize_trade(t) for t in trades]
     return out
+
+
+def _normalized_shadow_params(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the exact deterministic fields that define a reusable paper session."""
+    params = payload.get("strategy_params") or {}
+    if not isinstance(params, dict):
+        params = {}
+    trailing_raw = payload.get("trailing_stop_pct")
+    partial_raw = payload.get("partial_tp_pct")
+    return {
+        "strategy_id": str(payload.get("strategy_id") or "chanlun_structure").strip(),
+        "interval": str(payload.get("interval") or "1d").strip().lower(),
+        "initial_capital": float(payload.get("initial_capital") or 100000.0),
+        "max_allowed_dd_pct": float(payload.get("max_allowed_dd_pct") or 12.0),
+        "stop_loss_pct": float(payload.get("stop_loss_pct") if payload.get("stop_loss_pct") is not None else 0.06),
+        "take_profit_pct": float(
+            payload.get("take_profit_pct") if payload.get("take_profit_pct") is not None else 0.15
+        ),
+        "trailing_stop_pct": float(trailing_raw) if trailing_raw not in (None, "") else None,
+        "partial_tp_pct": float(partial_raw) if partial_raw not in (None, "") else None,
+        "cooldown_bars": max(
+            0,
+            min(
+                int(payload.get("cooldown_bars") if payload.get("cooldown_bars") is not None else 3),
+                30,
+            ),
+        ),
+        "closed_bars_only": bool(payload.get("closed_bars_only", True)),
+        "min_graduation_trades": max(
+            MIN_WIN_RATE_SAMPLES,
+            min(
+                int(payload.get("min_graduation_trades") or MIN_WIN_RATE_SAMPLES),
+                50,
+            ),
+        ),
+        "strategy_params_key": json.dumps(params, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+    }
+
+
+def find_reusable_shadow_session(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the active session for an identical paper configuration, if one exists.
+
+    This closes the common double-submit / repeat-click path before it creates another
+    independent forward ledger. Paused sessions are reused too, so the user resumes the
+    existing evidence trail instead of silently starting a competing one.
+    """
+    if payload.get("reuse_existing") is False:
+        return None
+    ensure_shadow_tables()
+    raw_sym = str(payload.get("symbol") or "").strip().upper()
+    if not raw_sym:
+        raise ValueError("请指定影子盘标的（symbol）。")
+    canonical = resolve_symbol_identity(raw_sym)["canonical"]
+    expected = _normalized_shadow_params(payload)
+    strategy_id = expected["strategy_id"]
+    if strategy_id not in get_available_strategies():
+        raise ValueError(f"不支持的策略 ID：{strategy_id}")
+    if expected["interval"] not in ("1d", "60m"):
+        raise ValueError("影子盘周期仅支持 1d 或 60m。")
+    if expected["initial_capital"] < 100.0:
+        raise ValueError("影子盘虚拟初始资金需不小于 100。")
+    if not (2.0 <= expected["max_allowed_dd_pct"] <= 40.0):
+        raise ValueError("策略淘汰最大回撤线（max_allowed_dd_pct）须在 2% ~ 40% 之间。")
+
+    db = SessionLocal()
+    try:
+        candidates = (
+            db.query(ShadowSession)
+            .filter(
+                ShadowSession.symbol == canonical,
+                ShadowSession.strategy_id == strategy_id,
+                ShadowSession.interval == expected["interval"],
+                ShadowSession.status.in_(("RUNNING", "PAUSED")),
+            )
+            .order_by(ShadowSession.created_at.desc(), ShadowSession.id.desc())
+            .all()
+        )
+        for session in candidates:
+            if bool(getattr(session, "is_archived", False)):
+                continue
+            params = _parse_json(session.strategy_params_json, {})
+            if json.dumps(params, ensure_ascii=False, sort_keys=True, separators=(",", ":")) != expected["strategy_params_key"]:
+                continue
+            numeric_pairs = (
+                ("initial_capital", session.initial_capital),
+                ("max_allowed_dd_pct", session.max_allowed_dd_pct),
+                ("stop_loss_pct", session.stop_loss_pct),
+                ("take_profit_pct", session.take_profit_pct),
+                ("trailing_stop_pct", session.trailing_stop_pct),
+                ("partial_tp_pct", session.partial_tp_pct),
+            )
+            if any(
+                (expected[name] is None) != (actual is None)
+                or (
+                    expected[name] is not None
+                    and abs(float(expected[name]) - float(actual)) > 1e-9
+                )
+                for name, actual in numeric_pairs
+            ):
+                continue
+            if int(session.cooldown_bars) != expected["cooldown_bars"]:
+                continue
+            if bool(session.closed_bars_only) != expected["closed_bars_only"]:
+                continue
+            if int(session.min_graduation_trades) != expected["min_graduation_trades"]:
+                continue
+            requested_version = payload.get("strategy_version_id")
+            if requested_version not in (None, "") and int(session.strategy_version_id or 0) != int(requested_version):
+                continue
+            trades = (
+                db.query(ShadowTrade)
+                .filter_by(session_id=session.id)
+                .order_by(ShadowTrade.id.asc())
+                .all()
+            )
+            return _serialize_session(session, trades, include_trades=True)
+    finally:
+        db.close()
+    return None
 
 
 def create_shadow_session(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -214,7 +353,13 @@ def create_shadow_session(payload: Dict[str, Any]) -> Dict[str, Any]:
     partial_tp_pct = float(partial_raw) if partial_raw not in (None, "") else None
     cooldown_bars = max(0, min(int(payload.get("cooldown_bars") if payload.get("cooldown_bars") is not None else 3), 30))
     closed_bars_only = bool(payload.get("closed_bars_only", True))
-    min_grad = max(2, min(int(payload.get("min_graduation_trades") or 5), 50))
+    min_grad = max(
+        MIN_WIN_RATE_SAMPLES,
+        min(
+            int(payload.get("min_graduation_trades") or MIN_WIN_RATE_SAMPLES),
+            50,
+        ),
+    )
     params = payload.get("strategy_params") or {}
     if not isinstance(params, dict):
         params = {}
@@ -279,7 +424,11 @@ def _write_mortality_obituary(session: ShadowSession, trades: List[ShadowTrade],
     closed = [t for t in trades if t.pnl is not None]
     worst_trade = min(closed, key=lambda t: float(t.pnl or 0.0)) if closed else None
     lessons: List[str] = []
-    if (stats["win_rate_pct"] or 0.0) < 40.0 and stats["trade_count"] >= 2:
+    if (
+        stats["trade_count"] >= MIN_WIN_RATE_SAMPLES
+        and stats["win_rate_pct"] is not None
+        and stats["win_rate_pct"] < 40.0
+    ):
         lessons.append("前向胜率偏低，建议拉长高周期过滤或加严入场共振条件。")
     if float(session.max_drawdown_pct) >= float(session.max_allowed_dd_pct):
         lessons.append("触发不可协商回撤淘汰线，表明该策略在当前市场状态存在明显失效，禁止带伤晋级实盘。")
@@ -704,9 +853,14 @@ def update_shadow_session_status(session_id: int, status: str) -> Dict[str, Any]
         if st == "GRADUATED":
             stats = _compute_session_stats(sess, trades)
             if not stats["graduation_ready"]:
+                win_rate_text = (
+                    f"{stats['win_rate_pct']:.2f}%"
+                    if stats["win_rate_pct"] is not None
+                    else f"样本不足（<{MIN_WIN_RATE_SAMPLES} 笔）"
+                )
                 raise ValueError(
-                    f"未满足客观毕业标准（当前成交 {stats['trade_count']}/{sess.min_graduation_trades} 笔、"
-                    f"净收益 {stats['total_return_pct']:+.2f}%、胜率 {stats['win_rate_pct']}），禁止手动越权标记为已毕业！"
+                    f"未满足客观毕业标准（当前成交 {stats['trade_count']}/{stats['effective_min_graduation_trades']} 笔、"
+                    f"净收益 {stats['total_return_pct']:+.2f}%、胜率 {win_rate_text}），禁止手动越权标记为已毕业！"
                 )
         sess.status = st
         db.commit()

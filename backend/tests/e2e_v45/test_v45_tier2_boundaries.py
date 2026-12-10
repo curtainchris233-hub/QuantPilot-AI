@@ -37,6 +37,12 @@ def _csv_bytes_from_rows(header: List[str], rows: List[List[Any]]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def _okx_reference_order_prices(provider_harness: Any) -> tuple[float, float]:
+    """Keep chaos scenarios near the authoritative quote so risk blocks do not mask OMS tests."""
+    quote = float(provider_harness.profiles["BTC-USDT"].quote_price)
+    return round(quote * 1.001, 2), round(quote * 0.99, 2)
+
+
 # ===========================================================================
 # Feature F01 Boundaries: Electron + Next Standalone + Bundled Python (5 tests)
 # ===========================================================================
@@ -2369,6 +2375,7 @@ def test_t2_f22_01_ec12_hz08_broker_timeout_sets_unknown_outcome_and_freezes_dup
 
     provider_harness.okx_venue.fail_next_place_order = httpx.ReadTimeout("Simulated OKX gateway timeout")
     provider_harness.okx_venue.accept_behind_timeout = True
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     intent = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -2378,8 +2385,8 @@ def test_t2_f22_01_ec12_hz08_broker_timeout_sets_unknown_outcome_and_freezes_dup
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.05,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPCHAOS001",
         },
     )
@@ -2406,8 +2413,8 @@ def test_t2_f22_01_ec12_hz08_broker_timeout_sets_unknown_outcome_and_freezes_dup
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.05,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPCHAOS002",
         },
     )
@@ -2445,6 +2452,7 @@ def test_t2_f22_02_duplicate_venue_fill_id_callbacks_deduplicated_in_execution_f
     acct_id = acct["id"]
     assert cloud_admin_client.post(f"/api/trading/accounts/{acct_id}/sync").status_code == 200
     assert cloud_admin_client.post("/api/trading/risk-policy", json={"execution_mode": "SEMI_AUTO"}).status_code == 200
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     intent = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -2454,8 +2462,8 @@ def test_t2_f22_02_duplicate_venue_fill_id_callbacks_deduplicated_in_execution_f
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.10,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPDUPFILL01",
         },
     ).json()["order"]
@@ -2466,7 +2474,15 @@ def test_t2_f22_02_duplicate_venue_fill_id_callbacks_deduplicated_in_execution_f
 
     venue_ord_id = intent["broker_order_id"]
     # Deliver identical venue fill ID twice
-    provider_harness.okx_venue.record_fill(venue_ord_id, "QPDUPFILL01", "BTC-USDT", "BUY", 0.05, 68000.0, "FILL-DUP-9001")
+    provider_harness.okx_venue.record_fill(
+        venue_ord_id,
+        "QPDUPFILL01",
+        "BTC-USDT",
+        "BUY",
+        0.05,
+        limit_price,
+        "FILL-DUP-9001",
+    )
     provider_harness.okx_venue.fills.append(dict(provider_harness.okx_venue.fills[-1]))
 
     v45_helpers.reconcile_account_orders(cloud_admin_client, acct_id)
@@ -2500,6 +2516,7 @@ def test_t2_f22_03_cancel_order_vs_fill_race_uses_cancel_pending_and_cancel_fail
     acct_id = acct["id"]
     assert cloud_admin_client.post(f"/api/trading/accounts/{acct_id}/sync").status_code == 200
     assert cloud_admin_client.post("/api/trading/risk-policy", json={"execution_mode": "SEMI_AUTO"}).status_code == 200
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     intent = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -2509,8 +2526,8 @@ def test_t2_f22_03_cancel_order_vs_fill_race_uses_cancel_pending_and_cancel_fail
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.05,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPCANRACE01",
         },
     ).json()["order"]
@@ -2537,8 +2554,8 @@ def test_t2_f22_03_cancel_order_vs_fill_race_uses_cancel_pending_and_cancel_fail
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.05,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPCANPEND02",
         },
     ).json()["order"]
@@ -2577,6 +2594,7 @@ def test_t2_f22_04_concurrent_confirm_cas_and_single_executor_lease_submit_exact
     acct_id = acct["id"]
     assert cloud_admin_client.post(f"/api/trading/accounts/{acct_id}/sync").status_code == 200
     assert cloud_admin_client.post("/api/trading/risk-policy", json={"execution_mode": "SEMI_AUTO"}).status_code == 200
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     intent = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -2586,8 +2604,8 @@ def test_t2_f22_04_concurrent_confirm_cas_and_single_executor_lease_submit_exact
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.02,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPCAS001",
             "force_human_confirm": True,
         },
@@ -2624,6 +2642,7 @@ def test_t2_f22_05_live_order_without_explicit_unlock_and_m4_strategy_approval_h
     assert live_acct.status_code == 200, f"Expected 200 creating locked LIVE broker account, got {live_acct.status_code}: {live_acct.text}"
     assert v45_helpers.extract_error_code(live_acct) not in ("GATEWAY_REQUIRED", "Not Found")
     acct_id = live_acct.json()["account"]["id"]
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     try_live = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -2633,8 +2652,8 @@ def test_t2_f22_05_live_order_without_explicit_unlock_and_m4_strategy_approval_h
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.01,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPLIVELOCKED01",
         },
     )

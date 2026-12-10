@@ -1,4 +1,4 @@
-"""Unified Signal Registry: "Define Once, Consume Three Ways" (`v5.0`).
+"""Unified Signal Registry: "Define Once, Consume Everywhere" (`v5.0`).
 
 Core principle:
 Each built-in trading signal declares its typed tunable parameters (`ParamSpec`),
@@ -6,11 +6,13 @@ its strictly causal evaluation function (`evaluate(df, params) -> pd.Series[bool
 and its dynamic plain-language Chinese rule renderer (`describe_plain_zh(params)`).
 
 When an optimized parameter set or manual threshold adjustment is saved into
-`engine_signal_configs`, ALL three downstream consumers read the exact same live
+`engine_signal_configs`, ALL downstream consumers read the exact same live
 thresholds immediately:
 1. Live / Post-Close Universe Scanner (`scan_universe_signals`)
 2. Historical Signal Win-Rate Backtester (`backtest_signal`)
-3. Walk-Forward Signal Parameter Optimizer (`optimize_signal_params`)
+3. Historical chart markers (`list_signal_markers`)
+4. Signal-only alert subscriptions (`evaluate_subscription_now`)
+5. Walk-Forward Signal Parameter Optimizer (`optimize_signal_params`)
 """
 
 from __future__ import annotations
@@ -399,3 +401,43 @@ def evaluate_signal_series(
         return pd.Series(False, index=df.index if df is not None else None, dtype=bool), cfg
     mask = spec.evaluator(df, cfg["params"])
     return mask.fillna(False).astype(bool), cfg
+
+
+def list_signal_markers(
+    signal_id: str,
+    df: pd.DataFrame,
+    *,
+    param_overrides: Optional[Mapping[str, Any]] = None,
+    limit: int = 80,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Project the canonical signal mask into causal historical chart markers."""
+    mask, cfg = evaluate_signal_series(
+        signal_id,
+        df,
+        param_overrides=param_overrides,
+    )
+    safe_limit = max(1, min(int(limit), 240))
+    if df is None or df.empty or mask.empty:
+        return [], cfg
+
+    true_positions = np.flatnonzero(mask.fillna(False).to_numpy(dtype=bool))
+    markers: List[Dict[str, Any]] = []
+    for pos in true_positions[-safe_limit:]:
+        row = df.iloc[int(pos)]
+        close = float(row.get("close"))
+        if not math.isfinite(close) or close <= 0:
+            continue
+        markers.append(
+            {
+                "signal_id": cfg["signal_id"],
+                "signal_name_zh": cfg["name_zh"],
+                "direction": cfg["direction"],
+                "bar_index": int(pos),
+                "bar_date": str(row.get("date") or ""),
+                "price": round(close, 4),
+                "rule_plain_zh": cfg["rule_plain_zh"],
+                "invalidation_hint_zh": cfg["invalidation_template_zh"],
+                "config_source": cfg["config_source"],
+            }
+        )
+    return markers, cfg

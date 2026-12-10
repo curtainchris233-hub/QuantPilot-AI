@@ -62,6 +62,7 @@ import {
   TradesAndValidationCard,
   resolveBacktestTaskState,
 } from "@/features/strategy/StrategyBacktestPanels";
+import { parseDeclaredDslScope } from "@/features/strategy/dslRuleSeed";
 import {
   StrategyValidationFlow,
   type ValidationStep,
@@ -401,6 +402,14 @@ export function PortfolioBacktestEvolutionPanel({
     return null;
   }, [strategyChoice, customInline, sources, templates]);
 
+  const declaredRuleScope = useMemo(() => {
+    if (!activeStrategyInfo || activeStrategyInfo.kind !== "dsl_cross_section") return null;
+    return parseDeclaredDslScope(activeStrategyInfo.sourceCode);
+  }, [activeStrategyInfo]);
+  const effectiveScopeCount = declaredRuleScope?.mode === "full"
+    ? Number.POSITIVE_INFINITY
+    : (declaredRuleScope?.limit ?? maxSymbols);
+
   const buildPayload = useCallback(
     (extra?: Record<string, unknown>): Record<string, unknown> => {
       const info = activeStrategyInfo;
@@ -632,7 +641,12 @@ export function PortfolioBacktestEvolutionPanel({
       setLastAction("backtest");
       setRunningBacktest(true);
 
-      const shouldUseAsync = canMutate && (forceAsync || maxSymbols > 35 || universeRef === "watchlist:all");
+      const shouldUseAsync =
+        canMutate &&
+        (forceAsync ||
+          effectiveScopeCount > 35 ||
+          universeRef === "watchlist:all" ||
+          declaredRuleScope?.mode === "full");
       try {
         if (shouldUseAsync) {
           const sub = await submitLocalJob({
@@ -654,7 +668,9 @@ export function PortfolioBacktestEvolutionPanel({
           rememberPendingJob(sub.job_id, "portfolio_backtest");
           pollJobUntilDone(sub.job_id);
         } else {
-          const res = await runEnginePortfolioBacktest(buildPayload({ max_symbols: Math.min(maxSymbols, 35) }));
+          const res = await runEnginePortfolioBacktest(
+            buildPayload({ max_symbols: Math.min(maxSymbols, 35) }),
+          );
           if (!isValidPortfolioBacktest(res)) {
             setRunningBacktest(false);
             if (!silentOnInvalid) {
@@ -677,7 +693,17 @@ export function PortfolioBacktestEvolutionPanel({
         }
       }
     },
-    [activeStrategyInfo, buildPayload, canMutate, maxSymbols, pollJobUntilDone, toast, universeRef],
+    [
+      activeStrategyInfo,
+      buildPayload,
+      canMutate,
+      declaredRuleScope?.mode,
+      effectiveScopeCount,
+      maxSymbols,
+      pollJobUntilDone,
+      toast,
+      universeRef,
+    ],
   );
 
   const handleRunEvolution = useCallback(async () => {
@@ -789,14 +815,6 @@ export function PortfolioBacktestEvolutionPanel({
     if (!btResult || !activeStrategyInfo) return;
     setFreezing(true);
     try {
-      const inferredVerdict =
-        evoResult?.verdict ||
-        (btResult.metrics.total_return_pct > 0 && btResult.metrics.sharpe_ratio >= 0.45
-          ? "PASS"
-          : btResult.metrics.total_return_pct > -10
-            ? "WARN"
-            : "REJECT");
-
       const created = await freezeEngineStrategyVersion({
         source_id: activeStrategyInfo.sourceId,
         template_id: activeStrategyInfo.templateId,
@@ -806,20 +824,21 @@ export function PortfolioBacktestEvolutionPanel({
         universe_ref: btResult.universe_ref,
         benchmark_symbol: btResult.metrics.benchmark_symbol || benchmarkSymbol,
         params: evoResult?.champion?.params || btResult.params,
-        metrics_is: evoResult?.champion?.is_metrics || null,
-        metrics_oos: evoResult?.champion?.oos_metrics || null,
-        metrics_holdout: evoResult?.champion?.holdout_metrics || null,
-        metrics_full: btResult.metrics,
-        verdict: inferredVerdict,
-        verdict_summary_zh: evoResult?.verdict_summary_zh || btResult.plain_summary_zh,
+        evidence_run_id: evoResult?.trial_governance?.experiment_uid || null,
         note_zh: freezeNote.trim() || undefined,
       });
       setFreezeNote("");
       loadVersions();
       toast({
-        tone: "success",
-        title: `已固化不可变版本 ${created.version_tag}`,
-        description: `代码指纹 ${created.code_hash.slice(0, 8)} · 后续改写原策略源码不会影响此版本快照`,
+        tone: created.lifecycle_status === "VALIDATED" ? "success" : "info",
+        title:
+          created.lifecycle_status === "VALIDATED"
+            ? `已验证版本 ${created.version_tag} 已固化`
+            : `研究草稿 ${created.version_tag} 已保存`,
+        description:
+          created.lifecycle_status === "VALIDATED"
+            ? `服务端证据已核验 · 代码指纹 ${created.code_hash.slice(0, 8)}`
+            : "需要完成并保存完整的样本外、独立盲测及成本压力运行，才能获得正式提醒资格。",
       });
     } catch (err) {
       toast({
@@ -1025,6 +1044,7 @@ export function PortfolioBacktestEvolutionPanel({
           setStopLossPct={setStopLossPct}
           maxSymbols={maxSymbols}
           setMaxSymbols={setMaxSymbols}
+          declaredRuleScope={declaredRuleScope}
           customSymbolsText={customSymbolsText}
           setCustomSymbolsText={setCustomSymbolsText}
           realisticCosts={realisticCosts}
@@ -1549,7 +1569,7 @@ export function PortfolioBacktestEvolutionPanel({
               已固化策略版本库（不可变快照 · {versions.length} 个版本）
             </span>
           }
-          description="封存通过检验的源码、参数与 IS/OOS/盲测体检单。修改原策略不会影响已固化版本，后续可直接接入纯信号虚拟账户与模拟盘。"
+          description="封存源码、参数与可追溯的运行记录。只有服务端核验完 IS/OOS/独立盲测后，版本才可进入正式信号；其余仅作研究草稿。"
           aside={
             <div className="flex items-center gap-1.5">
               {versions.length > 6 ? (
@@ -1601,6 +1621,11 @@ export function PortfolioBacktestEvolutionPanel({
                       指纹 {ver.code_hash.slice(0, 8)}
                       {ver.note_zh ? ` · ${ver.note_zh}` : ""}
                     </div>
+                    <div className="mt-0.5 text-nano text-muted">
+                      {ver.evidence_run_id
+                        ? `服务端证据 ${ver.evidence_run_id}`
+                        : "无可验证的服务端运行记录"}
+                    </div>
                   </Td>
                   <Td className="text-micro">
                     <div>{ver.universe_ref}</div>
@@ -1626,6 +1651,11 @@ export function PortfolioBacktestEvolutionPanel({
                   </Td>
                   <Td>
                     <Pill tone={verdictMeta(ver.verdict).tone}>{ver.verdict}</Pill>
+                    {ver.verdict_summary_zh ? (
+                      <div className="mt-1 max-w-56 text-nano text-muted">
+                        {ver.verdict_summary_zh}
+                      </div>
+                    ) : null}
                   </Td>
                   <Td>
                     <Pill tone={lifecycleLabel(ver.lifecycle_status).tone}>

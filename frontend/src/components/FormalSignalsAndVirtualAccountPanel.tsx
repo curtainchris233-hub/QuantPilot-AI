@@ -238,9 +238,18 @@ export function FormalSignalsAndVirtualAccountPanel() {
     setSteppingDepId(dep.id);
     try {
       const res = await stepEngineDeployment(dep.id, { lookback_bars: lookbackBars });
+      const hasUniverseFreshnessGap = Boolean(res.universe_freshness?.issues.length);
+      const downgradedToResearch =
+        dep.classification === "FORMAL" && res.classification === "RESEARCH_OBSERVE";
       toast({
-        tone: res.data_blocked ? "danger" : "success",
-        title: res.already_up_to_date ? "水位已是最新（零重复信号）" : "闭合行情水位推进完成",
+        tone: res.data_blocked ? "danger" : hasUniverseFreshnessGap ? "info" : "success",
+        title: res.data_blocked
+          ? "行情不足，正式信号已阻断"
+          : downgradedToResearch
+            ? "冻结股票池存在陈旧行情，已降级为研究观察"
+            : res.already_up_to_date
+              ? "水位已是最新（零重复信号）"
+              : "闭合行情水位推进完成",
         description: res.summary_plain_zh,
       });
       await refreshAll();

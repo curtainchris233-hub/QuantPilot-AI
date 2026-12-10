@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
-import { ArrowUpRight, Star } from "lucide-react";
+import { ArrowUpRight, Square, Star } from "lucide-react";
 import { fetchBars, type ScreenerAnalysisCoverage } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
 import {
@@ -32,7 +32,9 @@ import {
   financialCoverageDisplay,
   nextEarningsLabelZh,
   peTtmStatusLabelZh,
+  scanStageLabel,
   statusLabelZh,
+  type ScreenerScanProgress,
 } from "./screenerHelpers";
 
 /** 结果行迷你走势：只对当前页标的请求真实日线，缺失时留空而不是画假线。 */
@@ -95,6 +97,57 @@ function StatTile({
       <div className="truncate text-nano text-muted">{label}</div>
       <div className="mt-0.5 flex min-w-0 items-baseline gap-1 text-[19px] font-semibold leading-7 tracking-tight text-ink">
         {children}
+      </div>
+    </div>
+  );
+}
+
+function BackgroundScanProgress({
+  progress,
+  onCancel,
+}: {
+  progress: ScreenerScanProgress;
+  onCancel: () => Promise<void>;
+}) {
+  const total = Math.max(1, progress.total);
+  const done = Math.max(0, Math.min(progress.done, total));
+  const pct = Math.min(100, Math.round((done / total) * 100));
+  return (
+    <div
+      className="mx-4 mt-2 rounded-subcard border border-accent/25 bg-accent/6 px-3 py-2"
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-micro font-semibold text-ink">{scanStageLabel(progress.stage)}</div>
+          <div className="mt-0.5 text-nano text-muted">
+            全池扫描在后台运行，可离开本页；当前进度
+            <span className="num ml-1 font-semibold text-inkSoft">
+              {done} / {total}（{pct}%）
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void onCancel()}
+          className="pressable inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line bg-panelSolid px-2 text-nano font-medium text-inkSoft hover:border-negative/40 hover:text-negative"
+        >
+          <Square className="h-3 w-3 fill-current" aria-hidden />
+          停止扫描
+        </button>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="股票池后台扫描进度"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        className="mt-1.5 h-1.5 overflow-hidden rounded-pill bg-line"
+      >
+        <div
+          className="h-full rounded-pill bg-accent transition-[width] duration-300"
+          style={{ width: `${pct}%` }}
+        />
       </div>
     </div>
   );
@@ -171,6 +224,8 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
   const {
     result,
     busy,
+    scanProgress,
+    cancelScan,
     stats,
     analysisCoverage,
     excludedRows,
@@ -294,6 +349,10 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
         </StatTile>
       </div>
 
+      {scanProgress ? (
+        <BackgroundScanProgress progress={scanProgress} onCancel={cancelScan} />
+      ) : null}
+
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-1">
         <MotionTabs<ScreenerTab>
           variant="underline"
@@ -321,7 +380,7 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
         </div>
       ) : null}
 
-      {result.state === "idle" || result.state === "loading" ? (
+      {!scanProgress && (result.state === "idle" || result.state === "loading") ? (
         <LoadingBlock label={`正在扫描${activePoolLabel}的行情与三维评分…`} rows={6} />
       ) : null}
 

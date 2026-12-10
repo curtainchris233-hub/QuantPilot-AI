@@ -4,6 +4,11 @@
   "main": "cloudflare-edge-worker.mjs",
   "compatibility_date": "2025-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "BACKEND_URL": "https://quantpilot-backend-production.up.railway.app",
+    "PUBLIC_BACKEND_COMPUTE": "true",
+    "COMPUTE_REQUIRE_BACKEND": "true"
+  },
   "assets": {
     "directory": "cf-assets",
     "binding": "ASSETS",

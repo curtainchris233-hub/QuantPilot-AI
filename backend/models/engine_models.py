@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
 
 from database import Base
 
@@ -69,6 +69,26 @@ class EngineSignalSubscription(Base):
     total_runs = Column(Integer, nullable=False, default=0)
     total_triggers = Column(Integer, nullable=False, default=0)
     last_evaluated_at = Column(DateTime, nullable=True)
+    last_attempt_at = Column(DateTime, nullable=True)
+    last_success_at = Column(DateTime, nullable=True)
+    last_failure_at = Column(DateTime, nullable=True)
+    last_run_status = Column(String(24), nullable=False, default="NEVER_RUN")
+    last_error_zh = Column(Text, nullable=True)
+    consecutive_failures = Column(Integer, nullable=False, default=0)
+    #: 条件规则订阅的策略版本冻结快照。创建订阅或显式升级时写入，
+    #: 之后评估只读快照，不再跟随 EngineStrategySource 的最新源码，
+    #: 避免用户编辑策略后历史提醒悄悄漂移到新规则。
+    source_code_snapshot = Column(Text, nullable=True)
+    #: 冻结快照编译后的 DSL code_hash，用于界面判断"快照是否已落后于当前策略源"。
+    source_code_hash = Column(String(64), nullable=True)
+    #: 冻结时刻策略源的 updated_at，仅作审计展示，不参与评估。
+    snapshot_source_updated_at = Column(DateTime, nullable=True)
+    #: FROZEN | LEGACY_LIVE_SOURCE | NOT_APPLICABLE（历史行允许为 NULL，由读取方推导）
+    snapshot_status = Column(String(32), nullable=True)
+    #: 订阅固化的股票池范围：full = 标的池全量，limited = 按顺序取前 scope_limit 只。
+    #: 与策略源码快照一样在创建/升级时冻结，评估时只读，避免同一规则在不同入口看到不同标的。
+    scope_mode = Column(String(16), nullable=True)
+    scope_limit = Column(Integer, nullable=True)
     last_summary_zh = Column(Text, nullable=True)
     created_at = Column(DateTime, nullable=False, default=_utcnow_naive)
     updated_at = Column(DateTime, nullable=False, default=_utcnow_naive, onupdate=_utcnow_naive)
@@ -78,6 +98,13 @@ class EngineSignalTriggerLog(Base):
     """Audit log of signals emitted by subscriptions or scheduled scans (strictly signal-only)."""
 
     __tablename__ = "engine_signal_trigger_logs"
+    __table_args__ = (
+        Index(
+            "uq_engine_signal_trigger_dedupe_key",
+            "dedupe_key",
+            unique=True,
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     subscription_id = Column(Integer, nullable=True, index=True)
@@ -88,6 +115,9 @@ class EngineSignalTriggerLog(Base):
     direction = Column(String(16), nullable=False, default="BUY")  # BUY | SELL | WATCH | EXIT_RISK
     trigger_price = Column(Float, nullable=True)
     bar_label = Column(String(32), nullable=True)
+    # Nullable for safe migration of historical rows. All new trigger logs receive a
+    # deterministic key so concurrent scheduler workers cannot insert the same event.
+    dedupe_key = Column(String(64), nullable=True)
     title_zh = Column(String(200), nullable=False)
     reason_zh = Column(Text, nullable=True)
     invalidation_hint_zh = Column(Text, nullable=True)
@@ -123,6 +153,18 @@ class EngineStrategyVersion(Base):
     metrics_oos_json = Column(Text, nullable=True)
     metrics_holdout_json = Column(Text, nullable=True)
     metrics_full_json = Column(Text, nullable=True)
+    #: 服务端研究台账中的运行编号。版本指标只能由该运行重新解析；
+    #: 历史行没有该字段时自动失去正式信号准入资格。
+    evidence_run_id = Column(String(64), nullable=True, index=True)
+    #: 证据运行时的数据与执行配置。正式部署不得在冻结后静默替换这些输入。
+    evidence_dataset_fingerprint = Column(String(64), nullable=True)
+    evidence_config_fingerprint = Column(String(64), nullable=True)
+    evidence_config_json = Column(Text, nullable=True)
+    evidence_execution_config_fingerprint = Column(String(64), nullable=True)
+    evidence_execution_config_json = Column(Text, nullable=True)
+    evidence_universe_symbols_json = Column(Text, nullable=True)
+    evidence_data_source = Column(String(32), nullable=True)
+    evidence_data_as_of = Column(String(32), nullable=True)
     verdict = Column(String(24), nullable=False, default="WARN", index=True)  # PASS | WARN | REJECT
     verdict_summary_zh = Column(Text, nullable=True)
     lifecycle_status = Column(

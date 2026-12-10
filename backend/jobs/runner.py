@@ -700,111 +700,34 @@ class LocalJobManager:
         return res, verdict, total_cells
 
     def _execute_screener_scan_job(self, handle: _ActiveJobHandle) -> Tuple[Dict[str, Any], str, int]:
-        from api.screener import _build_primary_driver_zh, _resolve_target_universe
-        from data_gateway.gateway import gateway
-        from data_gateway.symbols import resolve_symbol_identity
-        from scoring.fusion import ScoreFusionEngine
+        from api.screener import ScreenerScanCancelled, execute_screener_scan
 
+        # The synchronous page route and the durable job use the exact same scan
+        # implementation. This prevents async results from drifting on coverage,
+        # provenance, exclusions, and ranking fields.
         filters = dict(handle.payload or {})
-        target_symbols, pool_id, pool_label = _resolve_target_universe(filters)
-        total_syms = max(1, len(target_symbols))
-        self._update_running_progress(handle, stage="SCANNING_UNIVERSE", progress_done=0, progress_total=total_syms)
-
-        min_inv = float(filters["min_investment_score"]) if filters.get("min_investment_score") is not None else None
-        min_tim = float(filters["min_timing_score"]) if filters.get("min_timing_score") is not None else None
-        max_risk = float(filters["max_risk_score"]) if filters.get("max_risk_score") is not None else None
-        min_comp = float(filters["min_composite_score"]) if filters.get("min_composite_score") is not None else None
-        max_pe = float(filters["max_pe"]) if filters.get("max_pe") is not None else None
-
-        all_items: List[Dict[str, Any]] = []
-        matched_items: List[Dict[str, Any]] = []
-        errors: List[Dict[str, str]] = []
-
-        for idx, sym in enumerate(target_symbols, start=1):
-            if handle.cancel_event.wait(0.01):
-                raise _JobCancelledException()
-            try:
-                ident = resolve_symbol_identity(sym)
-                canon = ident["canonical"]
-                quote = gateway.get_quote(canon)
-                price = quote.get("price")
-                if not isinstance(price, (int, float)) or float(price) <= 0:
-                    bars_fb = self._load_bars_for_job(handle, symbol=canon, period="1y", interval="1d")
-                    if bars_fb:
-                        price = float(bars_fb[-1]["close"])
-                        quote = {
-                            **quote,
-                            "price": price,
-                            "quality_status": quote.get("quality_status") or "STALE",
-                        }
-                if not isinstance(price, (int, float)) or float(price) <= 0:
-                    errors.append({"symbol": canon, "reason": "QUOTE_UNAVAILABLE"})
-                else:
-                    scores = ScoreFusionEngine.evaluate_symbol(
-                        canon, save_to_db=False, _prefetched={"quote": quote}
-                    )
-                    inv_s = float(scores["investment_score"])
-                    tim_s = float(scores["timing_score"])
-                    rsk_s = float(scores["risk_score"])
-                    comp_s = float(scores["composite_score"])
-                    is_crypto = ident["market"] == "crypto"
-                    fund_sum = scores.get("fundamentals_summary") or {}
-                    pe_val = None if is_crypto else (fund_sum.get("pe_ttm") or quote.get("pe_ratio"))
-                    inv_status = ((scores.get("provenance") or {}).get("investment") or {}).get("status")
-                    item = {
-                        "symbol": canon,
-                        "name": quote.get("name") or scores.get("name") or canon,
-                        "market": ident["market"],
-                        "currency": quote.get("currency") or ident["currency"],
-                        "price": round(float(price), 4),
-                        "pe_ratio": round(float(pe_val), 2) if isinstance(pe_val, (int, float)) else None,
-                        "investment_score": inv_s,
-                        "timing_score": tim_s,
-                        "risk_score": rsk_s,
-                        "composite_score": comp_s,
-                        "primary_driver_zh": _build_primary_driver_zh(
-                            inv_s, tim_s, rsk_s, comp_s, is_crypto, inv_status
-                        ),
-                    }
-                    all_items.append(item)
-                    passes = (
-                        (min_inv is None or inv_s >= min_inv)
-                        and (min_tim is None or tim_s >= min_tim)
-                        and (max_risk is None or rsk_s <= max_risk)
-                        and (min_comp is None or comp_s >= min_comp)
-                        and (max_pe is None or (item["pe_ratio"] is not None and item["pe_ratio"] <= max_pe))
-                    )
-                    if passes:
-                        matched_items.append(item)
-            except Exception as exc:
-                errors.append({"symbol": sym, "reason": _sanitize_error_message(exc)[1]})
-
-            self._update_running_progress(
-                handle,
-                stage="SCANNING_UNIVERSE",
-                progress_done=idx,
-                progress_total=total_syms,
+        try:
+            result_obj = execute_screener_scan(
+                filters,
+                progress_cb=lambda done, total, stage: self._update_running_progress(
+                    handle,
+                    stage=stage,
+                    progress_done=done,
+                    progress_total=total,
+                ),
+                cancel_check=lambda: handle.cancel_event.is_set(),
             )
+        except ScreenerScanCancelled as exc:
+            raise _JobCancelledException() from exc
 
-        matched_items.sort(key=lambda r: float(r.get("composite_score") or 0.0), reverse=True)
-        all_items.sort(key=lambda r: float(r.get("composite_score") or 0.0), reverse=True)
+        matched_count = int(result_obj.get("matches_count") or 0)
+        all_count = int(result_obj.get("evaluated_count") or 0)
         verdict = (
             "INSUFFICIENT_EVIDENCE"
-            if not all_items
-            else ("RESEARCH_ONLY" if not matched_items else "CONTINUE_RESEARCH")
+            if all_count == 0
+            else ("RESEARCH_ONLY" if matched_count == 0 else "CONTINUE_RESEARCH")
         )
-        res_out = {
-            "status": "PARTIAL" if errors else "OK",
-            "pool": {"id": pool_id, "label_zh": pool_label, "total_symbols": len(target_symbols)},
-            "total_scanned": len(target_symbols),
-            "evaluated_count": len(all_items),
-            "failed_count": len(errors),
-            "matches_count": len(matched_items),
-            "items": matched_items,
-            "all_items": all_items,
-            "errors": errors,
-        }
-        return res_out, verdict, total_syms
+        return result_obj, verdict, max(1, int(result_obj.get("total_scanned") or 1))
 
     def _execute_ml_evaluate_job(self, handle: _ActiveJobHandle) -> Tuple[Dict[str, Any], str, int]:
         from data_gateway.symbols import resolve_symbol_identity
@@ -855,6 +778,7 @@ class LocalJobManager:
         self, handle: _ActiveJobHandle
     ) -> Tuple[Dict[str, Any], Optional[str], int]:
         from engine.portfolio_runner import execute_portfolio_backtest_request
+        from engine.universe_scope import MAX_SCOPE_LIMIT
 
         payload = dict(handle.payload or {})
         self._update_running_progress(handle, stage="PREPARING_PORTFOLIO", progress_done=0, progress_total=3)
@@ -870,7 +794,7 @@ class LocalJobManager:
         try:
             res = execute_portfolio_backtest_request(
                 payload,
-                max_symbols_cap=120,
+                max_symbols_cap=MAX_SCOPE_LIMIT,
                 progress_cb=_prog,
                 cancel_check=lambda: handle.cancel_event.is_set(),
             )

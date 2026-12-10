@@ -295,6 +295,134 @@ def run_walk_forward_validation(
     }
 
 
+def compute_cpcv_pbo_from_returns(
+    returns_matrix: Any,
+    *,
+    periods_per_year: int = 252,
+    risk_free_rate: float = 0.03,
+    n_folds: int = 6,
+    n_test_folds: int = 2,
+    purged_size: int = 3,
+    embargo_size: int = 3,
+) -> Dict[str, Any]:
+    """Compute CSCV probability of backtest overfitting from a ``T x M`` return matrix.
+
+    Each column is one candidate configuration and each row is one aligned bar.
+    The helper is strategy-agnostic so portfolio evolution and single-asset
+    validation share the same statistical definition.
+    """
+    from skfolio.model_selection import CombinatorialPurgedCV
+
+    matrix = np.asarray(returns_matrix, dtype=float)
+    if matrix.ndim != 2:
+        return {
+            "success": False,
+            "pbo": None,
+            "reason": "收益矩阵必须为 T×M 二维数组。",
+        }
+    if matrix.shape[0] < 90:
+        return {
+            "success": False,
+            "pbo": None,
+            "reason": f"样本长度不足（{matrix.shape[0]} < 90），无法执行 CPCV/PBO。",
+        }
+    if matrix.shape[1] < 2:
+        return {
+            "success": False,
+            "pbo": None,
+            "reason": "候选配置少于 2 个，无法估计选择偏差。",
+        }
+    if not np.isfinite(matrix).all():
+        return {
+            "success": False,
+            "pbo": None,
+            "reason": "收益矩阵包含空值或非有限值。",
+        }
+
+    t_obs, m_cfg = matrix.shape
+    ppy = max(12, int(periods_per_year or 252))
+    per_bar_rf = (1.0 + float(risk_free_rate)) ** (1.0 / ppy) - 1.0
+    eff_folds = min(max(4, int(n_folds)), 8)
+    eff_test = min(max(2, int(n_test_folds)), eff_folds - 2)
+    cv = CombinatorialPurgedCV(
+        n_folds=eff_folds,
+        n_test_folds=eff_test,
+        purged_size=max(1, min(int(purged_size), t_obs // 30)),
+        embargo_size=max(1, min(int(embargo_size), t_obs // 30)),
+    )
+
+    def _column_sharpes(subset: np.ndarray) -> np.ndarray:
+        excess = subset - per_bar_rf
+        mean = np.mean(excess, axis=0)
+        std = np.std(excess, axis=0, ddof=1)
+        return np.divide(
+            mean,
+            std,
+            out=np.zeros_like(mean),
+            where=std > 1e-12,
+        ) * math.sqrt(ppy)
+
+    logits: List[float] = []
+    target_oos_sharpes: List[float] = []
+    is_best_oos_sharpes: List[float] = []
+    for train_idx, test_ids in cv.split(matrix):
+        test_idx = (
+            np.concatenate(test_ids)
+            if isinstance(test_ids, list)
+            else np.asarray(test_ids)
+        )
+        if len(train_idx) < 20 or len(test_idx) < 15:
+            continue
+        train_sharpes = _column_sharpes(matrix[train_idx])
+        test_sharpes = _column_sharpes(matrix[test_idx])
+        target_oos_sharpes.append(float(test_sharpes[0]))
+        best_cfg = int(np.argmax(train_sharpes))
+        best_oos = float(test_sharpes[best_cfg])
+        is_best_oos_sharpes.append(best_oos)
+        less_or_equal = float(np.sum(test_sharpes <= best_oos))
+        omega = max(
+            1.0 / (m_cfg + 1.0),
+            min(m_cfg / (m_cfg + 1.0), less_or_equal / (m_cfg + 1.0)),
+        )
+        logits.append(math.log(omega / (1.0 - omega)))
+
+    if not target_oos_sharpes:
+        return {
+            "success": False,
+            "pbo": None,
+            "reason": "CPCV 净化切分后测试折样本不足。",
+        }
+
+    pbo = (
+        round(float(np.mean([1.0 if value <= 0.0 else 0.0 for value in logits])), 4)
+        if logits
+        else 0.5
+    )
+    return {
+        "success": True,
+        "engine": "skfolio.CombinatorialPurgedCV",
+        "n_folds": eff_folds,
+        "n_test_folds": eff_test,
+        "n_combinations": len(target_oos_sharpes),
+        "n_configs_tested": m_cfg,
+        "n_observations": t_obs,
+        "pbo": pbo,
+        "pbo_pct": round(pbo * 100.0, 2),
+        "logit_median": round(float(np.median(logits)), 3) if logits else 0.0,
+        "cpcv_mean_oos_sharpe": round(float(np.mean(target_oos_sharpes)), 3),
+        "cpcv_positive_oos_pct": round(
+            100.0
+            * float(np.mean([1.0 if value > 0.0 else 0.0 for value in target_oos_sharpes])),
+            1,
+        ),
+        "is_best_mean_oos_sharpe": (
+            round(float(np.mean(is_best_oos_sharpes)), 3)
+            if is_best_oos_sharpes
+            else round(float(np.mean(target_oos_sharpes)), 3)
+        ),
+    }
+
+
 def run_cpcv_pbo_validation(
     *,
     symbol: str,
@@ -398,81 +526,16 @@ def run_cpcv_pbo_validation(
 
     min_t = min(len(v) for v in ret_cols)
     ret_mat = np.column_stack([v[-min_t:] for v in ret_cols])  # shape (T, M)
-    t_obs, m_cfg = ret_mat.shape
-
     mkt = normalize_market_code(symbol)
-    ppy = periods_per_year_for(mkt, interval)
-    rf_bar = (1.0 + risk_free_rate_for(mkt)) ** (1.0 / ppy) - 1.0
-
-    eff_folds = n_folds if t_obs >= 120 else 5
-    eff_test = min(n_test_folds, eff_folds - 2)
-    cv = CombinatorialPurgedCV(
-        n_folds=eff_folds,
-        n_test_folds=eff_test,
-        purged_size=max(1, min(purged_size, t_obs // 30)),
-        embargo_size=max(1, min(embargo_size, t_obs // 30)),
+    return compute_cpcv_pbo_from_returns(
+        ret_mat,
+        periods_per_year=periods_per_year_for(mkt, interval),
+        risk_free_rate=risk_free_rate_for(mkt),
+        n_folds=n_folds,
+        n_test_folds=n_test_folds,
+        purged_size=purged_size,
+        embargo_size=embargo_size,
     )
-
-    def _col_sharpes(sub: np.ndarray) -> np.ndarray:
-        ex = sub - rf_bar
-        mu = np.mean(ex, axis=0)
-        sd = np.std(ex, axis=0, ddof=1)
-        return np.divide(mu, sd, out=np.zeros_like(mu), where=sd > 1e-12) * math.sqrt(ppy)
-
-    logits: List[float] = []
-    target_oos_sharpes: List[float] = []
-    is_best_oos_sharpes: List[float] = []
-
-    for train_idx, test_ids in cv.split(ret_mat):
-        # `CombinatorialPurgedCV.split` yields `test_ids` as list of fold arrays or a single array
-        if isinstance(test_ids, list):
-            test_idx = np.concatenate(test_ids)
-        else:
-            test_idx = np.asarray(test_ids)
-        if len(train_idx) < 20 or len(test_idx) < 15:
-            continue
-
-        s_train = _col_sharpes(ret_mat[train_idx])
-        s_test = _col_sharpes(ret_mat[test_idx])
-        target_oos_sharpes.append(float(s_test[0]))
-
-        if m_cfg >= 2:
-            best_m = int(np.argmax(s_train))
-            best_oos = float(s_test[best_m])
-            is_best_oos_sharpes.append(best_oos)
-            # Relative OOS rank omega in (1/(M+1), M/(M+1))
-            less_or_eq = float(np.sum(s_test <= best_oos))
-            omega = max(1.0 / (m_cfg + 1.0), min(m_cfg / (m_cfg + 1.0), less_or_eq / (m_cfg + 1.0)))
-            logits.append(math.log(omega / (1.0 - omega)))
-
-    if not target_oos_sharpes:
-        return {
-            "success": False,
-            "pbo": None,
-            "cpcv_mean_oos_sharpe": None,
-            "reason": "CPCV 净化切分后测试折样本不足。",
-        }
-
-    # Note: in Bailey et al. (2016), omega < 0.5 <=> logit <= 0 means IS-winner underperformed median OOS
-    pbo = round(float(np.mean([1.0 if lg <= 0.0 else 0.0 for lg in logits])), 4) if logits else 0.5
-    logit_med = round(float(np.median(logits)), 3) if logits else 0.0
-    mean_oos_s = round(float(np.mean(target_oos_sharpes)), 3)
-    pos_oos_pct = round(float(np.mean([1.0 if s > 0.0 else 0.0 for s in target_oos_sharpes]) * 100.0), 1)
-
-    return {
-        "success": True,
-        "engine": "skfolio.CombinatorialPurgedCV",
-        "n_folds": eff_folds,
-        "n_test_folds": eff_test,
-        "n_combinations": len(target_oos_sharpes),
-        "n_configs_tested": m_cfg,
-        "pbo": pbo,
-        "pbo_pct": round(pbo * 100.0, 2),
-        "logit_median": logit_med,
-        "cpcv_mean_oos_sharpe": mean_oos_s,
-        "cpcv_positive_oos_pct": pos_oos_pct,
-        "is_best_mean_oos_sharpe": round(float(np.mean(is_best_oos_sharpes)), 3) if is_best_oos_sharpes else mean_oos_s,
-    }
 
 
 def ledoit_wolf_shrinkage_covariance(returns_matrix: np.ndarray) -> Tuple[np.ndarray, float]:

@@ -22,6 +22,7 @@ import {
   type EngineSignalConfigItem,
   type EngineSignalOptimizeResponse,
   type EngineSignalScanResponse,
+  type EngineSignalSubscriptionItem,
   type EngineSubscriptionsListResponse,
   type EngineUniverseGroup,
 } from "@/lib/api";
@@ -38,10 +39,22 @@ import {
   TableWrap,
   Td,
   Th,
+  formatDateTime,
   fmtNumber,
 } from "@/components/ui";
 import { useToast } from "@/components/motion";
 import { useViewer } from "@/lib/viewer";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
+
+function subscriptionScheduleMeta(sub: EngineSignalSubscriptionItem): {
+  label: string;
+  tone: "neutral" | "accent" | "positive" | "negative";
+} {
+  if (sub.last_run_status === "RUNNING") return { label: "正在扫描", tone: "accent" };
+  if (sub.last_run_status === "SUCCEEDED") return { label: "上次成功", tone: "positive" };
+  if (sub.last_run_status === "FAILED") return { label: "上次失败", tone: "negative" };
+  return { label: "等待首次运行", tone: "neutral" };
+}
 
 export function UnifiedSignalHubPanel() {
   const { toast } = useToast();
@@ -453,9 +466,11 @@ export function UnifiedSignalHubPanel() {
                   {(["1d", "5d", "10d", "20d"] as const).map((h) => {
                     const st = btRes.horizons[h];
                     if (!st) return null;
+                    const winRateText = formatWinRateText(st.win_rate_pct, st.sample_count);
                     return (
                       <Badge key={h} tone="neutral">
-                        持仓 {st.horizon_days}日：胜率 {st.win_rate_pct ?? "—"}% · 均值{" "}
+                        持仓 {st.horizon_days}日：胜率{" "}
+                        {winRateText ?? `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`} · 均值{" "}
                         {st.avg_return_pct !== null ? `${st.avg_return_pct > 0 ? "+" : ""}${st.avg_return_pct}%` : "—"} · 盈亏比{" "}
                         {st.profit_factor ?? "—"}
                       </Badge>
@@ -481,25 +496,34 @@ export function UnifiedSignalHubPanel() {
                         {optRes.best_candidate.rule_plain_zh}
                       </div>
                       <div className="mt-0.5 text-muted">
-                        样本外胜率 {optRes.best_candidate.oos_win_rate_pct ?? "—"}% · 平均净收益{" "}
+                        样本外胜率{" "}
+                        {formatWinRateText(
+                          optRes.best_candidate.oos_win_rate_pct,
+                          optRes.best_candidate.oos_samples,
+                        ) ?? `样本不足（<${optRes.min_oos_samples_for_improvement} 笔）`}{" "}
+                        · 平均净收益{" "}
                         {optRes.best_candidate.oos_avg_return_pct ?? "—"}% · 盈亏比 {optRes.best_candidate.oos_profit_factor ?? "—"}
                       </div>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      loading={savingCfg}
-                      onClick={() =>
-                        handleSaveConfig(
-                          optRes.best_candidate!.params,
-                          "optimized_override",
-                          `Walk-Forward 寻优写回（OOS 胜率 ${optRes.best_candidate!.oos_win_rate_pct ?? "—"}%）`,
-                        )
-                      }
-                      icon={<Save className="h-3.5 w-3.5" />}
-                    >
-                      一键应用最优参数全站生效
-                    </Button>
+                    {optRes.improved_oos &&
+                    optRes.best_candidate.oos_samples >= optRes.min_oos_samples_for_improvement ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={savingCfg}
+                        disabled={!canMutate}
+                        onClick={() =>
+                          handleSaveConfig(
+                            optRes.best_candidate!.params,
+                            "optimized_override",
+                            `Walk-Forward 寻优写回（OOS 样本 ${optRes.best_candidate!.oos_samples} 笔 · 胜率 ${formatWinRateText(optRes.best_candidate!.oos_win_rate_pct, optRes.best_candidate!.oos_samples) ?? "不可用"}）`,
+                          )
+                        }
+                        icon={<Save className="h-3.5 w-3.5" />}
+                      >
+                        一键应用最优参数全站生效
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -525,19 +549,60 @@ export function UnifiedSignalHubPanel() {
           />
         ) : (
           <div className="divide-y divide-line">
-            {subsData.subscriptions.map((sub) => (
+            {subsData.subscriptions.map((sub) => {
+              const schedule = subscriptionScheduleMeta(sub);
+              return (
               <div key={sub.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-micro">
-                <div>
-                  <div className="flex items-center gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Pill tone={sub.status === "RUNNING" ? "positive" : "neutral"}>
                       {sub.status === "RUNNING" ? "监控中" : "已暂停"}
                     </Pill>
-                    <span className="font-semibold text-ink">{sub.name_zh}</span>
+                    <Pill tone={schedule.tone}>{schedule.label}</Pill>
+                    <span
+                      className="min-w-0 whitespace-normal break-words font-semibold leading-snug text-ink"
+                      title={sub.name_zh}
+                    >
+                      {sub.name_zh}
+                    </span>
                     <Badge tone="neutral">{sub.timeframe}</Badge>
                   </div>
-                  <div className="mt-0.5 text-nano text-muted">
+                  <div className="mt-0.5 whitespace-normal break-words text-nano leading-snug text-muted">
                     {sub.last_summary_zh || `目标池：${sub.universe_ref} · 累计运行 ${sub.total_runs} 次，触发 ${sub.total_triggers} 条`}
                   </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-nano text-muted">
+                    <span>
+                      最近成功：
+                      <span className="num text-inkSoft">
+                        {sub.last_success_at ? formatDateTime(sub.last_success_at) : "尚未成功"}
+                      </span>
+                    </span>
+                    <span>
+                      最近失败：
+                      <span className="num text-inkSoft">
+                        {sub.last_failure_at ? formatDateTime(sub.last_failure_at) : "无"}
+                      </span>
+                    </span>
+                    <span>
+                      下次计划：
+                      <span className="num text-inkSoft">
+                        {sub.status === "PAUSED"
+                          ? "任务已暂停"
+                          : sub.next_run_at
+                            ? formatDateTime(sub.next_run_at)
+                            : "首次运行时间待调度"}
+                      </span>
+                    </span>
+                  </div>
+                  {sub.last_run_status === "FAILED" ? (
+                    <div className="mt-1 rounded-control border border-negative/30 bg-negativeSoft/30 px-2 py-1 text-nano text-negative">
+                      上次运行失败
+                      {(sub.consecutive_failures || 0) > 1
+                        ? `（连续 ${sub.consecutive_failures} 次）`
+                        : ""}
+                      ：{sub.last_error_zh || "未返回错误摘要"}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Button
@@ -575,7 +640,8 @@ export function UnifiedSignalHubPanel() {
                   </Button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>

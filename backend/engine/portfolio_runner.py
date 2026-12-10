@@ -18,9 +18,18 @@ import database
 from backtest.runtime_health import ensure_backtest_runtime
 from data_gateway.gateway import gateway
 from engine.dsl_compiler import compile_strategy_dsl
+from engine.evidence_provenance import (
+    build_strategy_evidence_envelope,
+    compute_prepared_dataset_fingerprint,
+)
 from engine.evolution import run_strategy_evolution
 from engine.portfolio_backtester import prepare_portfolio_data, run_portfolio_backtest
-from engine.universe_resolver import resolve_universe
+from engine.universe_scope import (
+    SCOPE_MODE_FULL,
+    SCOPE_MODE_LIMITED,
+    resolve_universe_scope,
+    scope_declaration_from_spec,
+)
 from library.catalog import get_library_item
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 
@@ -36,6 +45,14 @@ def _runtime_evidence(health: Mapping[str, Any]) -> Dict[str, Any]:
         key: health.get(key)
         for key in ("status", "checked_at_utc", "python_version", "dependencies")
     }
+
+
+def _market_data_source(payload: Mapping[str, Any]) -> str:
+    return (
+        "CLIENT_OVERRIDE"
+        if bool(payload.get("bars_by_symbol")) or bool(payload.get("benchmark_bars"))
+        else "SERVER_MARKET_DATA"
+    )
 
 
 def _attach_portfolio_identity(
@@ -239,6 +256,13 @@ def resolve_strategy_input(payload: Mapping[str, Any]) -> Dict[str, Any]:
     interval = str(payload.get("interval") or "1d").strip().lower()
     if interval in ("1h", "60m"):
         interval = "60m"
+    scope_mode: Optional[str] = None
+    scope_limit: Optional[int] = None
+    if kind == "dsl_cross_section":
+        # The rule itself declares the scope, so screening / backtesting / alerting /
+        # virtual paper runs cannot silently compute over different symbol sets.
+        scope_mode = compiled.scope_mode
+        scope_limit = compiled.scope_limit
     return {
         "kind": kind,
         "source_code": source_code,
@@ -247,6 +271,8 @@ def resolve_strategy_input(payload: Mapping[str, Any]) -> Dict[str, Any]:
         "benchmark_symbol": benchmark_symbol,
         "interval": interval,
         "params": merged_params,
+        "scope_mode": scope_mode,
+        "scope_limit": scope_limit,
         "source_id": int(source_id) if source_id is not None else None,
         "template_id": template_id,
     }
@@ -288,7 +314,8 @@ def _resolve_and_prepare_data(
     max_symbols_cap: int = 35,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
-):
+    strategy_scope: Optional[Tuple[Optional[str], Optional[int]]] = None,
+) -> Tuple[Any, str, Any, Dict[str, Any]]:
     period = str(payload.get("period") or "2y").strip().lower()
     if period not in ("6mo", "1y", "2y", "3y", "5y", "10y"):
         period = "2y"
@@ -296,7 +323,6 @@ def _resolve_and_prepare_data(
     custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
     if isinstance(custom_symbols, str):
         custom_symbols = [s.strip() for s in custom_symbols.replace(";", ",").split(",") if s.strip()]
-    max_syms = max(1, min(int(payload.get("max_symbols") or max_symbols_cap), max_symbols_cap))
 
     bars_override = payload.get("bars_by_symbol")
     bench_override = payload.get("benchmark_bars")
@@ -304,13 +330,39 @@ def _resolve_and_prepare_data(
     if isinstance(bars_override, Mapping) and bars_override:
         bars_map = {str(k).strip().upper(): list(v) for k, v in bars_override.items() if v}
         bench_bars = list(bench_override) if isinstance(bench_override, Sequence) else bars_map.get(benchmark_symbol)
-        universe_label = str(payload.get("universe_label_zh") or f"自定义数据池 ({len(bars_map)} 只)")
+        # Caller supplied the exact dataset: the scope is that dataset, in full.
+        scope = resolve_universe_scope(
+            custom_symbols=list(bars_map.keys()),
+            scope_mode=SCOPE_MODE_FULL,
+            ceiling=max(int(max_symbols_cap), len(bars_map)),
+        )
+        universe_label = str(payload.get("universe_label_zh") or scope.label_zh)
+        target_syms = list(scope.members)
     else:
-        target_syms, _norm_ref, universe_label, _name_map = resolve_universe(
+        strategy_mode, strategy_limit = strategy_scope or (None, None)
+        if strategy_mode is not None or strategy_limit is not None:
+            # A saved/frozen strategy owns its scope. Request parameters are transport
+            # settings and must never silently narrow the rule that is being backtested.
+            declared_mode, declared_limit = strategy_mode, strategy_limit
+        else:
+            declared_mode = payload.get("scope_mode")
+            declared_limit = payload.get("scope_limit")
+            if declared_mode is None and declared_limit is None and payload.get("max_symbols") is not None:
+                # Legacy ceiling for inline payloads without a saved rule declaration.
+                declared_limit = int(payload.get("max_symbols"))
+        if declared_mode is None and declared_limit is None:
+            declared_mode, declared_limit = scope_declaration_from_spec(payload.get("source_code"))
+        scope = resolve_universe_scope(
             universe_ref=resolved_universe_ref,
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) else None,
-            max_symbols=max_syms,
+            scope_mode=declared_mode,
+            scope_limit=declared_limit,
+            fallback_mode=SCOPE_MODE_LIMITED,
+            fallback_limit=max_symbols_cap,
+            ceiling=max_symbols_cap,
         )
+        target_syms = list(scope.members)
+        universe_label = scope.label_zh
         if not target_syms:
             raise ValueError(f"标的池「{universe_label}」中没有可用标的。")
         if progress_cb is not None:
@@ -337,7 +389,16 @@ def _resolve_and_prepare_data(
         benchmark_bars=bench_bars,
         min_bars_per_symbol=int(payload.get("min_bars_per_symbol") or 30),
     )
-    return prepared, universe_label
+    missing_bars = [s for s in target_syms if s not in bars_map]
+    coverage = {
+        "symbols_requested": int(scope.resolved_count),
+        "symbols_with_bars": int(len(target_syms) - len(missing_bars)),
+        "symbols_missing_bars": int(len(missing_bars)),
+        "symbols_missing_bars_sample": missing_bars[:20],
+        "symbols_skipped_short_history": list(getattr(prepared, "skipped_symbols", []) or [])[:20],
+        "symbols_evaluated": int(len(getattr(prepared, "ohlcv_by_symbol", {}) or {})),
+    }
+    return prepared, universe_label, scope, coverage
 
 
 def execute_portfolio_backtest_request(
@@ -373,13 +434,14 @@ def execute_portfolio_backtest_request(
     if extra_overlay_syms:
         enriched_payload["_extra_overlay_symbols"] = extra_overlay_syms
 
-    prepared, universe_label = _resolve_and_prepare_data(
+    prepared, universe_label, universe_scope, data_coverage = _resolve_and_prepare_data(
         enriched_payload,
         resolved_universe_ref=strat["universe_ref"],
         benchmark_symbol=strat["benchmark_symbol"],
         max_symbols_cap=max_symbols_cap,
         progress_cb=progress_cb,
         cancel_check=cancel_check,
+        strategy_scope=(strat.get("scope_mode"), strat.get("scope_limit")),
     )
     if progress_cb is not None:
         progress_cb(1, 3, "SIMULATING_PORTFOLIO")
@@ -398,6 +460,25 @@ def execute_portfolio_backtest_request(
         sorted(prepared.ohlcv_by_symbol.keys()),
         prepared.all_dates,
     )
+    dataset_content_fp = compute_prepared_dataset_fingerprint(prepared)
+    data_source = _market_data_source(payload)
+    data_as_of = str(prepared.all_dates[-1]) if prepared.all_dates else None
+    evidence_config = {
+        "config_version": 1,
+        "initial_capital": init_cap,
+        "max_single_weight": max_sw,
+        "stop_loss_pct": stop_pct,
+        "realistic_costs": bool(payload.get("realistic_costs", True)),
+        "cost_multiplier": base_cost_mult,
+        "warmup_bars": warm,
+        "start_date": payload.get("start_date"),
+        "end_date": payload.get("end_date"),
+        "rebalance": reb,
+        "top_n": top_n_val,
+        "weight_scheme": ws,
+        "risk_overlay": risk_overlay_arg,
+        "benchmark_symbol": strat["benchmark_symbol"],
+    }
 
     try:
         res = run_portfolio_backtest(
@@ -483,6 +564,56 @@ def execute_portfolio_backtest_request(
         raise
 
     res["universe_label_zh"] = universe_label
+    res["universe_scope"] = universe_scope.to_dict()
+    res["data_coverage"] = data_coverage
+    stress_return_2x = (res.get("cost_stress_2x") or {}).get("net_return_2x_pct")
+    resolved_overlay = (
+        dict(res.get("risk_overlay") or {})
+        if isinstance(res.get("risk_overlay"), Mapping)
+        else {}
+    )
+    overlay_active = bool(
+        resolved_overlay.get("regime_cash_shield")
+        or resolved_overlay.get("daily_atr_stop_enabled")
+        or resolved_overlay.get("cash_parking_symbol")
+        or float(resolved_overlay.get("target_vol_pct") or 0.0) > 0.0
+    )
+    effective_max_single_weight = (
+        float(resolved_overlay.get("max_single_weight_pct") or 35.0) / 100.0
+        if overlay_active
+        else max_sw
+    )
+    execution_config = {
+        "config_version": 1,
+        "kind": str(strat["kind"]),
+        "interval": str(strat.get("interval") or "1d").lower(),
+        "initial_capital": init_cap,
+        "max_single_weight": effective_max_single_weight,
+        "stop_loss_pct": stop_pct,
+        "realistic_costs": bool(res.get("realistic_costs", True)),
+        "cost_multiplier": base_cost_mult,
+        "warmup_bars": warm,
+        "rebalance": res.get("rebalance"),
+        "top_n": res.get("top_n"),
+        "weight_scheme": res.get("weight_scheme"),
+        "risk_overlay": resolved_overlay,
+        "benchmark_symbol": str(strat["benchmark_symbol"]).upper(),
+    }
+    evidence_envelope = build_strategy_evidence_envelope(
+        kind=strat["kind"],
+        code_hash=str(res.get("code_hash") or ""),
+        params=res.get("params") if isinstance(res.get("params"), Mapping) else strat["params"],
+        interval=strat.get("interval") or "1d",
+        full_metrics=res["metrics"],
+        stress_2x_return_pct=float(stress_return_2x) if stress_return_2x is not None else None,
+        dataset_scope_fingerprint=ds_fp,
+        dataset_content_fingerprint=dataset_content_fp,
+        data_source=data_source,
+        data_as_of=data_as_of,
+        evidence_config=evidence_config,
+        execution_config=execution_config,
+        universe_symbols=sorted(prepared.ohlcv_by_symbol.keys()),
+    )
     trial_rec = record_research_trial(
         run_kind="PORTFOLIO_BACKTEST",
         name_zh=strat["name_zh"],
@@ -493,15 +624,18 @@ def execute_portfolio_backtest_request(
         cost_multiplier=base_cost_mult,
         status="SUCCEEDED",
         summary_zh=res.get("plain_summary_zh"),
-        metrics={
-            "total_return_pct": res["metrics"].get("total_return_pct"),
-            "sharpe_ratio": res["metrics"].get("sharpe_ratio"),
-            "max_drawdown_pct": res["metrics"].get("max_drawdown_pct"),
-            "net_return_2x_pct": res.get("cost_stress_2x", {}).get("net_return_2x_pct"),
-        },
+        metrics=evidence_envelope,
     )
     res["trial_uid"] = trial_rec.get("experiment_uid")
-    data_as_of = str(prepared.all_dates[-1]) if prepared.all_dates else None
+    res["evidence_governance"] = {
+        "experiment_uid": res["trial_uid"],
+        "dataset_scope_fingerprint": ds_fp,
+        "dataset_content_fingerprint": dataset_content_fp,
+        "data_source": data_source,
+        "data_as_of": data_as_of,
+        "evidence_config": evidence_config,
+        "execution_config": execution_config,
+    }
     _attach_portfolio_identity(
         res,
         runtime_health=runtime_health,
@@ -522,17 +656,52 @@ def execute_evolution_request(
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Resolve inputs, fetch data, and run three-stage IS/OOS/Blind Holdout parameter evolution."""
+    from engine.factors.analyzer import compute_dataset_fingerprint
+
     runtime_health = ensure_backtest_runtime()
     strat = resolve_strategy_input(payload)
-    prepared, universe_label = _resolve_and_prepare_data(
+    prepared, universe_label, universe_scope, data_coverage = _resolve_and_prepare_data(
         payload,
         resolved_universe_ref=strat["universe_ref"],
         benchmark_symbol=strat["benchmark_symbol"],
         max_symbols_cap=max_symbols_cap,
         progress_cb=progress_cb,
         cancel_check=cancel_check,
+        strategy_scope=(strat.get("scope_mode"), strat.get("scope_limit")),
     )
     requested_trials = int(payload.get("max_trials") or 16)
+    effective_trials = min(requested_trials, max_trials_cap)
+    search_method = str(payload.get("search_method") or "adaptive_refine")
+    init_cap = float(payload.get("initial_capital") or 100000.0)
+    max_sw = float(payload.get("max_single_weight") or 0.35)
+    realistic_costs = bool(payload.get("realistic_costs", True))
+    base_cost_mult = float(payload.get("cost_multiplier") or 1.0)
+    stop_pct = float(payload["stop_loss_pct"]) if payload.get("stop_loss_pct") else None
+    warm = int(payload.get("warmup_bars") or 30)
+    holdout_top_k = int(payload.get("holdout_top_k") or 3)
+    interval = str(strat.get("interval") or "1d")
+    dataset_scope_fp = compute_dataset_fingerprint(
+        strat["universe_ref"],
+        sorted(prepared.ohlcv_by_symbol.keys()),
+        prepared.all_dates,
+    )
+    dataset_content_fp = compute_prepared_dataset_fingerprint(prepared)
+    data_source = _market_data_source(payload)
+    data_as_of = str(prepared.all_dates[-1]) if prepared.all_dates else None
+    evidence_config = {
+        "config_version": 1,
+        "initial_capital": init_cap,
+        "max_single_weight": max_sw,
+        "realistic_costs": realistic_costs,
+        "cost_multiplier": base_cost_mult,
+        "stop_loss_pct": stop_pct,
+        "warmup_bars": warm,
+        "holdout_top_k": holdout_top_k,
+        "max_trials": effective_trials,
+        "search_method": search_method,
+        "interval": interval,
+        "benchmark_symbol": strat["benchmark_symbol"],
+    }
     res = run_strategy_evolution(
         kind=strat["kind"],
         source_code=strat["source_code"],
@@ -541,34 +710,31 @@ def execute_evolution_request(
         universe_ref=strat["universe_ref"],
         base_params=strat["params"],
         param_space=payload.get("param_space") if isinstance(payload.get("param_space"), Mapping) else None,
-        search_method=str(payload.get("search_method") or "adaptive_refine"),
-        max_trials=min(requested_trials, max_trials_cap),
-        initial_capital=float(payload.get("initial_capital") or 100000.0),
-        max_single_weight=float(payload.get("max_single_weight") or 0.35),
-        realistic_costs=bool(payload.get("realistic_costs", True)),
-        cost_multiplier=float(payload.get("cost_multiplier") or 1.0),
-        stop_loss_pct=float(payload["stop_loss_pct"]) if payload.get("stop_loss_pct") else None,
-        warmup_bars=int(payload.get("warmup_bars") or 30),
-        holdout_top_k=int(payload.get("holdout_top_k") or 3),
+        search_method=search_method,
+        max_trials=effective_trials,
+        initial_capital=init_cap,
+        max_single_weight=max_sw,
+        realistic_costs=realistic_costs,
+        cost_multiplier=base_cost_mult,
+        stop_loss_pct=stop_pct,
+        warmup_bars=warm,
+        holdout_top_k=holdout_top_k,
+        interval=interval,
+        data_source=data_source,
+        dataset_scope_fingerprint=dataset_scope_fp,
+        dataset_content_fingerprint=dataset_content_fp,
+        data_as_of=data_as_of,
+        evidence_config=evidence_config,
         progress_cb=progress_cb,
         cancel_check=cancel_check,
     )
     res["universe_label_zh"] = universe_label
-    try:
-        from engine.factors.analyzer import compute_dataset_fingerprint
-
-        dataset_fp = compute_dataset_fingerprint(
-            strat["universe_ref"],
-            sorted(prepared.ohlcv_by_symbol.keys()),
-            prepared.all_dates,
-        )
-    except Exception:
-        dataset_fp = str(res.get("code_hash") or "")
-    data_as_of = str(prepared.all_dates[-1]) if prepared.all_dates else None
+    res["universe_scope"] = universe_scope.to_dict()
+    res["data_coverage"] = data_coverage
     _attach_evolution_identity(
         res,
         runtime_health=runtime_health,
         data_as_of=data_as_of,
-        dataset_fingerprint=dataset_fp,
+        dataset_fingerprint=dataset_scope_fp,
     )
     return res

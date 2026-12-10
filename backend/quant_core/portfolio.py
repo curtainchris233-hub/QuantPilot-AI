@@ -81,10 +81,10 @@ CONSTRAINT_ORDER: tuple[str, ...] = (
 
 BOOK_SCOPE = "__portfolio__"
 
-#: 组合权重规范化模型标识。部署下单走 `normalize_and_cap_weights`（归一 + 超限回补），
+#: 组合目标模型标识。回测、部署预览与模拟下单统一走 `build_portfolio_target`，
 #: 每条信号把该标识与上限写进 detail_json，事后可以回答"这个仓位是按哪套口径算的"。
 #: 换算法必须同时改这个版本号，否则历史信号会被错误归因。
-NORMALIZATION_MODEL = "normalize_and_cap_weights.v1"
+NORMALIZATION_MODEL = "build_portfolio_target.v1"
 
 
 # ---------------------------------------------------------------------------
@@ -1249,6 +1249,57 @@ def _build_reasons(
     return reasons
 
 
+def build_target_from_weights(
+    as_of: str,
+    weights: Mapping[str, Any],
+    *,
+    spec: PortfolioSpec | None = None,
+    current_weights: Mapping[str, float] | None = None,
+    strategy_id: str = "strategy",
+    scheme: str = "manual",
+) -> PortfolioTarget:
+    """Run absolute strategy weights through the canonical portfolio constraint chain.
+
+    Input weights are treated as target weights rather than ratios that must consume
+    the full account. This keeps unused capital in cash and makes backtests, previews,
+    and virtual execution share the same behavior when a single-symbol cap is hit.
+    """
+    clean: dict[str, float] = {}
+    for raw_symbol, raw_weight in (weights or {}).items():
+        symbol = str(raw_symbol or "").strip()
+        if not symbol:
+            raise ValueError("权重里出现空 symbol")
+        if symbol in clean:
+            raise ValueError(f"权重里 symbol 重复：{symbol}")
+        value = _finite(raw_weight)
+        if value is None:
+            raise ValueError(f"{symbol} 的权重必须是有限数，收到 {raw_weight!r}")
+        if abs(value) > _EPS:
+            clean[symbol] = value
+
+    if not clean:
+        return build_portfolio_target(
+            as_of,
+            [],
+            spec=spec,
+            current_weights=current_weights,
+        )
+
+    gross = sum(abs(value) for value in clean.values())
+    proposal = WeightProposal(
+        strategy_id=strategy_id,
+        scheme=scheme,
+        weights=clean,
+        gross_target=max(1.0, gross),
+    )
+    return build_portfolio_target(
+        as_of,
+        [proposal],
+        spec=spec,
+        current_weights=current_weights,
+    )
+
+
 __all__ = [
     "SCHEMES",
     "CONSTRAINT_ORDER",
@@ -1271,4 +1322,5 @@ __all__ = [
     "normalize_and_cap_weights",
     "NORMALIZATION_MODEL",
     "build_portfolio_target",
+    "build_target_from_weights",
 ]

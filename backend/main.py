@@ -113,11 +113,19 @@ def _run_startup_quote_warmup() -> None:
     try:
         from services.score_cache import warm_scores
 
+        from api.screener import SCREENER_UNIVERSE
         from config import settings as _settings
         from runtime_config import get_runtime_config
 
-        universe = list(get_runtime_config().get("default_universe") or _settings.DEFAULT_UNIVERSE)
-        state = warm_scores(universe)
+        universe = list(
+            dict.fromkeys(
+                [
+                    *(get_runtime_config().get("default_universe") or _settings.DEFAULT_UNIVERSE),
+                    *SCREENER_UNIVERSE,
+                ]
+            )
+        )
+        state = warm_scores(universe, max_workers=4)
         logger.info(
             "Startup score warmup finished (%s/%s evaluated, %s failed).",
             state.get("done", 0),

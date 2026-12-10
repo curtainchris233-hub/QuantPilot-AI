@@ -542,6 +542,9 @@ export type ShadowSessionItem = {
     winning_trades: number;
     losing_trades: number;
     win_rate_pct: number | null;
+    win_rate_sample_sufficient: boolean;
+    min_win_rate_samples: number;
+    effective_min_graduation_trades: number;
     profit_factor: number | null;
     total_return_pct: number;
     graduation_ready: boolean;
@@ -607,6 +610,7 @@ export function createShadowSession(payload: {
   symbol: string;
   strategy_id: string;
   strategy_version_id?: number | null;
+  strategy_params?: Record<string, unknown>;
   track?: "FORMAL_VALIDATION" | "SANDBOX_EXPLORATORY";
   interval?: string;
   initial_capital?: number;
@@ -807,6 +811,8 @@ export type TradeJournalSummary = {
   winning_trades: number;
   losing_trades: number;
   win_rate_pct: number | null;
+  win_rate_sample_sufficient: boolean;
+  min_win_rate_samples: number;
   profit_factor: number | null;
   expectancy_pnl: number | null;
   total_realized_pnl: number;
@@ -825,6 +831,8 @@ export type TradeJournalGroupRow = {
   wins: number;
   losses: number;
   win_rate_pct: number | null;
+  win_rate_sample_sufficient: boolean;
+  min_win_rate_samples: number;
   total_pnl: number;
   avg_pnl_pct: number | null;
   profit_factor: number | null;

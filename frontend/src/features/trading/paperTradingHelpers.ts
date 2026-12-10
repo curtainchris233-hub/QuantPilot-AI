@@ -699,7 +699,10 @@ export function buildFleetAggregate(input: {
         watermark: dep.last_watermark_date ?? null,
         rank: arenaItem?.rank ?? null,
         tierLabel: arenaItem?.arena_tier_label_zh ?? null,
-        fitness: arenaItem ? Number(arenaItem.fitness_score) : null,
+        fitness:
+          arenaItem?.fitness_score != null && Number.isFinite(Number(arenaItem.fitness_score))
+            ? Number(arenaItem.fitness_score)
+            : null,
       };
     })
     .sort((a, b) => b.allocationPct - a.allocationPct);

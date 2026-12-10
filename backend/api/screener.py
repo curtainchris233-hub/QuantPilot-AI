@@ -1,9 +1,9 @@
 import logging
 import os
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException
 
@@ -20,7 +20,8 @@ from scoring.financial_semantics import (
     RISK_INPUT_KEYS,
     RISK_INPUT_LABELS_ZH,
 )
-from scoring.fusion import ScoreFusionEngine, _market_benchmark_symbol
+from scoring.fusion import ScoreFusionEngine, _market_benchmark_symbol, build_score_cache_key
+from services import score_cache
 
 logger = logging.getLogger(__name__)
 
@@ -266,6 +267,11 @@ def _nonzero_or_none(val: Any) -> Optional[float]:
 
 #: 单次扫描的标的数量上限。默认整池扫描；只有调用方显式 max_symbols 才截取。
 MAX_SCAN_SYMBOLS = 1000
+SYNC_SCAN_MAX_SYMBOLS = 35
+
+
+class ScreenerScanCancelled(RuntimeError):
+    """Raised when an asynchronous screener job is cancelled cooperatively."""
 
 
 def _resolve_target_universe(filters: Dict[str, Any]) -> tuple[List[str], str, str]:
@@ -473,12 +479,12 @@ def get_universe():
     }
 
 
-@router.post(
-    "/scan",
-    response_model=ScreenerScanResponse,
-    response_model_exclude_unset=True,
-)
-def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
+def execute_screener_scan(
+    filters: Dict[str, Any],
+    *,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Dict[str, Any]:
     """
     Filters the selected market/theme universe by 3D score, PE and sort order.
 
@@ -502,6 +508,18 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         sort_by = "composite_score"
 
     target_symbols, pool_id, pool_label = _resolve_target_universe(filters)
+    total_symbols = len(target_symbols)
+
+    def _report_progress(done: int, stage: str = "SCANNING_UNIVERSE") -> None:
+        if progress_cb is not None:
+            progress_cb(min(max(0, int(done)), total_symbols), max(1, total_symbols), stage)
+
+    def _raise_if_cancelled() -> None:
+        if cancel_check is not None and cancel_check():
+            raise ScreenerScanCancelled("SCREENER_SCAN_CANCELLED")
+
+    _report_progress(0, "PREPARING_DATA")
+    _raise_if_cancelled()
 
     # Prefetch shared market overview and regional benchmark bars once outside per-symbol evaluation
     try:
@@ -522,6 +540,8 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
                 bench_cache[b_sym] = b_bars or []
         except Exception:
             pass
+    _report_progress(0, "SCANNING_UNIVERSE")
+    _raise_if_cancelled()
 
     def _eval_one(sym: str) -> Dict[str, Any]:
         ident = resolve_symbol_identity(sym)
@@ -539,13 +559,35 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         if canonical != b_sym and b_sym in bench_cache:
             pre["benchmark_bars"] = bench_cache[b_sym]
 
-        asset_class = _resolve_asset_class_override(filters, canonical, ident["market"], pool_id)
-        scores = ScoreFusionEngine.evaluate_symbol(
-            canonical,
-            save_to_db=False,
-            _prefetched=pre,
-            asset_class_override=asset_class,
+        natural_asset_class = _resolve_asset_class_override(
+            {}, canonical, ident["market"], pool_id
         )
+        asset_class = _resolve_asset_class_override(
+            filters, canonical, ident["market"], pool_id
+        )
+        scores = None
+        if asset_class == natural_asset_class:
+            cached = score_cache.get_score(canonical)
+            if cached is not None:
+                cached_fund = cached.get("fundamentals_summary") or {}
+                runtime_sw = (get_runtime_config() or {}).get("scoring_weights") or {}
+                expected_cache_key = build_score_cache_key(canonical, runtime_sw)
+                actual_cache_key = (cached.get("calculation_trace") or {}).get("cache_key")
+                cached_asset_class = str(cached_fund.get("asset_class") or "").strip().lower()
+                if (
+                    actual_cache_key == expected_cache_key
+                    and cached_asset_class == natural_asset_class
+                ):
+                    scores = cached
+        if scores is None:
+            scores = ScoreFusionEngine.evaluate_symbol(
+                canonical,
+                save_to_db=False,
+                _prefetched=pre,
+                asset_class_override=asset_class,
+            )
+            if asset_class == natural_asset_class:
+                score_cache.put_score(canonical, scores)
         fund_sum = scores.get("fundamentals_summary") or {}
         is_crypto = ident["market"] == "crypto"
         is_non_corporate = asset_class in {"crypto", "etf", "fund", "index"}
@@ -769,24 +811,75 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         max_workers = min(4, len(target_symbols))
     raw_outcomes: List[Dict[str, Any]] = []
     if use_threads:
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            fut_map = {pool.submit(_eval_one, s): s for s in target_symbols}
-            ordered_res: Dict[str, Dict[str, Any]] = {}
-            for fut in as_completed(fut_map):
-                sym_k = fut_map[fut]
-                try:
-                    ordered_res[sym_k] = fut.result()
-                except Exception as exc:
-                    logger.warning("Screener evaluation failed for %s: %s", sym_k, exc)
-                    ordered_res[sym_k] = {"_kind": "error", "symbol": sym_k, "message": f"评估失败：{type(exc).__name__}"}
-            raw_outcomes = [ordered_res[s] for s in target_symbols]
+        pool = ThreadPoolExecutor(max_workers=max_workers)
+        ordered_res: List[Optional[Dict[str, Any]]] = [None] * total_symbols
+        pending: Dict[Any, int] = {}
+        next_index = 0
+        try:
+            def _submit_next() -> None:
+                nonlocal next_index
+                if next_index >= total_symbols:
+                    return
+                idx = next_index
+                pending[pool.submit(_eval_one, target_symbols[idx])] = idx
+                next_index += 1
+
+            for _ in range(max_workers):
+                _submit_next()
+
+            completed = 0
+            while pending:
+                _raise_if_cancelled()
+                done, _ = wait(
+                    pending.keys(),
+                    timeout=0.2,
+                    return_when=FIRST_COMPLETED,
+                )
+                if not done:
+                    continue
+                for fut in done:
+                    idx = pending.pop(fut)
+                    sym_k = target_symbols[idx]
+                    try:
+                        ordered_res[idx] = fut.result()
+                    except Exception as exc:
+                        logger.warning("Screener evaluation failed for %s: %s", sym_k, exc)
+                        ordered_res[idx] = {
+                            "_kind": "error",
+                            "symbol": sym_k,
+                            "message": f"评估失败：{type(exc).__name__}",
+                        }
+                    completed += 1
+                    _report_progress(completed, "SCANNING_UNIVERSE")
+                    _submit_next()
+
+            raw_outcomes = [
+                outcome
+                if outcome is not None
+                else {
+                    "_kind": "error",
+                    "symbol": target_symbols[idx],
+                    "message": "评估失败：未知错误",
+                }
+                for idx, outcome in enumerate(ordered_res)
+            ]
+        finally:
+            # Cancellation must release the durable worker immediately. Running
+            # market-data calls cannot be force-killed safely, but no queued
+            # symbols should start after the user has cancelled the scan.
+            for future in list(pending):
+                future.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
     else:
-        for s in target_symbols:
+        for idx, s in enumerate(target_symbols, start=1):
+            _raise_if_cancelled()
             try:
                 raw_outcomes.append(_eval_one(s))
             except Exception as exc:
                 logger.warning("Screener evaluation failed for %s: %s", s, exc)
                 raw_outcomes.append({"_kind": "error", "symbol": s, "message": f"评估失败：{type(exc).__name__}"})
+            _report_progress(idx, "SCANNING_UNIVERSE")
+    _raise_if_cancelled()
 
     results: List[Dict[str, Any]] = []
     near_miss_candidates: List[Dict[str, Any]] = []
@@ -1032,3 +1125,29 @@ def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
         "score_note": score_note,
         "as_of": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.post(
+    "/scan",
+    response_model=ScreenerScanResponse,
+    response_model_exclude_unset=True,
+)
+def scan_stocks(filters: Optional[Dict[str, Any]] = Body(default={})):
+    """Run the shared screener implementation synchronously for ordinary-size pools."""
+    request_filters = filters or {}
+    target_symbols, _, _ = _resolve_target_universe(request_filters)
+    if len(target_symbols) > SYNC_SCAN_MAX_SYMBOLS:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "ASYNC_SCAN_REQUIRED",
+                "message": (
+                    f"该股票池包含 {len(target_symbols)} 只标的，"
+                    f"超过同步扫描上限 {SYNC_SCAN_MAX_SYMBOLS} 只，请提交 screener_scan 后台任务。"
+                ),
+                "symbol_count": len(target_symbols),
+                "max_sync_symbols": SYNC_SCAN_MAX_SYMBOLS,
+                "job_type": "screener_scan",
+            },
+        )
+    return execute_screener_scan(request_filters)

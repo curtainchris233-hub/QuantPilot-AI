@@ -127,7 +127,13 @@ def _seed() -> tuple[int, int]:
         db.close()
 
 
-def test_qp020_market_local_lifecycle_counts_and_idempotent_history():
+def test_qp020_market_local_lifecycle_counts_and_idempotent_history(monkeypatch):
+    # This fixture isolates market-local lifecycle arithmetic. Evidence revocation has its
+    # own dedicated regression and should not change which dates this test is measuring.
+    monkeypatch.setattr(
+        "engine.deployments.deployment_runner.revoke_invalid_formal_signals",
+        lambda *_args, **_kwargs: 0,
+    )
     version_id, deployment_id = _seed()
     try:
         result = list_formal_signals_ledger(

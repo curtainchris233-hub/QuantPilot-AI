@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import {
   Activity,
@@ -63,6 +64,7 @@ import {
   formatDateTime,
 } from "@/components/ui";
 import type { BotPrefillDraft } from "@/components/TradingBotsPanel";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 
 const INPUT =
   "w-full rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
@@ -112,6 +114,8 @@ export default function ShadowTradingPanel({
   refreshSignal?: number;
   onPromoteToBot?: (draft: BotPrefillDraft) => void;
 }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -131,6 +135,36 @@ export default function ShadowTradingPanel({
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [tradesBySession, setTradesBySession] = useState<Record<number, ShadowTradeItem[]>>({});
   const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
+  const focusedSessionId = useMemo(() => {
+    const raw = Number(searchParams.get("session") || "");
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+  }, [searchParams]);
+  const focusHandledRef = useRef<number | null>(null);
+  const sessionNodeRefs = useRef(new Map<number, HTMLDivElement>());
+  const focusScrollTimersRef = useRef<number[]>([]);
+
+  const scheduleFocusedSessionScroll = useCallback((sessionId: number) => {
+    for (const timer of focusScrollTimersRef.current) {
+      window.clearTimeout(timer);
+    }
+    focusScrollTimersRef.current = [0, 180, 520, 1100].map((delay) =>
+      window.setTimeout(() => {
+        sessionNodeRefs.current.get(sessionId)?.scrollIntoView({
+          behavior: "auto",
+          block: "center",
+        });
+      }, delay),
+    );
+  }, []);
+
+  useEffect(
+    () => () => {
+      for (const timer of focusScrollTimersRef.current) {
+        window.clearTimeout(timer);
+      }
+    },
+    [],
+  );
 
   const [form, setForm] = useState({
     name: "",
@@ -144,7 +178,7 @@ export default function ShadowTradingPanel({
     trailing_stop_pct: "5",
     partial_tp_pct: "8",
     cooldown_bars: "3",
-    min_graduation_trades: "5",
+    min_graduation_trades: String(MIN_WIN_RATE_SAMPLES),
     closed_bars_only: true,
   });
 
@@ -191,6 +225,35 @@ export default function ShadowTradingPanel({
 
   const sessions = useMemo(() => data?.sessions ?? [], [data]);
 
+  useEffect(() => {
+    if (focusedSessionId === null || data === null) return;
+    const focused = sessions.find((session) => session.id === focusedSessionId);
+    if (!focused) return;
+    setFilter("ALL");
+    setExpandedId(focused.id);
+    if (focusHandledRef.current === focused.id) {
+      scheduleFocusedSessionScroll(focused.id);
+      return;
+    }
+    focusHandledRef.current = focused.id;
+    setLoadingDetailId(focused.id);
+    fetchShadowSessionDetail(focused.id)
+      .then((detail) => {
+        setTradesBySession((prev) => ({ ...prev, [focused.id]: detail.trades || [] }));
+      })
+      .catch((err) => {
+        toast({
+          tone: "danger",
+          title: "打开指定影子盘成交明细失败",
+          description: (err as ApiError).message,
+        });
+      })
+      .finally(() => {
+        setLoadingDetailId(null);
+        scheduleFocusedSessionScroll(focused.id);
+      });
+  }, [data, focusedSessionId, scheduleFocusedSessionScroll, sessions, toast]);
+
   const filteredSessions = useMemo(() => {
     return sessions.filter((s) => {
       if (filter === "RUNNING") return s.status === "RUNNING" || s.status === "PAUSED";
@@ -227,17 +290,26 @@ export default function ShadowTradingPanel({
         trailing_stop_pct: toFrac(form.trailing_stop_pct),
         partial_tp_pct: toFrac(form.partial_tp_pct),
         cooldown_bars: Math.max(0, Number(form.cooldown_bars) || 0),
-        min_graduation_trades: Math.max(2, Number(form.min_graduation_trades) || 5),
+        min_graduation_trades: Math.max(
+          MIN_WIN_RATE_SAMPLES,
+          Number(form.min_graduation_trades) || MIN_WIN_RATE_SAMPLES,
+        ),
         closed_bars_only: form.closed_bars_only,
       });
+      const reused = res.status === "EXISTING";
       toast({
-        tone: "success",
-        title: `已启动零资金影子盘「${res.session.name}」`,
-        description: `淘汰红线设为 -${res.session.max_allowed_dd_pct}%，可点击「立即推演」拉取最新闭合 K 线。`,
+        tone: reused ? "info" : "success",
+        title: reused
+          ? `已复用同一配置的影子盘「${res.session.name}」`
+          : `已启动零资金影子盘「${res.session.name}」`,
+        description: reused
+          ? `当前状态为 ${statusMeta(res.session.status).label}；系统沿用了原会话的前向证据，避免另起一条重复账本。`
+          : `淘汰红线设为 -${res.session.max_allowed_dd_pct}%，可点击「立即推演」拉取最新闭合 K 线。`,
       });
       setShowCreate(false);
       setForm((prev) => ({ ...prev, name: "", symbol: sym }));
       await loadData(true);
+      router.replace(`/trading?tab=shadow&session=${res.session.id}`, { scroll: false });
     } catch (err) {
       toast({ tone: "danger", title: "创建影子盘失败", description: (err as ApiError).message });
     } finally {
@@ -400,7 +472,7 @@ export default function ShadowTradingPanel({
           >
             <AnimatedNumber value={data?.graduation_ready_count ?? 0} format={(v) => String(Math.round(v))} />
           </div>
-          <div className="mt-1 text-nano text-muted">胜率 ≥ 45% · 总盈亏比 ≥ 1.25 · 回撤安全</div>
+          <div className="mt-1 text-nano text-muted">满 {MIN_WIN_RATE_SAMPLES} 笔且胜率 ≥ 45% · 总盈亏比 ≥ 1.25 · 回撤安全</div>
         </Card>
 
         <Card className="p-3">
@@ -516,7 +588,8 @@ export default function ShadowTradingPanel({
                 <select
                   value={form.strategy_id}
                   onChange={(e) => setForm((p) => ({ ...p, strategy_id: e.target.value }))}
-                  className={INPUT}
+                  className={clsx(INPUT, "min-w-0")}
+                  title={strategies.find((s) => s.id === form.strategy_id)?.name || form.strategy_id}
                 >
                   {strategies.length > 0 ? (
                     strategies.map((s) => (
@@ -586,7 +659,7 @@ export default function ShadowTradingPanel({
                     <input
                       type="number"
                       min={100}
-                      step="1000"
+                      step="any"
                       value={form.initial_capital}
                       onChange={(e) => setForm((p) => ({ ...p, initial_capital: e.target.value }))}
                       className={INPUT}
@@ -687,7 +760,7 @@ export default function ShadowTradingPanel({
                   晋级最少成交笔数：
                   <input
                     type="number"
-                    min={2}
+                    min={MIN_WIN_RATE_SAMPLES}
                     max={50}
                     value={form.min_graduation_trades}
                     onChange={(e) => setForm((p) => ({ ...p, min_graduation_trades: e.target.value }))}
@@ -781,8 +854,16 @@ export default function ShadowTradingPanel({
                 return (
                   <div
                     key={s.id}
+                    ref={(node) => {
+                      if (node) sessionNodeRefs.current.set(s.id, node);
+                      else sessionNodeRefs.current.delete(s.id);
+                    }}
+                    id={`shadow-session-${s.id}`}
+                    data-shadow-session-id={s.id}
+                    data-shadow-session-focused={focusedSessionId === s.id ? "true" : undefined}
                     className={clsx(
                       "rounded-control border bg-panelSolid p-3 transition-colors duration-fast",
+                      focusedSessionId === s.id && "ring-2 ring-accent/45 ring-offset-2 ring-offset-panelSolid",
                       isKilled
                         ? "border-negative/40 bg-negativeSoft/15"
                         : s.stats.graduation_ready
@@ -792,9 +873,11 @@ export default function ShadowTradingPanel({
                   >
                     {/* Card Top Header */}
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="space-y-1">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-body font-semibold text-ink">{s.name}</span>
+                          <span className="min-w-0 whitespace-normal break-words text-body font-semibold leading-snug text-ink">
+                            {s.name}
+                          </span>
                           <Pill tone={sm.tone}>{sm.label}</Pill>
                           <Pill tone={isFormalTrack ? "accent" : "neutral"}>{trackLabel}</Pill>
                           {s.stats.graduation_ready ? (
@@ -925,7 +1008,8 @@ export default function ShadowTradingPanel({
                       <div>
                         <div className="text-nano text-muted">前向胜率 / 总盈亏比</div>
                         <div className="num mt-0.5 text-body font-semibold text-ink">
-                          {s.stats.win_rate_pct !== null ? `${s.stats.win_rate_pct.toFixed(1)}%` : "—"}
+                          {formatWinRateText(s.stats.win_rate_pct, s.stats.trade_count) ??
+                            `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`}
                           <span className="mx-1 text-muted">/</span>
                           {s.stats.profit_factor !== null ? s.stats.profit_factor.toFixed(2) : "—"}
                         </div>
@@ -1105,7 +1189,10 @@ export default function ShadowTradingPanel({
                                     <Td align="right" className="num font-medium">
                                       {fmtMoney(t.equity_after, 2, ccy)}
                                     </Td>
-                                    <Td className="max-w-[260px] truncate text-nano text-muted" title={t.reason || ""}>
+                                    <Td
+                                      className="max-w-[420px] whitespace-normal break-words text-nano leading-snug text-muted"
+                                      title={t.reason || ""}
+                                    >
                                       {t.reason || "—"}
                                     </Td>
                                   </tr>

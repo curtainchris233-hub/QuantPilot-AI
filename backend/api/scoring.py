@@ -3,8 +3,10 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from database import SessionLocal
 from models.score import ScoreRecord
+from runtime_config import get_runtime_config
 from schemas.scoring import ScoreHistoryItem, ScoreResultResponse
-from scoring.fusion import ScoreFusionEngine
+from scoring.fusion import ScoreFusionEngine, build_score_cache_key
+from services import score_cache
 
 router = APIRouter(prefix="/api/scoring", tags=["3D Scoring"])
 
@@ -29,7 +31,18 @@ def evaluate_symbol(
         if as_of_utc is not None:
             result = ScoreFusionEngine.evaluate_symbol(symbol, save_to_db=False, as_of_utc=as_of_utc)
         else:
-            result = ScoreFusionEngine.evaluate_symbol(symbol)
+            canonical = resolve_symbol_identity(symbol)["canonical"]
+            cached = score_cache.get_score(canonical)
+            runtime_sw = (get_runtime_config() or {}).get("scoring_weights") or {}
+            expected_cache_key = build_score_cache_key(canonical, runtime_sw)
+            actual_cache_key = (
+                ((cached or {}).get("calculation_trace") or {}).get("cache_key")
+            )
+            if cached is not None and actual_cache_key == expected_cache_key:
+                result = cached
+            else:
+                result = ScoreFusionEngine.evaluate_symbol(symbol)
+                score_cache.put_score(result.get("canonical_symbol") or symbol, result)
     except InvalidSymbolError as e:
         raise HTTPException(
             status_code=400,

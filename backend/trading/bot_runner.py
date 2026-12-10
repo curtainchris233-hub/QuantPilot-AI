@@ -1110,6 +1110,7 @@ def run_bot_once(
                         existing_symbol_value=ctx["existing_val"],
                         total_holdings_value=ctx["total_holdings_value"],
                         avg_daily_volume=adv_20d,
+                        require_liquidity_data=True,
                         same_day_bought_qty=ctx["same_day_bought_qty"],
                         day_start_equity=ctx["day_start_equity"],
                         peak_equity=ctx["peak_equity"],

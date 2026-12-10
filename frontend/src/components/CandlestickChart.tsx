@@ -12,6 +12,7 @@ import {
   type IPriceLine,
   type ISeriesApi,
   type LineData,
+  type SeriesMarker,
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
@@ -49,6 +50,13 @@ type HoverReadout = {
   close: number;
   volume: number;
   changePct: number | null;
+};
+
+export type ChartSignalMarker = {
+  bar_date: string;
+  direction: "BUY" | "EXIT_RISK" | string;
+  label: string;
+  price?: number;
 };
 
 function toChartTime(dateStr: string, isIntraday: boolean): Time {
@@ -202,6 +210,7 @@ export function CandlestickChart({
   replayCutoffLabel = null,
   linkedCrosshairTime = null,
   srLevels = [],
+  signalMarkers = [],
   onCrosshairTimeChange,
   onRequestMoreHistory,
 }: {
@@ -215,6 +224,7 @@ export function CandlestickChart({
   linkedCrosshairTime?: Time | null;
   /** PO3 结构位（来自真实 K 线）；只画最近的几条，不改变图表布局。 */
   srLevels?: ChartSrLine[];
+  signalMarkers?: ChartSignalMarker[];
   onCrosshairTimeChange?: (time: Time | null) => void;
   onRequestMoreHistory?: (requestedWindowBars: number) => void;
 }) {
@@ -323,6 +333,33 @@ export function CandlestickChart({
   const onMoreHistoryRef = useRef(onRequestMoreHistory);
   onMoreHistoryRef.current = onRequestMoreHistory;
   const isExternalCrosshairRef = useRef(false);
+
+  const renderedSignalMarkers = useMemo<SeriesMarker<Time>[]>(() => {
+    const barTimes = new Set(
+      visibleBars.map((bar) => String(toChartTime(bar.date, isIntraday))),
+    );
+    const deduped = new Map<string, SeriesMarker<Time>>();
+    for (const marker of signalMarkers) {
+      if (!marker || typeof marker.bar_date !== "string") continue;
+      const time = toChartTime(marker.bar_date, isIntraday);
+      const key = String(time);
+      if (!barTimes.has(key) || deduped.has(key)) continue;
+      const isRisk = String(marker.direction).toUpperCase() === "EXIT_RISK";
+      deduped.set(key, {
+        time,
+        position: isRisk ? "aboveBar" : "belowBar",
+        color: isRisk ? marketColors.down : marketColors.up,
+        shape: isRisk ? "arrowDown" : "arrowUp",
+        text: String(marker.label || (isRisk ? "风险" : "信号")).slice(0, 24),
+        size: 1,
+      });
+    }
+    return Array.from(deduped.values()).sort((a, b) =>
+      typeof a.time === "number" && typeof b.time === "number"
+        ? a.time - b.time
+        : String(a.time).localeCompare(String(b.time)),
+    );
+  }, [visibleBars, isIntraday, signalMarkers, marketColors]);
 
   // Mount chart instance once per container/height lifecycle (incremental updates preserve chart instance!)
   const hasEnoughBars = visibleBars.length >= 2;
@@ -677,6 +714,12 @@ export function CandlestickChart({
     }
     chart.timeScale().fitContent();
   }, [visibleBars, marketColors, isIntraday]);
+
+  useEffect(() => {
+    const candleSeries = candleSeriesRef.current;
+    if (!candleSeries) return;
+    candleSeries.setMarkers(renderedSignalMarkers);
+  }, [renderedSignalMarkers, chartGeneration]);
 
   // Linked MTF external crosshair synchronization
   useEffect(() => {

@@ -331,10 +331,38 @@ def run_internal_cron_tick(
                 errors_count += 1
             summary["stages"].append(signal_stage)
 
+            # Stage 3: persistent user subscriptions (built-in signals, patterns,
+            # indicators, and saved DSL strategy sources) use the same evaluator for
+            # scheduled runs as the manual diagnostic button.
+            alert_stage: Dict[str, Any] = {"stage": "alert_subscriptions", "ok": False}
+            try:
+                from engine.signals.alert_subscriptions import run_due_subscriptions
+
+                alert_result = run_due_subscriptions(max_subscriptions=8)
+                alert_new = int(alert_result.get("total_new_triggers") or 0)
+                events_created += alert_new
+                alert_errors = list(alert_result.get("errors") or [])
+                errors_count += len(alert_errors)
+                alert_stage.update(
+                    {
+                        "ok": bool(alert_result.get("ok")),
+                        "running": int(alert_result.get("running_count") or 0),
+                        "due": int(alert_result.get("due_count") or 0),
+                        "processed": int(alert_result.get("processed_count") or 0),
+                        "new_triggers": alert_new,
+                        "truncated": bool(alert_result.get("truncated")),
+                        "errors": len(alert_errors),
+                    }
+                )
+            except Exception as exc:
+                alert_stage.update({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]})
+                errors_count += 1
+            summary["stages"].append(alert_stage)
+
             if scanned_count == 0:
                 status_final = "FAILED"
                 err_text = "NO_CLOSED_DATA: 全部标的都没有可用闭合K线，本次任务不计成功。"
-            elif errors_count or empty_count or not signal_stage.get("ok"):
+            elif errors_count or empty_count or not signal_stage.get("ok") or not alert_stage.get("ok"):
                 status_final = "PARTIAL_SUCCESS"
             else:
                 status_final = "SUCCESS"

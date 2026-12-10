@@ -2334,13 +2334,59 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
     }
   }
 
-  // W2/Q06: when the Python backend is available, public compute is served by it so the
-  // same strategy inputs cannot produce two different answers (edge JS vs Python).
-  // Falls back to the edge engine if the backend is unreachable, and the response always
-  // declares which engine produced it.
-  if (env.PUBLIC_BACKEND_COMPUTE === "true" && PUBLIC_STATELESS_POST_PATHS.has(pathStr.toLowerCase())) {
+  // W2/Q06: production compute is backend-only. COMPUTE_REQUIRE_BACKEND is the
+  // deployment contract that turns a missing/loopback BACKEND_URL into an explicit
+  // 503 instead of silently switching to the legacy showcase engine.
+  if (PUBLIC_STATELESS_POST_PATHS.has(pathStr.toLowerCase())) {
+    if (
+      env.COMPUTE_REQUIRE_BACKEND === "true" &&
+      env.PUBLIC_BACKEND_COMPUTE === "false"
+    ) {
+      return jsonResp(
+        {
+          detail: {
+            code: "COMPUTE_CONFIG_INVALID",
+            message:
+              "计算路由配置互相冲突：已要求强制后端计算，不能同时关闭公开计算后端路由。",
+            retryable: false,
+            engine: "python-backend",
+          },
+        },
+        503,
+        {
+          "cache-control": "no-store",
+          "x-quantpilot-engine": "python-backend",
+          "x-quantpilot-compute-status": "invalid-config",
+        },
+      );
+    }
+  }
+
+  if (
+    env.PUBLIC_BACKEND_COMPUTE !== "false" &&
+    PUBLIC_STATELESS_POST_PATHS.has(pathStr.toLowerCase())
+  ) {
     const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
-    if (backendUrl && !isLoopbackUrl(backendUrl)) {
+    if (!backendUrl || isLoopbackUrl(backendUrl)) {
+      if (env.COMPUTE_REQUIRE_BACKEND === "true") {
+        return jsonResp(
+          {
+            detail: {
+              code: "COMPUTE_BACKEND_UNCONFIGURED",
+              message: "统一计算引擎地址未配置，本次请求已拒绝在边缘用第二套规则重算。",
+              retryable: false,
+              engine: "python-backend",
+            },
+          },
+          503,
+          {
+            "cache-control": "no-store",
+            "x-quantpilot-engine": "python-backend",
+            "x-quantpilot-compute-status": "unconfigured",
+          },
+        );
+      }
+    } else {
       const headers = new Headers(request.headers);
       headers.delete("host");
       if (env.INTERNAL_SERVICE_SECRET) {
@@ -2354,18 +2400,34 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
           body: method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer(),
           signal: AbortSignal.timeout(25_000),
         });
-        if (upstream.ok) {
-          const respHeaders = new Headers(upstream.headers);
-          respHeaders.set("x-quantpilot-engine", "python-backend");
-          respHeaders.set("cache-control", "no-store");
-          return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
-        }
-      } catch {
-        // fall through to the edge implementation below
+        const respHeaders = new Headers(upstream.headers);
+        respHeaders.set("x-quantpilot-engine", "python-backend");
+        respHeaders.set("cache-control", "no-store");
+        respHeaders.set("x-quantpilot-compute-status", upstream.ok ? "ok" : "upstream-error");
+        return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+      } catch (error) {
+        return jsonResp(
+          {
+            detail: {
+              code: "COMPUTE_BACKEND_UNAVAILABLE",
+              message: "统一计算引擎暂不可达，本次请求未使用另一套规则重新计算，请稍后重试。",
+              retryable: true,
+              engine: "python-backend",
+            },
+          },
+          503,
+          {
+            "cache-control": "no-store",
+            "x-quantpilot-engine": "python-backend",
+            "x-quantpilot-compute-status": "unavailable",
+          },
+        );
       }
     }
   }
 
+  // Backend-less edge execution is allowed only for an explicit local/demo
+  // configuration. Production sets COMPUTE_REQUIRE_BACKEND=true above.
   const showcaseResp = await handlePublicShowcaseRoute(request, env, url, pathStr, method, fetchImpl);
   if (showcaseResp) return showcaseResp;
 

@@ -309,7 +309,7 @@ export default function OnchainSpotRiskPanel() {
                   <input
                     type="number"
                     min={10}
-                    step="100"
+                    step="10"
                     value={simForm.trade_notional_usd}
                     onChange={(e) =>
                       setSimForm((p) => ({ ...p, trade_notional_usd: e.target.value }))

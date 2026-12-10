@@ -1361,6 +1361,8 @@ def run_shadow_autopilot_cycle(
 
     filtered_sig_ids: List[int] = []
     for s in emitted_signal_dicts:
+        if str(s.get("classification") or "").strip().upper() != "FORMAL":
+            continue
         sid = int(s["id"])
         act = str(s.get("action") or "").upper()
         dep_m = s.get("_dep_meta") or {}
@@ -1380,14 +1382,24 @@ def run_shadow_autopilot_cycle(
             target_sig_ids = [
                 int(s["id"])
                 for s in (status_after.get("recent_signals") or [])[:6]
-                if s.get("id") is not None and s.get("opportunity_status") in ("NEW", "ACTIVE")
+                if s.get("id") is not None
+                and str(s.get("classification") or "").strip().upper() == "FORMAL"
+                and s.get("opportunity_status") in ("NEW", "ACTIVE")
             ]
-        email_delivery = dispatch_opportunity_alert_emails(
-            target_sig_ids,
-            fleet_summary=status_after,
-            force_resend=force_email_resend,
-            override_recipients=override_recipients,
-        )
+        if target_sig_ids:
+            email_delivery = dispatch_opportunity_alert_emails(
+                target_sig_ids,
+                fleet_summary=status_after,
+                force_resend=force_email_resend,
+                override_recipients=override_recipients,
+            )
+        else:
+            email_delivery = {
+                "attempted": False,
+                "status": "NO_FORMAL_SIGNALS",
+                "signals_count": 0,
+                "message_plain_zh": "本次新增机会均为研究观察或已失效信号，未触发自动邮件。",
+            }
         if email_delivery.get("attempted"):
             status_after = get_shadow_autopilot_status(ensure_fleet=False)
     else:

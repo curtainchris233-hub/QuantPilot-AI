@@ -567,11 +567,15 @@ def test_signal_ledger_zero_lookahead_backfill_and_separated_stats():
     assert st_full["completed"] == 2
     summary = get_signal_ledger_summary(days=365)
     assert summary["long_stats"]["settled"] == 1
-    assert summary["long_stats"]["win_rate_pct"] == 100.0
+    assert summary["long_stats"]["win_rate_pct"] is None
+    assert summary["long_stats"]["win_rate_sample_sufficient"] is False
+    assert summary["long_stats"]["min_win_rate_samples"] == 10
     assert summary["long_stats"]["avg_t3_pct"] == 8.0
     assert summary["long_stats"]["avg_t5_pct"] == 10.0
     assert summary["defense_stats"]["settled"] == 1
-    assert summary["defense_stats"]["effectiveness_pct"] == 100.0
+    assert summary["defense_stats"]["effectiveness_pct"] is None
+    assert summary["defense_stats"]["effectiveness_sample_sufficient"] is False
+    assert summary["defense_stats"]["min_win_rate_samples"] == 10
     assert summary["defense_stats"]["avg_t3_pct"] == -5.0
 
     # BEAR_DEFENSE MAE <= -1% counts as effective interception even if EOD bounced flat

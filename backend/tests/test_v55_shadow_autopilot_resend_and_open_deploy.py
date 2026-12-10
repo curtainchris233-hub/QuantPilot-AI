@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import MagicMock, patch
 
@@ -17,6 +18,11 @@ from engine.autopilot import (
     ensure_default_shadow_fleet,
     get_shadow_autopilot_status,
     run_shadow_autopilot_cycle,
+)
+from engine.opportunity_mailer import (
+    dispatch_opportunity_alert_emails,
+    render_opportunity_email_html,
+    render_opportunity_email_text,
 )
 from main import app
 from models.engine_models import (
@@ -176,19 +182,9 @@ def test_shadow_autopilot_cycle_virtual_fills_resend_alert_and_replay_idempotenc
     assert first_run["deployments_scanned"] >= 3
     assert first_run["total_new_signals"] > 0
     assert first_run["total_filled_orders"] > 0
-    assert first_run["email_delivery"]["ok"] is True
-    assert first_run["email_delivery"]["status"] == "SENT"
-    assert first_run["email_delivery"]["provider"] == "resend"
-    assert mock_post.call_count == 1
-
-    # Inspect Resend payload for default sender, idempotency key, and plain-Chinese disclosure
-    call_kwargs = mock_post.call_args.kwargs
-    assert call_kwargs["headers"]["Authorization"] == "Bearer re_example_placeholder"
-    assert call_kwargs["headers"]["Idempotency-Key"].startswith("qp-opp-")
-    assert call_kwargs["json"]["from"] == DEFAULT_RESEND_FROM
-    assert call_kwargs["json"]["to"] == ["alpha@example.com"]
-    assert "自动影子虚拟盘" in call_kwargs["json"]["html"]
-    assert "绝不触碰真实券商资金" in call_kwargs["json"]["html"]
+    assert first_run["email_delivery"]["status"] == "NO_FORMAL_SIGNALS"
+    assert first_run["email_delivery"]["signals_count"] == 0
+    assert mock_post.call_count == 0
 
     # Replay on exact same bars -> ZERO duplicate orders, ZERO duplicate signals, ZERO duplicate emails!
     with patch("sentinel.email_providers.httpx.post", return_value=mock_resp) as mock_post_replay:
@@ -203,6 +199,127 @@ def test_shadow_autopilot_cycle_virtual_fills_resend_alert_and_replay_idempotenc
     assert replay_run["total_new_signals"] == 0
     assert replay_run["total_filled_orders"] == 0
     assert mock_post_replay.call_count == 0
+
+
+def test_opportunity_mailer_refuses_research_and_only_sends_current_formal_signal(monkeypatch):
+    database.ensure_engine_tables()
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "auto")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_example_placeholder")
+    monkeypatch.setattr(settings, "ALERT_EMAIL_TO", "alpha@example.com")
+
+    today = datetime.now(timezone.utc).date()
+    valid_until = (today + timedelta(days=1)).isoformat()
+    expensive_version = 9_990_001
+    expensive_deployment = 9_990_002
+
+    def _signal(suffix: str, classification: str) -> EngineFormalSignal:
+        return EngineFormalSignal(
+            signal_uid=f"sig_delivery_guard_{suffix}",
+            dedupe_key=f"dep:delivery-guard:{suffix}",
+            deployment_id=expensive_deployment,
+            version_id=expensive_version,
+            version_tag="delivery-guard",
+            strategy_name_zh="邮件分级回归策略",
+            classification=classification,
+            symbol=f"GUARD{suffix.upper()}",
+            symbol_name=f"GUARD{suffix.upper()}",
+            market="US",
+            timeframe="1d",
+            bar_date=today.isoformat(),
+            valid_until_date=valid_until,
+            action="ENTRY",
+            prev_weight_pct=0.0,
+            target_weight_pct=10.0,
+            reference_price=100.0,
+            price_kind="CLOSED_BAR_CLOSE_WAIT_NEXT_OPEN",
+            invalidation_price=95.0,
+            data_quality="VERIFIED",
+            opportunity_status="NEW",
+            execution_status="VIRTUAL_PENDING",
+            delivery_status="NOT_CONFIGURED",
+            outcome_status="PENDING_WINDOW",
+            reason_zh="仅用于邮件等级隔离回归。",
+            detail_json="{}",
+        )
+
+    db = database.SessionLocal()
+    try:
+        research = _signal("research", "RESEARCH_OBSERVE")
+        formal = _signal("formal", "FORMAL")
+        db.add_all([research, formal])
+        db.commit()
+        research_id = int(research.id)
+        formal_id = int(formal.id)
+    finally:
+        db.close()
+
+    sent = SimpleNamespace(
+        ok=True,
+        status="SENT",
+        delivery_stage="PROVIDER_ACCEPTED",
+        provider="resend",
+        message_id="mail_delivery_guard",
+        error=None,
+    )
+    try:
+        research_preview = {
+            "classification": "RESEARCH_OBSERVE",
+            "symbol": "RESEARCH",
+            "market": "US",
+            "strategy_name_zh": "研究预览",
+            "bar_date": today.isoformat(),
+            "valid_until_date": valid_until,
+            "action": "ENTRY",
+            "prev_weight_pct": 0.0,
+            "target_weight_pct": 10.0,
+            "reference_price": 100.0,
+            "invalidation_price": 95.0,
+            "reason_zh": "研究观察预览。",
+        }
+        assert "研究观察" in render_opportunity_email_html([research_preview])
+        assert "研究观察" in render_opportunity_email_text([research_preview])
+
+        with (
+            patch(
+                "engine.deployments.deployment_runner.revoke_invalid_formal_signals",
+                return_value=0,
+            ),
+            patch("engine.opportunity_mailer.send_email", return_value=sent) as mock_send,
+        ):
+            research_result = dispatch_opportunity_alert_emails(
+                [research_id],
+                override_recipients=["ops@example.com"],
+            )
+            assert research_result["status"] == "NO_FORMAL_SIGNALS"
+            assert mock_send.call_count == 0
+
+            mixed_result = dispatch_opportunity_alert_emails(
+                [research_id, formal_id],
+                override_recipients=["ops@example.com"],
+            )
+            assert mixed_result["status"] == "SENT"
+            assert mixed_result["signals_count"] == 1
+            assert mock_send.call_count == 1
+            payload = mock_send.call_args.args[0]
+            assert "正式信号" in payload.subject
+            assert "正式信号" in payload.html
+            assert "研究观察" not in payload.html
+
+        db = database.SessionLocal()
+        try:
+            assert str(db.query(EngineFormalSignal).filter_by(id=research_id).one().delivery_status) == "NOT_CONFIGURED"
+            assert str(db.query(EngineFormalSignal).filter_by(id=formal_id).one().delivery_status) == "SENT"
+        finally:
+            db.close()
+    finally:
+        db = database.SessionLocal()
+        try:
+            db.query(EngineFormalSignal).filter(
+                EngineFormalSignal.id.in_([research_id, formal_id])
+            ).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
 
 
 def test_cloud_public_deploy_shadow_modules_open_while_live_trading_locked(monkeypatch):

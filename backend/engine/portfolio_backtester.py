@@ -56,7 +56,11 @@ from engine.risk_overlay import (
     parse_risk_overlay_config,
 )
 from engine.sandbox_runner import run_strategy_v2_signals
-from quant_core.portfolio import normalize_and_cap_weights
+from quant_core.portfolio import (
+    PortfolioSpec,
+    build_target_from_weights,
+    normalize_and_cap_weights,
+)
 
 _FUNDAMENTAL_FIELDS = frozenset(
     {"pe_ratio", "pb_ratio", "roe_ttm", "revenue_growth", "market_cap", "dividend_yield"}
@@ -211,6 +215,22 @@ def _apply_weight_cap(raw_weights: Dict[str, float], max_single_weight: float) -
     算法已迁到 quant_core，并由逐位等价测试锁定，禁止在这里重新内联公式。
     """
     return normalize_and_cap_weights(raw_weights, max_single_weight)
+
+
+def _apply_portfolio_constraints(
+    as_of: str,
+    raw_weights: Mapping[str, float],
+    max_single_weight: float,
+) -> Dict[str, float]:
+    """Apply the shared target-weight chain used by preview, backtest, and paper trading."""
+    spec = PortfolioSpec(
+        max_symbol_weight=max(0.05, min(1.0, float(max_single_weight))),
+        max_gross_exposure=1.0,
+        cash_buffer=0.0,
+        allow_short=False,
+    )
+    target = build_target_from_weights(as_of, raw_weights, spec=spec)
+    return {symbol: float(weight) for symbol, weight in target.weight_map.items()}
 
 
 def _apply_dsl_param_overrides(
@@ -973,9 +993,8 @@ def run_portfolio_backtest(
                             item["symbol"]: float(item.get("target_weight_pct") or 0.0) / 100.0
                             for item in (eval_res.get("selected") or [])
                         }
-                        capped = _apply_weight_cap(raw_w, eff_max_single_weight)
                         desired_weights_pct = {
-                            s: round(w * 100.0 * regime_scale, 2) for s, w in capped.items()
+                            s: round(w * 100.0 * regime_scale, 2) for s, w in raw_w.items()
                         }
                         step_reason = f"周期调仓（{eff_rebalance}，入选 {len(desired_weights_pct)} 只）{regime_note}"
                     else:
@@ -1021,16 +1040,25 @@ def run_portfolio_backtest(
                         if len(v2_active_targets) > eff_top_n:
                             trimmed = sorted(v2_active_targets.items(), key=lambda kv: (-kv[1], kv[0]))[:eff_top_n]
                             v2_active_targets = dict(trimmed)
-                        total_w = sum(v2_active_targets.values())
-                        base_v2 = (
-                            _apply_weight_cap(v2_active_targets, eff_max_single_weight)
-                            if total_w > 1.0
-                            else dict(v2_active_targets)
-                        )
                         desired_weights_pct = {
-                            s: round(w * 100.0 * regime_scale, 2) for s, w in base_v2.items()
+                            s: round(w * 100.0 * regime_scale, 2)
+                            for s, w in v2_active_targets.items()
                         }
                         step_reason = f"策略 V2 信号调仓{regime_note}"
+
+            if desired_weights_pct is not None:
+                constrained = _apply_portfolio_constraints(
+                    dk,
+                    {
+                        symbol: float(weight) / 100.0
+                        for symbol, weight in desired_weights_pct.items()
+                    },
+                    eff_max_single_weight,
+                )
+                desired_weights_pct = {
+                    symbol: round(weight * 100.0, 2)
+                    for symbol, weight in constrained.items()
+                }
 
             # Apply volatility target & defensive cash-parking overlays on signal days
             if desired_weights_pct is not None and overlay_cfg.any_active():

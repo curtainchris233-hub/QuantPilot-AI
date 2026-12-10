@@ -342,7 +342,9 @@ function RankPanel({ arena, loading }: { arena: EngineShadowArenaResponse | null
     const unique = Array.from(
       new Map((arena?.leaderboard ?? []).map((row) => [row.id, row])).values(),
     );
-    return unique.sort((a, b) => a.rank - b.rank);
+    return unique.sort(
+      (a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER),
+    );
   }, [arena]);
   if (rows.length === 0) {
     return (
@@ -388,7 +390,9 @@ function RankPanel({ arena, loading }: { arena: EngineShadowArenaResponse | null
                 </span>
               </Td>
               <Td align="right">
-                <span className="num text-micro font-semibold text-accentStrong">{row.fitness_score.toFixed(1)}</span>
+                <span className="num text-micro font-semibold text-accentStrong">
+                  {row.fitness_score != null ? row.fitness_score.toFixed(1) : "待样本"}
+                </span>
               </Td>
               <Td align="right">
                 <span

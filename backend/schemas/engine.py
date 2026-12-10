@@ -87,6 +87,14 @@ class EngineDslEvaluateResponse(FlexibleSchema):
     rejected_sample: List[Dict[str, Any]] = []
     referenced_fields: List[str] = []
     as_of: str
+    # 规则声明的范围与本次真实计算覆盖，用于核对「到底算了多少只、漏了哪几只」
+    scope_mode: Optional[str] = None
+    scope_limit: Optional[int] = None
+    universe_scope: Dict[str, Any] = {}
+    coverage: Dict[str, Any] = {}
+    result_status: Optional[str] = None
+    result_status_zh: Optional[str] = None
+    zero_hit_reason_zh: Optional[str] = None
 
 
 class EngineIndicatorPreviewResponse(FlexibleSchema):
@@ -178,6 +186,17 @@ class EngineSignalBacktestResponse(FlexibleSchema):
     recent_events: List[Dict[str, Any]] = []
 
 
+class EngineSignalMarkersResponse(FlexibleSchema):
+    symbol: str
+    interval: str
+    signal_id: str
+    name_zh: str
+    direction: str
+    config: Dict[str, Any] = {}
+    count: int
+    markers: List[Dict[str, Any]] = []
+
+
 class EngineSignalOptimizeResponse(FlexibleSchema):
     signal_id: str
     name_zh: str
@@ -187,6 +206,7 @@ class EngineSignalOptimizeResponse(FlexibleSchema):
     primary_horizon: int
     is_fraction: float
     trials_evaluated: int
+    min_oos_samples_for_improvement: int = 10
     baseline: Dict[str, Any] = {}
     best_candidate: Optional[Dict[str, Any]] = None
     improved_oos: bool
@@ -217,7 +237,25 @@ class EngineSubscriptionItemResponse(FlexibleSchema):
     total_runs: int
     total_triggers: int
     last_evaluated_at: Optional[str] = None
+    last_attempt_at: Optional[str] = None
+    last_success_at: Optional[str] = None
+    last_failure_at: Optional[str] = None
+    last_run_status: str = "NEVER_RUN"
+    last_error_zh: Optional[str] = None
+    consecutive_failures: int = 0
+    next_run_at: Optional[str] = None
     last_summary_zh: Optional[str] = None
+    # 条件规则提醒的策略版本冻结状态（FROZEN / LEGACY_LIVE_SOURCE / NOT_APPLICABLE）
+    snapshot_status: Optional[str] = None
+    snapshot_code_hash: Optional[str] = None
+    snapshot_source_updated_at: Optional[str] = None
+    strategy_source_updated_at: Optional[str] = None
+    strategy_source_code_hash: Optional[str] = None
+    strategy_source_available: bool = False
+    snapshot_outdated: Optional[bool] = None
+    # 订阅固化的股票池范围（创建/升级时冻结，评估时只读）
+    scope_mode: Optional[str] = None
+    scope_limit: Optional[int] = None
 
 
 class EngineSubscriptionTestResponse(FlexibleSchema):
@@ -228,6 +266,18 @@ class EngineSubscriptionTestResponse(FlexibleSchema):
     triggered_count: int
     triggers: List[Dict[str, Any]] = []
     summary_plain_zh: str
+    # 本次扫描真实使用的范围与数据覆盖，用于核对「到底算了多少只」
+    universe_scope: Dict[str, Any] = {}
+    coverage: Dict[str, Any] = {}
+
+
+class EngineSubscriptionTriggersResponse(FlexibleSchema):
+    total: int
+    limit: int
+    offset: int
+    has_more: bool = False
+    filters: Dict[str, Any] = {}
+    triggers: List[Dict[str, Any]] = []
 
 
 class EngineDeleteResponse(FlexibleSchema):
@@ -270,6 +320,7 @@ class EnginePortfolioBacktestResponse(FlexibleSchema):
     current_holdings: List[Dict[str, Any]] = []
     cost_stress_2x: Optional[Dict[str, Any]] = None
     trial_uid: Optional[str] = None
+    evidence_governance: Optional[Dict[str, Any]] = None
 
 
 class EngineEvolutionRunResponse(FlexibleSchema):
@@ -315,6 +366,15 @@ class EngineStrategyVersionItem(FlexibleSchema):
     metrics_oos: Optional[Dict[str, Any]] = None
     metrics_holdout: Optional[Dict[str, Any]] = None
     metrics_full: Optional[Dict[str, Any]] = None
+    evidence_run_id: Optional[str] = None
+    evidence_dataset_fingerprint: Optional[str] = None
+    evidence_config_fingerprint: Optional[str] = None
+    evidence_config: Optional[Dict[str, Any]] = None
+    evidence_execution_config_fingerprint: Optional[str] = None
+    evidence_execution_config: Optional[Dict[str, Any]] = None
+    evidence_universe_symbols: List[str] = []
+    evidence_data_source: Optional[str] = None
+    evidence_data_as_of: Optional[str] = None
     verdict: str
     verdict_summary_zh: Optional[str] = None
     lifecycle_status: str
@@ -335,6 +395,12 @@ class EngineDeploymentItemResponse(FlexibleSchema):
     version_id: int
     version_tag: str
     version_verdict: Optional[str] = None
+    evidence_verified: bool = False
+    evidence_issue: Optional[str] = None
+    evidence_summary_zh: Optional[str] = None
+    evidence_run_id: Optional[str] = None
+    evidence_execution_config_fingerprint: Optional[str] = None
+    evidence_universe_symbols: List[str] = []
     code_hash: Optional[str] = None
     kind: Optional[str] = None
     mode: str
@@ -382,6 +448,7 @@ class EngineFormalSignalItemResponse(FlexibleSchema):
     version_tag: str
     strategy_name_zh: str
     classification: str
+    classification_at_emit: Optional[str] = None
     symbol: str
     symbol_name: str
     market: str
@@ -406,6 +473,8 @@ class EngineFormalSignalItemResponse(FlexibleSchema):
     mfe_20d_pct: Optional[float] = None
     mae_20d_pct: Optional[float] = None
     reason_zh: str
+    data_source: Optional[str] = None
+    classification_reason_zh: Optional[str] = None
     detail_5part: Dict[str, str] = {}
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
@@ -437,6 +506,10 @@ class EngineDeploymentStepResponse(FlexibleSchema):
     new_signals_count: int = 0
     filled_virtual_orders: int = 0
     new_signals: List[EngineFormalSignalItemResponse] = []
+    data_source: Optional[str] = None
+    classification: Optional[str] = None
+    evidence_verified: bool = False
+    evidence_execution_config_fingerprint: Optional[str] = None
     summary_plain_zh: str
 
 
@@ -772,7 +845,7 @@ class EnginePortfolioTargetPreviewResponse(FlexibleSchema):
     trading_unit: Optional[Dict[str, Any]] = None
     notes: List[str] = []
     inputs: Optional[Dict[str, Any]] = None
-    #: 部署实际下单口径（归一 + 超限回补）与两套口径的差异对照。
+    #: 预览、回测与模拟下单共同接入的运行时子集；剩余约束差异见 consistency。
     execution: Optional[Dict[str, Any]] = None
     consistency: Optional[Dict[str, Any]] = None
 

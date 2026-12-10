@@ -69,6 +69,9 @@ def test_cash_buffer_limits_gross_exposure():
     )
     assert res["gross_exposure"] <= 0.8 + 1e-9
     assert any(h["constraint"] == "cash_buffer" for h in res["diagnostics"]["constraints"])
+    assert res["consistency"]["same"] is False
+    assert res["consistency"]["differences"]
+    assert "不得把这些约束宣称为已统一执行" in res["consistency"]["note_zh"]
 
 
 def test_a_share_lot_rounding_only_moves_weight_down():
@@ -159,7 +162,7 @@ def test_execution_block_is_the_same_function_the_order_path_uses():
     """预览里的执行口径必须与部署实际调用的函数逐位一致。"""
     import random
 
-    from engine.portfolio_backtester import _apply_weight_cap
+    from engine.portfolio_backtester import _apply_portfolio_constraints
 
     rng = random.Random(20261209)
     for _ in range(30):
@@ -172,10 +175,10 @@ def test_execution_block_is_the_same_function_the_order_path_uses():
             {"as_of": "2026-12-08", "weights": raw, "spec": {"max_symbol_weight": cap}}
         )
         execution = {item["symbol"]: item["weight"] for item in res["execution"]["weights"]}
-        assert execution == _apply_weight_cap(raw, cap)
+        assert execution == _apply_portfolio_constraints("2026-12-08", raw, cap)
 
 
-def test_consistency_flags_redistribution_instead_of_hiding_it():
+def test_preview_and_execution_share_the_same_target_chain():
     res = preview_portfolio_target(
         {
             "as_of": "2026-12-08",
@@ -187,11 +190,9 @@ def test_consistency_flags_redistribution_instead_of_hiding_it():
     execution = {item["symbol"]: item["weight"] for item in res["execution"]["weights"]}
     assert chain == {"A": 0.35, "B": 0.1, "C": 0.1}
     assert res["cash_weight"] == pytest.approx(0.45)
-    assert execution == {"A": 0.35, "B": 0.325, "C": 0.325}
-    assert res["consistency"]["same"] is False
-    diffs = {item["symbol"]: item for item in res["consistency"]["differences"]}
-    assert diffs["B"]["constraint_chain"] == 0.1
-    assert diffs["B"]["execution"] == 0.325
+    assert execution == chain
+    assert res["consistency"]["same"] is True
+    assert res["consistency"]["differences"] == []
 
 
 def test_consistency_is_true_when_both_paths_agree():
@@ -206,7 +207,7 @@ def test_consistency_is_true_when_both_paths_agree():
     assert res["consistency"]["differences"] == []
 
 
-def test_consistency_flags_normalization_when_input_does_not_sum_to_one():
+def test_absolute_weights_below_one_keep_the_unused_capital_in_cash():
     res = preview_portfolio_target(
         {
             "as_of": "2026-12-08",
@@ -215,6 +216,7 @@ def test_consistency_flags_normalization_when_input_does_not_sum_to_one():
         }
     )
     execution = {item["symbol"]: item["weight"] for item in res["execution"]["weights"]}
-    assert execution == {"A": 0.5, "B": 0.5}
-    assert res["consistency"]["same"] is False
-    assert res["consistency"]["max_abs_weight_diff"] > 0
+    assert execution == {"A": 0.3, "B": 0.3}
+    assert res["cash_weight"] == pytest.approx(0.4)
+    assert res["consistency"]["same"] is True
+    assert res["consistency"]["max_abs_weight_diff"] == 0.0

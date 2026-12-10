@@ -130,7 +130,8 @@ export function NotificationPolicyPanel({
           <Notice tone="warn" title="这里没有可保存的推送偏好">
             后端尚未提供“推送频率 / 免打扰时段 / 频道开关”的写入接口，站内与邮件通知由后台固定策略触发。
             此前这一区域的开关只写浏览器本地、不会改变实际发送，为避免“以为关掉了其实还在发”，已全部移除（宁缺勿假）。
-            要停发邮件，请在「服务接入」关闭邮件通道或清空收件人；要减少打扰，可只在「信号与提醒 · 每日早报」页签内查看。
+            固定事件提醒不可在此调整频率；每日日报的启用状态、发送时间、覆盖市场和收件人由下方独立配置控制。
+            要中止全部邮件外发，请在「服务接入」关闭邮件通道或清空收件人。
           </Notice>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -207,7 +208,7 @@ export function NotificationPolicyPanel({
           ) : deliveries.length === 0 ? (
             <EmptyBlock
               title="暂无近期外部邮件推送记录"
-              description="当每日 08:00 早报或高优先级风控预警触发外发后，真实投递回执将归档在此。"
+              description="当每日早报或高优先级风控预警触发外发后，真实投递回执将归档在此。"
             />
           ) : (
             <TableWrap>

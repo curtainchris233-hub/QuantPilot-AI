@@ -550,6 +550,16 @@ export type MotionTabItem<T extends string> = {
   badgeTone?: "neutral" | "danger" | "accent";
 };
 
+function stableMotionTabsId(ariaLabel: string | undefined, items: MotionTabItem<string>[]): string {
+  const source = `${ariaLabel || "tabs"}|${items.map((item) => item.id).join("|")}`;
+  let hash = 2166136261;
+  for (let index = 0; index < source.length; index += 1) {
+    hash ^= source.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `tabs-${(hash >>> 0).toString(36)}`;
+}
+
 export function MotionTabs<T extends string>({
   items,
   value,
@@ -572,7 +582,10 @@ export function MotionTabs<T extends string>({
   ariaLabel?: string;
   panelIdPrefix?: string;
 }) {
-  const tabGroupId = useId();
+  // React useId values can differ when a Suspense boundary resolves into a different
+  // client tree shape. These ids are only accessibility wiring, so derive them from
+  // the visible tab contract to keep server and client markup identical.
+  const tabGroupId = panelIdPrefix || stableMotionTabsId(ariaLabel, items);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const hasMeasuredRef = useRef(false);

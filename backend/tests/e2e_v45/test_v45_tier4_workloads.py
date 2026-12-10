@@ -38,6 +38,12 @@ def _bars_csv(bars: List[Dict[str, Any]]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def _okx_reference_order_prices(provider_harness: Any) -> tuple[float, float]:
+    """Keep OMS failure scenarios near authoritative quotes so risk blocks do not mask the drill."""
+    quote = float(provider_harness.profiles["BTC-USDT"].quote_price)
+    return round(quote * 1.001, 2), round(quote * 0.99, 2)
+
+
 @pytest.mark.tier4
 def test_t4_w01_clean_desktop_cold_boot_cjk_userdata_security_boundary_and_clean_shutdown_journey(
     tmp_path, domain_workspace, v45_helpers
@@ -639,6 +645,7 @@ def test_t4_w11_paper_chaos_oms_single_executor_unknown_timeout_dedupe_and_kill_
 
     provider_harness.okx_venue.fail_next_place_order = httpx.ReadTimeout("W11 timeout")
     provider_harness.okx_venue.accept_behind_timeout = True
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     o1 = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -648,8 +655,8 @@ def test_t4_w11_paper_chaos_oms_single_executor_unknown_timeout_dedupe_and_kill_
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.05,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPW11TIMEOUT",
         },
     ).json()["order"]
@@ -660,7 +667,9 @@ def test_t4_w11_paper_chaos_oms_single_executor_unknown_timeout_dedupe_and_kill_
     assert next(o for o in orders if o["id"] == o1["id"])["status"] == "UNKNOWN_OUTCOME"
 
     v_oid = provider_harness.okx_venue.orders_by_cl_id["QPW11TIMEOUT"]
-    provider_harness.okx_venue.record_fill(v_oid, "QPW11TIMEOUT", "BTC-USDT", "BUY", 0.05, 68000.0, "FILL-W11-DUP")
+    provider_harness.okx_venue.record_fill(
+        v_oid, "QPW11TIMEOUT", "BTC-USDT", "BUY", 0.05, limit_price, "FILL-W11-DUP"
+    )
     provider_harness.okx_venue.fills.append(dict(provider_harness.okx_venue.fills[-1]))
 
     v45_helpers.reconcile_account_orders(cloud_admin_client, acct_id)

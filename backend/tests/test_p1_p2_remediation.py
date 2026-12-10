@@ -69,6 +69,7 @@ def _mock_live_quote(monkeypatch, prices: dict[str, float], quality: str = "REAL
         }
 
     monkeypatch.setattr(exec_svc.gateway, "get_quote", _fake_get_quote)
+    monkeypatch.setattr(exec_svc, "_estimate_20d_adv", lambda symbol: 10_000_000.0)
 
 
 # =============================================================================

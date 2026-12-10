@@ -19,6 +19,31 @@ type PipelineRow = {
   icon: React.ReactNode;
 };
 
+function readDailySchedule(
+  item?: { details?: unknown; [key: string]: unknown } | null,
+): { sendTime: string; timezone: string } {
+  const details =
+    item?.details && typeof item.details === "object"
+      ? (item.details as Record<string, unknown>)
+      : null;
+  const sendTime =
+    details && typeof details.send_time === "string" && details.send_time.trim()
+      ? details.send_time.trim()
+      : "08:00";
+  const timezone =
+    details && typeof details.timezone === "string" && details.timezone.trim()
+      ? details.timezone.trim()
+      : "Asia/Shanghai";
+  return { sendTime, timezone };
+}
+
+function timezoneLabel(timezone: string): string {
+  if (timezone === "Asia/Shanghai") return "北京时间";
+  if (timezone === "America/New_York") return "美东时间";
+  if (timezone === "UTC") return "UTC";
+  return timezone;
+}
+
 function resolvePipelineStatus(
   rawStatus?: string | null,
   fallbackText = "云端托管就绪",
@@ -45,6 +70,7 @@ export function CloudCronPipelinesCard({
   const dailyMeta = resolvePipelineStatus(sub?.daily_report_scheduler?.status, "每日定时调度");
   const scanMeta = resolvePipelineStatus(sub?.background_scan?.status, "盘中自动巡检");
   const feedsMeta = resolvePipelineStatus(sub?.data_feeds?.status, "收盘快照同步");
+  const dailySchedule = readDailySchedule(sub?.daily_report_scheduler);
 
   const evalTime = autopilot?.last_evaluated_at
     ? formatDateTime(autopilot.last_evaluated_at)
@@ -59,8 +85,8 @@ export function CloudCronPipelinesCard({
   const pipelines: PipelineRow[] = [
     {
       id: "daily-brief",
-      name: "08:00 每日早报流水线",
-      schedule: "每日 08:00（北京时间）",
+      name: `${dailySchedule.sendTime} 每日早报流水线`,
+      schedule: `每日 ${dailySchedule.sendTime}（${timezoneLabel(dailySchedule.timezone)}）`,
       scope: "汇总跨市场模拟组合、多策略共识焦点与弱势风控提示，自动生成站内早报并按设置外发邮件。",
       statusLabel: dailyMeta.label,
       statusTone: dailyMeta.tone,

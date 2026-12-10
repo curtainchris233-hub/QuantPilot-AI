@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import html
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
@@ -38,6 +38,12 @@ from sentinel.email_providers import (
 logger = logging.getLogger(__name__)
 
 BJT = ZoneInfo("Asia/Shanghai")
+SIGNAL_MARKET_ZONES = {
+    "US": ZoneInfo("America/New_York"),
+    "HK": ZoneInfo("Asia/Hong_Kong"),
+    "CN": ZoneInfo("Asia/Shanghai"),
+    "CRYPTO": ZoneInfo("UTC"),
+}
 
 ACTION_BADGE_ZH: Dict[str, Dict[str, str]] = {
     "ENTRY": {"label": "新开仓买入", "color": "#059669", "bg": "#ecfdf5", "border": "#a7f3d0"},
@@ -63,8 +69,40 @@ def _fmt_price(val: Optional[float], market: str = "US") -> str:
     return f"{prefix}{val:,.2f}" if abs(float(val)) >= 1.0 else f"{prefix}{float(val):.4f}"
 
 
+def _signal_level(sig: Mapping[str, Any], *, is_test: bool = False) -> str:
+    if is_test:
+        return "测试样例"
+    classification = str(sig.get("classification") or "").strip().upper()
+    if classification == "FORMAL":
+        return "正式信号"
+    if classification == "RESEARCH_OBSERVE":
+        return "研究观察"
+    return classification or "等级未知"
+
+
+def _is_current_formal_signal(row: EngineFormalSignal, *, today: Optional[date] = None) -> bool:
+    """Return True only for a currently usable formal opportunity.
+
+    Delivery code must not infer formal status from a missing classification or a title
+    supplied by the caller. Historical/research rows remain untouched and are filtered out.
+    """
+    if str(row.classification or "").strip().upper() != "FORMAL":
+        return False
+    if str(row.opportunity_status or "").strip().upper() not in ("NEW", "ACTIVE"):
+        return False
+    try:
+        valid_until = date.fromisoformat(str(row.valid_until_date or "")[:10])
+    except (TypeError, ValueError):
+        return False
+    market_today = today
+    if market_today is None:
+        market_tz = SIGNAL_MARKET_ZONES.get(str(row.market or "US").strip().upper(), SIGNAL_MARKET_ZONES["US"])
+        market_today = datetime.now(timezone.utc).astimezone(market_tz).date()
+    return valid_until >= market_today
+
+
 def _build_subject(signals: Sequence[Mapping[str, Any]], *, is_test: bool = False) -> str:
-    prefix = "【测试邮件 · QuantPilot 交易机会】" if is_test else "【QuantPilot 交易机会提醒】"
+    prefix = "【测试邮件 · QuantPilot 交易机会样例】" if is_test else "【QuantPilot 正式信号】"
     if not signals:
         return f"{prefix}影子盘最新巡检完成（{_now_bjt_str()[:10]}）"
 
@@ -146,12 +184,16 @@ def render_opportunity_email_html(
         tgt_w = float(sig.get("target_weight_pct") or 0.0)
         reason = _esc(sig.get("reason_zh") or "满足策略筛选与排名条件")
         valid_until = _esc(sig.get("valid_until_date") or "")
+        level = _signal_level(sig, is_test=is_test)
 
         cards_parts.append(
             f"""
             <div style="margin:12px 0;padding:16px;background:#ffffff;border:1px solid #e2e8f0;border-left:4px solid {badge['color']};border-radius:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                <span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;color:{badge['color']};background:{badge['bg']};border:1px solid {badge['border']};">{badge['label']}</span>
+                <span>
+                  <span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;color:{badge['color']};background:{badge['bg']};border:1px solid {badge['border']};">{badge['label']}</span>
+                  <span style="display:inline-block;margin-left:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;color:#075985;background:#e0f2fe;border:1px solid #7dd3fc;">{level}</span>
+                </span>
                 <span style="font-size:12px;color:#64748b;margin-left:8px;">{bar_date} 收盘确认 · {mkt}</span>
               </div>
               <div style="font-size:20px;font-weight:800;color:#0f172a;margin:4px 0;">{sym} <span style="font-size:13px;font-weight:500;color:#475569;">· {strat}</span></div>
@@ -241,8 +283,9 @@ def render_opportunity_email_text(
         act_zh = ACTION_BADGE_ZH.get(act, {}).get("label", act)
         mkt = str(sig.get("market") or "US").upper()
         inv = _fmt_price(sig.get("invalidation_price"), mkt) if sig.get("invalidation_price") else "随策略调仓退出"
+        level = _signal_level(sig, is_test=is_test)
         lines.append(
-            f"{idx}. [{act_zh}] {sig.get('symbol')} ({sig.get('strategy_name_zh')})\n"
+            f"{idx}. [{level} · {act_zh}] {sig.get('symbol')} ({sig.get('strategy_name_zh')})\n"
             f"   收盘参考价：{_fmt_price(sig.get('reference_price'), mkt)} | "
             f"目标仓位：{float(sig.get('prev_weight_pct') or 0.0):.1f}% -> {float(sig.get('target_weight_pct') or 0.0):.1f}% | "
             f"止损参考：{inv}\n"
@@ -278,21 +321,40 @@ def dispatch_opportunity_alert_emails(
     database.ensure_engine_tables()
     db = database.SessionLocal()
     try:
+        from engine.deployments.deployment_runner import revoke_invalid_formal_signals
+
+        revoke_invalid_formal_signals(db)
         rows = (
             db.query(EngineFormalSignal)
             .filter(EngineFormalSignal.id.in_(unique_ids))
             .order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc())
             .all()
         )
-        pending_rows = [r for r in rows if force_resend or str(r.delivery_status or "").upper() != "SENT"]
+        formal_rows = [r for r in rows if _is_current_formal_signal(r)]
+        if not formal_rows:
+            return {
+                "attempted": False,
+                "status": "NO_FORMAL_SIGNALS",
+                "signals_count": 0,
+                "filtered_signals_count": len(rows),
+                "provider": email_config_public().get("provider"),
+                "recipients_masked": email_config_public().get("default_recipients_masked") or [],
+                "message_plain_zh": (
+                    f"已拦截 {len(rows)} 条非正式、研究观察或已失效信号；自动邮件只发送当前有效正式信号。"
+                ),
+            }
+
+        pending_rows = [
+            r for r in formal_rows if force_resend or str(r.delivery_status or "").upper() != "SENT"
+        ]
         if not pending_rows:
             return {
                 "attempted": False,
                 "status": "DEDUPED",
-                "signals_count": len(rows),
+                "signals_count": len(formal_rows),
                 "provider": email_config_public().get("provider"),
                 "recipients_masked": email_config_public().get("default_recipients_masked") or [],
-                "message_plain_zh": f"这 {len(rows)} 条交易机会此前已通过邮件推送，已自动去重跳过。",
+                "message_plain_zh": f"这 {len(formal_rows)} 条正式信号此前已通过邮件推送，已自动去重跳过。",
             }
 
         recipients = resolve_alert_recipients(override_recipients)
@@ -324,6 +386,7 @@ def dispatch_opportunity_alert_emails(
                 "symbol": r.symbol,
                 "market": r.market,
                 "strategy_name_zh": r.strategy_name_zh,
+                "classification": r.classification,
                 "bar_date": r.bar_date,
                 "valid_until_date": r.valid_until_date,
                 "action": r.action,
@@ -503,6 +566,7 @@ def send_test_opportunity_email(
                     "symbol": r.symbol,
                     "market": r.market,
                     "strategy_name_zh": r.strategy_name_zh,
+                    "classification": r.classification,
                     "bar_date": r.bar_date,
                     "valid_until_date": r.valid_until_date,
                     "action": r.action,
@@ -523,6 +587,7 @@ def send_test_opportunity_email(
                 "symbol": "NVDA",
                 "market": "US",
                 "strategy_name_zh": "美股龙头趋势回调轮动（模拟交易 · 测试样例）",
+                "classification": "TEST_SAMPLE",
                 "bar_date": today_str,
                 "valid_until_date": today_str,
                 "action": "ENTRY",

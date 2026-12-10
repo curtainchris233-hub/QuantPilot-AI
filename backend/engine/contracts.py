@@ -95,12 +95,19 @@ class UniverseTarget:
     kind: UniverseKind = "symbols"
     reference: str = ""
     symbols: Tuple[str, ...] = ()
+    # Declared scope: `full` computes the whole reference, `limited` computes the
+    # first `scope_limit` symbols. Screening, backtesting, alerting and virtual
+    # paper runs must all honour the same declaration.
+    scope_mode: str = "full"
+    scope_limit: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "kind": self.kind,
             "reference": self.reference,
             "symbols": list(self.symbols),
+            "scope_mode": self.scope_mode,
+            "scope_limit": self.scope_limit,
         }
 
 

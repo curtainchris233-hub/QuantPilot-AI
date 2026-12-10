@@ -2409,7 +2409,29 @@ class MarketDataGateway:
                 # The cache path can hold a series produced before the contract existed,
                 # so the 4h gate must sit on the way out, not only on aggregation.
                 bars = self._enforce_4h_contract(symbol, bars)
-            return self._audit_outgoing_bars(symbol, raw_interval_text, bars)
+            bars = self._audit_outgoing_bars(symbol, raw_interval_text, bars)
+            if closed_only:
+                # Intraday providers sometimes expose an explicit `closed` flag. Keep
+                # the latest still-forming bar out of scans, alerts and backtests while
+                # preserving provider series that have no close marker.
+                bars = [
+                    bar
+                    for bar in bars
+                    if not (
+                        ("closed" in bar and bar.get("closed") is False)
+                        or ("is_closed" in bar and bar.get("is_closed") is False)
+                    )
+                ]
+            return bars
+
+        bars = self.get_historical_bars(
+            symbol,
+            period=period,
+            interval=interval,
+            force_refresh=force_refresh,
+            closed_only=closed_only,
+        )
+        return self._stamp_daily_closed_flags(symbol, interval, bars)
 
     #: Violations that make a series unusable as *evidence* (as opposed to merely thin).
     _HARD_BAR_VIOLATIONS = frozenset(
@@ -2467,14 +2489,6 @@ class MarketDataGateway:
                 "4h 序列不满足行情契约（" + ", ".join(codes) + "），按不可用处理，不以日线冒充。",
             )
         return bars
-        bars = self.get_historical_bars(
-            symbol,
-            period=period,
-            interval=interval,
-            force_refresh=force_refresh,
-            closed_only=closed_only,
-        )
-        return self._stamp_daily_closed_flags(symbol, interval, bars)
 
     def _stamp_daily_closed_flags(
         self, symbol: str, interval: str, bars: List[Dict[str, Any]]

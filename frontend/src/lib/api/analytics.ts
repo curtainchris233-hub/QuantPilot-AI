@@ -482,6 +482,8 @@ export type SignalLedgerSummaryResponse = {
     settled: number;
     wins: number;
     win_rate_pct: number | null;
+    win_rate_sample_sufficient: boolean;
+    min_win_rate_samples: number;
     avg_eod_pct: number | null;
     avg_t3_pct: number | null;
     avg_t5_pct: number | null;
@@ -493,6 +495,8 @@ export type SignalLedgerSummaryResponse = {
     settled: number;
     effective_hits: number;
     effectiveness_pct: number | null;
+    effectiveness_sample_sufficient: boolean;
+    min_win_rate_samples: number;
     avg_eod_pct: number | null;
     avg_t3_pct: number | null;
     avg_mae_pct: number | null;
@@ -967,6 +971,8 @@ export type SignalCalibrationSummary = {
     losses: number;
     open: number;
     win_rate_pct: number | null;
+    win_rate_sample_sufficient: boolean;
+    min_win_rate_samples: number;
   };
   bins: SignalCalibrationBin[];
 };
@@ -1884,6 +1890,8 @@ export type WeeklyDigestResponse = {
     closed_roundtrips_total: number;
     closed_roundtrips_7d: number;
     win_rate_pct: number | null;
+    win_rate_sample_sufficient: boolean;
+    min_win_rate_samples: number;
     profit_factor: number | null;
     avg_slippage_bps: number | null;
     veto_blocked_count: number;
@@ -1905,6 +1913,27 @@ export type WeeklyDigestResponse = {
     t1_losses: number;
   };
   shadow: {
+    scope_version?: string;
+    fleet?: {
+      status: "AVAILABLE" | "UNAVAILABLE" | string;
+      fleet_count: number | null;
+      running_count: number | null;
+      paused_count: number | null;
+      total_equity_cny: number | null;
+      total_return_pct: number | null;
+      total_virtual_trades: number | null;
+      worst_drawdown_pct: number | null;
+      portfolio_max_drawdown_pct: number | null;
+      latest_watermark_date?: string | null;
+    };
+    single_symbol?: {
+      total_sessions: number;
+      running_count: number;
+      killed_count: number;
+      graduation_ready_count: number;
+      top_survivors?: Array<Record<string, unknown>>;
+      recent_obituaries?: Array<Record<string, unknown>>;
+    };
     total_sessions: number;
     running_count: number;
     killed_count: number;

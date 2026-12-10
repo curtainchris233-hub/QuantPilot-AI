@@ -54,6 +54,7 @@ from engine.signals.signal_registry import (
     evaluate_signal_series,
 )
 from engine.universe_resolver import resolve_universe
+from services.sample_policy import MIN_WIN_RATE_SAMPLES
 
 logger = logging.getLogger(__name__)
 
@@ -246,11 +247,18 @@ def _analyze_bars_dataframe(
                     bear_sig_recent += 2 if hit_today else 1
 
             hist_5d_win: Optional[float] = None
+            hist_5d_avg: Optional[float] = None
+            hist_5d_pf: Optional[float] = None
             hist_10d_win: Optional[float] = None
             hist_10d_avg: Optional[float] = None
+            hist_10d_pf: Optional[float] = None
             hist_20d_win: Optional[float] = None
             hist_20d_avg: Optional[float] = None
+            hist_20d_pf: Optional[float] = None
             hist_samples = 0
+            hist_5d_samples = 0
+            hist_10d_samples = 0
+            hist_20d_samples = 0
             hist_verdict_zh = "未计算历史回测"
 
             if include_signal_backtest:
@@ -267,14 +275,54 @@ def _analyze_bars_dataframe(
                 s10 = hstats.get("10d") or {}
                 s20 = hstats.get("20d") or {}
                 hist_samples = int(summ.get("total_events") or 0)
-                hist_5d_win = _sf(s5.get("win_rate_pct"), 1)
-                hist_10d_win = _sf(s10.get("win_rate_pct"), 1)
+                hist_5d_samples = max(0, int(s5.get("sample_count") or 0))
+                hist_10d_samples = max(0, int(s10.get("sample_count") or 0))
+                hist_20d_samples = max(0, int(s20.get("sample_count") or 0))
+
+                # A signal event may have enough 5-bar outcomes but too few 10/20-bar
+                # outcomes near the end of the history. Never substitute total_events
+                # for a horizon's actual settled sample count.
+                hist_5d_win = (
+                    _sf(s5.get("win_rate_pct"), 1)
+                    if hist_5d_samples >= MIN_WIN_RATE_SAMPLES
+                    else None
+                )
+                hist_5d_avg = _sf(s5.get("avg_return_pct"), 2)
+                hist_5d_pf = (
+                    _sf(s5.get("profit_factor"), 2)
+                    if hist_5d_samples >= MIN_WIN_RATE_SAMPLES
+                    else None
+                )
+                hist_10d_win = (
+                    _sf(s10.get("win_rate_pct"), 1)
+                    if hist_10d_samples >= MIN_WIN_RATE_SAMPLES
+                    else None
+                )
                 hist_10d_avg = _sf(s10.get("avg_return_pct"), 2)
-                hist_20d_win = _sf(s20.get("win_rate_pct"), 1)
+                hist_10d_pf = (
+                    _sf(s10.get("profit_factor"), 2)
+                    if hist_10d_samples >= MIN_WIN_RATE_SAMPLES
+                    else None
+                )
+                hist_20d_win = (
+                    _sf(s20.get("win_rate_pct"), 1)
+                    if hist_20d_samples >= MIN_WIN_RATE_SAMPLES
+                    else None
+                )
                 hist_20d_avg = _sf(s20.get("avg_return_pct"), 2)
+                hist_20d_pf = (
+                    _sf(s20.get("profit_factor"), 2)
+                    if hist_20d_samples >= MIN_WIN_RATE_SAMPLES
+                    else None
+                )
                 hist_verdict_zh = str(summ.get("verdict_plain_zh") or "样本统计完成")
 
-                if spec.direction == "BUY" and hist_samples >= 3 and hist_10d_avg is not None:
+                if (
+                    spec.direction == "BUY"
+                    and hist_10d_samples >= MIN_WIN_RATE_SAMPLES
+                    and hist_10d_win is not None
+                    and hist_10d_avg is not None
+                ):
                     score_rank = (hist_10d_win or 50.0) + hist_10d_avg * 4.0 + (15.0 if hit_5d else 0.0)
                     if score_rank > best_signal_score:
                         best_signal_score = score_rank
@@ -290,11 +338,18 @@ def _analyze_bars_dataframe(
                     "hit_last_5d": hit_5d,
                     "rule_plain_zh": cfg["rule_plain_zh"],
                     "historical_samples": hist_samples,
+                    "sample_count_5d": hist_5d_samples,
+                    "sample_count_10d": hist_10d_samples,
+                    "sample_count_20d": hist_20d_samples,
                     "win_rate_5d_pct": hist_5d_win,
+                    "avg_ret_5d_pct": hist_5d_avg,
+                    "profit_factor_5d": hist_5d_pf,
                     "win_rate_10d_pct": hist_10d_win,
                     "avg_ret_10d_pct": hist_10d_avg,
+                    "profit_factor_10d": hist_10d_pf,
                     "win_rate_20d_pct": hist_20d_win,
                     "avg_ret_20d_pct": hist_20d_avg,
+                    "profit_factor_20d": hist_20d_pf,
                     "historical_verdict_zh": hist_verdict_zh,
                 }
             )

@@ -30,6 +30,7 @@ import {
 import { ArrowUpRight } from "lucide-react";
 import type { Portfolio, TradeJournalResponse } from "@/lib/api";
 import { usePreferences } from "@/lib/preferences";
+import { MIN_WIN_RATE_SAMPLES } from "@/features/signals/signalTabs";
 import {
   Card,
   CardHeader,
@@ -284,11 +285,15 @@ export function PortfolioPerformanceCard({
               <div className="grid grid-cols-3 gap-2">
                 <div className="glass-subcard px-2.5 py-1.5 text-right">
                   <div className="text-body font-semibold text-positive">
-                    <AnimatedNumber
-                      value={journal?.summary?.win_rate_pct}
-                      format={(n) => `${n.toFixed(1)}%`}
-                      duration={420}
-                    />
+                    {(journal?.summary?.closed_roundtrips ?? 0) < MIN_WIN_RATE_SAMPLES ? (
+                      <span className="text-micro text-muted">样本不足</span>
+                    ) : (
+                      <AnimatedNumber
+                        value={journal?.summary?.win_rate_pct}
+                        format={(n) => `${n.toFixed(1)}%`}
+                        duration={420}
+                      />
+                    )}
                   </div>
                   <div className="text-nano text-muted">实测胜率</div>
                 </div>

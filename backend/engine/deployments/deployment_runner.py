@@ -49,14 +49,14 @@ from backtest.execution_model import (
     round_sell_quantity,
 )
 from data_gateway.gateway import gateway
-from engine.strategy_verdict import evaluate_version_row
+from engine.strategy_verdict import evaluate_version_row, evaluate_version_rows
 from engine.builtin_portfolio_adapters import (
     BuiltinPortfolioEvaluator,
     compile_builtin_portfolio_spec,
 )
 from engine.portfolio_backtester import (
     _apply_dsl_param_overrides,
-    _apply_weight_cap,
+    _apply_portfolio_constraints,
     _collect_v2_intents_by_date,
     _is_causal_rebalance_day,
     prepare_portfolio_data,
@@ -72,7 +72,13 @@ from engine.risk_overlay import (
     overlay_extra_symbols,
     parse_risk_overlay_config,
 )
-from engine.universe_resolver import resolve_universe
+from engine.universe_scope import (
+    MAX_SCOPE_LIMIT,
+    SCOPE_MODE_FULL,
+    SCOPE_MODE_LIMITED,
+    resolve_universe_scope,
+    scope_declaration_from_spec,
+)
 from models.engine_models import (
     EngineDeployment,
     EngineFormalSignal,
@@ -88,6 +94,41 @@ VALID_DEPLOYMENT_MODES = frozenset({"RESEARCH_OBSERVE", "FORMAL_NOTIFY", "VIRTUA
 VALID_DEPLOYMENT_STATUSES = frozenset({"RUNNING", "PAUSED", "DATA_BLOCKED", "STOPPED"})
 VALID_GUARDIAN_STATES = frozenset({"HEALTHY", "WATCH", "PAUSED_BY_GUARDIAN", "RETIRED"})
 WEIGHT_CHANGE_THRESHOLD_PCT = 2.0
+
+# Use the same product-wide capability ceiling as scanning, alerts and backtests.
+# Larger definitions are refused explicitly instead of being silently narrowed.
+DEPLOYMENT_SCOPE_CEILING = MAX_SCOPE_LIMIT
+
+
+def _resolve_frozen_scope(
+    *,
+    universe_ref: str,
+    source_code: Optional[str] = None,
+    frozen_params: Optional[Mapping[str, Any]] = None,
+    ceiling: int = DEPLOYMENT_SCOPE_CEILING,
+    custom_symbols: Optional[Sequence[str]] = None,
+):
+    """Resolve the scope frozen into a strategy version.
+
+    The frozen version (not the live, editable source) decides which symbols a
+    virtual paper run sees, so editing a strategy cannot silently change an
+    already-running deployment.
+    """
+    mode, limit = scope_declaration_from_spec(source_code)
+    if mode is None and limit is None and isinstance(frozen_params, Mapping):
+        raw_mode = frozen_params.get("scope_mode")
+        raw_limit = frozen_params.get("scope_limit")
+        mode = str(raw_mode) if raw_mode not in (None, "") else None
+        limit = raw_limit if raw_limit not in (None, "") else None
+    return resolve_universe_scope(
+        universe_ref=universe_ref,
+        custom_symbols=custom_symbols,
+        scope_mode=mode,
+        scope_limit=limit,
+        fallback_mode=SCOPE_MODE_LIMITED,
+        fallback_limit=ceiling,
+        ceiling=ceiling,
+    )
 
 _SIGNAL_MARKET_TIMEZONE: Dict[str, ZoneInfo] = {
     "US": ZoneInfo("America/New_York"),
@@ -115,6 +156,166 @@ def _signal_is_usable(row: EngineFormalSignal, local_today: date) -> bool:
     except (TypeError, ValueError):
         return False
     return valid_until >= local_today
+
+
+def _frozen_universe_freshness_issues(
+    prepared: Any,
+    expected_symbols: Sequence[str],
+    *,
+    reference_date: str,
+    max_stale_days: int,
+) -> List[Dict[str, Any]]:
+    """Return per-member closed-bar freshness gaps for the frozen universe."""
+    try:
+        reference = datetime.strptime(str(reference_date)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return [
+            {
+                "symbol": symbol,
+                "latest_bar_date": None,
+                "lag_days": None,
+                "issue": "INVALID_REFERENCE_DATE",
+            }
+            for symbol in sorted({str(s).strip().upper() for s in expected_symbols if str(s).strip()})
+        ]
+
+    threshold = max(2, int(max_stale_days))
+    issues: List[Dict[str, Any]] = []
+    by_symbol = getattr(prepared, "ohlcv_by_symbol", {}) or {}
+    normalized_frames = {str(symbol).upper(): frame for symbol, frame in by_symbol.items()}
+    for symbol in sorted({str(s).strip().upper() for s in expected_symbols if str(s).strip()}):
+        frame = normalized_frames.get(symbol)
+        if frame is None or getattr(frame, "empty", True):
+            issues.append(
+                {
+                    "symbol": symbol,
+                    "latest_bar_date": None,
+                    "lag_days": None,
+                    "issue": "MISSING_BARS",
+                }
+            )
+            continue
+        try:
+            latest_text = max(str(value)[:10] for value in frame.index)
+            latest_date = datetime.strptime(latest_text, "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            issues.append(
+                {
+                    "symbol": symbol,
+                    "latest_bar_date": None,
+                    "lag_days": None,
+                    "issue": "INVALID_BAR_DATE",
+                }
+            )
+            continue
+        lag_days = max(0, (reference - latest_date).days)
+        if lag_days > threshold:
+            issues.append(
+                {
+                    "symbol": symbol,
+                    "latest_bar_date": latest_text,
+                    "lag_days": lag_days,
+                    "issue": "STALE_BARS",
+                }
+            )
+    return issues
+
+
+def _deployment_state_allows_formal_signal(
+    deployment: Optional[EngineDeployment],
+    version: Optional[EngineStrategyVersion],
+    signal: EngineFormalSignal,
+) -> bool:
+    """Archive/stop all signals; pause only after allowing risk-reducing exits."""
+    if deployment is None or version is None:
+        return False
+    if bool(getattr(deployment, "is_archived", False)) or bool(
+        getattr(version, "is_archived", False)
+    ):
+        return False
+    status = str(deployment.status or "").upper()
+    guardian_state = str(deployment.guardian_state or "").upper()
+    action = str(signal.action or "").upper()
+    risk_reducing = action in ("EXIT", "REDUCE", "RISK_STOP")
+
+    if status == "STOPPED":
+        return False
+    if guardian_state == "RETIRED":
+        return False
+    if guardian_state == "PAUSED_BY_GUARDIAN":
+        return risk_reducing
+    if status == "PAUSED":
+        # A manual pause stops new risk but must not hide already-issued exits.
+        return risk_reducing
+    if status != "RUNNING":
+        return False
+    return True
+
+
+def revoke_invalid_formal_signals(
+    session: Any,
+    *,
+    deployment_id: Optional[int] = None,
+) -> int:
+    """Revoke still-active formal signals when current server evidence no longer supports them."""
+    q = session.query(EngineFormalSignal).filter(
+        EngineFormalSignal.classification == "FORMAL",
+        EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE")),
+    )
+    if deployment_id is not None:
+        q = q.filter(EngineFormalSignal.deployment_id == int(deployment_id))
+    rows = q.all()
+    if not rows:
+        return 0
+
+    version_ids = {int(row.version_id) for row in rows}
+    deployment_ids = {int(row.deployment_id) for row in rows}
+    versions = {
+        row.id: row
+        for row in session.query(EngineStrategyVersion)
+        .filter(EngineStrategyVersion.id.in_(sorted(version_ids)))
+        .all()
+    }
+    deployments = {
+        row.id: row
+        for row in session.query(EngineDeployment)
+        .filter(EngineDeployment.id.in_(sorted(deployment_ids)))
+        .all()
+    }
+    evidence_by_version = evaluate_version_rows(versions.values())
+    revoked_count = 0
+    now = _utcnow_naive()
+    for signal in rows:
+        version = versions.get(int(signal.version_id))
+        deployment = deployments.get(int(signal.deployment_id))
+        evidence = evidence_by_version.get(int(signal.version_id), {})
+        valid = bool(
+            _deployment_state_allows_formal_signal(deployment, version, signal)
+            and deployment.mode in ("FORMAL_NOTIFY", "VIRTUAL_PAPER")
+            and evidence.get("formal_eligible")
+            and _deployment_config_matches_evidence(deployment, version)
+            and str(signal.data_quality or "").upper()
+            in {"VERIFIED", "SERVER_MARKET_DATA"}
+        )
+        if valid:
+            continue
+        detail = _parse_json(signal.detail_json, {})
+        if not isinstance(detail, Mapping):
+            detail = {}
+        detail = dict(detail)
+        detail["evidence_revocation"] = {
+            "revoked_at": _iso_utc(now),
+            "reason_zh": "当前服务端证据、执行配置或行情来源已不再支持正式信号",
+            "evidence_issue": (evidence.get("checks") or {}).get("evidence_issue"),
+        }
+        signal.opportunity_status = "REVOKED"
+        signal.execution_status = "BLOCKED_BY_EVIDENCE"
+        signal.detail_json = json.dumps(detail, ensure_ascii=False)
+        signal.updated_at = now
+        revoked_count += 1
+    if revoked_count:
+        session.commit()
+    return revoked_count
 
 
 def _utcnow_naive() -> datetime:
@@ -193,7 +394,7 @@ def build_construction_record(
         "model": NORMALIZATION_MODEL,
         "max_symbol_weight_pct": round(float(max_symbol_weight) * 100.0, 4),
         "regime_scale": round(float(regime_scale), 6),
-        "redistributes_excess": True,
+        "redistributes_excess": False,
         "raw_weight_pct": round(float(raw) * 100.0, 4) if raw is not None else None,
     }
 
@@ -222,7 +423,7 @@ def build_signal_5part_detail(
         raw_txt = f"{float(raw_pct):.2f}%" if raw_pct is not None else "未记录原始权重"
         construction_txt = (
             f"组合构造：{construction.get('model')}（原始 {raw_txt} → 目标 {sig.target_weight_pct:.2f}%；"
-            f"单标的上限 {construction.get('max_symbol_weight_pct')}%，超限回补）"
+            f"单标的上限 {construction.get('max_symbol_weight_pct')}%，超限部分留作现金）"
         )
     else:
         construction_txt = "组合构造：历史信号未记录口径（当时未保存原始权重，无法事后精确重建）"
@@ -316,6 +517,7 @@ def serialize_formal_signal(
         "version_tag": sig.version_tag,
         "strategy_name_zh": sig.strategy_name_zh,
         "classification": sig.classification,
+        "classification_at_emit": sig.classification,
         "symbol": sig.symbol,
         "symbol_name": sig.symbol_name or sig.symbol,
         "market": sig.market,
@@ -341,25 +543,151 @@ def serialize_formal_signal(
         "mae_20d_pct": round(float(sig.mae_20d_pct), 2) if sig.mae_20d_pct is not None else None,
         "reason_zh": sig.reason_zh,
         "construction": (_parse_json(sig.detail_json, {}) or {}).get("construction"),
+        "data_source": (_parse_json(sig.detail_json, {}) or {}).get("data_source"),
+        "classification_reason_zh": (
+            _parse_json(sig.detail_json, {}) or {}
+        ).get("classification_reason"),
         "detail_5part": build_signal_5part_detail(sig, ver, dep),
         "created_at": _iso_utc(sig.created_at),
         "updated_at": _iso_utc(sig.updated_at),
     }
 
 
+def _deployment_config_matches_evidence(
+    dep: EngineDeployment,
+    ver: Optional[EngineStrategyVersion],
+) -> bool:
+    if ver is None:
+        return False
+    execution_config = _parse_json(
+        getattr(ver, "evidence_execution_config_json", None), {}
+    )
+    if not isinstance(execution_config, Mapping) or not execution_config:
+        return False
+    evidence_initial = execution_config.get("initial_capital")
+    if evidence_initial is not None:
+        try:
+            if abs(float(dep.initial_capital or 0.0) - float(evidence_initial)) > 0.01:
+                return False
+        except (TypeError, ValueError):
+            return False
+    evidence_realistic_costs = execution_config.get("realistic_costs")
+    if evidence_realistic_costs is not None and bool(dep.realistic_costs) != bool(
+        evidence_realistic_costs
+    ):
+        return False
+    return (
+        str(dep.universe_ref or "") == str(getattr(ver, "universe_ref", "") or "")
+        and str(dep.benchmark_symbol or "").upper()
+        == str(getattr(ver, "benchmark_symbol", "") or "").upper()
+        and str(dep.timeframe or "1d").lower()
+        == str(getattr(ver, "interval", None) or "1d").lower()
+        and str(execution_config.get("interval") or "1d").lower() == "1d"
+        and str(dep.timeframe or "1d").lower() == "1d"
+        and str(execution_config.get("kind") or "").lower()
+        == str(getattr(ver, "kind", None) or "").lower()
+    )
+
+
+def _runtime_execution_config_matches_evidence(
+    expected: Mapping[str, Any],
+    runtime: Mapping[str, Any],
+) -> bool:
+    """Require the live execution path to use the exact result-changing inputs from evidence."""
+    if not expected:
+        return False
+
+    for key in ("kind", "interval", "rebalance", "weight_scheme", "benchmark_symbol"):
+        if str(expected.get(key) or "").strip().lower() != str(
+            runtime.get(key) or ""
+        ).strip().lower():
+            return False
+    if int(expected.get("top_n") or 0) != int(runtime.get("top_n") or 0):
+        return False
+    if int(expected.get("warmup_bars") or 0) != int(runtime.get("warmup_bars") or 0):
+        return False
+    if bool(expected.get("realistic_costs")) != bool(runtime.get("realistic_costs")):
+        return False
+
+    numeric_keys = (
+        "initial_capital",
+        "max_single_weight",
+        "cost_multiplier",
+    )
+    for key in numeric_keys:
+        try:
+            if abs(float(expected.get(key)) - float(runtime.get(key))) > 1e-9:
+                return False
+        except (TypeError, ValueError):
+            return False
+
+    expected_stop = expected.get("stop_loss_pct")
+    runtime_stop = runtime.get("stop_loss_pct")
+    if (expected_stop is None) != (runtime_stop is None):
+        return False
+    if expected_stop is not None:
+        try:
+            if abs(float(expected_stop) - float(runtime_stop)) > 1e-12:
+                return False
+        except (TypeError, ValueError):
+            return False
+
+    expected_overlay = (
+        dict(expected.get("risk_overlay"))
+        if isinstance(expected.get("risk_overlay"), Mapping)
+        else {}
+    )
+    runtime_overlay = (
+        dict(runtime.get("risk_overlay"))
+        if isinstance(runtime.get("risk_overlay"), Mapping)
+        else {}
+    )
+    return expected_overlay == runtime_overlay
+
+
 def serialize_deployment(
     dep: EngineDeployment,
     ver: Optional[EngineStrategyVersion] = None,
+    evidence: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     init_cap = max(1.0, float(dep.initial_capital or 100000.0))
     cur_eq = float(dep.current_equity or init_cap)
     ret_pct = ((cur_eq / init_cap) - 1.0) * 100.0
+    effective_evidence = (
+        dict(evidence)
+        if isinstance(evidence, Mapping)
+        else evaluate_version_row(ver)
+        if ver is not None
+        else None
+    )
+    config_matches = _deployment_config_matches_evidence(dep, ver)
     return {
         "id": dep.id,
         "name_zh": dep.name_zh,
         "version_id": dep.version_id,
         "version_tag": ver.version_tag if ver else f"v{dep.version_id}",
-        "version_verdict": ver.verdict if ver else None,
+        "version_verdict": (
+            (effective_evidence or {}).get("verdict") if ver is not None else None
+        ),
+        "evidence_verified": bool((effective_evidence or {}).get("checks", {}).get("evidence_verified")),
+        "evidence_issue": (effective_evidence or {}).get("checks", {}).get("evidence_issue"),
+        "evidence_summary_zh": (effective_evidence or {}).get("summary_zh"),
+        "evidence_run_id": getattr(ver, "evidence_run_id", None) if ver is not None else None,
+        "evidence_execution_config_fingerprint": (
+            (effective_evidence or {}).get("checks", {}).get(
+                "evidence_execution_config_fingerprint"
+            )
+            or (
+                getattr(ver, "evidence_execution_config_fingerprint", None)
+                if ver is not None
+                else None
+            )
+        ),
+        "evidence_universe_symbols": (
+            _parse_json(getattr(ver, "evidence_universe_symbols_json", None), []) or []
+            if ver is not None
+            else []
+        ),
         "code_hash": ver.code_hash if ver else None,
         "kind": ver.kind if ver else None,
         "mode": dep.mode,
@@ -368,7 +696,8 @@ def serialize_deployment(
         if (
             ver is not None
             and dep.mode in ("FORMAL_NOTIFY", "VIRTUAL_PAPER")
-            and evaluate_version_row(ver)["formal_eligible"]
+            and bool((effective_evidence or {}).get("formal_eligible"))
+            and config_matches
         )
         else "RESEARCH_OBSERVE",
         "universe_ref": dep.universe_ref,
@@ -416,23 +745,67 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
         if ver is None or ver.is_archived:
             raise ValueError(f"未找到可用的已固化策略版本（ID={version_id_raw}）。")
 
+        effective_evidence = evaluate_version_row(ver)
         # Hard Eligibility Gate (C12 / Ch. 11.1): Formal notification strictly requires PASS verdict!
-        if mode == "FORMAL_NOTIFY" and ver.verdict != "PASS":
-            raise ValueError(
-                f"准入拦截：版本 {ver.name_zh} ({ver.version_tag}) 的防过拟合评级为 {ver.verdict}，未达到 PASS 准入标准，"
-                "不能开启「正式信号通知 (FORMAL_NOTIFY)」。请改选「虚拟模拟观察 (VIRTUAL_PAPER)」或「研究观察 (RESEARCH_OBSERVE)」。"
-            )
         # Phase 0 修复：verdict 可能来自历史客户端写入，正式通知必须再由服务端按已固化指标复核一次。
         if mode == "FORMAL_NOTIFY":
-            evidence = evaluate_version_row(ver)
-            if not evidence["formal_eligible"]:
+            if not effective_evidence["formal_eligible"]:
                 raise ValueError(
-                    f"准入拦截：服务端复核该版本证据不足（{evidence['summary_zh']}），"
+                    f"准入拦截：服务端复核该版本证据不足，未达到 PASS 准入标准（{effective_evidence['summary_zh']}），"
                     "不能开启「正式信号通知 (FORMAL_NOTIFY)」。请改选「虚拟模拟观察 (VIRTUAL_PAPER)」或「研究观察 (RESEARCH_OBSERVE)」。"
                 )
+            if effective_evidence["verdict"] != "PASS":
+                raise ValueError(
+                    f"准入拦截：版本 {ver.name_zh} ({ver.version_tag}) 的防过拟合评级为 {effective_evidence['verdict']}，未达到 PASS 准入标准，"
+                    "不能开启「正式信号通知 (FORMAL_NOTIFY)」。请改选「虚拟模拟观察 (VIRTUAL_PAPER)」或「研究观察 (RESEARCH_OBSERVE)」。"
+                )
+            if str(getattr(ver, "interval", None) or "1d").lower() != "1d":
+                raise ValueError(
+                    "准入拦截：当前正式信号运行器只处理已收盘日线，分钟/小时策略只能作为研究观察。"
+                )
 
-        init_cap = max(1000.0, float(payload.get("initial_capital") or 100000.0))
+        evidence_execution_config = _parse_json(
+            getattr(ver, "evidence_execution_config_json", None), {}
+        )
+        if not isinstance(evidence_execution_config, Mapping):
+            evidence_execution_config = {}
+        if (
+            mode == "FORMAL_NOTIFY"
+            and evidence_execution_config.get("stop_loss_pct") is not None
+        ):
+            raise ValueError(
+                "准入拦截：当前通知模式无法执行证据中的固定止损，请使用虚拟模拟或重新以无固定止损配置验证。"
+            )
+        evidence_init_cap = evidence_execution_config.get("initial_capital")
+        requested_init_cap = payload.get("initial_capital")
+        if mode == "FORMAL_NOTIFY" and evidence_init_cap is not None and requested_init_cap is not None:
+            try:
+                config_capital_matches = abs(float(requested_init_cap) - float(evidence_init_cap)) <= 0.01
+            except (TypeError, ValueError):
+                config_capital_matches = False
+            if not config_capital_matches:
+                raise ValueError("准入拦截：正式部署资金与证据运行配置不一致，请按证据资金重新部署。")
+        init_cap = max(
+            1000.0,
+            float(requested_init_cap if requested_init_cap is not None else evidence_init_cap or 100000.0),
+        )
         max_dd = min(80.0, max(3.0, float(payload.get("max_allowed_dd_pct") or 20.0)))
+        evidence_realistic_costs = evidence_execution_config.get("realistic_costs")
+        requested_realistic_costs = payload.get("realistic_costs")
+        if (
+            mode == "FORMAL_NOTIFY"
+            and evidence_realistic_costs is not None
+            and requested_realistic_costs is not None
+            and bool(requested_realistic_costs) != bool(evidence_realistic_costs)
+        ):
+            raise ValueError("准入拦截：正式部署成本设置与证据运行配置不一致。")
+        realistic_costs = (
+            bool(requested_realistic_costs)
+            if requested_realistic_costs is not None
+            else bool(evidence_realistic_costs)
+            if evidence_realistic_costs is not None
+            else bool(payload.get("realistic_costs", True))
+        )
         raw_name_zh = str(payload.get("name_zh") or "").strip()
         base_name_zh = (raw_name_zh or f"{ver.name_zh} ({ver.version_tag})")[:140]
         name_zh = base_name_zh
@@ -454,6 +827,11 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
                 name_zh = f"{base_name_zh[:130]} #{suffix}"
         universe_ref = str(payload.get("universe_ref") or ver.universe_ref or "group:00｜核心投资池").strip()
         bench = str(payload.get("benchmark_symbol") or ver.benchmark_symbol or "QQQ").strip().upper()
+        if mode == "FORMAL_NOTIFY" and (
+            universe_ref != str(ver.universe_ref or "")
+            or bench != str(ver.benchmark_symbol or "").upper()
+        ):
+            raise ValueError("准入拦截：正式部署不得替换策略证据绑定的股票池或基准。")
 
         dep = EngineDeployment(
             name_zh=name_zh[:140],
@@ -461,14 +839,14 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
             mode=mode,
             universe_ref=universe_ref[:160],
             benchmark_symbol=bench[:32],
-            timeframe="1d",
+            timeframe=str(getattr(ver, "interval", None) or "1d"),
             initial_capital=init_cap,
             cash=init_cap,
             current_equity=init_cap,
             peak_equity=init_cap,
             max_drawdown_pct=0.0,
             max_allowed_dd_pct=max_dd,
-            realistic_costs=bool(payload.get("realistic_costs", True)),
+            realistic_costs=realistic_costs,
             status="RUNNING",
             guardian_state="HEALTHY",
             guardian_reason_zh="刚创建部署，等待首次闭合行情扫描与水位推进。",
@@ -476,11 +854,11 @@ def create_deployment(payload: Mapping[str, Any]) -> Dict[str, Any]:
             last_summary_zh="已绑定不可变策略版本，等待运行闭合行情检查。",
         )
         db.add(dep)
-        if ver.lifecycle_status == "VALIDATED":
+        if ver.lifecycle_status == "VALIDATED" and effective_evidence["formal_eligible"]:
             ver.lifecycle_status = "PAPER" if mode == "VIRTUAL_PAPER" else "SIGNAL_TRACKING"
         db.commit()
         db.refresh(dep)
-        return serialize_deployment(dep, ver)
+        return serialize_deployment(dep, ver, evidence=effective_evidence)
     finally:
         db.close()
 
@@ -508,7 +886,16 @@ def list_deployments(
             if ver_ids
             else {}
         )
-        items = [serialize_deployment(d, vers.get(d.version_id)) for d in deps]
+        versions = [vers[d.version_id] for d in deps if d.version_id in vers]
+        evidence_by_version = evaluate_version_rows(versions)
+        items = [
+            serialize_deployment(
+                d,
+                vers.get(d.version_id),
+                evidence=evidence_by_version.get(d.version_id),
+            )
+            for d in deps
+        ]
         running_cnt = sum(1 for d in deps if d.status == "RUNNING")
         watch_or_paused = sum(1 for d in deps if d.guardian_state in ("WATCH", "PAUSED_BY_GUARDIAN"))
         return {
@@ -780,7 +1167,7 @@ def step_deployment(
         dep = db.query(EngineDeployment).filter(EngineDeployment.id == int(deployment_id)).first()
         if dep is None:
             raise LookupError("未找到该策略部署。")
-        if dep.status in ("PAUSED", "STOPPED") or dep.guardian_state == "RETIRED":
+        if dep.status == "STOPPED" or dep.guardian_state == "RETIRED":
             ver = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == dep.version_id).first()
             return {
                 "deployment": serialize_deployment(dep, ver),
@@ -789,13 +1176,34 @@ def step_deployment(
                 "skipped_paused": True,
                 "new_signals_count": 0,
                 "filled_virtual_orders": 0,
-                "summary_plain_zh": f"部署当前处于 {dep.status}（守护状态 {dep.guardian_state}），未执行新信号生成。",
+                "summary_plain_zh": f"部署当前处于 {dep.status}（守护状态 {dep.guardian_state}），已停止执行。",
             }
 
         ver = db.query(EngineStrategyVersion).filter(EngineStrategyVersion.id == dep.version_id).first()
         if ver is None:
             raise ValueError("关联的策略版本不存在。")
 
+        effective_evidence = evaluate_version_row(ver)
+        evidence_execution_config = _parse_json(
+            getattr(ver, "evidence_execution_config_json", None), {}
+        )
+        if not isinstance(evidence_execution_config, Mapping):
+            evidence_execution_config = {}
+        client_bar_override = bars_by_symbol is not None or benchmark_bars is not None
+        runtime_stop_loss_pct = (
+            float(evidence_execution_config["stop_loss_pct"])
+            if evidence_execution_config.get("stop_loss_pct") is not None
+            else None
+        )
+        runtime_cost_multiplier = float(
+            evidence_execution_config.get("cost_multiplier") or 1.0
+        )
+        runtime_warmup_bars = int(
+            evidence_execution_config.get("warmup_bars") or 30
+        )
+        runtime_max_single_weight = float(
+            evidence_execution_config.get("max_single_weight") or 0.35
+        )
         frozen_params = _parse_json(ver.params_json, {})
         kind_norm = str(ver.kind or "dsl_cross_section").strip().lower()
         pre_spec_overlay: Dict[str, Any] = {}
@@ -821,7 +1229,7 @@ def step_deployment(
                     merged_overlay_in[ok] = frozen_params[ok]
         overlay_cfg: RiskOverlayConfig = parse_risk_overlay_config(
             merged_overlay_in,
-            legacy_shadow_default=True,
+            legacy_shadow_default=not bool(evidence_execution_config),
         )
         if dep.mode != "VIRTUAL_PAPER" and overlay_cfg.daily_atr_stop_enabled:
             overlay_cfg = RiskOverlayConfig(
@@ -833,11 +1241,19 @@ def step_deployment(
         if bars_by_symbol is not None:
             raw_map = {str(k).strip().upper(): list(v) for k, v in bars_by_symbol.items() if v}
             bench_raw = list(benchmark_bars) if benchmark_bars is not None else raw_map.get(dep.benchmark_symbol)
-        else:
-            syms, _norm_ref, _label_zh, _name_map = resolve_universe(
-                universe_ref=dep.universe_ref,
-                max_symbols=45,
+            scope = resolve_universe_scope(
+                custom_symbols=list(raw_map.keys()),
+                scope_mode=SCOPE_MODE_FULL,
+                ceiling=max(DEPLOYMENT_SCOPE_CEILING, len(raw_map)),
             )
+            syms = list(scope.members)
+        else:
+            scope = _resolve_frozen_scope(
+                universe_ref=dep.universe_ref,
+                source_code=ver.source_code_snapshot,
+                frozen_params=frozen_params,
+            )
+            syms = list(scope.members)
             if not syms:
                 dep.status = "DATA_BLOCKED"
                 dep.last_evaluated_at = _utcnow_naive()
@@ -850,6 +1266,7 @@ def step_deployment(
                     "data_blocked": True,
                     "new_signals_count": 0,
                     "filled_virtual_orders": 0,
+                    "universe_scope": scope.to_dict(),
                     "summary_plain_zh": dep.last_summary_zh,
                 }
             fetch_list = list(syms)
@@ -866,10 +1283,12 @@ def step_deployment(
             raw_map,
             benchmark_symbol=dep.benchmark_symbol,
             benchmark_bars=bench_raw,
-            min_bars_per_symbol=20,
+            min_bars_per_symbol=max(20, runtime_warmup_bars + 1),
         )
 
         # Data Availability & Freshness Block (C09 / Manual Ch. 11.4)
+        freshness_reference_date: Optional[str] = None
+        frozen_freshness_issues: List[Dict[str, Any]] = []
         if not prepared.ohlcv_by_symbol or not prepared.all_dates:
             dep.status = "DATA_BLOCKED"
             dep.last_evaluated_at = _utcnow_naive()
@@ -882,15 +1301,17 @@ def step_deployment(
                 "data_blocked": True,
                 "new_signals_count": 0,
                 "filled_virtual_orders": 0,
+                "universe_scope": scope.to_dict(),
                 "summary_plain_zh": dep.last_summary_zh,
             }
 
         latest_avail_date = prepared.all_dates[-1]
         if enforce_freshness:
             ref_today = as_of_today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            freshness_reference_date = str(ref_today)[:10]
             try:
                 gap_days = (
-                    datetime.strptime(ref_today[:10], "%Y-%m-%d")
+                    datetime.strptime(freshness_reference_date, "%Y-%m-%d")
                     - datetime.strptime(latest_avail_date[:10], "%Y-%m-%d")
                 ).days
             except Exception:
@@ -909,6 +1330,7 @@ def step_deployment(
                     "data_blocked": True,
                     "new_signals_count": 0,
                     "filled_virtual_orders": 0,
+                    "universe_scope": scope.to_dict(),
                     "summary_plain_zh": dep.last_summary_zh,
                 }
 
@@ -934,6 +1356,7 @@ def step_deployment(
                 "already_up_to_date": True,
                 "new_signals_count": 0,
                 "filled_virtual_orders": 0,
+                "universe_scope": scope.to_dict(),
                 "summary_plain_zh": f"水位已对齐至最新闭合日线 {dep.last_watermark_date}，重复运行零新增信号（幂等通过）。",
             }
 
@@ -947,6 +1370,9 @@ def step_deployment(
             compiled_dsl, _ = _apply_dsl_param_overrides(ver.source_code_snapshot, frozen_params)
             eff_rebalance = compiled_dsl.rebalance
             eff_top_n = compiled_dsl.top_n
+            eff_weight_scheme = str(
+                getattr(compiled_dsl, "weight_scheme", None) or "equal"
+            ).lower()
         elif kind_norm == "builtin_portfolio":
             compiled_builtin = compile_builtin_portfolio_spec(
                 ver.source_code_snapshot,
@@ -959,9 +1385,15 @@ def step_deployment(
             )
             eff_rebalance = compiled_builtin.rebalance
             eff_top_n = compiled_builtin.top_n
+            eff_weight_scheme = str(
+                getattr(compiled_builtin, "weight_scheme", None) or "equal"
+            ).lower()
         else:
             eff_rebalance = str(frozen_params.get("rebalance") or "daily").lower()
             eff_top_n = max(1, min(int(frozen_params.get("top_n") or 8), 30))
+            eff_weight_scheme = str(
+                frozen_params.get("weight_scheme") or "equal"
+            ).lower()
             v2_intents_by_date, _ = _collect_v2_intents_by_date(
                 ver.source_code_snapshot,
                 prepared,
@@ -969,17 +1401,75 @@ def step_deployment(
                 max_date=target_dates[-1],
             )
 
-        # Phase 0 修复：正式信号分级必须由服务端按已固化指标复核，不能只看库里那个可能被
-        # 客户端写过的 verdict。证据不足的版本即使库里写着 PASS，也只能是研究观察。
-        formal_eligible = evaluate_version_row(ver)["formal_eligible"]
+        symbols = sorted(prepared.ohlcv_by_symbol.keys())
+        frozen_symbols = _parse_json(
+            getattr(ver, "evidence_universe_symbols_json", None), []
+        )
+        frozen_symbols = (
+            sorted(
+                {
+                    str(symbol).strip().upper()
+                    for symbol in frozen_symbols
+                    if str(symbol).strip()
+                }
+            )
+            if isinstance(frozen_symbols, list)
+            else []
+        )
+        if enforce_freshness and frozen_symbols and freshness_reference_date:
+            frozen_freshness_issues = _frozen_universe_freshness_issues(
+                prepared,
+                frozen_symbols,
+                reference_date=freshness_reference_date,
+                max_stale_days=max_stale_days,
+            )
+        frozen_freshness_matches = bool(frozen_symbols) and not frozen_freshness_issues
+        runtime_execution_config = {
+            "kind": kind_norm,
+            "interval": "1d",
+            "initial_capital": float(dep.initial_capital or 0.0),
+            "max_single_weight": runtime_max_single_weight,
+            "stop_loss_pct": runtime_stop_loss_pct,
+            "realistic_costs": bool(dep.realistic_costs),
+            "cost_multiplier": runtime_cost_multiplier,
+            "warmup_bars": runtime_warmup_bars,
+            "rebalance": eff_rebalance,
+            "top_n": eff_top_n,
+            "weight_scheme": eff_weight_scheme,
+            "risk_overlay": overlay_cfg.to_dict(),
+            "benchmark_symbol": str(dep.benchmark_symbol or "").upper(),
+        }
+        runtime_config_matches = _runtime_execution_config_matches_evidence(
+            evidence_execution_config, runtime_execution_config
+        )
+        frozen_universe_matches = bool(frozen_symbols) and frozen_symbols == symbols
+
+        # 正式信号必须同时满足服务端证据、部署设置、实际执行配置、行情来源和冻结股票池。
+        formal_eligible = (
+            bool(effective_evidence.get("formal_eligible"))
+            and _deployment_config_matches_evidence(dep, ver)
+            and runtime_config_matches
+            and frozen_universe_matches
+            and frozen_freshness_matches
+            and not client_bar_override
+            and str(dep.timeframe or "1d").lower() == "1d"
+            and (
+                runtime_stop_loss_pct is None
+                or dep.mode == "VIRTUAL_PAPER"
+            )
+        )
         classification = (
             "FORMAL"
             if (formal_eligible and dep.mode in ("FORMAL_NOTIFY", "VIRTUAL_PAPER"))
             else "RESEARCH_OBSERVE"
         )
-
-        symbols = sorted(prepared.ohlcv_by_symbol.keys())
-        specs = {s: resolve_market_execution_spec(s) for s in symbols}
+        signal_data_quality = (
+            "CLIENT_OVERRIDE" if client_bar_override else "SERVER_MARKET_DATA"
+        )
+        specs = {
+            s: resolve_market_execution_spec(s, cost_multiplier=runtime_cost_multiplier)
+            for s in symbols
+        }
 
         # Fast bar & prev_close maps
         bar_lookup: Dict[str, Dict[str, Dict[str, float]]] = {}
@@ -1067,11 +1557,35 @@ def step_deployment(
 
                 for vo in pending_orders:
                     sym = vo.symbol
+                    risk_increase_blocked = (
+                        vo.side == "BUY"
+                        and (
+                            str(dep.status or "").upper() == "PAUSED"
+                            or str(dep.guardian_state or "").upper()
+                            == "PAUSED_BY_GUARDIAN"
+                        )
+                    )
+                    if risk_increase_blocked:
+                        vo.status = "BLOCKED_BY_GUARDIAN"
+                        vo.filled_bar_date = dk
+                        vo.reason_zh = "策略已暂停新增风险，原待开仓委托不再执行"
+                        sig_row = (
+                            db.query(EngineFormalSignal)
+                            .filter(EngineFormalSignal.id == vo.signal_id)
+                            .first()
+                            if vo.signal_id
+                            else None
+                        )
+                        if sig_row:
+                            sig_row.execution_status = "BLOCKED_BY_GUARDIAN"
+                        continue
                     b = bar_lookup.get(sym, {}).get(dk)
                     if b is None:
                         # Market holiday for this symbol — keep pending for its next trading session
                         continue
-                    spec = specs.get(sym) or resolve_market_execution_spec(sym)
+                    spec = specs.get(sym) or resolve_market_execution_spec(
+                        sym, cost_multiplier=runtime_cost_multiplier
+                    )
                     sig_row = (
                         db.query(EngineFormalSignal).filter(EngineFormalSignal.id == vo.signal_id).first()
                         if vo.signal_id
@@ -1345,7 +1859,9 @@ def step_deployment(
             reason_by_sym: Dict[str, str] = {}
             risk_stop_syms: set[str] = set()
             parking_sym_cfg = overlay_cfg.cash_parking_symbol
-            eff_max_single_w = max(0.05, min(1.0, overlay_cfg.max_single_weight_pct / 100.0))
+            eff_max_single_w = max(
+                0.05, min(1.0, float(runtime_max_single_weight))
+            )
 
             regime_scale, regime_note_zh = compute_regime_scale(
                 bench_df, dk, dep.benchmark_symbol, overlay_cfg
@@ -1370,9 +1886,8 @@ def step_deployment(
                             for it in (eval_res.get("selected") or [])
                         }
                         rebalance_raw_weights = dict(raw_w)
-                        capped = _apply_weight_cap(raw_w, eff_max_single_w)
                         desired_weights_pct = {
-                            s: round(w * 100.0 * regime_scale, 2) for s, w in capped.items()
+                            s: round(w * 100.0 * regime_scale, 2) for s, w in raw_w.items()
                         }
                         for it in eval_res.get("selected") or []:
                             s_code = it["symbol"]
@@ -1425,6 +1940,20 @@ def step_deployment(
                                 reason_by_sym[sym] = f"{rsn}{regime_note_zh}"
                     desired_weights_pct = cur_map
 
+            if desired_weights_pct is not None:
+                constrained = _apply_portfolio_constraints(
+                    dk,
+                    {
+                        symbol: float(weight) / 100.0
+                        for symbol, weight in desired_weights_pct.items()
+                    },
+                    eff_max_single_w,
+                )
+                desired_weights_pct = {
+                    symbol: round(weight * 100.0, 2)
+                    for symbol, weight in constrained.items()
+                }
+
             # Apply volatility-target & defensive cash-parking overlays on signal days
             if desired_weights_pct is not None and overlay_cfg.any_active():
                 desired_weights_pct, vol_note_zh = apply_vol_target_overlay(
@@ -1443,6 +1972,53 @@ def step_deployment(
                 )
                 if park_sym and park_rsn:
                     reason_by_sym[park_sym] = park_rsn
+
+            # Fixed stop-loss evidence is executable only where the runtime owns a position.
+            if runtime_stop_loss_pct is not None and pos_rows:
+                fixed_stop_hits: List[str] = []
+                for stop_sym, position in pos_rows.items():
+                    if float(position.quantity or 0.0) <= 1e-9:
+                        continue
+                    bar = bar_lookup.get(stop_sym, {}).get(dk)
+                    if bar is None:
+                        continue
+                    spec = specs.get(stop_sym)
+                    if (
+                        spec is not None
+                        and spec.t_plus_one
+                        and str(position.last_buy_date or "") == dk
+                    ):
+                        continue
+                    avg_entry = float(position.avg_entry_price or 0.0)
+                    if avg_entry <= 0:
+                        continue
+                    stop_price = avg_entry * (1.0 - float(runtime_stop_loss_pct))
+                    if float(bar["low"]) <= stop_price:
+                        fixed_stop_hits.append(stop_sym)
+                if fixed_stop_hits:
+                    if desired_weights_pct is None:
+                        desired_weights_pct = {
+                            s_hold: round(
+                                (
+                                    float(p_hold.quantity or 0.0)
+                                    * bar_lookup.get(s_hold, {})
+                                    .get(dk, {})
+                                    .get("close", float(p_hold.avg_entry_price or 0.0))
+                                    / max(cur_eq, 1e-9)
+                                )
+                                * 100.0,
+                                2,
+                            )
+                            for s_hold, p_hold in pos_rows.items()
+                            if float(p_hold.quantity or 0.0) > 1e-9
+                        }
+                    for stop_sym in fixed_stop_hits:
+                        desired_weights_pct[stop_sym] = 0.0
+                        risk_stop_syms.add(stop_sym)
+                        reason_by_sym[stop_sym] = (
+                            f"触发证据绑定的固定止损：收盘前最低价触及持仓成本下方 "
+                            f"{runtime_stop_loss_pct * 100.0:.1f}%。"
+                        )
 
             # Daily per-position ATR Hard Stop & Trailing Profit Lock (shared identically with backtester!)
             if overlay_cfg.daily_atr_stop_enabled:
@@ -1538,7 +2114,11 @@ def step_deployment(
                         continue
 
                     # Guardian blocks new risk-increasing signals when paused!
-                    blocked_by_guardian = dep.guardian_state == "PAUSED_BY_GUARDIAN" and action in ("ENTRY", "INCREASE")
+                    blocked_by_guardian = (
+                        str(dep.status or "").upper() == "PAUSED"
+                        or str(dep.guardian_state or "").upper()
+                        == "PAUSED_BY_GUARDIAN"
+                    ) and action in ("ENTRY", "INCREASE")
                     if blocked_by_guardian:
                         exec_status = "BLOCKED_BY_GUARDIAN"
                     elif dep.mode == "VIRTUAL_PAPER":
@@ -1546,7 +2126,9 @@ def step_deployment(
                     else:
                         exec_status = "NOT_REQUESTED"
 
-                    spec = specs.get(sym) or resolve_market_execution_spec(sym)
+                    spec = specs.get(sym) or resolve_market_execution_spec(
+                        sym, cost_multiplier=runtime_cost_multiplier
+                    )
                     dedupe_key = f"dep:{dep.id}:ver:{ver.id}:bar:{dk}:sym:{sym}:act:{action}"
                     sig_uid = "sig_" + hashlib.sha256(dedupe_key.encode("utf-8")).hexdigest()[:16]
 
@@ -1599,7 +2181,7 @@ def step_deployment(
                             reference_price=b["close"],
                             price_kind="CLOSED_BAR_CLOSE_WAIT_NEXT_OPEN",
                             invalidation_price=inv_px if action in ("ENTRY", "INCREASE") else None,
-                            data_quality="VERIFIED",
+                            data_quality=signal_data_quality,
                             opportunity_status="NEW" if dk == target_dates[-1] else "ACTIVE",
                             execution_status=exec_status,
                             delivery_status="NOT_CONFIGURED",
@@ -1610,6 +2192,30 @@ def step_deployment(
                                     "estimated_qty": est_qty,
                                     "estimated_notional": round(est_notional, 2),
                                     "rebalance": eff_rebalance,
+                                    "classification_reason": (
+                                        "服务端证据、执行配置、冻结股票池和行情来源全部匹配"
+                                        if classification == "FORMAL"
+                                        else (
+                                            "客户端行情覆盖只能用于研究观察"
+                                            if client_bar_override
+                                            else (
+                                                "冻结股票池存在缺失或陈旧成员行情，本次降级为研究观察"
+                                                if frozen_freshness_issues
+                                                else "证据、执行配置或冻结股票池复核未通过"
+                                            )
+                                        )
+                                    ),
+                                    "data_source": signal_data_quality,
+                                    "universe_freshness": {
+                                        "reference_date": freshness_reference_date,
+                                        "max_stale_days": max(2, int(max_stale_days)),
+                                        "issues": frozen_freshness_issues,
+                                    },
+                                    "evidence_execution_config_fingerprint": getattr(
+                                        ver,
+                                        "evidence_execution_config_fingerprint",
+                                        None,
+                                    ),
                                     # 组合构造口径：这个目标仓位是怎么算出来的、上限多少、
                                     # 有没有把超限部分回补给其它标的。历史信号没有这块 → 页面会说"未记录"。
                                     "construction": build_construction_record(
@@ -1663,6 +2269,12 @@ def step_deployment(
             f"新增信号 {len(new_signals_emitted)} 条，完成虚拟次日开盘成交 {filled_orders_count} 笔，"
             f"当前虚拟净值 {dep.current_equity:,.2f}（守护状态：{dep.guardian_state}）。"
         )
+        if frozen_freshness_issues:
+            stale_symbols = "、".join(item["symbol"] for item in frozen_freshness_issues[:5])
+            dep.last_summary_zh += (
+                f" 冻结股票池成员 {stale_symbols} 行情缺失或陈旧，"
+                "本次信号已降级为研究观察。"
+            )
         db.commit()
         db.refresh(dep)
 
@@ -1674,6 +2286,18 @@ def step_deployment(
             "new_signals_count": len(new_signals_emitted),
             "filled_virtual_orders": filled_orders_count,
             "new_signals": [serialize_formal_signal(s, ver, dep) for s in new_signals_emitted[-25:]],
+            "data_source": signal_data_quality,
+            "classification": classification,
+            "evidence_verified": bool(formal_eligible),
+            "universe_freshness": {
+                "reference_date": freshness_reference_date,
+                "max_stale_days": max(2, int(max_stale_days)),
+                "issues": frozen_freshness_issues,
+            },
+            "evidence_execution_config_fingerprint": getattr(
+                ver, "evidence_execution_config_fingerprint", None
+            ),
+            "universe_scope": scope.to_dict(),
             "summary_plain_zh": dep.last_summary_zh,
         }
     except IntegrityError:
@@ -1702,6 +2326,10 @@ def list_formal_signals_ledger(
     owns_session = db is None
     session = database.SessionLocal() if owns_session else db
     try:
+        revoke_invalid_formal_signals(
+            session,
+            deployment_id=int(deployment_id) if deployment_id is not None else None,
+        )
         base_q = session.query(EngineFormalSignal)
         if classification and classification.upper() != "ALL":
             base_q = base_q.filter(EngineFormalSignal.classification == classification.strip().upper())
@@ -1917,8 +2545,19 @@ def replay_deployment_parity(
     if bars_by_symbol is not None:
         raw_map = {str(k).strip().upper(): list(v) for k, v in bars_by_symbol.items() if v}
         bench_raw = list(benchmark_bars) if benchmark_bars is not None else raw_map.get(benchmark_symbol)
+        scope = resolve_universe_scope(
+            custom_symbols=list(raw_map.keys()),
+            scope_mode=SCOPE_MODE_FULL,
+            ceiling=max(DEPLOYMENT_SCOPE_CEILING, len(raw_map)),
+        )
+        syms = list(scope.members)
     else:
-        syms, _nref, _lzh, _nmap = resolve_universe(universe_ref=universe_ref, max_symbols=45)
+        scope = _resolve_frozen_scope(
+            universe_ref=universe_ref,
+            source_code=ver_source,
+            frozen_params=frozen_params,
+        )
+        syms = list(scope.members)
         fetch_list = list(syms)
         for ex_s in extra_overlay_syms:
             if ex_s not in fetch_list:

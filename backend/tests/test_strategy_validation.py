@@ -32,6 +32,7 @@ from main import app
 from models.shadow import ShadowSession, ShadowTrade
 from trading.shadow_engine import (
     create_shadow_session,
+    find_reusable_shadow_session,
     step_shadow_session,
     update_shadow_session_status,
 )
@@ -158,6 +159,50 @@ def test_walk_forward_and_ledoit_wolf_risk_parity():
     assert batch["portfolio_allocation"] is not None
 
 
+def test_shadow_session_reuses_identical_active_configuration_only():
+    payload = {
+        "name": "重复提交测试",
+        "symbol": "AAPL",
+        "strategy_id": "ma_trend_cross",
+        "interval": "1d",
+        "initial_capital": 100000.0,
+        "stop_loss_pct": 0.06,
+        "take_profit_pct": 0.15,
+        "trailing_stop_pct": 0.05,
+        "partial_tp_pct": 0.08,
+        "cooldown_bars": 3,
+        "closed_bars_only": True,
+        "max_allowed_dd_pct": 12.0,
+        "min_graduation_trades": 5,
+        "strategy_params": {"fast": 20, "slow": 60},
+    }
+    first = create_shadow_session(payload)
+
+    same = find_reusable_shadow_session(
+        {
+            **payload,
+            "name": "双击产生的第二个名称",
+            "strategy_params": {"slow": 60, "fast": 20},
+        }
+    )
+    assert same is not None
+    assert same["id"] == first["id"]
+    assert same["status"] == "RUNNING"
+
+    assert (
+        find_reusable_shadow_session(
+            {**payload, "stop_loss_pct": 0.07}
+        )
+        is None
+    )
+    assert (
+        find_reusable_shadow_session(
+            {**payload, "reuse_existing": False}
+        )
+        is None
+    )
+
+
 def test_shadow_session_lifecycle_and_non_negotiable_mortality_obituary():
     # Create session with strict 8% mortality ceiling
     sess = create_shadow_session(
@@ -242,6 +287,13 @@ def test_backtest_and_shadow_api_endpoints(monkeypatch):
     )
     assert r_create.status_code == 200
     sid = r_create.json()["session"]["id"]
+    r_duplicate = client.post(
+        "/api/trading/shadow/sessions",
+        json={"symbol": "NVDA", "strategy_id": "chanlun_structure", "interval": "1d", "max_allowed_dd_pct": 12.0},
+    )
+    assert r_duplicate.status_code == 200
+    assert r_duplicate.json()["status"] == "EXISTING"
+    assert r_duplicate.json()["session"]["id"] == sid
 
     r_list = client.get("/api/trading/shadow/sessions")
     assert r_list.status_code == 200

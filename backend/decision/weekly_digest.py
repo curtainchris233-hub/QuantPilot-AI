@@ -39,6 +39,7 @@ from services.fx_rates import (
 logger = logging.getLogger(__name__)
 
 _weekly_tables_ready_engine_id: Optional[int] = None
+_WEEKLY_SHADOW_SCOPE_VERSION = "dual_scope_v1"
 
 
 def ensure_weekly_digest_tables(target_engine=None) -> None:
@@ -220,6 +221,8 @@ def _collect_journal_7d(ref_dt: datetime) -> Dict[str, Any]:
         "closed_roundtrips_total": int(s.get("closed_roundtrips") or 0),
         "closed_roundtrips_7d": len(rts_7d),
         "win_rate_pct": s.get("win_rate_pct"),
+        "win_rate_sample_sufficient": bool(s.get("win_rate_sample_sufficient")),
+        "min_win_rate_samples": int(s.get("min_win_rate_samples") or 10),
         "profit_factor": s.get("profit_factor"),
         "avg_slippage_bps": s.get("avg_slippage_bps"),
         "veto_blocked_count": int(s.get("veto_blocked_count") or 0),
@@ -281,8 +284,46 @@ def _collect_signal_and_calibration_7d() -> Dict[str, Any]:
 
 
 def _collect_shadow_mortality() -> Dict[str, Any]:
-    """Collect Zero-Capital Shadow Trading surviving sessions vs Mortality Obituaries."""
+    """Collect both shadow-account surfaces without conflating their counting scopes.
+
+    The autonomous autopilot fleet and the legacy single-symbol shadow sessions are
+    separate ledgers.  Returning only the latter as ``running_count`` made the
+    weekly report appear to contradict the daily fleet report.
+    """
+    from engine.autopilot import get_shadow_autopilot_status
     from trading.shadow_engine import list_shadow_sessions
+
+    fleet: Dict[str, Any] = {
+        "status": "UNAVAILABLE",
+        "fleet_count": None,
+        "running_count": None,
+        "paused_count": None,
+        "total_equity_cny": None,
+        "total_return_pct": None,
+        "total_virtual_trades": None,
+        "worst_drawdown_pct": None,
+        "portfolio_max_drawdown_pct": None,
+        "latest_watermark_date": None,
+    }
+    try:
+        fleet_res = get_shadow_autopilot_status(
+            ensure_fleet=False,
+            include_email_status=False,
+        )
+        fleet = {
+            "status": "AVAILABLE",
+            "fleet_count": int(fleet_res.get("fleet_count") or 0),
+            "running_count": int(fleet_res.get("running_count") or 0),
+            "paused_count": int(fleet_res.get("paused_count") or 0),
+            "total_equity_cny": fleet_res.get("total_equity_cny"),
+            "total_return_pct": fleet_res.get("total_return_pct"),
+            "total_virtual_trades": int(fleet_res.get("total_virtual_trades") or 0),
+            "worst_drawdown_pct": fleet_res.get("worst_drawdown_pct"),
+            "portfolio_max_drawdown_pct": fleet_res.get("portfolio_max_drawdown_pct"),
+            "latest_watermark_date": fleet_res.get("latest_watermark_date"),
+        }
+    except Exception as exc:
+        logger.warning("Weekly digest could not read autonomous shadow fleet: %s", exc)
 
     res = list_shadow_sessions()
     sessions = list(res.get("sessions") or [])
@@ -315,6 +356,17 @@ def _collect_shadow_mortality() -> Dict[str, Any]:
     ]
     survivors.sort(key=lambda x: float(x.get("return_pct") or 0.0), reverse=True)
     return {
+        "scope_version": _WEEKLY_SHADOW_SCOPE_VERSION,
+        "fleet": fleet,
+        "single_symbol": {
+            "total_sessions": int(res.get("count") or 0),
+            "running_count": int(res.get("running_count") or 0),
+            "killed_count": int(res.get("killed_count") or 0),
+            "graduation_ready_count": int(res.get("graduation_ready_count") or 0),
+            "top_survivors": survivors[:5],
+            "recent_obituaries": obituaries[:5],
+        },
+        # Backward-compatible aliases remain scoped to single-symbol sessions.
         "total_sessions": int(res.get("count") or 0),
         "running_count": int(res.get("running_count") or 0),
         "killed_count": int(res.get("killed_count") or 0),
@@ -461,7 +513,11 @@ def _render_digest_markdown(
         lines.append("- 当前模拟账本为空仓现金防守状态，未产生跨币种持仓浮动损益。")
 
     # Section 2: FIFO Closed Trades & Slippage
-    wr_txt = f"{journal_7d['win_rate_pct']:.1f}%" if journal_7d["win_rate_pct"] is not None else "暂无闭环样本"
+    wr_txt = (
+        f"{journal_7d['win_rate_pct']:.1f}%"
+        if journal_7d["win_rate_pct"] is not None
+        else f"样本不足（<{journal_7d['min_win_rate_samples']} 笔）"
+    )
     pf_txt = f"{journal_7d['profit_factor']:.2f}" if journal_7d["profit_factor"] is not None else "—"
     slip_txt = f"{journal_7d['avg_slippage_bps']:+.2f} bps" if journal_7d["avg_slippage_bps"] is not None else "—"
     lines.extend(
@@ -486,11 +542,15 @@ def _render_digest_markdown(
         )
 
     # Section 3: Signal Ledger & Brier Calibration
-    l_wr = f"{signals_7d['long_win_rate_pct']:.1f}%" if signals_7d["long_win_rate_pct"] is not None else "待收盘结算"
+    l_wr = (
+        f"{signals_7d['long_win_rate_pct']:.1f}%"
+        if signals_7d["long_win_rate_pct"] is not None
+        else "样本不足（<10 笔）"
+    )
     d_eff = (
         f"{signals_7d['defense_effectiveness_pct']:.1f}%"
         if signals_7d["defense_effectiveness_pct"] is not None
-        else "待收盘结算"
+        else "样本不足（<10 笔）"
     )
     brier_txt = f"{signals_7d['brier_score']:.4f}" if signals_7d["brier_score"] is not None else "样本积累中 (<20)"
     tv_s = signals_7d["tv_webhook_summary"]
@@ -506,27 +566,56 @@ def _render_digest_markdown(
         ]
     )
 
-    # Section 4: Shadow Trading Mortality
+    # Section 4: Two explicitly separated shadow-account surfaces
+    fleet = shadow.get("fleet") or {}
+    single_symbol = shadow.get("single_symbol") or {}
     lines.extend(
         [
             "",
-            "## 4. 零资金影子盘优胜劣汰榜（Mortality Engineering）",
-            f"- **运行中会话**：`{shadow['running_count']}` 个 · **满足实盘晋级门槛**：`{shadow['graduation_ready_count']}` 个 · **触线淘汰墓碑**：`{shadow['killed_count']}` 个",
+            "## 4. 自动策略舰队与单标的影子会话（双口径）",
         ]
     )
-    if shadow["top_survivors"]:
-        for sv in shadow["top_survivors"][:3]:
+    if fleet.get("status") == "AVAILABLE":
+        fleet_count = int(fleet.get("fleet_count") or 0)
+        fleet_running = int(fleet.get("running_count") or 0)
+        fleet_paused = int(fleet.get("paused_count") or 0)
+        fleet_equity = fleet.get("total_equity_cny")
+        fleet_return = fleet.get("total_return_pct")
+        fleet_trades = fleet.get("total_virtual_trades")
+        fleet_dd = fleet.get("portfolio_max_drawdown_pct")
+        lines.append(
+            f"- **自动多标的策略舰队**：运行 `{fleet_running}/{fleet_count}` 套 · "
+            f"暂停 `{fleet_paused}` 套 · 虚拟净值 `{_fmt_money_md(fleet_equity, 'CNY')}` · "
+            f"累计收益 `{f'{float(fleet_return):+.2f}%' if isinstance(fleet_return, (int, float)) else '—'}` · "
+            f"虚拟成交 `{fleet_trades if fleet_trades is not None else '—'}` 笔 · "
+            f"组合最大回撤 `{f'{float(fleet_dd):.2f}%' if isinstance(fleet_dd, (int, float)) else '—'}`"
+        )
+        lines.append(
+            f"- **舰队数据水位**：`{fleet.get('latest_watermark_date') or '—'}`；该口径对应每日报告中的自动多标的账本。"
+        )
+    else:
+        lines.append("- **自动多标的策略舰队**：状态暂不可读，不将缺失值记作 0。")
+
+    lines.append(
+        f"- **单标的影子会话归档（独立口径）**：运行 `{single_symbol.get('running_count', shadow.get('running_count', 0))}` 个 · "
+        f"满足晋级门槛 `{single_symbol.get('graduation_ready_count', shadow.get('graduation_ready_count', 0))}` 个 · "
+        f"触线淘汰 `{single_symbol.get('killed_count', shadow.get('killed_count', 0))}` 个"
+    )
+    single_survivors = single_symbol.get("top_survivors") or shadow.get("top_survivors") or []
+    single_obituaries = single_symbol.get("recent_obituaries") or shadow.get("recent_obituaries") or []
+    if single_survivors:
+        for sv in single_survivors[:3]:
             grad_tag = "✅ 具备晋级资格" if sv["graduation_ready"] else "观察期"
             lines.append(
                 f"  - 🟢 **{sv['symbol']} · {sv['strategy_id']}**：前向收益 `{sv['return_pct']:+.2f}%` · 最大回撤 `{sv['max_drawdown_pct']:.2f}%`（{grad_tag}）"
             )
-    if shadow["recent_obituaries"]:
-        for ob in shadow["recent_obituaries"][:3]:
+    if single_obituaries:
+        for ob in single_obituaries[:3]:
             lines.append(
                 f"  - 🪦 **{ob['symbol']} · {ob['strategy_id']}**（已淘汰）：回撤 `{ob['max_drawdown_pct']:.2f}%` 触及红线 `{ob['mortality_limit_pct']:.1f}%` · 原因：{ob['cause']}"
             )
-    if not shadow["top_survivors"] and not shadow["recent_obituaries"]:
-        lines.append("- 当前暂无活跃影子盘会话，可在「策略实验室」将通过 WFO 验证的参数一键投入零资金影子盘。")
+    if not single_survivors and not single_obituaries:
+        lines.append("- 当前暂无单标的影子会话；这不影响上方自动多标的策略舰队运行。")
 
     # Section 5: Next-Week Forward Risk Radar
     vix = forward_risk["vix"]
@@ -589,13 +678,15 @@ class WeeklyDigestGenerator:
             existing = db.query(WeeklyDigest).filter_by(period_key=period_key).first()
             if existing is not None and not force_regenerate:
                 summary = json.loads(existing.summary_json or "{}")
-                return cls._format_response(
-                    status="CACHED",
-                    row=existing,
-                    summary=summary,
-                    display_currency=norm_ccy,
-                    redact_private=redact_private,
-                )
+                shadow_scope = (summary.get("shadow") or {}).get("scope_version")
+                if shadow_scope == _WEEKLY_SHADOW_SCOPE_VERSION:
+                    return cls._format_response(
+                        status="CACHED",
+                        row=existing,
+                        summary=summary,
+                        display_currency=norm_ccy,
+                        redact_private=redact_private,
+                    )
         finally:
             db.close()
 

@@ -471,7 +471,9 @@ def test_trade_journal_fifo_slippage_attribution_and_review(monkeypatch):
     assert s["closed_roundtrips"] == 2
     assert s["winning_trades"] == 1
     assert s["losing_trades"] == 1
-    assert s["win_rate_pct"] == 50.0
+    assert s["win_rate_pct"] is None
+    assert s["win_rate_sample_sufficient"] is False
+    assert s["min_win_rate_samples"] == 10
     assert s["veto_blocked_count"] == 1
     assert s["profit_factor"] is not None and s["profit_factor"] > 1.0
     assert s["total_realized_pnl"] > 0  # +160 gain vs -120 loss minus fees > 0

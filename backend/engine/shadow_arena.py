@@ -70,6 +70,11 @@ DEFENSIVE_CASH_PARKING_SYMBOLS = frozenset(
     {"SGOV", "SHY", "BIL", "USFR", "TFLO", "511010.SH", "511880.SH"}
 )
 
+# A 5-day horizon score is only meaningful after enough resolved forward outcomes.
+# Before this floor the arena must say "still collecting evidence" instead of filling
+# missing win-rate input with a neutral constant.
+MIN_ARENA_EVIDENCE_SIGNALS = 10
+
 
 def _strategy_family_identity(ver: Optional[EngineStrategyVersion], deployment_id: int) -> tuple[str, str]:
     """Return a stable family id plus display label without merging independently coded logic."""
@@ -124,6 +129,7 @@ def _score_deployment(
     ver: Optional[EngineStrategyVersion],
     *,
     win_5d_pct: Optional[float],
+    win_5d_sample_size: int,
     avg_slip_bps: Optional[float],
     open_positions_cnt: int,
 ) -> Dict[str, Any]:
@@ -135,25 +141,57 @@ def _score_deployment(
     dd_usage = dd_pct / dd_limit
     trades = int(dep.total_virtual_trades or 0)
 
-    # Composite Fitness Score (0..100)
-    ret_score = _clamp(50.0 + ret_pct * 3.0, 5.0, 95.0)
-    dd_score = _clamp(100.0 - dd_usage * 75.0, 0.0, 100.0)
-    win_score = _clamp(float(win_5d_pct), 10.0, 95.0) if win_5d_pct is not None else 55.0
-    slip_penalty = _clamp(max(0.0, float(avg_slip_bps or 0.0) - 15.0) * 0.4, 0.0, 15.0)
-    guardian_penalty = 30.0 if dep.guardian_state == "PAUSED_BY_GUARDIAN" else (12.0 if dep.guardian_state == "WATCH" else 0.0)
+    evidence_ready = (
+        trades >= MIN_ARENA_EVIDENCE_SIGNALS
+        and win_5d_sample_size >= MIN_ARENA_EVIDENCE_SIGNALS
+        and win_5d_pct is not None
+    )
 
-    fitness = round(_clamp(0.40 * ret_score + 0.35 * dd_score + 0.25 * win_score - slip_penalty - guardian_penalty, 0.0, 100.0), 1)
+    # Composite Fitness Score (0..100) is intentionally null until every input has
+    # enough forward evidence. A neutral fallback would make empty strategies look
+    # measured and create identical rankings with no user value.
+    fitness: Optional[float] = None
+    if evidence_ready:
+        ret_score = _clamp(50.0 + ret_pct * 3.0, 5.0, 95.0)
+        dd_score = _clamp(100.0 - dd_usage * 75.0, 0.0, 100.0)
+        win_score = _clamp(float(win_5d_pct), 10.0, 95.0)
+        slip_penalty = _clamp(max(0.0, float(avg_slip_bps or 0.0) - 15.0) * 0.4, 0.0, 15.0)
+        guardian_penalty = (
+            30.0
+            if dep.guardian_state == "PAUSED_BY_GUARDIAN"
+            else (12.0 if dep.guardian_state == "WATCH" else 0.0)
+        )
+        fitness = round(
+            _clamp(
+                0.40 * ret_score
+                + 0.35 * dd_score
+                + 0.25 * win_score
+                - slip_penalty
+                - guardian_penalty,
+                0.0,
+                100.0,
+            ),
+            1,
+        )
 
     if dep.guardian_state == "PAUSED_BY_GUARDIAN" or dd_usage >= 1.0 or (trades >= 6 and ret_pct <= -8.0):
         tier = "ELIMINATION_CANDIDATE"
     elif dep.guardian_state == "WATCH" or dd_usage >= 0.70 or (trades >= 5 and ret_pct <= -3.5):
         tier = "WATCH_WARNING"
-    elif trades >= 2 and ret_pct > 0.0 and dd_usage < 0.65 and dep.status == "RUNNING":
+    elif evidence_ready and ret_pct > 0.0 and dd_usage < 0.65 and dep.status == "RUNNING":
         tier = "CHAMPION_CANDIDATE"
     else:
         tier = "PROVING_GROUND"
 
     meta = TIER_META[tier]
+    evidence_note = (
+        f"已积累 {win_5d_sample_size}/{MIN_ARENA_EVIDENCE_SIGNALS} 笔 5 日结算样本"
+        if evidence_ready
+        else (
+            f"5 日结算信号 {win_5d_sample_size}/{MIN_ARENA_EVIDENCE_SIGNALS}、"
+            f"虚拟成交 {trades}/{MIN_ARENA_EVIDENCE_SIGNALS}；双门槛未满，暂不计分"
+        )
+    )
     base = serialize_deployment(dep, ver)
     family_id, family_zh = _strategy_family_identity(ver, int(dep.id))
     return {
@@ -163,6 +201,10 @@ def _score_deployment(
         "strategy_family_zh": family_zh,
         "logic_fingerprint": str(getattr(ver, "code_hash", "") or ""),
         "fitness_score": fitness,
+        "fitness_evidence_ready": evidence_ready,
+        "fitness_evidence_status_zh": evidence_note,
+        "fitness_evidence_sample_size": win_5d_sample_size,
+        "fitness_evidence_min_samples": MIN_ARENA_EVIDENCE_SIGNALS,
         "arena_tier": tier,
         "arena_tier_label_zh": meta["label_zh"],
         "arena_advice_zh": meta["advice_zh"],
@@ -246,24 +288,44 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
                 d,
                 vers.get(d.version_id),
                 win_5d_pct=win_5d,
+                win_5d_sample_size=len(eval_5d),
                 avg_slip_bps=avg_slip,
                 open_positions_cnt=len(pos_by_dep.get(d.id, [])),
             )
             leaderboard.append(row)
 
-        leaderboard.sort(key=lambda r: (r["fitness_score"], r["total_return_pct"]), reverse=True)
-        for idx, item in enumerate(leaderboard, start=1):
-            item["rank"] = idx
+        leaderboard.sort(
+            key=lambda r: (
+                r["fitness_score"] is not None,
+                float(r["fitness_score"] or -1.0),
+                float(r["total_return_pct"] or 0.0),
+            ),
+            reverse=True,
+        )
+        ranked_idx = 0
+        for item in leaderboard:
+            if item["fitness_score"] is None:
+                item["rank"] = None
+            else:
+                ranked_idx += 1
+                item["rank"] = ranked_idx
 
         # Dynamic Risk-Parity / Fitness-Tilted Capital Allocation Plan
         eligible = [
-            r for r in leaderboard if r["status"] == "RUNNING" and r["arena_tier"] != "ELIMINATION_CANDIDATE"
+            r
+            for r in leaderboard
+            if r["status"] == "RUNNING"
+            and r["arena_tier"] != "ELIMINATION_CANDIDATE"
+            and r["fitness_score"] is not None
         ]
         raw_weights: Dict[int, float] = {}
         for r in eligible:
             tier_mult = 1.35 if r["arena_tier"] == "CHAMPION_CANDIDATE" else (0.55 if r["arena_tier"] == "WATCH_WARNING" else 1.0)
             dd_inv = 1.0 / max(4.0, float(r["max_drawdown_pct"]) + 4.0)
-            raw_weights[r["id"]] = max(0.05, (r["fitness_score"] / 100.0) * tier_mult * dd_inv)
+            raw_weights[r["id"]] = max(
+                0.05,
+                (float(r["fitness_score"]) / 100.0) * tier_mult * dd_inv,
+            )
         tot_w = sum(raw_weights.values())
         allocation_plan: List[Dict[str, Any]] = []
         for r in leaderboard:
@@ -277,7 +339,11 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
                     "arena_tier_label_zh": r["arena_tier_label_zh"],
                     "fitness_score": r["fitness_score"],
                     "recommended_allocation_pct": rec_pct,
-                    "reason_zh": r["arena_advice_zh"],
+                    "reason_zh": (
+                        r["arena_advice_zh"]
+                        if r["fitness_score"] is not None
+                        else f"{r['fitness_evidence_status_zh']}；暂不参与建议配权。"
+                    ),
                 }
             )
 
@@ -295,10 +361,11 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
             family_id = str(dep_info.get("strategy_family_id") or f"deployment:{dep_info['id']}")
             family_zh = str(dep_info.get("strategy_family_zh") or dep_info.get("name_zh") or family_id)
             entry["families"][family_id] = family_zh
-            entry["family_fitness"][family_id] = max(
-                float(entry["family_fitness"].get(family_id, 0.0)),
-                float(dep_info.get("fitness_score") or 0.0),
-            )
+            if dep_info.get("fitness_score") is not None:
+                entry["family_fitness"][family_id] = max(
+                    float(entry["family_fitness"].get(family_id, 0.0)),
+                    float(dep_info["fitness_score"]),
+                )
             entry["family_instances"].setdefault(family_id, set()).add(int(dep_info["id"]))
             entry["actions"].add(action)
 
@@ -475,12 +542,19 @@ def build_shadow_arena_report(*, ensure_fleet: bool = True) -> Dict[str, Any]:
         eliminations = sum(1 for r in leaderboard if r["arena_tier"] == "ELIMINATION_CANDIDATE")
         watches = sum(1 for r in leaderboard if r["arena_tier"] == "WATCH_WARNING")
 
-        if leaderboard:
-            top = leaderboard[0]
+        scored = [r for r in leaderboard if r["fitness_score"] is not None]
+        if scored:
+            top = scored[0]
             headline = (
                 f"当前竞技场共有 {len(leaderboard)} 套影子策略（领跑主力 {champions} 套 · 偏弱预警 {watches} 套 · 建议淘汰 {eliminations} 套）。"
                 f"目前第 1 名为「{top['name_zh']}」（综合分 {top['fitness_score']}，模拟收益 {top['total_return_pct']:+.2f}%），"
                 f"多策略共振聚焦 {len(consensus_picks)} 只核心标的。"
+            )
+        elif leaderboard:
+            headline = (
+                f"当前竞技场共有 {len(leaderboard)} 套影子策略（建议淘汰 {eliminations} 套）。"
+                f"所有策略均未达到至少 {MIN_ARENA_EVIDENCE_SIGNALS} 笔 5 日结算样本，"
+                "系统暂不计算综合分、不排名、不建议虚拟配权，继续按闭合行情积累前向证据。"
             )
         else:
             headline = "竞技场暂无运行中的影子策略，点击「立即推演」或用 AI 一句话生成首套策略。"
@@ -535,8 +609,13 @@ def auto_prune_weak_shadow_deployments(*, dry_run: bool = False) -> Dict[str, An
                 if dep is not None and dep.mode == "VIRTUAL_PAPER" and dep.status == "RUNNING":
                     dep.status = "PAUSED"
                     dep.guardian_state = "PAUSED_BY_GUARDIAN"
+                    fitness_label = (
+                        f"{float(item['fitness_score']):.1f}"
+                        if item["fitness_score"] is not None
+                        else "待样本"
+                    )
                     reason_zh = (
-                        f"影子盘竞技场优胜劣汰自动暂停：综合分 {item['fitness_score']}，模拟收益 {item['total_return_pct']:+.2f}%，"
+                        f"影子盘竞技场优胜劣汰自动暂停：综合分 {fitness_label}，模拟收益 {item['total_return_pct']:+.2f}%，"
                         f"最大回撤 -{item['max_drawdown_pct']:.1f}%，已停用新开仓。"
                     )
                     dep.guardian_reason_zh = reason_zh
@@ -1032,7 +1111,7 @@ def run_arena_governance_cycle(
         running_vp_sorted = sorted(
             running_vp,
             key=lambda d: (
-                float((board_by_id.get(d.id) or {}).get("fitness_score", 50.0)),
+                float((board_by_id.get(d.id) or {}).get("fitness_score") or -1.0),
                 float((board_by_id.get(d.id) or {}).get("total_return_pct", 0.0)),
             ),
         )
@@ -1061,6 +1140,11 @@ def run_arena_governance_cycle(
                 dep.consecutive_elim_days = new_days
                 dep.last_elim_check_date = eff_date
 
+            fitness_label = (
+                f"{float(row['fitness_score']):.1f}"
+                if row["fitness_score"] is not None
+                else "待样本"
+            )
             metric_snap = {
                 "check_date": eff_date,
                 "consecutive_elim_days": new_days,
@@ -1072,7 +1156,7 @@ def run_arena_governance_cycle(
 
             if new_days < eff_cooldown:
                 rsn = (
-                    f"连续第 {new_days}/{eff_cooldown} 个巡检日触发淘汰观察（综合分 {row['fitness_score']}，"
+                    f"连续第 {new_days}/{eff_cooldown} 个巡检日触发淘汰观察（综合分 {fitness_label}，"
                     f"模拟收益 {row['total_return_pct']:+.2f}%，最大回撤 -{row['max_drawdown_pct']:.1f}%），冷静期内暂不暂停。"
                 )
                 cooldown_ticks.append(
@@ -1123,7 +1207,7 @@ def run_arena_governance_cycle(
 
             # Safe to auto-eliminate strictly in VIRTUAL_PAPER mode
             rsn = (
-                f"连续 {new_days} 个巡检日达到淘汰条件（综合分 {row['fitness_score']}，模拟收益 {row['total_return_pct']:+.2f}%，"
+                f"连续 {new_days} 个巡检日达到淘汰条件（综合分 {fitness_label}，模拟收益 {row['total_return_pct']:+.2f}%，"
                 f"最大回撤 -{row['max_drawdown_pct']:.1f}%），无人值守赛马守护已自动暂停该虚拟影子盘并释放槽位。"
             )
             if not dry_run:

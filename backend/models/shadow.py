@@ -46,7 +46,7 @@ class ShadowSession(Base):
     current_equity = Column(Float, default=100000.0, nullable=False)
     max_drawdown_pct = Column(Float, default=0.0, nullable=False)
     max_allowed_dd_pct = Column(Float, default=12.0, nullable=False)  # Non-negotiable kill ceiling
-    min_graduation_trades = Column(Integer, default=5, nullable=False)
+    min_graduation_trades = Column(Integer, default=10, nullable=False)
 
     # Lifecycle state: RUNNING | PAUSED | KILLED_BY_MORTALITY | GRADUATED | ARCHIVED
     status = Column(String(32), default="RUNNING", index=True, nullable=False)

@@ -119,6 +119,8 @@ function StockResearchInner() {
   const [tab, setTab] = useState<StockTab>(() => parseInitialTab(sp.get("tab") || sp.get("view")));
   const [chartTab, setChartTab] = useState<ChartTab>(() => parseChartTabParam(sp.get("interval")) || "day");
   const initialPeriod = sp.get("period");
+  const strategyAlertRaw = Number(sp.get("strategy_alert") || 0);
+  const strategyAlertId = Number.isInteger(strategyAlertRaw) && strategyAlertRaw > 0 ? strategyAlertRaw : null;
   const [alertOpen, setAlertOpen] = useState(false);
   const [inWatchlist, setInWatchlist] = useState(false);
   const [watchPending, setWatchPending] = useState(false);
@@ -297,6 +299,8 @@ function StockResearchInner() {
                   controlledTab={chartTab}
                   onTabChange={setChartTab}
                   initialPeriod={initialPeriod}
+                  enableSignalMarkers
+                  strategyAlertId={strategyAlertId}
                 />
               </div>
               <Card data-design-region="信号历史">

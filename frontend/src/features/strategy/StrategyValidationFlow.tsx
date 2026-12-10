@@ -11,7 +11,7 @@ import { Pill, type PillTone } from "@/components/ui";
  * 真实性约束：每一步的状态只能由真实数据推出，不允许出现「看起来做过了」的假勾。
  * 四种任务状态（未运行 / 执行中 / 已完成 / 失败）在这里与回测结果页脚使用同一套文案。
  */
-export type ValidationStepStatus = "pending" | "running" | "done" | "failed";
+export type ValidationStepStatus = "pending" | "running" | "active" | "paused" | "done" | "failed";
 
 export type ValidationStep = {
   key: string;
@@ -32,6 +32,8 @@ const STEP_ICONS: Record<string, typeof ListChecks> = {
 const STATUS_META: Record<ValidationStepStatus, { label: string; tone: PillTone }> = {
   pending: { label: "未运行", tone: "neutral" },
   running: { label: "执行中", tone: "accent" },
+  active: { label: "运行中", tone: "positive" },
+  paused: { label: "已暂停", tone: "caution" },
   done: { label: "已完成", tone: "positive" },
   failed: { label: "失败", tone: "negative" },
 };
@@ -57,7 +59,7 @@ export function StrategyValidationFlow({
         {steps.map((step, index) => {
           const Icon = STEP_ICONS[step.key] || ListChecks;
           const meta = STATUS_META[step.status];
-          const active = step.status === "running";
+          const active = step.status === "running" || step.status === "active";
           return (
             <li key={step.key} className="flex min-w-0 items-center gap-1.5 lg:flex-1 lg:gap-2">
               <button
@@ -77,8 +79,10 @@ export function StrategyValidationFlow({
                       "inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors duration-fast",
                       active
                         ? "border-accent bg-accentSoft/70 text-accentStrong ring-2 ring-accent/35"
-                        : step.status === "done"
+                        : step.status === "done" || step.status === "active"
                           ? "border-accent/25 bg-accentSoft/60 text-accentStrong"
+                          : step.status === "paused"
+                            ? "border-caution/35 bg-cautionSoft/40 text-caution"
                           : step.status === "failed"
                             ? "border-negative/40 bg-negativeSoft text-negative"
                             : "border-line bg-panelAlt text-muted",
@@ -104,7 +108,7 @@ export function StrategyValidationFlow({
                   <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span
                       className={clsx(
-                        "truncate text-micro font-semibold sm:text-label",
+                        "whitespace-normal break-words text-micro font-semibold leading-snug sm:text-label",
                         step.status === "pending" ? "text-inkSoft" : "text-ink",
                       )}
                     >
@@ -115,7 +119,9 @@ export function StrategyValidationFlow({
                     </Pill>
                   </span>
                   {step.detail ? (
-                    <span className="mt-0.5 block truncate text-nano text-muted">{step.detail}</span>
+                    <span className="mt-0.5 block whitespace-normal break-words text-nano leading-snug text-muted">
+                      {step.detail}
+                    </span>
                   ) : null}
                 </span>
               </button>

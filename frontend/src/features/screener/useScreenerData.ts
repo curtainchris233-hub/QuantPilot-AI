@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation";
 import {
   ApiError,
   addWatchlistItem,
+  cancelLocalJob,
+  fetchLocalJob,
   fetchScreener,
   fetchScreenerUniverse,
   fetchWatchlist,
   removeWatchlistItem,
+  submitLocalJob,
   type MarketCapabilityRow,
   type ScreenerAnalysisCoverage,
   type ScreenerItem,
@@ -30,20 +33,25 @@ import {
   EXCLUDED_LABEL,
   FALLBACK_MARKETS,
   FALLBACK_THEMES,
+  ASYNC_SCAN_THRESHOLD,
   MARKET_GROUPS,
   SAVED_PRESETS_KEY,
   averageOf,
   buildFilters,
+  estimateScreenerSymbolCount,
   evaluateClientFilters,
+  isScreenerResult,
   isWatchlistPool,
   normalizeThresholds,
   poolKind,
   poolsOfGroup,
+  scanStageLabel,
   sortItems,
   type FormState,
   type LoadState,
   type MarketGroupId,
   type SavedPreset,
+  type ScreenerScanProgress,
   type ThresholdState,
 } from "./screenerHelpers";
 
@@ -71,12 +79,14 @@ export function useScreenerData() {
   const { canAccessPrivate, accessTier, ready: viewerReady } = useViewer();
   const { marketTab } = useMarketTab();
   const prevTopbarMarketRef = useRef<string>(marketTab);
+  const identityScanKeyRef = useRef<string | null>(null);
 
   const initialPool = MARKET_TAB_TO_POOL[marketTab] || DEFAULT_FORM.pool;
   const [form, setForm] = useState<FormState>(() => ({ ...DEFAULT_FORM, pool: initialPool }));
   const [applied, setApplied] = useState<FormState>(() => ({ ...DEFAULT_FORM, pool: initialPool }));
   const [result, setResult] = useState<LoadState>({ state: "idle" });
   const [busy, setBusy] = useState(false);
+  const [scanProgress, setScanProgress] = useState<ScreenerScanProgress | null>(null);
   const [watchSet, setWatchSet] = useState<Set<string>>(new Set());
   const [watchlistError, setWatchlistError] = useState<string | null>(null);
   const [watchBusySym, setWatchBusySym] = useState<string | null>(null);
@@ -94,6 +104,7 @@ export function useScreenerData() {
   const resultRef = useRef(result);
   resultRef.current = result;
   const abortRef = useRef<AbortController | null>(null);
+  const activeScanJobRef = useRef<string | null>(null);
   const lastMarketPoolRef = useRef<string>(DEFAULT_FORM.pool);
 
   /* ------------------------------------------------------------ universe */
@@ -124,6 +135,25 @@ export function useScreenerData() {
   /* ---------------------------------------------------------------- scan */
 
   const scan = useCallback(async (next: FormState, force = false) => {
+    if (!viewerReady) return;
+    if (canAccessPrivate && isWatchlistPool(next.pool) && universeRes.loading) {
+      setResult((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
+      return;
+    }
+    if (
+      canAccessPrivate &&
+      isWatchlistPool(next.pool) &&
+      universeRes.errorMessage &&
+      typeof universe?.watchlist_total !== "number"
+    ) {
+      setBusy(false);
+      setResult({
+        state: "error",
+        error: "自选池目录暂不可用，无法确认全量扫描范围；系统不会退化为只扫描部分标的。",
+        code: "WATCHLIST_CATALOG_UNAVAILABLE",
+      });
+      return;
+    }
     const current = resultRef.current;
     const loadedPool = current.state === "ready" ? current.data.pool?.id || "" : "";
     const hasAll = current.state === "ready" && Array.isArray(current.data.all_items) && current.data.all_items.length > 0;
@@ -131,16 +161,100 @@ export function useScreenerData() {
       return;
     }
 
+    const previousJobId = activeScanJobRef.current;
+    if (previousJobId) {
+      activeScanJobRef.current = null;
+      setScanProgress(null);
+      void cancelLocalJob(previousJobId).catch(() => {
+        /* 旧任务可能刚好完成；切换当前请求无需把内部竞态暴露给用户。 */
+      });
+    }
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
     setResult((prev) => (prev.state === "ready" ? prev : { state: "loading" }));
     try {
+      const localWatchlistSymbols =
+        !canAccessPrivate && next.pool === "watchlist:all" ? readVisitorWatchlist() : null;
       const filtersPayload =
-        !canAccessPrivate && next.pool === "watchlist:all"
-          ? ({ ...buildFilters(next), symbols: readVisitorWatchlist() } as Parameters<typeof fetchScreener>[0])
+        localWatchlistSymbols !== null
+          ? ({ ...buildFilters(next), symbols: localWatchlistSymbols } as Parameters<typeof fetchScreener>[0])
           : buildFilters(next);
+
+      const estimatedSymbols = estimateScreenerSymbolCount({
+        poolId: next.pool,
+        localWatchlistSymbols,
+        watchlistTotal:
+          next.pool === "watchlist:all"
+            ? (universe?.watchlist_total ?? watchSet.size)
+            : null,
+        pools: [...markets, ...themes, ...watchlistGroups],
+      });
+      const shouldUseAsync = estimatedSymbols > ASYNC_SCAN_THRESHOLD;
+
+      if (shouldUseAsync) {
+        const created = await submitLocalJob(
+          {
+            job_type: "screener_scan",
+            payload: filtersPayload as unknown as Record<string, unknown>,
+          },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        activeScanJobRef.current = created.job_id;
+        setScanProgress({
+          jobId: created.job_id,
+          status: created.status === "QUEUED" ? "QUEUED" : "RUNNING",
+          stage: created.stage,
+          done: created.progress_done,
+          total: created.progress_total,
+        });
+
+        let job = created;
+        while (job.status === "QUEUED" || job.status === "RUNNING") {
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+          if (controller.signal.aborted) return;
+          job = await fetchLocalJob(job.job_id, { signal: controller.signal });
+          setScanProgress({
+            jobId: job.job_id,
+            status: job.status === "QUEUED" ? "QUEUED" : "RUNNING",
+            stage: job.stage,
+            done: job.progress_done,
+            total: job.progress_total,
+          });
+        }
+
+        activeScanJobRef.current = null;
+        setScanProgress(null);
+        if (job.status !== "SUCCEEDED") {
+          setResult({
+            state: "error",
+            error:
+              job.status === "CANCELLED"
+                ? "后台扫描已取消，未写入不完整结果。"
+                : (job.error_message || "后台扫描失败，未写入不完整结果。"),
+            code: job.error_code || `SCAN_${job.status}`,
+          });
+          return;
+        }
+        if (!isScreenerResult(job.result)) {
+          setResult({
+            state: "error",
+            error: "后台任务已完成，但返回结果缺少完整评分数据。",
+            code: "INVALID_SCREEN_RESULT",
+          });
+          return;
+        }
+        setResult({ state: "ready", data: job.result });
+        toast({
+          tone: "success",
+          title: `股票池扫描完成：${job.result.evaluated_count} / ${job.result.total_scanned} 只`,
+          durationMs: 2600,
+        });
+        return;
+      }
+
       const data = await fetchScreener(filtersPayload, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (!data || typeof data !== "object") {
@@ -157,15 +271,55 @@ export function useScreenerData() {
       const err = e as ApiError;
       setResult({ state: "error", error: err?.message || "股票池扫描失败", code: err?.code });
     } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        setScanProgress(null);
+        setBusy(false);
+      }
     }
-  }, [canAccessPrivate]);
+  }, [
+    canAccessPrivate,
+    markets,
+    themes,
+    toast,
+    universe?.watchlist_total,
+    universeRes.errorMessage,
+    universeRes.loading,
+    viewerReady,
+    watchSet.size,
+    watchlistGroups,
+  ]);
+
+  const scanRef = useRef(scan);
+  scanRef.current = scan;
 
   useEffect(() => {
-    void scan(formRef.current, true);
-    return () => abortRef.current?.abort();
+    if (!viewerReady) return;
+    const currentPool = form.pool;
+    if (canAccessPrivate && isWatchlistPool(currentPool) && universeRes.loading) return;
+    const catalogKey =
+      canAccessPrivate && isWatchlistPool(currentPool)
+        ? `${universe?.watchlist_total ?? "unavailable"}:${watchlistGroups.length}`
+        : "not-required";
+    const identityKey = `${accessTier}:${canAccessPrivate ? "private" : "public"}:${currentPool}:${catalogKey}`;
+    if (identityScanKeyRef.current === identityKey) return;
+    identityScanKeyRef.current = identityKey;
+    abortRef.current?.abort();
+    void scanRef.current(formRef.current, true);
+    // 股票池目录加载完成会改动 universeRes.loading 等依赖。React strict mode
+    // 也会对 effect 做一次“预演卸载”。这里若返回中断函数，会把尚未完成的
+    // 首次扫描中止，而第二次 setup 又因 identityKey 未变直接跳过，页面将
+    // 永久停在“正在扫描”。真正切换股票池时 scan() 会先中断旧请求并提交新
+    // 扫描；因此这里的 effect 清理不再负责中断网络请求。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [
+    viewerReady,
+    accessTier,
+    canAccessPrivate,
+    form.pool,
+    universeRes.loading,
+    universe?.watchlist_total,
+    watchlistGroups.length,
+  ]);
 
   // Sync top-bar 4-market selector (us/hk/cn/crypto) into Screener active pool (QP-051)
   useEffect(() => {
@@ -437,6 +591,35 @@ export function useScreenerData() {
     void scan(formRef.current, true);
   }, [scan]);
 
+  const cancelScan = useCallback(async () => {
+    const jobId = activeScanJobRef.current;
+    if (!jobId) return;
+    try {
+      await cancelLocalJob(jobId);
+      activeScanJobRef.current = null;
+      abortRef.current?.abort();
+      setScanProgress(null);
+      setBusy(false);
+      setResult({
+        state: "error",
+        error: "股票池扫描已取消，旧股票池结果不会冒充本次扫描结果。",
+        code: "SCAN_CANCELLED",
+      });
+      toast({
+        tone: "info",
+        title: "已取消股票池扫描",
+        description: "后台任务已停止，未写入不完整结果。",
+        durationMs: 2400,
+      });
+    } catch (error) {
+      toast({
+        tone: "danger",
+        title: "取消请求未生效",
+        description: (error as ApiError)?.message || "后台任务可能仍在运行，请稍后重试。",
+      });
+    }
+  }, [toast]);
+
   /* ------------------------------------------------------- client filter */
 
   const clientEval = useMemo(() => {
@@ -685,6 +868,8 @@ export function useScreenerData() {
     capabilities,
     result,
     busy,
+    scanProgress,
+    cancelScan,
     stats,
     analysisCoverage,
     excludedRows,

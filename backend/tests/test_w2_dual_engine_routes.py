@@ -47,3 +47,5 @@ def test_summary_matches_rows():
     assert summary["total"] == len(rows)
     assert summary["migrated"] == sum(1 for r in rows if r["status"] == "MIGRATED")
     assert summary["edge_only"] == sum(1 for r in rows if r["status"] == "EDGE_ONLY")
+    assert summary["migrated"] == summary["total"]
+    assert summary["edge_only"] == 0

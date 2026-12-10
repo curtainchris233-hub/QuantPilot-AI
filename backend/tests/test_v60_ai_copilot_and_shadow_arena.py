@@ -307,7 +307,7 @@ def test_v60_shadow_arena_scoring_consensus_allocation_and_auto_prune():
                 max_allowed_dd_pct=15.0,
                 status="RUNNING",
                 guardian_state="HEALTHY",
-                total_virtual_trades=6,
+                total_virtual_trades=12,
             )
             champ_b = EngineDeployment(
                 name_zh="V60领跑策略B",
@@ -323,7 +323,7 @@ def test_v60_shadow_arena_scoring_consensus_allocation_and_auto_prune():
                 max_allowed_dd_pct=15.0,
                 status="RUNNING",
                 guardian_state="HEALTHY",
-                total_virtual_trades=5,
+                total_virtual_trades=11,
             )
             laggard = EngineDeployment(
                 name_zh="V60触线淘汰策略C",
@@ -339,13 +339,64 @@ def test_v60_shadow_arena_scoring_consensus_allocation_and_auto_prune():
                 max_allowed_dd_pct=15.0,
                 status="RUNNING",
                 guardian_state="HEALTHY",
-                total_virtual_trades=8,
+                total_virtual_trades=15,
             )
             db.add_all([champ_a, champ_b, laggard])
             db.commit()
             for d in (champ_a, champ_b, laggard):
                 db.refresh(d)
                 created_dep_ids.append(d.id)
+
+            # No official score is shown until at least 10 resolved forward (5-day)
+            # outcomes exist. In particular, zero-trade strategies must not receive
+            # a neutral fallback score that looks like empirical evidence.
+            arena_without_evidence = build_shadow_arena_report(ensure_fleet=False)
+            by_id_without_evidence = {
+                r["id"]: r for r in arena_without_evidence["leaderboard"]
+            }
+            for dep_id in created_dep_ids:
+                row = by_id_without_evidence[dep_id]
+                assert row["fitness_score"] is None
+                assert row["rank"] is None
+                assert row["recommended_allocation_pct"] == 0.0
+                assert row["fitness_evidence_sample_size"] == 0
+
+            resolved_signals = []
+            win_counts = {
+                champ_a.id: 8,
+                champ_b.id: 7,
+                laggard.id: 2,
+            }
+            for dep in (champ_a, champ_b, laggard):
+                for idx in range(10):
+                    won = idx < win_counts[dep.id]
+                    resolved_signals.append(
+                        EngineFormalSignal(
+                            signal_uid=f"sig-v60-arena-{ver.id}-{dep.id}-{idx}",
+                            dedupe_key=f"dedupe-v60-arena-{ver.id}-{dep.id}-{idx}",
+                            deployment_id=int(dep.id),
+                            version_id=int(ver.id),
+                            version_tag=ver.version_tag,
+                            strategy_name_zh=dep.name_zh,
+                            classification="FORMAL",
+                            symbol=f"V60S{idx}",
+                            symbol_name=f"Arena sample {idx}",
+                            market="US",
+                            timeframe="1d",
+                            bar_date=f"2026-01-{idx + 1:02d}",
+                            valid_until_date="2026-01-31",
+                            action="ENTRY",
+                            prev_weight_pct=0.0,
+                            target_weight_pct=10.0,
+                            reference_price=100.0,
+                            opportunity_status="EXPIRED",
+                            outcome_status="EVALUATED",
+                            ret_5d_pct=1.5 if won else -1.0,
+                            reason_zh="V60 竞技场最小样本验证",
+                        )
+                    )
+            db.add_all(resolved_signals)
+            db.commit()
 
             # Both healthy leaders share one strategy family -> family count stays 1, instance count stays 2.
             # Use a test-only symbol so earlier test modules cannot add unrelated votes.

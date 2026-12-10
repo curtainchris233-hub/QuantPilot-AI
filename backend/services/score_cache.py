@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,11 @@ def put_score(symbol: str, payload: Dict[str, Any], *, stored_at: Optional[float
     quality = payload.get("data_quality") or {}
     if str(quality.get("score_status") or "").upper() == "UNAVAILABLE":
         return
+    if quality.get("vix_available") is False:
+        # A transient VIX timeout must not freeze a different risk score for the
+        # full TTL. The next consumer should retry instead of treating "provider
+        # unavailable" as a normal cacheable market state.
+        return
     stamp = float(stored_at) if stored_at is not None else _now()
     with _LOCK:
         if len(_CACHE) >= MAX_ENTRIES and key not in _CACHE:
@@ -119,6 +125,7 @@ def warm_scores(
     evaluator: Optional[Callable[[str], Dict[str, Any]]] = None,
     ttl_seconds: float = DEFAULT_TTL_SECONDS,
     delay_seconds: float = 0.0,
+    max_workers: int = 1,
 ) -> Dict[str, Any]:
     """按给定顺序预热评分；已有未过期缓存的标的跳过。返回进度快照。
 
@@ -157,24 +164,45 @@ def warm_scores(
 
     ok = 0
     failed = 0
-    for index, symbol in enumerate(ordered):
+    done = 0
+
+    def _warm_one(symbol: str) -> tuple[str, Optional[BaseException], bool]:
         if get_score(symbol, max_age_seconds=ttl_seconds) is not None:
-            ok += 1
-        else:
-            try:
-                payload = evaluator(symbol)
-                put_score(symbol, payload)
+            return symbol, None, True
+        try:
+            payload = evaluator(symbol)
+            put_score(symbol, payload)
+            if get_score(symbol, max_age_seconds=ttl_seconds) is None:
+                return symbol, RuntimeError("评分结果包含不可缓存的市场风险缺失"), False
+            return symbol, None, False
+        except Exception as exc:  # 单个标的失败不缓存、不中断
+            return symbol, exc, False
+
+    workers = max(1, min(int(max_workers), len(ordered)))
+    if workers == 1 or delay_seconds > 0:
+        iterator = (_warm_one(symbol) for symbol in ordered)
+    else:
+        pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="qp-score-warm")
+        futures = [pool.submit(_warm_one, symbol) for symbol in ordered]
+        iterator = (future.result() for future in as_completed(futures))
+    try:
+        for symbol, exc, cache_hit in iterator:
+            if exc is None:
                 ok += 1
-            except Exception as exc:  # 单个标的失败不缓存、不中断
+            else:
                 failed += 1
                 logger.debug("Score warmup failed for %s: %s", symbol, exc)
-                with _LOCK:
+            done += 1
+            with _LOCK:
+                _STATE["done"] = done
+                _STATE["failed"] = failed
+                if exc is not None:
                     _STATE["last_error"] = f"{symbol}: {type(exc).__name__}"
-        with _LOCK:
-            _STATE["done"] = index + 1
-            _STATE["failed"] = failed
-        if delay_seconds > 0:
-            time.sleep(float(delay_seconds))
+            if delay_seconds > 0:
+                time.sleep(float(delay_seconds))
+    finally:
+        if workers > 1 and delay_seconds <= 0:
+            pool.shutdown(wait=True)
 
     with _LOCK:
         _STATE.update({"running": False, "finished_at": _now(), "done": len(ordered), "failed": failed})

@@ -392,12 +392,11 @@ function ShadowAlphaArenaPanelImpl({
                   description="去「AI 一句话写策略」生成你的第一套策略并一键投入自动影子虚拟盘。"
                 />
               ) : (
-                <TableWrap>
-                  <table className="w-full min-w-[680px] border-collapse text-left text-micro">
-                    <thead>
+                <TableWrap minWidth="min-w-[680px]" tableClassName="text-left text-micro">
+                  <thead>
                       <tr className="border-b border-line bg-panelAlt/45">
                         <Th>排名 / 影子策略</Th>
-                        <Th align="right">综合分</Th>
+                        <Th align="right">综合分（结算信号/成交各≥10）</Th>
                         <Th align="right">前向模拟收益</Th>
                         <Th align="right">回撤 / 红线</Th>
                         <Th align="right">5日胜率</Th>
@@ -407,7 +406,10 @@ function ShadowAlphaArenaPanelImpl({
                     </thead>
                     <tbody className="divide-y divide-line">
                       {leaderboard.map((row: ShadowArenaLeaderboardItem) => {
-                        const fitness = Number(row.fitness_score ?? 0);
+                        const fitness =
+                          row.fitness_score != null && Number.isFinite(Number(row.fitness_score))
+                            ? Number(row.fitness_score)
+                            : null;
                         const retPct = Number(row.total_return_pct ?? 0);
                         const ddPct = Number(row.max_drawdown_pct ?? 0);
                         const ddLimit = Number(row.max_allowed_dd_pct ?? 15);
@@ -418,7 +420,7 @@ function ShadowAlphaArenaPanelImpl({
                           <Td>
                             <div className="flex items-center gap-1.5 font-semibold text-ink">
                               <span className="num inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-pill bg-panelAlt text-nano font-bold">
-                                #{row.rank}
+                                {row.rank != null ? `#${row.rank}` : "—"}
                               </span>
                               <span>{row.name_zh}</span>
                             </div>
@@ -431,20 +433,31 @@ function ShadowAlphaArenaPanelImpl({
                             </div>
                           </Td>
                           <Td align="right">
-                            <div className="num font-bold text-ink">{fitness.toFixed(1)}</div>
-                            <div className="ml-auto mt-1 h-1.5 w-16 overflow-hidden rounded-pill bg-panelAlt">
-                              <div
-                                className={clsx(
-                                  "h-full rounded-pill",
-                                  fitness >= 65
-                                    ? "bg-positive"
-                                    : fitness >= 45
-                                      ? "bg-accent"
-                                      : "bg-negative",
-                                )}
-                                style={{ width: `${Math.min(100, Math.max(4, fitness))}%` }}
-                              />
-                            </div>
+                            {fitness != null ? (
+                              <>
+                                <div className="num font-bold text-ink">{fitness.toFixed(1)}</div>
+                                <div className="ml-auto mt-1 h-1.5 w-16 overflow-hidden rounded-pill bg-panelAlt">
+                                  <div
+                                    className={clsx(
+                                      "h-full rounded-pill",
+                                      fitness >= 65
+                                        ? "bg-positive"
+                                        : fitness >= 45
+                                          ? "bg-accent"
+                                          : "bg-negative",
+                                    )}
+                                    style={{ width: `${Math.min(100, Math.max(4, fitness))}%` }}
+                                  />
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="num font-semibold text-muted">待样本</div>
+                                <div className="mt-0.5 text-nano text-muted">
+                                  {row.fitness_evidence_status_zh || "样本不足，暂不计分"}
+                                </div>
+                              </>
+                            )}
                           </Td>
                           <Td
                             align="right"
@@ -475,13 +488,13 @@ function ShadowAlphaArenaPanelImpl({
                             </span>
                           </Td>
                           <Td align="right" className="num text-inkSoft">
-                            {row.win_rate_5d_pct != null && Number(row.total_virtual_trades ?? 0) >= 10
+                            {row.win_rate_5d_pct != null && row.fitness_evidence_ready
                               ? `${Number(row.win_rate_5d_pct).toFixed(0)}%`
                               : "样本不足"}
                           </Td>
                           <Td align="right">
                             <span className="num font-bold text-accentStrong">
-                              {allocPct.toFixed(1)}%
+                              {fitness != null ? `${allocPct.toFixed(1)}%` : "暂不配权"}
                             </span>
                           </Td>
                           <Td>
@@ -498,8 +511,7 @@ function ShadowAlphaArenaPanelImpl({
                         </tr>
                         );
                       })}
-                    </tbody>
-                  </table>
+                  </tbody>
                 </TableWrap>
               )}
 

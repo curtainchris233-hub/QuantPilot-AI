@@ -6,6 +6,7 @@ import {
   ApiError,
   createShadowSession,
   fetchStrategies,
+  fetchShadowSessionDetail,
   fetchWatchlist,
   fetchWatchlistGroups,
   runBacktest,
@@ -13,7 +14,9 @@ import {
   runWalkForwardValidation,
   submitLocalJob,
   type BacktestResult,
+  type BacktestRequest,
   type BatchValidateResponse,
+  type ShadowSessionItem,
   type Strategy,
   type WalkForwardResponse,
   type WatchlistGroup,
@@ -35,6 +38,7 @@ import { useToast } from "@/components/motion";
 import { fmtMoney } from "@/components/ui";
 import {
   DEFAULT_FORM,
+  backtestRequestSignature,
   classifyStrategyGroup,
   inferMarketCode,
   isStrategyApplicableToMarket,
@@ -52,6 +56,15 @@ import {
 export const SHADOW_DEFAULT_STOP_LOSS_PCT = 6;
 export const SHADOW_DEFAULT_TAKE_PROFIT_PCT = 15;
 export const SHADOW_DEFAULT_MAX_DD_PCT = 12;
+
+export function shadowSessionStatusLabel(status: string): string {
+  if (status === "RUNNING") return "运行中";
+  if (status === "PAUSED") return "已暂停";
+  if (status === "GRADUATED") return "已晋级";
+  if (status === "KILLED_BY_MORTALITY") return "已淘汰";
+  if (status === "ARCHIVED") return "已归档";
+  return status || "状态未知";
+}
 
 function parseCreateMode(raw: string | null | undefined): StrategyCreateMode | null {
   const v = (raw || "").trim().toLowerCase();
@@ -91,6 +104,7 @@ export function useStrategyLabState() {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [result, setResult] = useState<LoadState<BacktestResult>>({ state: "idle" });
+  const [singleRequest, setSingleRequest] = useState<BacktestRequest | null>(null);
   const [filledDefaults, setFilledDefaults] = useState<string[]>([]);
   const [wfSplits, setWfSplits] = useState("3");
   const [wfState, setWfState] = useState<LoadState<WalkForwardResponse>>({ state: "idle" });
@@ -100,6 +114,7 @@ export function useStrategyLabState() {
   const [fillingWatchlist, setFillingWatchlist] = useState(false);
   const [watchGroups, setWatchGroups] = useState<WatchlistGroup[]>([]);
   const [deployingShadow, setDeployingShadow] = useState(false);
+  const [shadowLaunch, setShadowLaunch] = useState<LoadState<ShadowSessionItem>>({ state: "idle" });
   const autoRanRef = useRef(false);
   const autoRanWfRef = useRef(false);
   const autoRanBatchRef = useRef(false);
@@ -280,6 +295,20 @@ export function useStrategyLabState() {
     [form],
   );
 
+  const buildBacktestRequest = useCallback(
+    (
+      activeForm: StrategyForm = form,
+      activeParams: Record<string, number | boolean | string> = formParams,
+    ): BacktestRequest => ({
+      symbol: normalizeSymbolInput(activeForm.symbol),
+      strategy_id: activeForm.strategy_id,
+      params: { ...activeParams },
+      period: activeForm.period,
+      ...commonExecPayload(activeForm),
+    }),
+    [form, formParams, commonExecPayload],
+  );
+
   const runSingle = useCallback(
     async (overrideForm?: StrategyForm, overrideParams?: Record<string, number | boolean | string>) => {
       const activeForm = overrideForm ?? form;
@@ -291,6 +320,13 @@ export function useStrategyLabState() {
       }
       rememberSymbolGlobal(cleanSym);
       const ccy = inferCurrencyFromSymbol(cleanSym);
+      const submittedRequest = buildBacktestRequest(
+        { ...activeForm, symbol: cleanSym },
+        activeParams,
+      );
+      // Bind every result label and disclosure to this immutable request snapshot.
+      // Subsequent form edits must not relabel an older chart with new parameters.
+      setSingleRequest(submittedRequest);
       setResult({ state: "loading" });
       const cap = num(activeForm.initial_capital);
       const comm = num(activeForm.commission);
@@ -299,13 +335,7 @@ export function useStrategyLabState() {
         ...(comm == null ? [`手续费留空，本次按每笔 ${fmtMoney(1, 2, ccy)} 计算`] : []),
       ]);
       try {
-        const data = await runBacktest({
-          symbol: cleanSym,
-          strategy_id: activeForm.strategy_id,
-          params: activeParams,
-          period: activeForm.period,
-          ...commonExecPayload(activeForm),
-        });
+        const data = await runBacktest(submittedRequest);
         if (!data || typeof data !== "object" || !data.request || !data.metrics) {
           setResult({
             state: "error",
@@ -319,7 +349,7 @@ export function useStrategyLabState() {
         setResult({ state: "error", error: err.message, code: err.code });
       }
     },
-    [form, formParams, commonExecPayload],
+    [form, formParams, buildBacktestRequest],
   );
 
   /**
@@ -533,51 +563,69 @@ export function useStrategyLabState() {
     else void runSingle();
   };
 
-  const deployToShadow = async (targetSymbol?: string) => {
+  const deployToShadow = async (source?: BacktestRequest | string) => {
     if (!canAccessPrivate) {
       router.push(`/login?next=${encodeURIComponent(`/strategy?tab=${tab}`)}`);
       return;
     }
-    const sym = normalizeSymbolInput(targetSymbol || form.symbol);
+    const currentRequest = buildBacktestRequest();
+    const submitted =
+      typeof source === "string"
+        ? { ...currentRequest, symbol: normalizeSymbolInput(source) }
+        : source || currentRequest;
+    const sym = normalizeSymbolInput(submitted.symbol);
     if (!sym) return;
     setDeployingShadow(true);
-    const exec = commonExecPayload();
+    setShadowLaunch({ state: "loading" });
     // 影子盘服务端默认风控（backend/trading/shadow_engine.py:205,209-210）：
     // 表单留空时服务端会强制 止损 6% / 止盈 15% / 淘汰线 12%，因此这里把"实际生效值"
     // 明确算出来并写进成功提示，避免界面说"无硬止损"而请求里其实带了 6%。
-    const effectiveStopPct = exec.stop_loss_pct ?? SHADOW_DEFAULT_STOP_LOSS_PCT / 100;
-    const effectiveTakeProfitPct = exec.take_profit_pct ?? SHADOW_DEFAULT_TAKE_PROFIT_PCT / 100;
+    const effectiveStopPct = submitted.stop_loss_pct ?? SHADOW_DEFAULT_STOP_LOSS_PCT / 100;
+    const effectiveTakeProfitPct =
+      submitted.take_profit_pct ?? SHADOW_DEFAULT_TAKE_PROFIT_PCT / 100;
     try {
       const res = await createShadowSession({
         symbol: sym,
-        strategy_id: form.strategy_id,
+        strategy_id: submitted.strategy_id,
+        strategy_params: submitted.params,
         interval: "1d",
-        initial_capital: exec.initial_capital,
+        initial_capital: submitted.initial_capital,
         stop_loss_pct: effectiveStopPct,
         take_profit_pct: effectiveTakeProfitPct,
-        trailing_stop_pct: exec.trailing_stop_pct,
-        partial_tp_pct: exec.partial_tp_pct,
-        cooldown_bars: exec.cooldown_bars,
-        closed_bars_only: exec.closed_bars_only,
+        trailing_stop_pct: submitted.trailing_stop_pct,
+        partial_tp_pct: submitted.partial_tp_pct,
+        cooldown_bars: submitted.cooldown_bars,
+        closed_bars_only: submitted.closed_bars_only,
       });
+      const session = await fetchShadowSessionDetail(res.session.id).catch(() => res.session);
+      setShadowLaunch({ state: "ready", data: session });
       const stopText = (effectiveStopPct * 100).toFixed(0);
       const tpText = (effectiveTakeProfitPct * 100).toFixed(0);
+      const reused = res.status === "EXISTING";
       toast({
-        tone: "success",
-        title: `已送入研究探索沙盒影子盘「${res.session.name}」`,
+        tone: reused ? "info" : "success",
+        title: reused
+          ? `已复用同一配置的影子盘「${session.name}」`
+          : `已送入研究探索沙盒影子盘「${session.name}」`,
         description:
-          `实际生效风控：止损 ${stopText}% · 止盈 ${tpText}% · 淘汰线 ${SHADOW_DEFAULT_MAX_DD_PCT}%` +
-          (exec.stop_loss_pct === null || exec.take_profit_pct === null
+          `当前状态：${shadowSessionStatusLabel(session.status)} · 实际生效风控：止损 ${stopText}% · ` +
+          `止盈 ${tpText}% · 淘汰线 ${SHADOW_DEFAULT_MAX_DD_PCT}%` +
+          (submitted.stop_loss_pct == null || submitted.take_profit_pct == null
             ? "（留空项按服务端默认值生效）"
             : "") +
           "；影子盘独立记录前向模拟表现，不计入正式实盘准入。",
-        action: { label: "查看影子盘 →", href: "/trading?tab=shadow" },
+        action: {
+          label: "查看该影子盘 →",
+          href: `/trading?tab=shadow&session=${session.id}`,
+        },
       });
     } catch (e) {
+      const err = e as ApiError;
+      setShadowLaunch({ state: "error", error: err.message, code: err.code });
       toast({
         tone: "danger",
         title: "部署影子盘失败",
-        description: (e as ApiError).message || "请检查策略参数后重试",
+        description: err.message || "请检查策略参数后重试",
       });
     } finally {
       setDeployingShadow(false);
@@ -621,6 +669,13 @@ export function useStrategyLabState() {
 
   const selectedStrategy =
     strategies.state === "ready" ? strategies.data.find((s) => s.id === form.strategy_id) : undefined;
+  const singleRequestIsStale = useMemo(() => {
+    if (!singleRequest || result.state === "idle") return false;
+    return (
+      backtestRequestSignature(singleRequest) !==
+      backtestRequestSignature(buildBacktestRequest())
+    );
+  }, [singleRequest, result.state, buildBacktestRequest]);
 
   const advancedSummary = [
     form.stop_loss_pct
@@ -671,6 +726,8 @@ export function useStrategyLabState() {
     showAdvanced,
     setShowAdvanced,
     result,
+    singleRequest,
+    singleRequestIsStale,
     filledDefaults,
     wfSplits,
     setWfSplits,
@@ -683,6 +740,7 @@ export function useStrategyLabState() {
     fillingWatchlist,
     watchGroups,
     deployingShadow,
+    shadowLaunch,
     jobsDrawerOpen,
     setJobsDrawerOpen,
     syncModalOpen,

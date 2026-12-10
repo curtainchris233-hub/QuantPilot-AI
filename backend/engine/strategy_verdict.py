@@ -115,17 +115,21 @@ def evaluate_strategy_evidence(
     if dd is not None and abs(dd) > MAX_DRAWDOWN_PCT:
         failures.append(f"样本外最大回撤 {abs(dd):.1f}% 超过 {MAX_DRAWDOWN_PCT:.0f}%")
 
-    # 未来函数：任何一份指标里出现 >0 的 lookahead_flips 都直接否决
+    # 未来函数：正式证据必须明确记录 0 次泄漏。字段缺失本身也是证据缺口，
+    # 不能把“没有检查”误当成“没有发现问题”。
     flips_seen: Dict[str, float] = {}
     for label, blob in (("is", is_), ("oos", oos), ("holdout", holdout), ("full", full)):
         val = _num(blob.get("lookahead_flips"))
         if val is not None:
             flips_seen[label] = val
     checks["lookahead_flips"] = flips_seen
+    checks["lookahead_audit_present"] = bool(flips_seen)
     if any(v > MAX_LOOKAHEAD_FLIPS for v in flips_seen.values()):
         failures.append("前缀截断检验发现未来函数（lookahead_flips > 0）")
+    elif not flips_seen:
+        warnings.append("缺少前缀截断未来函数检验")
 
-    # 过拟合控制：DSR / PBO / 成本压力，有就必须达标
+    # 过拟合与成本控制是正式信号的必要证据；缺失时只能研究观察。
     dsr = _num(oos.get("dsr_pct")) if _num(oos.get("dsr_pct")) is not None else _num(full.get("dsr_pct"))
     checks["dsr_pct"] = dsr
     if dsr is None:
@@ -171,9 +175,18 @@ def evaluate_strategy_evidence(
         and not any(v > MAX_LOOKAHEAD_FLIPS for v in flips_seen.values())
     )
     anti_overfit_present = dsr is not None and pbo is not None and stress is not None
+    anti_overfit_passed = (
+        dsr is not None
+        and dsr >= MIN_DSR_PCT
+        and pbo is not None
+        and pbo <= MAX_PBO
+        and stress is not None
+        and stress >= MIN_STRESS_2X_RETURN_PCT
+    )
     checks["anti_overfit_evidence_present"] = anti_overfit_present
+    checks["anti_overfit_evidence_passed"] = anti_overfit_passed
     if not anti_overfit_present:
-        warnings.append("未提供 DSR/PBO/两倍成本压力证据（已记录为缺口，不阻断准入）")
+        warnings.append("缺少 DSR、PBO 或两倍成本压力证据")
 
     # 门槛未达标（但未到否决线）会让证据"不完整"，只能研究观察。
     threshold_missed = (
@@ -183,7 +196,13 @@ def evaluate_strategy_evidence(
         or (pbo is not None and MAX_PBO < pbo <= 0.60)
         or (stress is not None and stress < MIN_STRESS_2X_RETURN_PCT)
     )
-    evidence_complete = bool(core_complete and not threshold_missed)
+    evidence_complete = bool(
+        core_complete
+        and bool(flips_seen)
+        and anti_overfit_present
+        and anti_overfit_passed
+        and not threshold_missed
+    )
 
     if failures:
         verdict = "REJECT"
@@ -216,32 +235,160 @@ def evaluate_strategy_evidence(
     }
 
 
-def evaluate_version_row(row: Any) -> Dict[str, Any]:
-    """Recompute the verdict for a persisted `EngineStrategyVersion` row."""
-    import json
+def _load_json(raw: Any) -> Any:
+    if not raw:
+        return None
+    try:
+        import json
 
-    def _load(raw: Any) -> Any:
-        if not raw:
-            return None
-        try:
-            return json.loads(raw)
-        except (TypeError, ValueError):
-            return None
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return None
 
-    return evaluate_strategy_evidence(
-        metrics_is=_load(getattr(row, "metrics_is_json", None)),
-        metrics_oos=_load(getattr(row, "metrics_oos_json", None)),
-        metrics_holdout=_load(getattr(row, "metrics_holdout_json", None)),
-        metrics_full=_load(getattr(row, "metrics_full_json", None)),
+
+def _evidence_request_for_row(row: Any) -> Dict[str, Any]:
+    params = _load_json(getattr(row, "params_json", None))
+    evidence_config = _load_json(getattr(row, "evidence_config_json", None))
+    execution_config = _load_json(getattr(row, "evidence_execution_config_json", None))
+    universe_symbols = _load_json(getattr(row, "evidence_universe_symbols_json", None))
+    return {
+        "evidence_run_id": str(getattr(row, "evidence_run_id", None) or "").strip() or None,
+        "expected_kind": str(getattr(row, "kind", None) or ""),
+        "expected_code_hash": str(getattr(row, "code_hash", None) or ""),
+        "expected_params": params if isinstance(params, Mapping) else {},
+        "expected_interval": str(getattr(row, "interval", None) or "1d"),
+        "expected_universe_ref": str(getattr(row, "universe_ref", None) or ""),
+        "expected_config": evidence_config if isinstance(evidence_config, Mapping) else None,
+        "expected_config_fingerprint": str(
+            getattr(row, "evidence_config_fingerprint", None) or ""
+        )
+        or None,
+        "expected_execution_config": execution_config
+        if isinstance(execution_config, Mapping)
+        else None,
+        "expected_execution_config_fingerprint": str(
+            getattr(row, "evidence_execution_config_fingerprint", None) or ""
+        )
+        or None,
+        "expected_dataset_content_fingerprint": str(
+            getattr(row, "evidence_dataset_fingerprint", None) or ""
+        )
+        or None,
+        "expected_universe_symbols": universe_symbols
+        if isinstance(universe_symbols, list)
+        else None,
+    }
+
+
+def evaluate_version_row(row: Any, *, evidence: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """Recompute a persisted version's verdict from its immutable server evidence.
+
+    A row's copied metric JSON is display-only. If the evidence run is missing,
+    deleted, malformed, or no longer matches the version's code/params/interval/
+    universe, the row immediately loses formal-signal eligibility.
+    """
+    from engine.evidence_provenance import load_verified_evidence
+
+    params = _load_json(getattr(row, "params_json", None))
+    interval = str(getattr(row, "interval", None) or "1d")
+    evidence_run_id = str(getattr(row, "evidence_run_id", None) or "").strip() or None
+    evidence_config = _load_json(getattr(row, "evidence_config_json", None))
+    execution_config = _load_json(getattr(row, "evidence_execution_config_json", None))
+    universe_symbols = _load_json(getattr(row, "evidence_universe_symbols_json", None))
+    verified = (
+        dict(evidence)
+        if isinstance(evidence, Mapping)
+        else load_verified_evidence(
+            evidence_run_id,
+            expected_kind=str(getattr(row, "kind", None) or ""),
+            expected_code_hash=str(getattr(row, "code_hash", None) or ""),
+            expected_params=params if isinstance(params, Mapping) else {},
+            expected_interval=interval,
+            expected_universe_ref=str(getattr(row, "universe_ref", None) or ""),
+            expected_config=evidence_config
+            if isinstance(evidence_config, Mapping)
+            else None,
+            expected_config_fingerprint=str(
+                getattr(row, "evidence_config_fingerprint", None) or ""
+            )
+            or None,
+            expected_execution_config=execution_config
+            if isinstance(execution_config, Mapping)
+            else None,
+            expected_execution_config_fingerprint=str(
+                getattr(row, "evidence_execution_config_fingerprint", None) or ""
+            )
+            or None,
+            expected_dataset_content_fingerprint=str(
+                getattr(row, "evidence_dataset_fingerprint", None) or ""
+            )
+            or None,
+            expected_universe_symbols=universe_symbols
+            if isinstance(universe_symbols, list)
+            else None,
+        )
+    )
+    if not verified["ok"]:
+        result = evaluate_strategy_evidence(interval=interval)
+        result["verdict"] = "WARN"
+        result["evidence_complete"] = False
+        result["formal_eligible"] = False
+        result["summary_zh"] = f"服务端证据无法验收：{verified['message_zh']} 该版本只能作为研究观察。"
+        result["checks"]["evidence_run_id"] = evidence_run_id
+        result["checks"]["evidence_verified"] = False
+        result["checks"]["evidence_issue"] = verified["code"]
+        return result
+
+    result = evaluate_strategy_evidence(
+        metrics_is=verified["metrics_is"],
+        metrics_oos=verified["metrics_oos"],
+        metrics_holdout=verified["metrics_holdout"],
+        metrics_full=verified["metrics_full"],
         # 周期必须来自冻结时的固化值：分钟策略按 30 笔门槛，不能因为复核入口不知道周期
         # 就退回日线的 20 笔（那等于放宽准入）。
-        interval=str(getattr(row, "interval", None) or "1d"),
+        interval=interval,
     )
+    result["checks"]["evidence_run_id"] = evidence_run_id
+    result["checks"]["evidence_verified"] = True
+    result["checks"]["evidence_formal_eligible"] = bool(verified.get("formal_eligible"))
+    audit = verified.get("audit") if isinstance(verified.get("audit"), Mapping) else {}
+    result["checks"]["evidence_data_source"] = audit.get("data_source")
+    result["checks"]["evidence_config_fingerprint"] = audit.get("evidence_config_fingerprint")
+    result["checks"]["evidence_execution_config_fingerprint"] = audit.get(
+        "execution_config_fingerprint"
+    )
+    result["checks"]["evidence_dataset_fingerprint"] = audit.get("dataset_content_fingerprint")
+    result["checks"]["evidence_as_of"] = audit.get("data_as_of")
+    result["checks"]["evidence_formal_blocks"] = list(audit.get("formal_blocks") or [])
+    if not verified.get("formal_eligible"):
+        if result["verdict"] != "REJECT":
+            result["verdict"] = "WARN"
+            result["summary_zh"] = f"{verified['message_zh']} 当前只能作为研究观察。"
+        result["evidence_complete"] = False
+        result["formal_eligible"] = False
+        result["checks"]["evidence_issue"] = verified.get("code")
+    return result
+
+
+def evaluate_version_rows(rows: Any) -> Dict[int, Dict[str, Any]]:
+    """Evaluate a page of versions with one evidence-ledger query."""
+    from engine.evidence_provenance import load_verified_evidence_batch
+
+    row_list = list(rows or [])
+    requests = []
+    for index, row in enumerate(row_list):
+        requests.append({**_evidence_request_for_row(row), "request_key": str(index)})
+    evidence_by_index = load_verified_evidence_batch(requests)
+    results: Dict[int, Dict[str, Any]] = {}
+    for index, row in enumerate(row_list):
+        results[int(row.id)] = evaluate_version_row(row, evidence=evidence_by_index.get(str(index)))
+    return results
 
 
 __all__ = [
     "evaluate_strategy_evidence",
     "evaluate_version_row",
+    "evaluate_version_rows",
     "MIN_OOS_SHARPE",
     "MIN_OOS_TRADES_DAILY",
     "MIN_OOS_TRADES_INTRADAY",

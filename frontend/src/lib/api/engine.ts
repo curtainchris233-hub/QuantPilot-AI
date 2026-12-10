@@ -113,6 +113,13 @@ export type EngineDslEvaluateResponse = {
   rejected_sample: { symbol: string; name: string; close: number | null }[];
   referenced_fields: string[];
   as_of: string;
+  scope_mode?: "limited" | "full" | string | null;
+  scope_limit?: number | null;
+  universe_scope?: EngineUniverseScope;
+  coverage?: EngineDataCoverage;
+  result_status?: string | null;
+  result_status_zh?: string | null;
+  zero_hit_reason_zh?: string | null;
 };
 
 export type EngineIndicatorPreviewResponse = {
@@ -232,10 +239,35 @@ export type EngineSignalScanResponse = {
   as_of: string;
 };
 
+export type EngineSignalMarkerItem = {
+  signal_id: string;
+  signal_name_zh: string;
+  direction: "BUY" | "EXIT_RISK" | string;
+  bar_index: number;
+  bar_date: string;
+  price: number;
+  rule_plain_zh: string;
+  invalidation_hint_zh: string;
+  config_source: string;
+};
+
+export type EngineSignalMarkersResponse = {
+  symbol: string;
+  interval: string;
+  signal_id: string;
+  name_zh: string;
+  direction: string;
+  config: EngineSignalConfigItem;
+  count: number;
+  markers: EngineSignalMarkerItem[];
+};
+
 export type EngineSignalHorizonStat = {
   horizon_days: number;
   sample_count: number;
   win_rate_pct: number | null;
+  win_rate_sample_sufficient: boolean;
+  min_win_rate_samples: number;
   avg_return_pct: number | null;
   median_return_pct: number | null;
   profit_factor: number | null;
@@ -280,6 +312,7 @@ export type EngineSignalOptimizeResponse = {
   primary_horizon: number;
   is_fraction: number;
   trials_evaluated: number;
+  min_oos_samples_for_improvement: number;
   baseline: {
     params: Record<string, number | boolean | string>;
     rule_plain_zh: string;
@@ -294,10 +327,12 @@ export type EngineSignalOptimizeResponse = {
     oos_score: number;
     is_samples: number;
     is_win_rate_pct: number | null;
+    is_win_rate_sample_sufficient: boolean;
     is_avg_return_pct: number | null;
     is_profit_factor: number | null;
     oos_samples: number;
     oos_win_rate_pct: number | null;
+    oos_win_rate_sample_sufficient: boolean;
     oos_avg_return_pct: number | null;
     oos_profit_factor: number | null;
   } | null;
@@ -315,32 +350,92 @@ export type EngineSignalSubscriptionItem = {
   universe_ref: string;
   custom_symbols: string[];
   timeframe: string;
+  /** 订阅固化的股票池范围：limited = 按顺序取前 scope_limit 只，full = 标的池全量。 */
+  scope_mode?: "limited" | "full" | string | null;
+  scope_limit?: number | null;
   params: Record<string, unknown>;
   channels: string[];
   status: "RUNNING" | "PAUSED" | string;
   total_runs: number;
   total_triggers: number;
   last_evaluated_at?: string | null;
+  last_attempt_at?: string | null;
+  last_success_at?: string | null;
+  last_failure_at?: string | null;
+  last_run_status?: "NEVER_RUN" | "RUNNING" | "SUCCEEDED" | "FAILED" | string;
+  last_error_zh?: string | null;
+  consecutive_failures?: number;
+  next_run_at?: string | null;
   last_summary_zh?: string | null;
+  /** 条件规则提醒的版本冻结状态（FROZEN / LEGACY_LIVE_SOURCE / NOT_APPLICABLE）。 */
+  snapshot_status?: string | null;
+  snapshot_code_hash?: string | null;
+  snapshot_source_updated_at?: string | null;
+  strategy_source_updated_at?: string | null;
+  strategy_source_code_hash?: string | null;
+  strategy_source_available?: boolean;
+  snapshot_outdated?: boolean | null;
+};
+
+export type EngineSignalTriggerItem = {
+  id: number;
+  subscription_id: number | null;
+  source_kind: string;
+  source_ref: string;
+  symbol: string;
+  symbol_name: string;
+  direction: string;
+  trigger_price: number | null;
+  bar_label: string | null;
+  title_zh: string;
+  reason_zh: string | null;
+  invalidation_hint_zh: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string | null;
+  timeframe?: string | null;
+};
+
+/** 一次计算真实使用的股票池范围（请求数、实际数、排除数、成分哈希）。 */
+export type EngineUniverseScope = {
+  scope_id: string;
+  requested_ref: string;
+  normalized_ref: string;
+  source: string;
+  scope_mode: "limited" | "full" | string;
+  requested_limit: number | null;
+  capability_ceiling: number;
+  raw_count: number;
+  normalized_count: number;
+  resolved_count: number;
+  excluded_by_limit: number;
+  truncated: boolean;
+  label_zh: string;
+  scope_statement_zh: string;
+  members_hash: string;
+  normalized_hash: string;
+  resolved_at: string;
+  members?: string[];
+};
+
+/** 数据覆盖：区分缺行情、预热不足与真实零命中。 */
+export type EngineDataCoverage = {
+  symbols_requested?: number;
+  symbols_with_bars?: number;
+  symbols_missing_bars?: number;
+  symbols_missing_bars_sample?: string[];
+  symbols_warmup_insufficient?: number;
+  symbols_warmup_insufficient_sample?: string[];
+  symbols_evaluated?: number;
+  result_status?: string | null;
+  result_status_zh?: string | null;
+  zero_hit_reason_zh?: string | null;
 };
 
 export type EngineSubscriptionsListResponse = {
   count: number;
   running_count: number;
   subscriptions: EngineSignalSubscriptionItem[];
-  recent_triggers: {
-    id: number;
-    subscription_id: number | null;
-    symbol: string;
-    symbol_name: string;
-    direction: string;
-    trigger_price: number | null;
-    bar_label: string | null;
-    title_zh: string;
-    reason_zh: string | null;
-    invalidation_hint_zh: string | null;
-    created_at: string | null;
-  }[];
+  recent_triggers: EngineSignalTriggerItem[];
 };
 
 export function fetchEngineLibrary(kind = "all"): Promise<EngineLibraryResponse> {
@@ -399,6 +494,8 @@ export function evaluateEngineDsl(payload: {
   top_n?: number;
   rebalance?: string;
   weight_scheme?: string;
+  scope_mode?: "limited" | "full";
+  scope_limit?: number;
   max_symbols?: number;
 }): Promise<EngineDslEvaluateResponse> {
   return request<EngineDslEvaluateResponse>("/api/engine/dsl/evaluate", {
@@ -452,6 +549,22 @@ export function scanEnginePatterns(payload: {
 
 export function fetchEngineSignalsCatalog(): Promise<{ count: number; signals: EngineSignalConfigItem[] }> {
   return request("/api/engine/signals/catalog", { timeoutMs: 15_000 });
+}
+
+export function fetchEngineSignalMarkers(
+  signalId: string,
+  payload: { symbol: string; period: string; interval: string; limit?: number },
+): Promise<EngineSignalMarkersResponse> {
+  const qs = new URLSearchParams({
+    symbol: payload.symbol,
+    period: payload.period,
+    interval: payload.interval,
+    limit: String(payload.limit ?? 80),
+  });
+  return request<EngineSignalMarkersResponse>(
+    `/api/engine/signals/${encodeURIComponent(signalId)}/markers?${qs.toString()}`,
+    { timeoutMs: 30_000 },
+  );
 }
 
 export function saveEngineSignalConfig(
@@ -532,7 +645,10 @@ export function createEngineSubscription(payload: {
   source_kind: string;
   source_ref: string;
   universe_ref: string;
+  custom_symbols?: string[];
   timeframe?: string;
+  scope_mode?: "limited" | "full";
+  scope_limit?: number;
   params?: Record<string, unknown>;
   channels?: string[];
 }): Promise<EngineSignalSubscriptionItem> {
@@ -545,7 +661,15 @@ export function createEngineSubscription(payload: {
 
 export function updateEngineSubscription(
   subId: number,
-  payload: { status?: "RUNNING" | "PAUSED"; name_zh?: string },
+  payload: {
+    status?: "RUNNING" | "PAUSED";
+    name_zh?: string;
+    universe_ref?: string;
+    timeframe?: string;
+    scope_mode?: "limited" | "full";
+    scope_limit?: number;
+    refresh_strategy_snapshot?: boolean;
+  },
 ): Promise<EngineSignalSubscriptionItem> {
   return request<EngineSignalSubscriptionItem>(`/api/engine/subscriptions/${subId}`, {
     method: "PATCH",
@@ -558,17 +682,56 @@ export function deleteEngineSubscription(subId: number): Promise<{ deleted: bool
   return request(`/api/engine/subscriptions/${subId}`, { method: "DELETE" });
 }
 
-export function testEngineSubscription(subId: number): Promise<{
+export type EngineSubscriptionTestResponse = {
   subscription: EngineSignalSubscriptionItem;
+  universe_ref: string;
   universe_label_zh: string;
+  universe_scope?: EngineUniverseScope;
+  coverage?: EngineDataCoverage;
   symbols_scanned: number;
   triggered_count: number;
+  new_trigger_count: number;
+  duplicate_trigger_count: number;
+  triggers: EngineSignalTriggerItem[];
   summary_plain_zh: string;
-}> {
+};
+
+export function testEngineSubscription(subId: number): Promise<EngineSubscriptionTestResponse> {
   return request(`/api/engine/subscriptions/${subId}/test`, {
     method: "POST",
     timeoutMs: 60_000,
   });
+}
+
+export type EngineSubscriptionTriggersResponse = {
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  filters: Record<string, unknown>;
+  triggers: EngineSignalTriggerItem[];
+};
+
+/**
+ * 按订阅 / 标的 / 日期范围查询真实触发记录。
+ *
+ * 图表不能依赖「全局最近 40 条」：账户一忙，较早但仍在图上的触发就会消失。
+ */
+export function fetchEngineSubscriptionTriggers(
+  subId: number,
+  params: { symbol?: string; start?: string; end?: string; limit?: number; offset?: number } = {},
+): Promise<EngineSubscriptionTriggersResponse> {
+  const search = new URLSearchParams();
+  if (params.symbol) search.set("symbol", params.symbol);
+  if (params.start) search.set("start", params.start);
+  if (params.end) search.set("end", params.end);
+  if (typeof params.limit === "number") search.set("limit", String(params.limit));
+  if (typeof params.offset === "number") search.set("offset", String(params.offset));
+  const qs = search.toString();
+  return request<EngineSubscriptionTriggersResponse>(
+    `/api/engine/subscriptions/${subId}/triggers${qs ? `?${qs}` : ""}`,
+    { timeoutMs: 15_000 },
+  );
 }
 
 /* ------------------------------------------- v5.0 Phase 3: Portfolio Backtest, Evolution & Versions */
@@ -677,6 +840,15 @@ export type EnginePortfolioBacktestResponse = {
   }[];
   cost_stress_2x?: EngineCostStress2x | null;
   trial_uid?: string | null;
+  evidence_governance?: {
+    experiment_uid?: string | null;
+    dataset_scope_fingerprint?: string | null;
+    dataset_content_fingerprint?: string | null;
+    data_source?: string | null;
+    data_as_of?: string | null;
+    evidence_config?: Record<string, unknown>;
+    execution_config?: Record<string, unknown>;
+  } | null;
 };
 
 export type EngineCostStress2x = {
@@ -696,6 +868,10 @@ export type EngineCostStress2x = {
 export type EngineTrialGovernance = {
   experiment_uid?: string | null;
   dataset_fingerprint: string;
+  dataset_content_fingerprint?: string | null;
+  data_source?: string | null;
+  data_as_of?: string | null;
+  evidence_config?: Record<string, unknown> | null;
   prior_holdout_unseals: number;
   cumulative_trials_on_dataset: number;
   holdout_polluted: boolean;
@@ -777,6 +953,15 @@ export type EngineStrategyVersionItem = {
   metrics_oos?: EnginePortfolioMetrics | null;
   metrics_holdout?: EnginePortfolioMetrics | null;
   metrics_full?: EnginePortfolioMetrics | null;
+  evidence_run_id?: string | null;
+  evidence_dataset_fingerprint?: string | null;
+  evidence_config_fingerprint?: string | null;
+  evidence_config?: Record<string, unknown> | null;
+  evidence_execution_config_fingerprint?: string | null;
+  evidence_execution_config?: Record<string, unknown> | null;
+  evidence_universe_symbols?: string[];
+  evidence_data_source?: string | null;
+  evidence_data_as_of?: string | null;
   verdict: "PASS" | "WARN" | "REJECT" | string;
   verdict_summary_zh?: string | null;
   lifecycle_status: "VALIDATED" | "SIGNAL_TRACKING" | "PAPER" | "LIVE" | "RETIRED" | string;
@@ -846,6 +1031,12 @@ export type EngineDeploymentItem = {
   version_id: number;
   version_tag: string;
   version_verdict?: string | null;
+  evidence_verified: boolean;
+  evidence_issue?: string | null;
+  evidence_summary_zh?: string | null;
+  evidence_run_id?: string | null;
+  evidence_execution_config_fingerprint?: string | null;
+  evidence_universe_symbols: string[];
   code_hash?: string | null;
   kind?: string | null;
   mode: "RESEARCH_OBSERVE" | "FORMAL_NOTIFY" | "VIRTUAL_PAPER" | string;
@@ -893,6 +1084,7 @@ export type EngineFormalSignalItem = {
   version_tag: string;
   strategy_name_zh: string;
   classification: "FORMAL" | "RESEARCH_OBSERVE" | string;
+  classification_at_emit?: string | null;
   symbol: string;
   symbol_name: string;
   market: string;
@@ -917,6 +1109,8 @@ export type EngineFormalSignalItem = {
   mfe_20d_pct?: number | null;
   mae_20d_pct?: number | null;
   reason_zh: string;
+  data_source?: string | null;
+  classification_reason_zh?: string | null;
   detail_5part: {
     why_triggered_zh?: string;
     reliability_zh?: string;
@@ -1104,11 +1298,25 @@ export function stepEngineDeployment(
   deployment: EngineDeploymentItem;
   processed_bars: number;
   already_up_to_date: boolean;
-  skipped_paused: boolean;
+  skipped_paused?: boolean;
   data_blocked: boolean;
   new_signals_count: number;
   filled_virtual_orders: number;
   new_signals: EngineFormalSignalItem[];
+  data_source?: string | null;
+  classification?: string | null;
+  evidence_verified?: boolean;
+  evidence_execution_config_fingerprint?: string | null;
+  universe_freshness?: {
+    reference_date?: string | null;
+    max_stale_days: number;
+    issues: Array<{
+      symbol: string;
+      latest_bar_date?: string | null;
+      lag_days?: number | null;
+      issue: "MISSING_BARS" | "STALE_BARS" | "INVALID_BAR_DATE" | "INVALID_REFERENCE_DATE";
+    }>;
+  };
   summary_plain_zh: string;
 }> {
   return request(`/api/engine/deployments/${deploymentId}/step`, {
@@ -1676,8 +1884,12 @@ export type EngineCopilotDeployShadowResponse = {
 };
 
 export type ShadowArenaLeaderboardItem = EngineDeploymentItem & {
-  rank: number;
-  fitness_score: number;
+  rank: number | null;
+  fitness_score: number | null;
+  fitness_evidence_ready?: boolean;
+  fitness_evidence_status_zh?: string;
+  fitness_evidence_sample_size?: number;
+  fitness_evidence_min_samples?: number;
   arena_tier: "CHAMPION_CANDIDATE" | "PROVING_GROUND" | "WATCH_WARNING" | "ELIMINATION_CANDIDATE" | string;
   arena_tier_label_zh: string;
   arena_advice_zh: string;
@@ -1718,7 +1930,7 @@ export type ShadowArenaAllocationItem = {
   name_zh: string;
   arena_tier: string;
   arena_tier_label_zh: string;
-  fitness_score: number;
+  fitness_score: number | null;
   recommended_allocation_pct: number;
   reason_zh: string;
 };
@@ -1758,7 +1970,7 @@ export type EngineShadowArenaPruneResponse = {
   ok: boolean;
   dry_run: boolean;
   pruned_count: number;
-  pruned: Array<{ deployment_id: number; name_zh: string; fitness_score: number }>;
+  pruned: Array<{ deployment_id: number; name_zh: string; fitness_score: number | null }>;
   message_plain_zh: string;
   arena: EngineShadowArenaResponse;
 };

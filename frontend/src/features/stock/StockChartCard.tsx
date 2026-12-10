@@ -15,11 +15,26 @@
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import clsx from "clsx";
-import { ArrowRight, Info } from "lucide-react";
+import { ArrowRight, BellRing, Info } from "lucide-react";
 import { Pill, SegmentedTabs } from "@/components/ui";
-import { fetchPo3Levels, type Quote, type Po3LevelsResponse } from "@/lib/api";
+import {
+  fetchEngineSignalMarkers,
+  fetchEngineSignalsCatalog,
+  fetchPo3Levels,
+  type EngineSignalConfigItem,
+  type EngineSignalMarkerItem,
+  type EngineSignalTriggerItem,
+  type Quote,
+  type Po3LevelsResponse,
+} from "@/lib/api";
 import { selectChartLevels } from "@/lib/po3Levels";
 import { usePreferences } from "@/lib/preferences";
+import {
+  fetchStrategyAlertTriggerRange,
+  mapStrategyAlertTriggersToBars,
+  strategyAlertCoverageNotice,
+  type StrategyAlertFetchResult,
+} from "./strategyAlertMarkers";
 import type { StockDetail } from "./useStockDetail";
 import { useStockBars } from "./useStockDetail";
 import {
@@ -122,6 +137,8 @@ export function StockChartCard({
   controlledTab,
   onTabChange,
   initialPeriod,
+  enableSignalMarkers = false,
+  strategyAlertId = null,
 }: {
   detail: StockDetail;
   height?: number;
@@ -129,11 +146,20 @@ export function StockChartCard({
   controlledTab?: ChartTab;
   onTabChange?: (next: ChartTab) => void;
   initialPeriod?: string | null;
+  enableSignalMarkers?: boolean;
+  strategyAlertId?: number | null;
 }) {
   const { symbol, marketCode, currency, quote } = detail;
   const [innerTab, setInnerTab] = useState<ChartTab>("day");
   const { isDark } = usePreferences();
   const [po3, setPo3] = useState<Po3LevelsResponse | null>(null);
+  const [signalCatalog, setSignalCatalog] = useState<EngineSignalConfigItem[]>([]);
+  const [selectedSignalId, setSelectedSignalId] = useState("vol_squeeze");
+  const [signalMarkers, setSignalMarkers] = useState<EngineSignalMarkerItem[]>([]);
+  const [strategyAlertTriggers, setStrategyAlertTriggers] = useState<EngineSignalTriggerItem[]>([]);
+  const [strategyAlertRead, setStrategyAlertRead] = useState<StrategyAlertFetchResult | null>(null);
+  const [strategyAlertError, setStrategyAlertError] = useState<string | null>(null);
+  const [signalMarkersError, setSignalMarkersError] = useState<string | null>(null);
   const tab = controlledTab ?? innerTab;
 
   /** PO3 结构位只作图表参考线；取不到就什么都不画，不编造价位。 */
@@ -172,6 +198,121 @@ export function StockChartCard({
   const activeTab = CHART_TABS.find((item) => item.id === tab) ?? CHART_TABS[1];
   const period = activeTab.fixedPeriod ?? range;
   const { bars, degradedReason, loading, error, refetch } = useStockBars(symbol, period, activeTab.interval);
+  const strategyAlertStartDate = useMemo(
+    () =>
+      bars.length > 0
+        ? bars.reduce((earliest, bar) => (String(bar.date) < earliest ? String(bar.date) : earliest), String(bars[0].date)).slice(0, 10)
+        : undefined,
+    [bars],
+  );
+  const strategyAlertEndDate = useMemo(
+    () =>
+      bars.length > 0
+        ? bars.reduce((latest, bar) => (String(bar.date) > latest ? String(bar.date) : latest), String(bars[0].date)).slice(0, 10)
+        : undefined,
+    [bars],
+  );
+
+  useEffect(() => {
+    if (!enableSignalMarkers) return;
+    let alive = true;
+    fetchEngineSignalsCatalog()
+      .then((res) => {
+        if (!alive) return;
+        const items = res.signals || [];
+        setSignalCatalog(items);
+        if (items.length > 0 && !items.some((item) => item.signal_id === selectedSignalId)) {
+          setSelectedSignalId(items[0].signal_id);
+        }
+      })
+      .catch(() => {
+        if (alive) setSignalCatalog([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [enableSignalMarkers, selectedSignalId]);
+
+  useEffect(() => {
+    if (!enableSignalMarkers || !selectedSignalId || bars.length === 0) {
+      setSignalMarkers([]);
+      setSignalMarkersError(null);
+      return;
+    }
+    let alive = true;
+    setSignalMarkersError(null);
+    fetchEngineSignalMarkers(selectedSignalId, {
+      symbol,
+      period,
+      interval: activeTab.interval,
+      limit: 80,
+    })
+      .then((res) => {
+        if (alive) setSignalMarkers(res.markers || []);
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setSignalMarkers([]);
+        setSignalMarkersError(err instanceof Error ? err.message : "信号标记暂不可用");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [enableSignalMarkers, selectedSignalId, symbol, period, activeTab.interval, bars.length]);
+
+  useEffect(() => {
+    if (!strategyAlertId || bars.length === 0) {
+      setStrategyAlertTriggers([]);
+      setStrategyAlertRead(null);
+      setStrategyAlertError(null);
+      return;
+    }
+    let alive = true;
+    setStrategyAlertTriggers([]);
+    setStrategyAlertRead(null);
+    setStrategyAlertError(null);
+    // 分页读取当前图区的全部触发；达到防御上限时保留已读结果并向用户披露截断。
+    fetchStrategyAlertTriggerRange(strategyAlertId, {
+      symbol,
+      start: strategyAlertStartDate,
+      end: strategyAlertEndDate,
+    })
+      .then((result) => {
+        if (!alive) return;
+        setStrategyAlertTriggers(result.triggers);
+        setStrategyAlertRead(result);
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setStrategyAlertTriggers([]);
+        setStrategyAlertRead(null);
+        setStrategyAlertError(err instanceof Error ? err.message : "策略提醒标记暂不可用");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [strategyAlertId, symbol, strategyAlertStartDate, strategyAlertEndDate, bars]);
+
+  const strategyAlertMapping = useMemo(
+    () => mapStrategyAlertTriggersToBars(strategyAlertTriggers, bars, activeTab.interval),
+    [strategyAlertTriggers, bars, activeTab.interval],
+  );
+
+  const strategyAlertNotice = useMemo(() => {
+    if (!strategyAlertId) return null;
+    return strategyAlertCoverageNotice(strategyAlertRead, strategyAlertMapping, strategyAlertError);
+  }, [strategyAlertId, strategyAlertError, strategyAlertRead, strategyAlertMapping]);
+
+  const chartSignalMarkers = useMemo(
+    () =>
+      [...signalMarkers, ...strategyAlertMapping.markers].map((marker) => ({
+        bar_date: marker.bar_date,
+        direction: marker.direction,
+        label: marker.signal_name_zh,
+        price: marker.price,
+      })),
+    [signalMarkers, strategyAlertMapping.markers],
+  );
 
   const q = quote.data;
   const priceAvailable = Boolean(q && typeof q.price === "number" && q.price > 0);
@@ -235,6 +376,49 @@ export function StockChartCard({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {enableSignalMarkers ? (
+            <label className="flex h-[30px] items-center gap-1 rounded-control border border-line bg-panelSolid px-2 text-nano text-muted">
+              <BellRing className="h-3 w-3 text-accent" aria-hidden />
+              <span>信号标记</span>
+              <select
+                aria-label="图表信号标记"
+                value={selectedSignalId}
+                onChange={(event) => setSelectedSignalId(event.target.value || "vol_squeeze")}
+                className="max-w-[130px] bg-transparent text-nano font-medium text-ink outline-none"
+                title={signalMarkersError || "使用与扫描、回测、提醒相同的生效参数"}
+              >
+                {signalCatalog.length === 0 ? <option value="vol_squeeze">加载中</option> : null}
+                {signalCatalog.map((signal) => (
+                  <option key={signal.signal_id} value={signal.signal_id}>
+                    {signal.name_zh}
+                  </option>
+                ))}
+              </select>
+              <span className="num text-accentStrong">{signalMarkers.length}</span>
+            </label>
+          ) : null}
+          {strategyAlertId ? (
+            <Pill
+              tone={
+                strategyAlertError || strategyAlertRead?.truncated
+                  ? "caution"
+                  : strategyAlertRead && strategyAlertRead.loaded > 0
+                    ? "positive"
+                    : "neutral"
+              }
+              title={
+                strategyAlertError ||
+                `已加载 ${strategyAlertRead?.loaded ?? 0}/${strategyAlertRead?.total ?? 0} 条实际订阅触发，按订阅周期映射到当前图区 ${strategyAlertMapping.groupedMarkerCount} 根 K 线`
+              }
+            >
+              规则提醒{" "}
+              {strategyAlertRead
+                ? strategyAlertRead.truncated
+                  ? `${strategyAlertRead.loaded}/${strategyAlertRead.total}`
+                  : strategyAlertRead.loaded
+                : "…"}
+            </Pill>
+          ) : null}
           <SegmentedTabs
             ariaLabel="K线周期"
             size="xs"
@@ -267,6 +451,15 @@ export function StockChartCard({
       </div>
 
       <div className="px-2 pb-2 pt-2">
+        {strategyAlertNotice ? (
+          <div
+            role="status"
+            className="mb-2 flex items-start gap-1.5 rounded-control border border-caution/30 bg-cautionSoft/60 px-2.5 py-1.5 text-nano text-ink"
+          >
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
+            <span>{strategyAlertNotice}</span>
+          </div>
+        ) : null}
         {quote.unavailable ? (
           <div className="mb-2 flex items-center gap-1.5 rounded-control bg-cautionSoft/60 px-2.5 py-1.5 text-nano text-ink">
             <Info className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
@@ -311,6 +504,7 @@ export function StockChartCard({
             symbol={symbol}
             currency={currency}
             srLevels={srLevels}
+            signalMarkers={chartSignalMarkers}
             intervalLabel={INTERVAL_LABEL[activeTab.interval] || "日线"}
             height={height}
           />

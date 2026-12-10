@@ -508,6 +508,15 @@ _ADDED_COLUMNS = {
     },
     "engine_strategy_versions": {
         "interval": ("VARCHAR(16) DEFAULT '1d'", "VARCHAR(16) DEFAULT '1d'"),
+        "evidence_run_id": ("VARCHAR(64)", "VARCHAR(64)"),
+        "evidence_dataset_fingerprint": ("VARCHAR(64)", "VARCHAR(64)"),
+        "evidence_config_fingerprint": ("VARCHAR(64)", "VARCHAR(64)"),
+        "evidence_config_json": ("TEXT", "TEXT"),
+        "evidence_execution_config_fingerprint": ("VARCHAR(64)", "VARCHAR(64)"),
+        "evidence_execution_config_json": ("TEXT", "TEXT"),
+        "evidence_universe_symbols_json": ("TEXT", "TEXT"),
+        "evidence_data_source": ("VARCHAR(32)", "VARCHAR(32)"),
+        "evidence_data_as_of": ("VARCHAR(32)", "VARCHAR(32)"),
     },
     "risk_policies": {
         "max_gross_exposure_pct": ("FLOAT DEFAULT 95.0", "DOUBLE PRECISION DEFAULT 95.0"),
@@ -572,6 +581,25 @@ _ADDED_COLUMNS = {
     "engine_deployments": {
         "consecutive_elim_days": ("INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
         "last_elim_check_date": ("VARCHAR(16)", "VARCHAR(16)"),
+    },
+    "engine_signal_subscriptions": {
+        "last_attempt_at": ("DATETIME", "TIMESTAMP"),
+        "last_success_at": ("DATETIME", "TIMESTAMP"),
+        "last_failure_at": ("DATETIME", "TIMESTAMP"),
+        "last_run_status": ("VARCHAR(24) DEFAULT 'NEVER_RUN'", "VARCHAR(24) DEFAULT 'NEVER_RUN'"),
+        "last_error_zh": ("TEXT", "TEXT"),
+        "consecutive_failures": ("INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
+        # 条件规则提醒的策略版本冻结快照：全部可空，只新增列，不回填、不改写历史订阅。
+        "source_code_snapshot": ("TEXT", "TEXT"),
+        "source_code_hash": ("VARCHAR(64)", "VARCHAR(64)"),
+        "snapshot_source_updated_at": ("DATETIME", "TIMESTAMP"),
+        "snapshot_status": ("VARCHAR(32)", "VARCHAR(32)"),
+        # 订阅固化的股票池范围（full / limited + 上限），只新增列，不回填历史订阅。
+        "scope_mode": ("VARCHAR(16)", "VARCHAR(16)"),
+        "scope_limit": ("INTEGER", "INTEGER"),
+    },
+    "engine_signal_trigger_logs": {
+        "dedupe_key": ("VARCHAR(64)", "VARCHAR(64)"),
     },
 }
 
@@ -1370,9 +1398,56 @@ def ensure_engine_tables(target_engine=None) -> None:
             ],
         )
         _migrate_columns(eng)
+        _ensure_engine_trigger_dedupe_index(eng)
         _ensure_engine_partial_unique_indexes(eng)
         if target_engine is None:
             _engine_tables_ready_engine_id = id(eng)
+
+
+def _ensure_engine_trigger_dedupe_index(eng: Any) -> None:
+    """Enforce one persisted event per subscription/source/symbol/closed bar.
+
+    Historical trigger rows remain nullable and untouched. New rows always receive a
+    deterministic key, so a strict unique index can protect concurrent workers without
+    deleting or rewriting production history during migration.
+    """
+    dialect_name = str(getattr(eng.dialect, "name", "") or "").lower()
+    with eng.connect() as conn:
+        if dialect_name == "postgresql":
+            row = conn.execute(
+                text(
+                    "SELECT 1 FROM pg_indexes "
+                    "WHERE schemaname = current_schema() "
+                    "  AND indexname = 'uq_engine_signal_trigger_dedupe_key' "
+                    "LIMIT 1"
+                )
+            ).fetchone()
+        elif dialect_name == "sqlite":
+            row = conn.execute(
+                text(
+                    "SELECT 1 FROM sqlite_master "
+                    "WHERE type = 'index' "
+                    "  AND name = 'uq_engine_signal_trigger_dedupe_key' "
+                    "LIMIT 1"
+                )
+            ).fetchone()
+        else:
+            inspector = inspect(eng)
+            names = {
+                str(idx.get("name") or "")
+                for idx in inspector.get_indexes("engine_signal_trigger_logs")
+            }
+            row = (1,) if "uq_engine_signal_trigger_dedupe_key" in names else None
+    if row is not None:
+        return
+
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_engine_signal_trigger_dedupe_key "
+                "ON engine_signal_trigger_logs (dedupe_key)"
+            )
+        )
 
 
 def _ensure_engine_partial_unique_indexes(eng: Any) -> None:

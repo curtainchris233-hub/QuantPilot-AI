@@ -1,8 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import clsx from "clsx";
 import { FlaskConical, Rocket, Scale, ShieldCheck } from "lucide-react";
-import type { BacktestResult, BatchValidateResponse, WalkForwardResponse } from "@/lib/api";
+import type {
+  BacktestRequest,
+  BacktestResult,
+  BatchValidateResponse,
+  ShadowSessionItem,
+  WalkForwardResponse,
+} from "@/lib/api";
 import { fmtRate } from "@/lib/format";
 import { BacktestView } from "./BacktestView";
 import { InfoTip, MotionBar } from "@/components/motion";
@@ -31,6 +38,8 @@ interface StrategyDiagnosticsTabsProps {
   period?: string;
   costSummary?: string;
   result: LoadState<BacktestResult>;
+  singleRequest?: BacktestRequest | null;
+  shadowSession?: ShadowSessionItem | null;
   filledDefaults: string[];
   wfState: LoadState<WalkForwardResponse>;
   batchState: LoadState<BatchValidateResponse>;
@@ -39,8 +48,17 @@ interface StrategyDiagnosticsTabsProps {
   runSingle: () => void;
   runWalkForward: () => void;
   runBatch: () => void;
-  deployToShadow: (symbol?: string) => void;
+  deployToShadow: (source?: BacktestRequest | string) => void;
   onSwitchTab: (next: LabTab) => void;
+}
+
+function shadowStatusLabel(status: string): string {
+  if (status === "RUNNING") return "运行中";
+  if (status === "PAUSED") return "已暂停";
+  if (status === "GRADUATED") return "已晋级";
+  if (status === "KILLED_BY_MORTALITY") return "已淘汰";
+  if (status === "ARCHIVED") return "已归档";
+  return status || "状态未知";
 }
 
 export function StrategyDiagnosticsTabs({
@@ -49,6 +67,8 @@ export function StrategyDiagnosticsTabs({
   period,
   costSummary,
   result,
+  singleRequest,
+  shadowSession,
   filledDefaults,
   wfState,
   batchState,
@@ -92,6 +112,30 @@ export function StrategyDiagnosticsTabs({
         ) : null}
         {result.state === "ready" ? (
           <>
+            {shadowSession ? (
+              <Notice
+                tone={
+                  shadowSession.status === "KILLED_BY_MORTALITY"
+                    ? "danger"
+                    : shadowSession.status === "PAUSED"
+                      ? "warn"
+                      : "success"
+                }
+                title={`模拟交易状态：${shadowStatusLabel(shadowSession.status)}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+                  <span>
+                    「{shadowSession.name}」已持久化在云端的零资金研究沙盒中，不连接券商，也不会触发真实下单。
+                  </span>
+                  <Link
+                    href={`/trading?tab=shadow&session=${shadowSession.id}`}
+                    className="font-medium text-accent hover:underline"
+                  >
+                    打开该会话 →
+                  </Link>
+                </div>
+              </Notice>
+            ) : null}
             {filledDefaults.length > 0 ? (
               <Notice tone="warn" title="本次使用了兜底参数">
                 <ul className="list-disc pl-4 text-micro">
@@ -104,7 +148,7 @@ export function StrategyDiagnosticsTabs({
             <BacktestView
               result={result.data}
               canAccessPrivate={canAccessPrivate}
-              onDeployShadow={() => deployToShadow(result.data.request.symbol)}
+              onDeployShadow={() => deployToShadow(singleRequest || result.data.request)}
               onOpenRobustness={() => onSwitchTab("robustness")}
               onOpenGovernance={() => onSwitchTab("governance")}
               deployingShadow={deployingShadow}

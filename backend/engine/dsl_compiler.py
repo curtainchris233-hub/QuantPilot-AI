@@ -36,6 +36,14 @@ import pandas as pd
 
 from engine.contracts import StrategyManifest, UniverseTarget
 from engine.param_parser import compute_code_hash
+from engine.universe_scope import (
+    DEFAULT_SCOPE_LIMIT,
+    MAX_SCOPE_LIMIT,
+    SCOPE_MODE_FULL,
+    SCOPE_MODE_LIMITED,
+    VALID_SCOPE_MODES,
+    normalize_scope_request,
+)
 
 MAX_DSL_EXPR_LEN = 600
 MAX_DSL_AST_DEPTH = 14
@@ -347,6 +355,8 @@ class CompiledDslProgram:
     risk_overlay: Optional[Dict[str, Any]] = None
     cash_parking_symbol: Optional[str] = None
     target_vol_pct: Optional[float] = None
+    scope_mode: str = SCOPE_MODE_LIMITED
+    scope_limit: Optional[int] = DEFAULT_SCOPE_LIMIT
 
     def evaluate_cross_section(self, panel_df: pd.DataFrame) -> Dict[str, Any]:
         """Evaluate filter + order_by + top_n + target weights on a cross-sectional snapshot DataFrame.
@@ -454,7 +464,12 @@ class CompiledDslProgram:
             kind="dsl_cross_section",
             name_zh=self.name_zh,
             summary_plain_zh=self.summary_plain_zh,
-            universe=UniverseTarget(kind=u_kind, reference=self.universe_ref),
+            universe=UniverseTarget(
+                kind=u_kind,
+                reference=self.universe_ref,
+                scope_mode=self.scope_mode,
+                scope_limit=self.scope_limit,
+            ),
             benchmark_symbol=self.benchmark_symbol,
             frequencies=("1d",),
             rebalance_schedule=self.rebalance,
@@ -518,13 +533,43 @@ def compile_strategy_dsl(
         dict(data["risk_overlay"]) if isinstance(data.get("risk_overlay"), Mapping) else None
     )
 
+    try:
+        scope_mode, scope_limit = normalize_scope_request(
+            data.get("scope_mode"),
+            data.get("scope_limit"),
+        )
+    except ValueError as exc:
+        raise DslSyntaxError(str(exc)) from exc
+
+    universe_ref = str(data.get("universe") or "watchlist:all").strip()
+    benchmark_symbol = str(data.get("benchmark_symbol") or "QQQ").strip().upper()
+    raw_custom_symbols = data.get("custom_symbols") or data.get("symbols")
+    if isinstance(raw_custom_symbols, str):
+        raw_custom_symbols = raw_custom_symbols.replace(";", ",").split(",")
+    custom_symbols = (
+        list(
+            dict.fromkeys(
+                str(symbol).strip().upper()
+                for symbol in raw_custom_symbols
+                if str(symbol).strip()
+            )
+        )
+        if isinstance(raw_custom_symbols, Sequence) and not isinstance(raw_custom_symbols, (str, bytes))
+        else []
+    )
     canonical_obj: Dict[str, Any] = {
+        "universe_ref": universe_ref,
+        "benchmark_symbol": benchmark_symbol,
         "filter": filter_expr,
         "order_by": order_by_expr,
         "top_n": top_n,
         "rebalance": rebalance,
         "weight_scheme": weight_scheme,
+        "scope_mode": scope_mode,
+        "scope_limit": scope_limit,
     }
+    if custom_symbols:
+        canonical_obj["custom_symbols"] = custom_symbols
     if cash_parking_symbol:
         canonical_obj["cash_parking_symbol"] = cash_parking_symbol
     if target_vol_pct is not None:
@@ -540,13 +585,13 @@ def compile_strategy_dsl(
             or data.get("description")
             or f"按条件筛选后取前 {top_n} 只标的，执行 {rebalance} 调仓。"
         ).strip(),
-        universe_ref=str(data.get("universe") or "watchlist:all").strip(),
+        universe_ref=universe_ref,
         filter_expr=filter_expr,
         order_by_expr=order_by_expr,
         top_n=top_n,
         rebalance=rebalance,
         weight_scheme=weight_scheme,
-        benchmark_symbol=str(data.get("benchmark_symbol") or "QQQ").strip().upper(),
+        benchmark_symbol=benchmark_symbol,
         referenced_fields=tuple(sorted(compiler.referenced_fields)),
         code_hash=compute_code_hash(canonical_payload),
         _filter_fn=filter_fn,
@@ -554,6 +599,8 @@ def compile_strategy_dsl(
         risk_overlay=risk_overlay,
         cash_parking_symbol=cash_parking_symbol,
         target_vol_pct=target_vol_pct,
+        scope_mode=scope_mode,
+        scope_limit=scope_limit,
     )
 
 
@@ -575,6 +622,20 @@ def get_dsl_reference_spec() -> Dict[str, Any]:
             {"value": "inverse_vol", "label_zh": "低波动加权（风险平价近似）"},
             {"value": "score_weighted", "label_zh": "按因子得分加权"},
         ],
+        "scope_options": [
+            {
+                "value": SCOPE_MODE_LIMITED,
+                "label_zh": "限定范围（按顺序取前 N 只）",
+                "default_limit": DEFAULT_SCOPE_LIMIT,
+                "max_limit": MAX_SCOPE_LIMIT,
+            },
+            {
+                "value": SCOPE_MODE_FULL,
+                "label_zh": "全量范围（标的池全部参与，超出能力上限时明确拒绝）",
+                "max_limit": MAX_SCOPE_LIMIT,
+            },
+        ],
+        "scope_modes": list(VALID_SCOPE_MODES),
         "examples": [
             {
                 "name_zh": "趋势动量低波优选",

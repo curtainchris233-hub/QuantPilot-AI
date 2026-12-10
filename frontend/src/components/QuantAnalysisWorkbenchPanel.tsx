@@ -31,6 +31,12 @@ import { inferCurrencyFromSymbol, isValidNavigableSymbol } from "@/lib/format";
 import { scoreBandOf, type ScoreBand } from "@/lib/scoreBands";
 import { useViewer } from "@/lib/viewer";
 import { saveVisitorShadowStrategy } from "@/lib/visitorSandbox";
+import { MIN_WIN_RATE_SAMPLES } from "@/features/signals/signalTabs";
+import {
+  formatQuantHorizonWinRate,
+  quantHorizonSampleCount,
+  type QuantAnalysisSignalWithHorizonSamples,
+} from "@/features/workbench/quantAnalysisMetrics";
 import { InfoTip, MotionBar, useToast } from "@/components/motion";
 import {
   Button,
@@ -73,6 +79,12 @@ function safeSignedPct(val: unknown, digits = 1, fallback = "—"): string {
   const n = safeNum(val);
   if (n === null) return fallback;
   return `${n >= 0 ? "+" : ""}${n.toFixed(digits)}%`;
+}
+
+function horizonWinRateFallback(samples: number): string {
+  return samples < MIN_WIN_RATE_SAMPLES
+    ? `样本不足（n=${samples}/≥${MIN_WIN_RATE_SAMPLES}）`
+    : "胜率不可用";
 }
 
 function verdictTone(verdict?: string | null): PillTone {
@@ -291,7 +303,11 @@ export function QuantAnalysisWorkbenchPanel({
   const bullishPoints = Array.isArray(analysis?.bullish_points_zh) ? analysis.bullish_points_zh : [];
   const cautionPoints = Array.isArray(analysis?.caution_points_zh) ? analysis.caution_points_zh : [];
   const activePatterns = Array.isArray(analysis?.active_patterns) ? analysis.active_patterns : [];
-  const signalsBacktest = Array.isArray(analysis?.signals_backtest) ? analysis.signals_backtest : [];
+  const signalsBacktest: QuantAnalysisSignalWithHorizonSamples[] = Array.isArray(
+    analysis?.signals_backtest,
+  )
+    ? analysis.signals_backtest
+    : [];
   const radarItems = Array.isArray(radar?.items) ? radar.items : [];
 
   const copilotDeepLink = blueprint?.copilot_prompt_zh
@@ -582,64 +598,79 @@ export function QuantAnalysisWorkbenchPanel({
                         <tr>
                           <Th>实战信号</Th>
                           <Th align="center">近期触发</Th>
-                          <Th align="right">历史样本</Th>
+                          <Th align="right">历史事件</Th>
+                          <Th align="right">5日胜率</Th>
                           <Th align="right">10日胜率</Th>
                           <Th align="right">10日均收益</Th>
                           <Th align="right">20日胜率</Th>
                         </tr>
                       </thead>
                       <tbody>
-                        {signalsBacktest.map((sig) => (
-                          <tr key={sig.signal_id} className="hover:bg-panelAlt/60">
-                            <Td>
-                              <div className="font-medium text-ink">{sig.name_zh}</div>
-                              <div className="text-nano text-muted">{sig.historical_verdict_zh}</div>
-                            </Td>
-                            <Td align="center">
-                              {sig.hit_today ? (
-                                <Pill tone={sig.direction === "BUY" ? "positive" : "negative"}>
-                                  今日命中
-                                </Pill>
-                              ) : sig.hit_last_5d ? (
-                                <Pill tone={sig.direction === "BUY" ? "accent" : "caution"}>
-                                  近5日命中
-                                </Pill>
-                              ) : (
-                                <span className="text-nano text-muted">未触发</span>
-                              )}
-                            </Td>
-                            <Td align="right" className="num text-micro">
-                              {sig.historical_samples ?? 0} 次
-                            </Td>
-                            <Td
-                              align="right"
-                              className={clsx(
-                                "num font-semibold",
-                                (safeNum(sig.win_rate_10d_pct) ?? 0) >= 55
-                                  ? "text-positive"
-                                  : "text-inkSoft",
-                              )}
-                            >
-                              {sig.win_rate_10d_pct != null ? `${safeFixed(sig.win_rate_10d_pct, 1)}%` : "—"}
-                            </Td>
-                            <Td
-                              align="right"
-                              className={clsx(
-                                "num font-semibold",
-                                (safeNum(sig.avg_ret_10d_pct) ?? 0) > 0
-                                  ? "text-up"
-                                  : (safeNum(sig.avg_ret_10d_pct) ?? 0) < 0
-                                    ? "text-down"
-                                    : "text-muted",
-                              )}
-                            >
-                              {safeSignedPct(sig.avg_ret_10d_pct, 2)}
-                            </Td>
-                            <Td align="right" className="num text-micro text-inkSoft">
-                              {sig.win_rate_20d_pct != null ? `${safeFixed(sig.win_rate_20d_pct, 1)}%` : "—"}
-                            </Td>
-                          </tr>
-                        ))}
+                        {signalsBacktest.map((sig) => {
+                          const samples5d = quantHorizonSampleCount(sig, 5);
+                          const samples10d = quantHorizonSampleCount(sig, 10);
+                          const samples20d = quantHorizonSampleCount(sig, 20);
+                          const winRate5d = formatQuantHorizonWinRate(sig, 5);
+                          const winRate10d = formatQuantHorizonWinRate(sig, 10);
+                          const winRate20d = formatQuantHorizonWinRate(sig, 20);
+                          return (
+                            <tr key={sig.signal_id} className="hover:bg-panelAlt/60">
+                              <Td>
+                                <div className="font-medium text-ink">{sig.name_zh}</div>
+                                <div className="text-nano text-muted">{sig.historical_verdict_zh}</div>
+                              </Td>
+                              <Td align="center">
+                                {sig.hit_today ? (
+                                  <Pill tone={sig.direction === "BUY" ? "positive" : "negative"}>
+                                    今日命中
+                                  </Pill>
+                                ) : sig.hit_last_5d ? (
+                                  <Pill tone={sig.direction === "BUY" ? "accent" : "caution"}>
+                                    近5日命中
+                                  </Pill>
+                                ) : (
+                                  <span className="text-nano text-muted">未触发</span>
+                                )}
+                              </Td>
+                              <Td align="right" className="num text-micro">
+                                {sig.historical_samples ?? 0} 次
+                              </Td>
+                              <Td align="right" className="num text-micro text-inkSoft">
+                                <div>{winRate5d ?? horizonWinRateFallback(samples5d)}</div>
+                                <div className="text-nano text-muted">可用样本 {samples5d}</div>
+                              </Td>
+                              <Td
+                                align="right"
+                                className={clsx(
+                                  "num font-semibold",
+                                  winRate10d != null && (safeNum(sig.win_rate_10d_pct) ?? 0) >= 55
+                                    ? "text-positive"
+                                    : "text-inkSoft",
+                                )}
+                              >
+                                <div>{winRate10d ?? horizonWinRateFallback(samples10d)}</div>
+                                <div className="text-nano text-muted">可用样本 {samples10d}</div>
+                              </Td>
+                              <Td
+                                align="right"
+                                className={clsx(
+                                  "num font-semibold",
+                                  (safeNum(sig.avg_ret_10d_pct) ?? 0) > 0
+                                    ? "text-up"
+                                    : (safeNum(sig.avg_ret_10d_pct) ?? 0) < 0
+                                      ? "text-down"
+                                      : "text-muted",
+                                )}
+                              >
+                                {safeSignedPct(sig.avg_ret_10d_pct, 2)}
+                              </Td>
+                              <Td align="right" className="num text-micro text-inkSoft">
+                                <div>{winRate20d ?? horizonWinRateFallback(samples20d)}</div>
+                                <div className="text-nano text-muted">可用样本 {samples20d}</div>
+                              </Td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </TableWrap>
                   )}

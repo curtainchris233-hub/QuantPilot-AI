@@ -6,7 +6,13 @@ import { Pill } from "@/components/ui";
 import { ByokTriggerButton } from "@/components/ByokLocalVaultCard";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import { useViewer } from "@/lib/viewer";
-import { MARKET_GROUPS, SORT_OPTIONS, groupOfPool, poolsOfGroup } from "./screenerHelpers";
+import {
+  MARKET_GROUPS,
+  SORT_OPTIONS,
+  groupOfPool,
+  poolsOfGroup,
+  scanStageLabel,
+} from "./screenerHelpers";
 import type { ScreenerData } from "./useScreenerData";
 
 export type ScreenerViewTab = "watchlist" | "market" | "themes" | "patterns";
@@ -18,7 +24,13 @@ export function useDataStatus(data: ScreenerData): {
   label: string;
   tone: "positive" | "caution" | "negative" | "neutral" | "accent";
 } {
-  const { result, busy, stats } = data;
+  const { result, busy, scanProgress, stats } = data;
+  if (scanProgress) {
+    return {
+      label: `${scanStageLabel(scanProgress.stage)} ${scanProgress.done}/${Math.max(1, scanProgress.total)}`,
+      tone: "accent",
+    };
+  }
   if (result.state === "loading") return { label: "正在扫描股票池", tone: "neutral" };
   if (result.state === "error") return { label: "扫描失败", tone: "negative" };
   if (busy) return { label: "刷新中", tone: "neutral" };

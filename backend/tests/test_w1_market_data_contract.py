@@ -254,6 +254,88 @@ def test_daily_bars_get_explicit_closed_flags(monkeypatch):
     assert stamped[1]["is_closed"] is False, "未来/未收盘的日线必须显式标记为未收盘"
 
 
+def test_daily_get_bars_uses_historical_contract_and_preserves_closed_only(monkeypatch):
+    """The unified accessor must not return None for non-intraday bars."""
+    from data_gateway.gateway import gateway
+
+    bars = [
+        {
+            "date": "2024-12-06",
+            "open": 100.0,
+            "high": 102.0,
+            "low": 99.0,
+            "close": 101.0,
+            "volume": 1_000_000,
+        }
+    ]
+    captured: dict[str, object] = {}
+
+    def fake_historical(symbol: str, **kwargs):
+        captured.update({"symbol": symbol, **kwargs})
+        return [dict(bar) for bar in bars]
+
+    monkeypatch.setattr(gateway, "get_historical_bars", fake_historical)
+
+    result = gateway.get_bars(
+        "NVDA",
+        period="6mo",
+        interval="1d",
+        force_refresh=True,
+        closed_only=True,
+    )
+
+    assert captured == {
+        "symbol": "NVDA",
+        "period": "6mo",
+        "interval": "1d",
+        "force_refresh": True,
+        "closed_only": True,
+    }
+    assert result[0]["close"] == 101.0
+    assert result[0]["is_closed"] is True
+    assert result[0]["closed"] is True
+
+
+def test_intraday_get_bars_drops_explicitly_open_bars_when_closed_only(monkeypatch):
+    from data_gateway.gateway import gateway
+
+    bars = [
+        {
+            "date": "2026-12-09T09:30:00+08:00",
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.5,
+            "volume": 1000.0,
+            "closed": True,
+        },
+        {
+            "date": "2026-12-09T09:45:00+08:00",
+            "open": 100.5,
+            "high": 101.2,
+            "low": 100.1,
+            "close": 101.0,
+            "volume": 500.0,
+            "closed": False,
+        },
+    ]
+    monkeypatch.setattr(gateway, "get_trend_bars", lambda *a, **k: (bars, {}))
+    monkeypatch.setattr(
+        gateway,
+        "_audit_outgoing_bars",
+        lambda _symbol, _interval, items: [dict(item) for item in items],
+    )
+
+    result = gateway.get_bars(
+        "NVDA",
+        period="3mo",
+        interval="15m",
+        closed_only=True,
+    )
+
+    assert [item["date"] for item in result] == ["2026-12-09T09:30:00+08:00"]
+
+
 def test_open_daily_bar_is_excluded_from_ratings_input():
     """A partially formed daily bar must never reach the rating engine as a close."""
     from scoring.fusion import filter_closed_bars

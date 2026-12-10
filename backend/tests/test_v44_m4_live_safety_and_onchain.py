@@ -73,6 +73,10 @@ def _isolated_m4_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("QUANTPILOT_VAULT_KEY_PATH", str(tmp_path / "m4_vault.key"))
     monkeypatch.delenv("QUANTPILOT_MASTER_KEY", raising=False)
     monkeypatch.setenv("INTERNAL_SERVICE_SECRET", "")
+    # These tests target approval, order isolation, and fill-state behavior rather than
+    # liquidity discovery. Supply authoritative server-side ADV so the separate
+    # fail-closed liquidity tests remain the only place that exercises a data outage.
+    monkeypatch.setattr("trading.execution_service._estimate_20d_adv", lambda symbol: 10_000_000.0)
     ensure_trading_tables()
     ensure_bot_tables()
     ensure_strategy_tables()
@@ -411,7 +415,7 @@ def test_m4_strategy_position_isolation_idempotent_confirm_paused_bot_and_partia
             "order_type": "LIMIT",
             "quantity": 6,
             "limit_price": 110.0,
-            "stop_loss_price": 104.0,
+            "stop_loss_price": 95.0,
             "strategy_id": "rsi_reversion",
             "enforce_trade_laws": False,
         }

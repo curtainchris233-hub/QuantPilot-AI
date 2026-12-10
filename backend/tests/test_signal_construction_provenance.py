@@ -1,7 +1,7 @@
 """信号必须记录"这个仓位是按哪套组合口径算出来的"。
 
-背景：部署下单用的是 normalize_and_cap_weights（归一 + 超限回补），而组合约束链是
-"只减不增"。历史信号没有保存归一前的原始权重，事后无法精确重建；这条链路要保证：
+背景：回测、预览与部署下单统一使用组合约束链的"只减不增"语义。历史信号没有保存
+归一前的原始权重，事后无法精确重建；这条链路要保证：
 1. 新信号写入构造口径（模型版本、上限、原始权重、是否回补）；
 2. 拿不到原始权重时写 null，不推测；
 3. 历史信号在页面明确显示"未记录口径"，而不是假装知道；
@@ -67,7 +67,7 @@ def test_construction_record_holds_model_cap_raw_weight_and_redistribution():
     assert record["max_symbol_weight_pct"] == 35.0
     assert record["raw_weight_pct"] == 80.0
     assert record["regime_scale"] == 0.9
-    assert record["redistributes_excess"] is True
+    assert record["redistributes_excess"] is False
 
 
 def test_missing_raw_weight_is_recorded_as_null_not_guessed():
@@ -86,7 +86,7 @@ def test_new_signal_exposes_construction_and_page_text():
     why = detail["why_triggered_zh"]
     assert NORMALIZATION_MODEL in why
     assert "原始 80.00% → 目标 35.00%" in why
-    assert "超限回补" in why
+    assert "超限部分留作现金" in why
 
     payload = serialize_formal_signal(sig)
     assert payload["construction"]["model"] == NORMALIZATION_MODEL

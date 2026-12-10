@@ -25,7 +25,7 @@ import { useToast } from "@/components/motion";
 
 const JOB_LABEL: Record<string, { name: string; desc: string }> = {
   monitor_cycle: { name: "多市场实时监控 (monitor)", desc: "独立守护进程，按交易时段轮询异动与策略信号" },
-  daily_report: { name: "每日投研日报 (08:00 BJT)", desc: "自动生成跨市场中文投研晨报并推送至配置邮箱" },
+  daily_report: { name: "每日投研日报", desc: "按已保存的发送时间生成跨市场中文投研晨报并推送至配置邮箱" },
   market_sync: { name: "行情与因子同步", desc: "后台定时同步核心池与自选股历史行情" },
   weekly_digest: { name: "每周复盘归因周报", desc: "每周六自动汇总实盘战绩与校准归因" },
   train_ml: { name: "量化因子/模型重训", desc: "定时滚动更新预测因子特征集" },

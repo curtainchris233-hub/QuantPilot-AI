@@ -13,6 +13,51 @@ export type LoadState =
   | { state: "ready"; data: ScreenerResult }
   | { state: "error"; error: string; code?: string };
 
+export const ASYNC_SCAN_THRESHOLD = 35;
+
+export type ScreenerScanProgress = {
+  jobId: string;
+  status: "QUEUED" | "RUNNING";
+  stage: string;
+  done: number;
+  total: number;
+};
+
+export function estimateScreenerSymbolCount(input: {
+  poolId: string;
+  localWatchlistSymbols?: readonly string[] | null;
+  watchlistTotal?: number | null;
+  pools: readonly Pick<ScreenerPoolSpec, "id" | "symbols" | "count">[];
+}): number {
+  if (input.localWatchlistSymbols) {
+    return input.localWatchlistSymbols.length;
+  }
+  if (input.poolId === "watchlist:all" && typeof input.watchlistTotal === "number") {
+    return Math.max(0, input.watchlistTotal);
+  }
+  const spec = input.pools.find(
+    (pool) => pool.id.toLowerCase() === input.poolId.toLowerCase(),
+  );
+  return Math.max(0, spec?.count ?? spec?.symbols.length ?? 0);
+}
+
+export function scanStageLabel(stage: string): string {
+  if (stage === "PREPARING_DATA") return "准备行情与共享基准";
+  if (stage === "SCANNING_UNIVERSE") return "计算全池评分";
+  return "后台扫描";
+}
+
+export function isScreenerResult(value: unknown): value is ScreenerResult {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Partial<ScreenerResult>;
+  return (
+    typeof row.total_scanned === "number" &&
+    typeof row.evaluated_count === "number" &&
+    Array.isArray(row.items) &&
+    Array.isArray(row.all_items)
+  );
+}
+
 export const SAVED_PRESETS_KEY = "qp.screener.savedPresets.v1";
 
 export const SORT_OPTIONS: { value: string; label: string }[] = [

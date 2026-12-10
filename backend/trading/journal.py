@@ -22,6 +22,11 @@ from config import resolve_llm_config
 from database import SessionLocal, ensure_trading_tables
 from models.trading import BrokerAccount, ExecutionOrder
 from research.service import sanitize_llm_error
+from services.sample_policy import (
+    MIN_WIN_RATE_SAMPLES,
+    rate_pct_if_sufficient,
+    sample_is_sufficient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -363,7 +368,17 @@ def get_trade_journal(
                 "trades": n,
                 "wins": len(wins),
                 "losses": len(losses),
-                "win_rate_pct": round((len(wins) / n) * 100.0, 2) if n > 0 else None,
+                "win_rate_pct": rate_pct_if_sufficient(
+                    len(wins),
+                    n,
+                    minimum=MIN_WIN_RATE_SAMPLES,
+                    digits=2,
+                ),
+                "win_rate_sample_sufficient": sample_is_sufficient(
+                    n,
+                    minimum=MIN_WIN_RATE_SAMPLES,
+                ),
+                "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
                 "total_pnl": round(sum(x["realized_pnl"] for x in items), 2),
                 "avg_pnl_pct": round(sum(x["pnl_pct"] for x in items) / n, 2) if n > 0 else None,
                 "profit_factor": round(gp / gl, 2) if gl > 1e-9 else None,
@@ -414,7 +429,17 @@ def get_trade_journal(
             "open_lots_count": open_lots_count,
             "winning_trades": len(overall_wins),
             "losing_trades": len(overall_losses),
-            "win_rate_pct": round((len(overall_wins) / closed_n) * 100.0, 2) if closed_n > 0 else None,
+            "win_rate_pct": rate_pct_if_sufficient(
+                len(overall_wins),
+                closed_n,
+                minimum=MIN_WIN_RATE_SAMPLES,
+                digits=2,
+            ),
+            "win_rate_sample_sufficient": sample_is_sufficient(
+                closed_n,
+                minimum=MIN_WIN_RATE_SAMPLES,
+            ),
+            "min_win_rate_samples": MIN_WIN_RATE_SAMPLES,
             "profit_factor": round(gp / gl, 2) if gl > 1e-9 else None,
             "expectancy_pnl": round(cumulative / closed_n, 2) if closed_n > 0 else None,
             "total_realized_pnl": round(cumulative, 2),
@@ -554,17 +579,26 @@ def generate_journal_review(
     closed_n = int(s["closed_roundtrips"])
     if closed_n == 0:
         findings.append("当前尚无已平仓的完整买卖回合（Roundtrip），暂不具备实盘统计胜率结论。")
-        recommendations.append("建议先在影子盘或模拟盘/测试网累计至少 5 笔完整买卖闭环后再评估实盘扩仓。")
+        recommendations.append(
+            f"建议先在影子盘或模拟盘/测试网累计至少 {MIN_WIN_RATE_SAMPLES} 笔完整买卖闭环后再评估实盘扩仓。"
+        )
     else:
-        if closed_n < 5:
-            findings.append(f"当前仅累计 {closed_n} 笔已平仓回合，样本量偏小，统计稳定性仍需持续观察。")
+        if closed_n < MIN_WIN_RATE_SAMPLES:
+            findings.append(
+                f"当前仅累计 {closed_n} 笔已平仓回合，少于 {MIN_WIN_RATE_SAMPLES} 笔，"
+                "暂不发布胜率结论，统计稳定性仍需持续观察。"
+            )
         wr = s["win_rate_pct"]
         pf = s["profit_factor"]
         pnl = s["total_realized_pnl"]
         findings.append(
             f"共完成 {closed_n} 笔闭环交易，累计净盈亏 {pnl:+.2f}，胜率 {wr if wr is not None else '—'}%，盈亏比 {pf if pf is not None else '—'}。"
         )
-        if pf is not None and pf < 1.1:
+        if closed_n < MIN_WIN_RATE_SAMPLES:
+            recommendations.append(
+                f"继续积累至少 {MIN_WIN_RATE_SAMPLES - closed_n} 笔已平仓样本后，再依据胜率和盈亏比调整资金分配。"
+            )
+        elif pf is not None and pf < 1.1:
             recommendations.append("当前盈亏比低于 1.1，建议收紧止损或启用 T1 分批止盈+保本上移，避免盈利单回吐。")
         elif wr is not None and wr >= 50 and (pf is None or pf >= 1.3):
             recommendations.append("当前胜率与盈亏比均处于健康区间，可维持既有单笔风险预算稳步推进。")

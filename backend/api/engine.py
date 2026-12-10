@@ -17,7 +17,7 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import pandas as pd
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -27,12 +27,15 @@ from data_gateway.gateway import gateway
 from engine.dsl_compiler import DslSyntaxError, compile_strategy_dsl, get_dsl_reference_spec
 from engine.indicators_builtin import extract_snapshot_features
 from engine.param_parser import compute_code_hash, parse_param_headers
+from engine.evidence_provenance import load_verified_evidence
 from engine.sandbox_runner import SandboxValidationError, inspect_strategy_v2, run_indicator_v2, validate_v2_source_ast
+from engine.strategy_dsl_snapshot import evaluate_dsl_snapshot
 from engine.signals.alert_subscriptions import (
     create_subscription,
     delete_subscription,
     evaluate_subscription_now,
     list_subscriptions,
+    list_trigger_logs,
     update_subscription,
 )
 from engine.signals.pattern_matrix import (
@@ -47,11 +50,16 @@ from engine.signals.signal_registry import (
     SIGNAL_CATALOG,
     evaluate_signal_series,
     get_effective_signal_config,
+    list_signal_markers,
     list_signal_catalog_with_effective_configs,
     reset_signal_config,
     save_effective_signal_config,
 )
-from engine.strategy_verdict import evaluate_strategy_evidence, evaluate_version_row
+from engine.strategy_verdict import (
+    evaluate_strategy_evidence,
+    evaluate_version_row,
+    evaluate_version_rows,
+)
 from engine.deployments.deployment_runner import (
     create_deployment,
     get_virtual_account_detail,
@@ -116,6 +124,11 @@ from engine.quant_analysis import (
     scan_quant_analysis_radar,
 )
 from engine.universe_resolver import list_all_universe_options, resolve_universe
+from engine.universe_scope import (
+    MAX_SCOPE_LIMIT,
+    ScopeLimitExceeded,
+    resolve_universe_scope,
+)
 from library.catalog import get_library_item, list_library_items
 from models.engine_models import EngineStrategySource, EngineStrategyVersion
 from schemas.engine import (
@@ -162,6 +175,7 @@ from schemas.engine import (
     EngineSignalBacktestResponse,
     EngineSignalCatalogResponse,
     EngineSignalConfigResponse,
+    EngineSignalMarkersResponse,
     EngineSignalOptimizeResponse,
     EngineSignalScanResponse,
     EngineSourceItem,
@@ -169,6 +183,7 @@ from schemas.engine import (
     EngineStrategyVersionItem,
     EngineStrategyVersionListResponse,
     EngineSubscriptionItemResponse,
+    EngineSubscriptionTriggersResponse,
     EngineSubscriptionsListResponse,
     EngineSubscriptionTestResponse,
     EngineUniversesResponse,
@@ -229,7 +244,12 @@ def _fetch_bars_parallel(
 
     def _one(sym: str) -> tuple[str, List[Dict[str, Any]]]:
         try:
-            bars = gateway.get_bars(sym, period=period, interval=iv) or []
+            bars = gateway.get_bars(
+                sym,
+                period=period,
+                interval=iv,
+                closed_only=True,
+            ) or []
             return sym, bars
         except Exception as exc:
             logger.debug("Engine bar fetch skipped for %s: %s", sym, exc)
@@ -518,52 +538,40 @@ def evaluate_dsl_live(payload: Dict[str, Any] = Body(default={})):
         raise HTTPException(status_code=400, detail={"code": "DSL_INVALID", "message": str(exc)}) from exc
 
     custom_symbols = payload.get("custom_symbols") or payload.get("symbols")
-    max_symbols = max(5, min(int(payload.get("max_symbols") or 40), 80))
+    # 范围是规则身份的一部分。旧客户端即使仍发送 max_symbols，也不能让它
+    # 改变实际计算范围，否则响应里的 code_hash 会和真正执行的范围不一致。
     try:
-        symbols, norm_ref, label_zh, name_map = resolve_universe(
+        scope = resolve_universe_scope(
             universe_ref=payload.get("universe") or prog.universe_ref,
             custom_symbols=custom_symbols if isinstance(custom_symbols, list) and custom_symbols else None,
-            max_symbols=max_symbols,
+            scope_mode=prog.scope_mode,
+            scope_limit=prog.scope_limit,
+            ceiling=MAX_SCOPE_LIMIT,
         )
+    except ScopeLimitExceeded as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": exc.code, "message": exc.message, **exc.detail},
+        ) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"code": "UNIVERSE_NOT_FOUND", "message": str(exc)}) from exc
+        text = str(exc)
+        code = "SCOPE_INVALID" if ("范围" in text or "全量" in text) else "UNIVERSE_NOT_FOUND"
+        raise HTTPException(status_code=400, detail={"code": code, "message": text}) from exc
 
+    symbols = list(scope.members)
     bars_map = _fetch_bars_parallel(symbols, period="1y", interval="1d")
-    needs_fund = bool(set(prog.referenced_fields) & {"pe_ratio", "pb_ratio", "roe_ttm", "revenue_growth", "market_cap", "dividend_yield"})
-
-    rows: List[Dict[str, Any]] = []
-    for sym in symbols:
-        bars = bars_map.get(sym)
-        if not bars or len(bars) < 25:
-            continue
-        df = _bars_to_df(bars)
-        if len(df) < 25:
-            continue
-        fund = None
-        if needs_fund:
-            try:
-                fund = gateway.get_fundamentals(sym)
-            except Exception:
-                fund = None
-        feats = extract_snapshot_features(df, fund)
-        if not feats:
-            continue
-        rows.append({"symbol": sym, "name": name_map.get(sym, sym), **feats})
-
-    panel_df = pd.DataFrame(rows) if rows else pd.DataFrame(columns=["symbol"])
-    res = prog.evaluate_cross_section(panel_df)
-    return {
-        "name_zh": prog.name_zh,
-        "universe_ref": norm_ref,
-        "universe_label_zh": label_zh,
-        "filter": prog.filter_expr,
-        "order_by": prog.order_by_expr,
-        "top_n": prog.top_n,
-        "rebalance": prog.rebalance,
-        "weight_scheme": prog.weight_scheme,
-        **res,
-        "as_of": datetime.now(timezone.utc).isoformat(),
-    }
+    effective_payload = dict(payload)
+    effective_payload["scope_mode"] = prog.scope_mode
+    effective_payload["scope_limit"] = prog.scope_limit
+    return evaluate_dsl_snapshot(
+        effective_payload,
+        symbols=symbols,
+        name_map=scope.name_map,
+        bars_map=bars_map,
+        universe_ref=scope.normalized_ref,
+        universe_label_zh=scope.label_zh,
+        universe_scope=scope.to_dict(),
+    )
 
 
 @router.post("/indicators/preview", response_model=EngineIndicatorPreviewResponse, response_model_exclude_unset=True)
@@ -718,6 +726,60 @@ def get_engine_signals_catalog():
     """Return all built-in signals with their currently active persisted parameters & Chinese rules."""
     items = list_signal_catalog_with_effective_configs()
     return {"count": len(items), "signals": items}
+
+
+@router.get("/signals/{signal_id}/markers", response_model=EngineSignalMarkersResponse, response_model_exclude_unset=True)
+def get_engine_signal_markers(
+    signal_id: str,
+    symbol: str = Query(..., min_length=1),
+    period: str = Query(default="2y"),
+    interval: str = Query(default="1d"),
+    limit: int = Query(default=80, ge=1, le=240),
+):
+    """Return causal chart markers from the canonical built-in-signal evaluator."""
+    if signal_id not in SIGNAL_CATALOG:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "SIGNAL_NOT_FOUND", "message": f"未知的信号类型：{signal_id}"},
+        )
+    norm_symbol = str(symbol or "").strip().upper()
+    if not norm_symbol:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "SYMBOL_REQUIRED", "message": "请指定要标记的标的。"},
+        )
+    iv = str(interval or "1d").strip().lower()
+    if iv == "1h":
+        iv = "60m"
+    try:
+        bars = gateway.get_bars(
+            norm_symbol,
+            period=period,
+            interval=iv,
+            closed_only=True,
+        ) or []
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "MARKET_DATA_UNAVAILABLE", "message": f"历史行情暂不可用：{exc}"},
+        ) from exc
+    df = _bars_to_df(bars)
+    if df.empty:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "BARS_NOT_FOUND", "message": "该标的在所选周期暂无可计算的历史 K 线。"},
+        )
+    markers, cfg = list_signal_markers(signal_id, df, limit=limit)
+    return {
+        "symbol": norm_symbol,
+        "interval": iv,
+        "signal_id": cfg["signal_id"],
+        "name_zh": cfg["name_zh"],
+        "direction": cfg["direction"],
+        "config": cfg,
+        "count": len(markers),
+        "markers": markers,
+    }
 
 
 @router.put("/signals/{signal_id}/config", response_model=EngineSignalConfigResponse, response_model_exclude_unset=True)
@@ -935,10 +997,15 @@ def post_engine_subscription(payload: Dict[str, Any] = Body(default={})):
 
 @router.patch("/subscriptions/{sub_id}", response_model=EngineSubscriptionItemResponse, response_model_exclude_unset=True)
 def patch_engine_subscription(sub_id: int, payload: Dict[str, Any] = Body(default={})):
+    """Update a subscription. Pass `refresh_strategy_snapshot: true` to explicitly upgrade
+    a condition-rule alert to the current strategy source version; ordinary edits never
+    change the frozen rule version."""
     try:
         return update_subscription(sub_id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "SUBSCRIPTION_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "SUBSCRIPTION_INVALID", "message": str(exc)}) from exc
 
 
 @router.delete("/subscriptions/{sub_id}", response_model=EngineDeleteResponse, response_model_exclude_unset=True)
@@ -960,6 +1027,42 @@ def test_engine_subscription(sub_id: int):
         raise HTTPException(status_code=400, detail={"code": "SUBSCRIPTION_TEST_FAILED", "message": str(exc)}) from exc
 
 
+@router.get(
+    "/subscriptions/{sub_id}/triggers",
+    response_model=EngineSubscriptionTriggersResponse,
+    response_model_exclude_unset=True,
+)
+def get_engine_subscription_triggers(
+    sub_id: int,
+    symbol: Optional[str] = None,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+    limit: int = 200,
+    offset: int = 0,
+):
+    """Query the triggers actually recorded for one subscription.
+
+    Charts must read this instead of the global "most recent 40 triggers" list,
+    otherwise a busy account silently hides an older trigger that is still on screen.
+    """
+    try:
+        return list_trigger_logs(
+            subscription_id=int(sub_id),
+            symbol=symbol,
+            start=start,
+            end=end,
+            limit=limit,
+            offset=offset,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "SUBSCRIPTION_NOT_FOUND", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "TRIGGER_QUERY_INVALID", "message": str(exc)}) from exc
+
+
 # =============================================================================
 # 7. Unified Multi-Symbol Portfolio Backtest & Parameter Evolution (Phase 3)
 # =============================================================================
@@ -970,14 +1073,29 @@ def test_engine_subscription(sub_id: int):
     response_model=EnginePortfolioBacktestResponse,
     response_model_exclude_unset=True,
 )
+@router.post(
+    "/portfolio/backtest",
+    response_model=EnginePortfolioBacktestResponse,
+    response_model_exclude_unset=True,
+    include_in_schema=True,
+)
 def run_engine_portfolio_backtest(payload: Dict[str, Any] = Body(default={})):
-    """Run a fast synchronous multi-symbol portfolio backtest (capped at 35 symbols; larger pools use /api/jobs)."""
+    """Run a synchronous multi-symbol portfolio backtest on the frozen rule scope."""
     try:
-        return execute_portfolio_backtest_request(payload, max_symbols_cap=35)
+        return execute_portfolio_backtest_request(payload, max_symbols_cap=MAX_SCOPE_LIMIT)
     except BacktestRuntimeError as exc:
         raise HTTPException(
             status_code=503,
             detail={"code": exc.code, "message": str(exc), "runtime": exc.health},
+        ) from exc
+    except ScopeLimitExceeded as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                **exc.detail,
+            },
         ) from exc
     except (DslSyntaxError, SandboxValidationError, ValueError) as exc:
         raise HTTPException(
@@ -1000,6 +1118,15 @@ def run_engine_strategy_evolution(payload: Dict[str, Any] = Body(default={})):
             status_code=503,
             detail={"code": exc.code, "message": str(exc), "runtime": exc.health},
         ) from exc
+    except ScopeLimitExceeded as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": exc.code,
+                "message": f"{exc.message} 同步参数进化上限为 35 只；需要更大范围时请改用后台任务。",
+                **exc.detail,
+            },
+        ) from exc
     except (DslSyntaxError, SandboxValidationError, ValueError) as exc:
         raise HTTPException(
             status_code=400,
@@ -1015,7 +1142,18 @@ _ALLOWED_VERSION_LIFECYCLE = frozenset({"DRAFT", "VALIDATED", "SIGNAL_TRACKING",
 _ALLOWED_VERSION_VERDICTS = frozenset({"PASS", "WARN", "REJECT"})
 
 
-def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
+def _serialize_version(
+    row: EngineStrategyVersion,
+    *,
+    evidence: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    effective_evidence = dict(evidence) if isinstance(evidence, Mapping) else evaluate_version_row(row)
+    stored_lifecycle = str(row.lifecycle_status or "DRAFT")
+    effective_lifecycle = (
+        "DRAFT"
+        if stored_lifecycle in {"VALIDATED", "LIVE"} and not effective_evidence.get("formal_eligible")
+        else stored_lifecycle
+    )
     return {
         "id": row.id,
         "source_id": row.source_id,
@@ -1033,9 +1171,25 @@ def _serialize_version(row: EngineStrategyVersion) -> Dict[str, Any]:
         "metrics_oos": _parse_json(row.metrics_oos_json, None),
         "metrics_holdout": _parse_json(row.metrics_holdout_json, None),
         "metrics_full": _parse_json(row.metrics_full_json, None),
-        "verdict": row.verdict,
-        "verdict_summary_zh": row.verdict_summary_zh,
-        "lifecycle_status": row.lifecycle_status,
+        "evidence_run_id": getattr(row, "evidence_run_id", None),
+        "evidence_dataset_fingerprint": getattr(row, "evidence_dataset_fingerprint", None),
+        "evidence_config_fingerprint": getattr(row, "evidence_config_fingerprint", None),
+        "evidence_config": _parse_json(getattr(row, "evidence_config_json", None), None),
+        "evidence_execution_config_fingerprint": getattr(
+            row, "evidence_execution_config_fingerprint", None
+        ),
+        "evidence_execution_config": _parse_json(
+            getattr(row, "evidence_execution_config_json", None), None
+        ),
+        "evidence_universe_symbols": _parse_json(
+            getattr(row, "evidence_universe_symbols_json", None), []
+        )
+        or [],
+        "evidence_data_source": getattr(row, "evidence_data_source", None),
+        "evidence_data_as_of": getattr(row, "evidence_data_as_of", None),
+        "verdict": effective_evidence["verdict"],
+        "verdict_summary_zh": effective_evidence["summary_zh"],
+        "lifecycle_status": effective_lifecycle,
         "note_zh": row.note_zh,
         "is_archived": bool(row.is_archived),
         "created_at": _iso_utc(row.created_at),
@@ -1063,7 +1217,8 @@ def list_engine_strategy_versions(
         if kind:
             q = q.filter(EngineStrategyVersion.kind == kind.strip().lower())
         rows = q.order_by(EngineStrategyVersion.created_at.desc(), EngineStrategyVersion.id.desc()).limit(limit).all()
-        items = [_serialize_version(r) for r in rows]
+        evidence_by_version = evaluate_version_rows(rows)
+        items = [_serialize_version(r, evidence=evidence_by_version.get(r.id)) for r in rows]
         return {"count": len(items), "items": items}
     finally:
         db.close()
@@ -1099,15 +1254,45 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
         except SandboxValidationError as exc:
             raise HTTPException(status_code=400, detail={"code": "SANDBOX_VALIDATION_ERROR", "message": str(exc)}) from exc
 
-    # Phase 0 修复：客户端提交的 verdict 一律忽略（产品红线）。评级只能由服务端
-    # 根据已固化的 IS/OOS/Holdout/全样本指标重新计算，证据不足就只能是 DRAFT/WARN。
-    evidence = evaluate_strategy_evidence(
-        metrics_is=payload.get("metrics_is"),
-        metrics_oos=payload.get("metrics_oos"),
-        metrics_holdout=payload.get("metrics_holdout"),
-        metrics_full=payload.get("metrics_full"),
-        interval=str(resolved.get("interval") or "1d"),
+    # 客户端提交的 verdict 和 metrics 都不能作为准入依据。指标只从服务端
+    # EngineResearchTrial 台账按 evidence_run_id 取回，并再次核对代码、参数、
+    # 周期和股票池；任何一项不一致都只能保存为研究草稿。
+    requested_evidence_run_id = str(payload.get("evidence_run_id") or "").strip() or None
+    verified = load_verified_evidence(
+        requested_evidence_run_id,
+        expected_kind=kind,
+        expected_code_hash=code_hash,
+        expected_params=resolved["params"],
+        expected_interval=str(resolved.get("interval") or "1d"),
+        expected_universe_ref=str(resolved["universe_ref"])[:160],
     )
+    if verified["ok"]:
+        metrics_is = verified["metrics_is"]
+        metrics_oos = verified["metrics_oos"]
+        metrics_holdout = verified["metrics_holdout"]
+        metrics_full = verified["metrics_full"]
+        evidence = evaluate_strategy_evidence(
+            metrics_is=metrics_is,
+            metrics_oos=metrics_oos,
+            metrics_holdout=metrics_holdout,
+            metrics_full=metrics_full,
+            interval=str(resolved.get("interval") or "1d"),
+        )
+        if not verified.get("formal_eligible") and evidence["verdict"] != "REJECT":
+            evidence["verdict"] = "WARN"
+            evidence["evidence_complete"] = False
+            evidence["formal_eligible"] = False
+            evidence["summary_zh"] = f"{verified['message_zh']} 当前只能作为研究观察。"
+    else:
+        metrics_is = None
+        metrics_oos = None
+        metrics_holdout = None
+        metrics_full = None
+        evidence = evaluate_strategy_evidence(interval=str(resolved.get("interval") or "1d"))
+        evidence["verdict"] = "WARN"
+        evidence["evidence_complete"] = False
+        evidence["formal_eligible"] = False
+        evidence["summary_zh"] = f"{verified['message_zh']} 只能保存为研究草稿。"
     verdict = evidence["verdict"]
     server_summary_zh = evidence["summary_zh"]
 
@@ -1135,18 +1320,53 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
             code_hash=code_hash,
             source_code_snapshot=source_code,
             params_json=json.dumps(resolved["params"], ensure_ascii=False, sort_keys=True),
-            metrics_is_json=json.dumps(payload["metrics_is"], ensure_ascii=False)
-            if payload.get("metrics_is") is not None
+            metrics_is_json=json.dumps(metrics_is, ensure_ascii=False) if metrics_is is not None else None,
+            metrics_oos_json=json.dumps(metrics_oos, ensure_ascii=False) if metrics_oos is not None else None,
+            metrics_holdout_json=json.dumps(metrics_holdout, ensure_ascii=False)
+            if metrics_holdout is not None
             else None,
-            metrics_oos_json=json.dumps(payload["metrics_oos"], ensure_ascii=False)
-            if payload.get("metrics_oos") is not None
-            else None,
-            metrics_holdout_json=json.dumps(payload["metrics_holdout"], ensure_ascii=False)
-            if payload.get("metrics_holdout") is not None
-            else None,
-            metrics_full_json=json.dumps(payload["metrics_full"], ensure_ascii=False)
-            if payload.get("metrics_full") is not None
-            else None,
+            metrics_full_json=json.dumps(metrics_full, ensure_ascii=False) if metrics_full is not None else None,
+            evidence_run_id=requested_evidence_run_id if verified["ok"] else None,
+            evidence_dataset_fingerprint=(
+                verified.get("audit", {}).get("dataset_content_fingerprint") if verified["ok"] else None
+            ),
+            evidence_config_fingerprint=(
+                verified.get("audit", {}).get("evidence_config_fingerprint") if verified["ok"] else None
+            ),
+            evidence_config_json=(
+                json.dumps(verified.get("audit", {}).get("evidence_config") or {}, ensure_ascii=False, sort_keys=True)
+                if verified["ok"] and verified.get("audit", {}).get("evidence_config")
+                else None
+            ),
+            evidence_execution_config_fingerprint=(
+                verified.get("audit", {}).get("execution_config_fingerprint")
+                if verified["ok"]
+                else None
+            ),
+            evidence_execution_config_json=(
+                json.dumps(
+                    verified.get("audit", {}).get("execution_config") or {},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                if verified["ok"] and verified.get("audit", {}).get("execution_config")
+                else None
+            ),
+            evidence_universe_symbols_json=(
+                json.dumps(
+                    verified.get("audit", {}).get("universe_symbols") or [],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                if verified["ok"]
+                else None
+            ),
+            evidence_data_source=(
+                verified.get("audit", {}).get("data_source") if verified["ok"] else None
+            ),
+            evidence_data_as_of=(
+                verified.get("audit", {}).get("data_as_of") if verified["ok"] else None
+            ),
             interval=str(resolved.get("interval") or "1d"),
             verdict=verdict,
             verdict_summary_zh=server_summary_zh,
@@ -1157,7 +1377,7 @@ def freeze_engine_strategy_version(payload: Dict[str, Any] = Body(default={})):
         db.add(row)
         db.commit()
         db.refresh(row)
-        return _serialize_version(row)
+        return _serialize_version(row, evidence=evidence)
     finally:
         db.close()
 

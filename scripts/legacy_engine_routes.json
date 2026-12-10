@@ -39,8 +39,8 @@
     },
     {
       "edge_route": "engine/portfolio/backtest",
-      "backend_route": null,
-      "status": "EDGE_ONLY"
+      "backend_route": "/api/engine/portfolio/backtest",
+      "status": "MIGRATED"
     },
     {
       "edge_route": "engine/copilot/synthesize",
@@ -80,7 +80,7 @@
   ],
   "summary": {
     "total": 15,
-    "migrated": 14,
-    "edge_only": 1
+    "migrated": 15,
+    "edge_only": 0
   }
 }

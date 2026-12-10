@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from engine.evolution import run_strategy_evolution
+from engine.evidence_provenance import compute_prepared_dataset_fingerprint
 from engine.indicators_builtin import extract_causal_feature_panel, extract_snapshot_features
 from engine.portfolio_backtester import prepare_portfolio_data, run_portfolio_backtest
 from jobs.runner import LocalJobManager
@@ -277,6 +278,14 @@ def test_strategy_evolution_three_stage_blind_holdout_isolation():
     assert evo["trials_evaluated"] >= 4
     assert evo["champion"]["holdout_metrics"] is not None
     assert evo["champion_backtest"]["equity_curve"]
+    anti_overfit = evo["trial_governance"]["anti_overfit"]
+    assert anti_overfit["pbo"]["success"] is True
+    assert 0.0 <= float(anti_overfit["pbo"]["pbo"]) <= 1.0
+    assert anti_overfit["prefix_truncation"]["success"] is True
+    assert anti_overfit["prefix_truncation"]["lookahead_flips"] == 0
+    assert evo["champion"]["oos_metrics"]["pbo"] is not None
+    assert evo["champion"]["oos_metrics"]["lookahead_flips"] == 0
+    assert "dsr_pct" in evo["champion"]["oos_metrics"]
 
     # Non-finalist candidates beyond top-3 (and not baseline) MUST NOT touch Blind Holdout!
     lb = evo["leaderboard"]
@@ -284,6 +293,23 @@ def test_strategy_evolution_three_stage_blind_holdout_isolation():
     assert audited_count <= 4  # top-3 + baseline
     if len(lb) > 4:
         assert any(row["holdout_return_pct"] is None for row in lb[3:])
+
+
+def test_dataset_content_fingerprint_detects_same_shape_price_tampering():
+    bars = _sample_universe_bars(n=60)
+    tampered = json.loads(json.dumps(bars))
+    tampered["NVDA"][10]["close"] = round(float(tampered["NVDA"][10]["close"]) * 1.01, 4)
+    tampered["NVDA"][10]["high"] = max(
+        float(tampered["NVDA"][10]["high"]),
+        float(tampered["NVDA"][10]["close"]),
+    )
+
+    original = prepare_portfolio_data(bars, benchmark_symbol="NVDA")
+    changed = prepare_portfolio_data(tampered, benchmark_symbol="NVDA")
+
+    assert original.all_dates == changed.all_dates
+    assert sorted(original.ohlcv_by_symbol) == sorted(changed.ohlcv_by_symbol)
+    assert compute_prepared_dataset_fingerprint(original) != compute_prepared_dataset_fingerprint(changed)
 
 
 def test_async_local_job_portfolio_and_evolution_plus_cancellation():
@@ -333,6 +359,11 @@ def test_async_local_job_portfolio_and_evolution_plus_cancellation():
         assert rec_evo["status"] == "SUCCEEDED", f"Evo job failed: {rec_evo}"
         assert rec_evo["validation_verdict"] in ("PASS", "WARN", "REJECT")
         assert rec_evo["result"]["champion"]["holdout_metrics"] is not None
+        governance = rec_evo["result"]["trial_governance"]
+        assert governance["experiment_uid"].startswith("trl_")
+        assert governance["data_source"] == "CLIENT_OVERRIDE"
+        assert governance["dataset_content_fingerprint"]
+        assert governance["evidence_config"]["initial_capital"] == 100000.0
 
         # 3) Cooperative cancellation commits zero partial result
         sub_cancel = mgr.submit_job(
@@ -394,6 +425,9 @@ def test_http_endpoints_and_immutable_strategy_version_snapshot():
     assert r_ev.status_code == 200, r_ev.text
     ev_data = r_ev.json()
     assert ev_data["verdict"] in ("PASS", "WARN", "REJECT")
+    evidence_run_id = (ev_data.get("trial_governance") or {}).get("experiment_uid")
+    assert evidence_run_id, ev_data.get("trial_governance")
+    assert ev_data["trial_governance"]["data_source"] == "CLIENT_OVERRIDE"
 
     # 3) Save user source -> freeze immutable version -> mutate parent source -> verify frozen snapshot unchanged!
     r_src = client.post(
@@ -413,12 +447,7 @@ def test_http_endpoints_and_immutable_strategy_version_snapshot():
         json={
             "source_id": src_id,
             "params": ev_data["champion"]["params"],
-            "metrics_is": ev_data["champion"]["is_metrics"],
-            "metrics_oos": ev_data["champion"]["oos_metrics"],
-            "metrics_holdout": ev_data["champion"]["holdout_metrics"],
-            "metrics_full": ev_data["champion_backtest"]["metrics"],
-            "verdict": ev_data["verdict"],
-            "verdict_summary_zh": ev_data["verdict_summary_zh"],
+            "evidence_run_id": evidence_run_id,
             "note_zh": "首版盲测固化",
         },
     )
@@ -427,6 +456,11 @@ def test_http_endpoints_and_immutable_strategy_version_snapshot():
     ver_id = ver_created["id"]
     orig_hash = ver_created["code_hash"]
     orig_snapshot = ver_created["source_code_snapshot"]
+    assert ver_created["evidence_run_id"] == evidence_run_id
+    assert ver_created["metrics_oos"] is not None
+    assert ver_created["metrics_holdout"] is not None
+    assert ver_created["verdict"] == "WARN"
+    assert ver_created["lifecycle_status"] == "DRAFT"
 
     # Mutate parent source code
     mutated_dsl = json.dumps(

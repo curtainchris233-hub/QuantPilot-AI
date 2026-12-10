@@ -17,7 +17,9 @@ from fastapi.testclient import TestClient
 
 import database
 from api import signals as signals_api
+from api import scoring as scoring_api
 from main import app
+from scoring.fusion import build_score_cache_key
 from services import score_cache
 
 
@@ -95,6 +97,65 @@ def test_warm_scores_counts_failures_without_stopping():
     assert score_cache.get_score("BAD") is None  # 失败不缓存
     assert score_cache.get_score("GOOD") == {"symbol": "GOOD"}
     assert state["last_error"].startswith("BAD:")
+
+
+def test_score_cache_rejects_transient_missing_vix():
+    score_cache.put_score(
+        "NVDA",
+        {
+            "symbol": "NVDA",
+            "data_quality": {"score_status": "OK", "vix_available": False},
+        },
+    )
+    assert score_cache.get_score("NVDA") is None
+
+
+def test_warm_scores_supports_bounded_parallel_prefetch():
+    seen: set[str] = set()
+
+    def fake(symbol: str) -> dict:
+        seen.add(symbol)
+        return {"symbol": symbol}
+
+    state = score_cache.warm_scores(
+        ["A", "B", "C", "D"],
+        evaluator=fake,
+        max_workers=3,
+    )
+
+    assert seen == {"A", "B", "C", "D"}
+    assert state["done"] == 4
+    assert state["failed"] == 0
+    assert score_cache.size() == 4
+
+
+def test_canonical_scoring_endpoint_reuses_formula_matched_cache(client, monkeypatch):
+    calls = {"count": 0}
+    runtime_weights = (
+        scoring_api.get_runtime_config() or {}
+    ).get("scoring_weights") or {}
+
+    def fake_eval(symbol: str, **_kwargs):
+        calls["count"] += 1
+        payload = _fake_scores(symbol)
+        payload["canonical_symbol"] = symbol
+        payload["calculation_trace"] = {
+            "cache_key": build_score_cache_key(symbol, runtime_weights),
+        }
+        return payload
+
+    monkeypatch.setattr(
+        scoring_api.ScoreFusionEngine,
+        "evaluate_symbol",
+        staticmethod(fake_eval),
+    )
+    first = client.get("/api/scoring/evaluate/NVDA")
+    second = client.get("/api/scoring/evaluate/NVDA")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert calls["count"] == 1
+    assert first.json()["composite_score"] == second.json()["composite_score"]
 
 
 def test_active_signals_serves_cached_scores_and_reports_hits(client, monkeypatch):

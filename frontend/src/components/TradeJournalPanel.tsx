@@ -70,6 +70,7 @@ import {
   formatDateTime,
   maskMoney,
 } from "@/components/ui";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 
 const INPUT =
   "rounded-control border border-lineStrong bg-panel px-2.5 py-1.5 text-label text-ink outline-none transition-colors duration-fast focus:border-accent focus-visible:ring-2 focus-visible:ring-focus/30";
@@ -385,7 +386,8 @@ export default function TradeJournalPanel({
               <BookOpenCheck className="h-3.5 w-3.5 text-positive" aria-hidden />
             </div>
             <div className="num mt-1 text-h2 font-semibold text-ink">
-              {s.win_rate_pct !== null ? `${s.win_rate_pct.toFixed(1)}%` : "—"}
+              {formatWinRateText(s.win_rate_pct, s.closed_roundtrips) ??
+                `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔）`}
               <span className="mx-1.5 text-body font-normal text-muted">/</span>
               {s.profit_factor !== null ? s.profit_factor.toFixed(2) : "—"}
             </div>
@@ -613,7 +615,7 @@ export default function TradeJournalPanel({
             title={
               <span className="inline-flex items-center gap-1.5">
                 <span>分策略绩效贡献榜 & 动态配权</span>
-                <InfoTip text="t-stat 衡量实盘收益的统计显著性（>2 通常显著优于随机）。系统据此输出 0.25x ~ 1.25x 建议资金乘数，样本不足 5 笔时维持 1.00x 基准。" />
+                <InfoTip text="t-stat 衡量实盘收益的统计显著性（>2 通常显著优于随机）。系统据此输出 0.25x ~ 1.25x 建议资金乘数，样本不足 10 笔时维持 1.00x 基准。" />
               </span>
             }
             description="基于实盘收益率序列计算统计显著性并向 1.00x 先验收缩，输出建议资金乘数。"
@@ -643,7 +645,7 @@ export default function TradeJournalPanel({
                     <Td align="right" className="num">{row.trades}</Td>
                     <Td align="right" className="num">{row.wins} / {row.losses}</Td>
                     <Td align="right" className="num">
-                      {row.win_rate_pct !== null ? `${row.win_rate_pct.toFixed(1)}%` : "—"}
+                      {formatWinRateText(row.win_rate_pct, row.trades) ?? "样本不足"}
                     </Td>
                     <Td align="right" className="num">
                       {row.profit_factor !== null ? row.profit_factor.toFixed(2) : "—"}

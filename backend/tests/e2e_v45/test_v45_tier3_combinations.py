@@ -30,6 +30,12 @@ def _bars_to_csv_bytes(bars: List[Dict[str, Any]]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def _okx_reference_order_prices(provider_harness: Any) -> tuple[float, float]:
+    """Keep chaos scenarios near the authoritative quote so risk blocks do not mask OMS tests."""
+    quote = float(provider_harness.profiles["BTC-USDT"].quote_price)
+    return round(quote * 1.001, 2), round(quote * 0.99, 2)
+
+
 @pytest.mark.tier3
 def test_t3_c01_local_research_auth_parquet_snapshot_async_backtest_to_cloud_manifest_reverify(
     local_research_client, cloud_admin_client, v45_helpers
@@ -508,6 +514,7 @@ def test_t3_c12_oms_timeout_unknown_outcome_freeze_reconcile_dedupe_fill_and_kil
 
     provider_harness.okx_venue.fail_next_place_order = httpx.ReadTimeout("Gateway timeout")
     provider_harness.okx_venue.accept_behind_timeout = True
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     intent = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -517,8 +524,8 @@ def test_t3_c12_oms_timeout_unknown_outcome_freeze_reconcile_dedupe_fill_and_kil
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.04,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPC12TIMEOUT",
         },
     ).json()["order"]
@@ -530,7 +537,15 @@ def test_t3_c12_oms_timeout_unknown_outcome_freeze_reconcile_dedupe_fill_and_kil
     assert ord_row["status"] == "UNKNOWN_OUTCOME"
 
     venue_ord_id = provider_harness.okx_venue.orders_by_cl_id["QPC12TIMEOUT"]
-    provider_harness.okx_venue.record_fill(venue_ord_id, "QPC12TIMEOUT", "BTC-USDT", "BUY", 0.04, 68000.0, "FILL-C12-1")
+    provider_harness.okx_venue.record_fill(
+        venue_ord_id,
+        "QPC12TIMEOUT",
+        "BTC-USDT",
+        "BUY",
+        0.04,
+        limit_price,
+        "FILL-C12-1",
+    )
     provider_harness.okx_venue.fills.append(dict(provider_harness.okx_venue.fills[-1]))
 
     v45_helpers.reconcile_account_orders(cloud_admin_client, acct_id)
@@ -823,11 +838,31 @@ def test_t3_c20_screener_multi_market_zero_hit_honesty_client_all_items_and_asyn
 
     async_job = local_research_client.post(
         "/api/jobs",
-        json={"job_type": "screener_scan", "payload": {"custom_symbols": ["NVDA", "0700.HK", "600519.SH", "BTC-USDT"]}},
+        json={
+            "job_type": "screener_scan",
+            "payload": {
+                "custom_symbols": ["NVDA", "0700.HK", "600519.SH", "BTC-USDT"],
+                "min_composite_score": 99.8,
+            },
+        },
     )
     assert async_job.status_code == 202
     done = v45_helpers.poll_job_until_terminal(local_research_client, async_job.json()["job_id"])
     assert done["status"] == "SUCCEEDED"
+    assert done["progress_done"] == done["progress_total"] == 4
+    async_body = done["result"]
+    assert async_body["filters_applied"] == sbody["filters_applied"]
+    assert async_body["items"] == sbody["items"] == []
+    assert async_body["pool"] == sbody["pool"]
+    assert async_body["evaluated_count"] == sbody["evaluated_count"] == 4
+    assert async_body["analysis_coverage"]["total_evaluated"] == 4
+    assert async_body["score_formula"] == sbody["score_formula"]
+    assert {row["symbol"] for row in async_body["all_items"]} == {
+        "NVDA",
+        "0700.HK",
+        "600519.SH",
+        "BTC-USDT",
+    }
 
 
 @pytest.mark.tier3
@@ -928,6 +963,7 @@ def test_t3_c24_cancel_race_partial_fill_monotonicity_and_portfolio_diagnostics_
     acct_id = acct["id"]
     assert cloud_admin_client.post(f"/api/trading/accounts/{acct_id}/sync").status_code == 200
     assert cloud_admin_client.post("/api/trading/risk-policy", json={"execution_mode": "SEMI_AUTO"}).status_code == 200
+    limit_price, stop_loss_price = _okx_reference_order_prices(provider_harness)
 
     intent = cloud_admin_client.post(
         "/api/trading/orders/intent",
@@ -937,8 +973,8 @@ def test_t3_c24_cancel_race_partial_fill_monotonicity_and_portfolio_diagnostics_
             "side": "BUY",
             "order_type": "LIMIT",
             "quantity": 0.10,
-            "limit_price": 68000.0,
-            "stop_loss_price": 65000.0,
+            "limit_price": limit_price,
+            "stop_loss_price": stop_loss_price,
             "client_order_id": "QPC24PARTIAL",
         },
     ).json()["order"]
@@ -946,7 +982,15 @@ def test_t3_c24_cancel_race_partial_fill_monotonicity_and_portfolio_diagnostics_
         intent = cloud_admin_client.post(f"/api/trading/orders/{intent['id']}/confirm").json()["order"]
 
     v_oid = intent["broker_order_id"]
-    provider_harness.okx_venue.record_fill(v_oid, "QPC24PARTIAL", "BTC-USDT", "BUY", 0.04, 68000.0, "VF-C24-P1")
+    provider_harness.okx_venue.record_fill(
+        v_oid,
+        "QPC24PARTIAL",
+        "BTC-USDT",
+        "BUY",
+        0.04,
+        limit_price,
+        "VF-C24-P1",
+    )
     provider_harness.okx_venue.fills.append(dict(provider_harness.okx_venue.fills[-1]))
     v45_helpers.reconcile_account_orders(cloud_admin_client, acct_id)
 
@@ -957,7 +1001,15 @@ def test_t3_c24_cancel_race_partial_fill_monotonicity_and_portfolio_diagnostics_
     assert float(ord_p1["filled_qty"]) == pytest.approx(0.04, abs=1e-6)
 
     # Remaining 0.06 fills during cancel race
-    provider_harness.okx_venue.record_fill(v_oid, "QPC24PARTIAL", "BTC-USDT", "BUY", 0.06, 68000.0, "VF-C24-P2")
+    provider_harness.okx_venue.record_fill(
+        v_oid,
+        "QPC24PARTIAL",
+        "BTC-USDT",
+        "BUY",
+        0.06,
+        limit_price,
+        "VF-C24-P2",
+    )
     provider_harness.okx_venue.on_cancel = "normal"
     cloud_admin_client.post(f"/api/trading/orders/{intent['id']}/cancel")
     v45_helpers.reconcile_account_orders(cloud_admin_client, acct_id)

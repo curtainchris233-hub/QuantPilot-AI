@@ -129,6 +129,7 @@ class RiskGuard:
         existing_symbol_value: float = 0.0,
         total_holdings_value: Optional[float] = None,
         avg_daily_volume: Optional[float] = None,
+        require_liquidity_data: bool = False,
         same_day_bought_qty: float = 0.0,
         day_start_equity: Optional[float] = None,
         peak_equity: Optional[float] = None,
@@ -231,8 +232,9 @@ class RiskGuard:
                 )
             )
 
-        # 4. Basic order sanity
-        ref_px = float(order_req.limit_price or order_req.reference_price or 0.0)
+        # 4. Basic order sanity. Risk is always sized on the authoritative quote;
+        # a far-away resting limit price must never reduce measured exposure.
+        ref_px = float(order_req.reference_price or 0.0)
         order_notional = ref_px * float(order_req.quantity)
         if order_req.quantity <= 0 or ref_px <= 0:
             checks.append(
@@ -468,6 +470,15 @@ class RiskGuard:
                                 detail=f"流动性参与率 {adv_share_pct:.3f}% <= 上限 {max_adv_pct:.2f}%。",
                             )
                         )
+                elif require_liquidity_data:
+                    checks.append(
+                        RiskCheckItem(
+                            rule="max_adv_pct",
+                            label="流动性参与率上限（ADV）",
+                            passed=False,
+                            detail="无法验证流动性：服务端未能取得有效的 20 日平均成交量，禁止新增风险敞口。",
+                        )
+                    )
 
                 # 8. Daily loss circuit breaker
                 max_daily_loss_pct = float(policy.get("max_daily_loss_pct", 4.0))

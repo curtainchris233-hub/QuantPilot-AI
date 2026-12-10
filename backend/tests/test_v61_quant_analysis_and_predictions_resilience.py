@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 import database
 from config import settings
+import engine.quant_analysis as quant_analysis_module
 from engine.quant_analysis import (
     analyze_symbol_quant,
     launch_quant_strategy_to_shadow,
@@ -121,6 +122,14 @@ def test_v61_symbol_quant_analysis_6dim_scorecard_signals_and_plan():
     # 6 practical signals must be evaluated with empirical NEXT_OPEN backtest fields
     assert len(res["signals_backtest"]) == 6
     assert any(s["historical_samples"] > 0 for s in res["signals_backtest"])
+    for signal in res["signals_backtest"]:
+        for horizon in (5, 10, 20):
+            samples = signal[f"sample_count_{horizon}d"]
+            assert isinstance(samples, int)
+            assert samples >= 0
+            if samples < 10:
+                assert signal[f"win_rate_{horizon}d_pct"] is None
+                assert signal[f"profit_factor_{horizon}d"] is None
 
     # Direct production generation blueprint must target semiconductor pool for NVDA
     bp = res["strategy_blueprint"]
@@ -130,6 +139,70 @@ def test_v61_symbol_quant_analysis_6dim_scorecard_signals_and_plan():
     assert "NVDA" in bp["copilot_prompt_zh"]
     assert len(res["bullish_points_zh"]) >= 1
     assert len(res["caution_points_zh"]) >= 1
+
+
+def test_v61_signal_horizon_samples_and_ten_day_selection_are_independent(monkeypatch):
+    bars = _synthetic_bars(start_px=120.0, drift=0.0032, vol=0.014, n=240)
+    monkeypatch.setattr(
+        quant_analysis_module,
+        "_evaluate_events_on_df",
+        lambda *args, **kwargs: [{"placeholder": True}],
+    )
+
+    def _summary_with(sample_10d: int):
+        return {
+            "total_events": 20,
+            "horizons": {
+                "5d": {
+                    "sample_count": 12,
+                    "win_rate_pct": 64.2,
+                    "avg_return_pct": 0.8,
+                    "profit_factor": 1.75,
+                },
+                "10d": {
+                    "sample_count": sample_10d,
+                    "win_rate_pct": 88.8,
+                    "avg_return_pct": 3.2,
+                    "profit_factor": 4.2,
+                },
+                "20d": {
+                    "sample_count": 10,
+                    "win_rate_pct": 57.1,
+                    "avg_return_pct": 1.4,
+                    "profit_factor": 1.3,
+                },
+            },
+            "verdict_plain_zh": "多周期样本统计",
+        }
+
+    for sample_10d, should_recommend in ((9, False), (10, True)):
+        monkeypatch.setattr(
+            quant_analysis_module,
+            "summarize_signal_events",
+            lambda *args, **kwargs: _summary_with(sample_10d),
+        )
+        res = analyze_symbol_quant("NVDA", period="2y", bars_override=bars)
+        signals = res["signals_backtest"]
+
+        assert all(s["historical_samples"] == 20 for s in signals)
+        assert all(s["sample_count_5d"] == 12 for s in signals)
+        assert all(s["sample_count_10d"] == sample_10d for s in signals)
+        assert all(s["sample_count_20d"] == 10 for s in signals)
+        assert all(s["win_rate_5d_pct"] == 64.2 for s in signals)
+        assert all(s["profit_factor_5d"] == 1.75 for s in signals)
+        assert all(s["win_rate_20d_pct"] == 57.1 for s in signals)
+        assert all(s["profit_factor_20d"] == 1.3 for s in signals)
+
+        if should_recommend:
+            assert all(s["win_rate_10d_pct"] == 88.8 for s in signals)
+            assert all(s["profit_factor_10d"] == 4.2 for s in signals)
+            assert res["strategy_blueprint"]["recommended_signal_id"] is not None
+        else:
+            # Total events and the other horizons are sufficient, but they must not
+            # qualify the unavailable 10-day statistic or drive 10-day selection.
+            assert all(s["win_rate_10d_pct"] is None for s in signals)
+            assert all(s["profit_factor_10d"] is None for s in signals)
+            assert res["strategy_blueprint"]["recommended_signal_id"] is None
 
 
 def test_v61_quant_analysis_insufficient_bars_honest_fallback():

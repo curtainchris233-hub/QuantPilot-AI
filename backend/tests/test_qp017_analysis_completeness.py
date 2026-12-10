@@ -11,8 +11,10 @@ from scoring.financial_semantics import (
     PE_APPLICABLE,
     PE_NOT_APPLICABLE_LOSS,
 )
+from scoring.fusion import build_score_cache_key
 from scoring.investment import InvestmentScorer
 from scoring.risk import RiskScorer
+from services import score_cache
 
 
 def _quote(symbol: str) -> Dict[str, Any]:
@@ -314,6 +316,52 @@ def test_etf_asset_override_produces_true_na_denominator_not_fake_100(monkeypatc
     assert row["risk_not_applicable_inputs"] == ["valuation_risk", "event_risk"]
     assert result["analysis_coverage"]["financial_na_count"] == 1
     assert result["analysis_coverage"]["financial_complete_count"] == 0
+
+
+def test_screener_reuses_only_formula_matched_asset_aware_score_cache(monkeypatch):
+    _patch_market(monkeypatch, ["AAPL"])
+    runtime_weights = (screener.get_runtime_config() or {}).get("scoring_weights") or {}
+    cached = _score_payload("AAPL")
+    cached["calculation_trace"] = {
+        "cache_key": build_score_cache_key("AAPL", runtime_weights),
+    }
+    score_cache.put_score("AAPL", cached)
+
+    def unexpected_evaluate(*_args, **_kwargs):
+        raise AssertionError("a formula- and asset-matched cache entry must avoid recomputation")
+
+    monkeypatch.setattr(
+        screener.ScoreFusionEngine,
+        "evaluate_symbol",
+        unexpected_evaluate,
+    )
+    result = screener.scan_stocks(_base_filters())
+    assert result["all_items"][0]["symbol"] == "AAPL"
+
+    score_cache.clear()
+    mismatched = _score_payload("AAPL", asset_class="etf")
+    mismatched["calculation_trace"] = {
+        "cache_key": build_score_cache_key("AAPL", runtime_weights),
+    }
+    score_cache.put_score("AAPL", mismatched)
+    calls: list[str] = []
+
+    def evaluate_equity(symbol, *args, **kwargs):
+        calls.append(symbol)
+        payload = _score_payload(symbol, asset_class="equity")
+        payload["calculation_trace"] = {
+            "cache_key": build_score_cache_key(symbol, runtime_weights),
+        }
+        return payload
+
+    monkeypatch.setattr(
+        screener.ScoreFusionEngine,
+        "evaluate_symbol",
+        evaluate_equity,
+    )
+    result = screener.scan_stocks(_base_filters())
+    assert calls == ["AAPL"]
+    assert result["all_items"][0]["asset_class"] == "equity"
 
 
 def test_scoring_layers_mark_etf_corporate_inputs_not_applicable():

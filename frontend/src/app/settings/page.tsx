@@ -127,7 +127,7 @@ const SUBSYSTEM_V2_LIST: { key: SubsystemV2Key; label: string; desc: string }[] 
   { key: "data_feeds", label: "多市场行情源", desc: "美股、港股、A 股与加密行情接入状态" },
   { key: "cloud_api", label: "云端同步服务", desc: "自选清单、界面偏好与策略草稿同步" },
   { key: "background_scan", label: "后台巡检任务", desc: "跨市场定时扫描与缓存更新" },
-  { key: "daily_report_scheduler", label: "每日早报定时", desc: "每天 08:00 自动生成投研行动早报" },
+  { key: "daily_report_scheduler", label: "每日早报定时", desc: "按已保存的发送时间自动生成投研行动早报" },
   { key: "notification_channels", label: "消息提醒通道", desc: "交易机会邮件与外部通知推送" },
   { key: "broker_execution", label: "券商实盘安全锁", desc: "实盘通道默认关闭，仅授权后启用" },
   { key: "database", label: "数据存储服务", desc: "策略账本、持仓与历史记录持久化" },

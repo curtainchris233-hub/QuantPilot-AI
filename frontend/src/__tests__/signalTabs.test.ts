@@ -14,6 +14,7 @@ import {
   formatSignalTriggerTime,
   formatWinRateText,
   labelClassificationZh,
+  labelDataQualityZh,
   labelDeliveryStatusZh,
   labelExecutionStatusZh,
   labelOpportunityStatusZh,
@@ -277,5 +278,16 @@ describe("信号中心 · 通知状态与统计口径真实性", () => {
     expect(clampPage(Number.NaN, 10, 80)).toBe(1);
     expect(SIGNAL_PAGE_SIZES).toEqual([10, 20, 50]);
     expect(SIGNAL_DETAIL_INTERVALS.map((item) => item.id)).toEqual(["1h", "4h", "1d", "1wk", "1mo"]);
+  });
+
+  it("服务端行情与客户端测试行情在界面上明确区分", () => {
+    expect(labelDataQualityZh("SERVER_MARKET_DATA")).toEqual({
+      label: "服务端行情 · 已核验",
+      tone: "positive",
+    });
+    expect(labelDataQualityZh("CLIENT_OVERRIDE")).toEqual({
+      label: "客户端测试行情 · 仅供研究",
+      tone: "caution",
+    });
   });
 });

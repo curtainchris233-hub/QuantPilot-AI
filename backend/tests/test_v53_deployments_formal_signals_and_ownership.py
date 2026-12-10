@@ -7,11 +7,16 @@ import json
 import math
 from datetime import date, timedelta
 from typing import Any, Dict, List
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 import database
+from engine.dsl_compiler import compile_strategy_dsl
+from engine.evidence_provenance import build_strategy_evidence_envelope
+from engine.factors import record_research_trial
+from engine.risk_overlay import RiskOverlayConfig
 from main import app
 from models.trading import BrokerAccount, ExecutionOrder, RiskPolicy, StrategyPosition
 from trading.execution_service import create_broker_account, submit_order_intent, update_risk_policy
@@ -66,6 +71,77 @@ SAMPLE_ROTATION_DSL = json.dumps(
 )
 
 
+def _seed_pass_evidence() -> str:
+    oos = {
+        "total_return_pct": 18.4,
+        "sharpe_ratio": 1.25,
+        "max_drawdown_pct": 9.2,
+        "trade_count": 42,
+        "dsr_pct": 95.0,
+        "pbo": 0.21,
+        "stress_2x_return_pct": 4.6,
+        "lookahead_flips": 0,
+    }
+    holdout = {
+        "total_return_pct": 7.6,
+        "sharpe_ratio": 1.05,
+        "max_drawdown_pct": 5.4,
+        "trade_count": 22,
+    }
+    compiled = compile_strategy_dsl(SAMPLE_ROTATION_DSL)
+    dataset_scope_fingerprint = f"scope-{compiled.code_hash[:26]}"
+    evidence_config = {
+        "config_version": 1,
+        "initial_capital": 100000.0,
+        "interval": "1d",
+    }
+    envelope = build_strategy_evidence_envelope(
+        kind="dsl_cross_section",
+        code_hash=compiled.code_hash,
+        params={},
+        interval="1d",
+        oos_metrics=oos,
+        holdout_metrics=holdout,
+        full_metrics=oos,
+        dataset_scope_fingerprint=dataset_scope_fingerprint,
+        dataset_content_fingerprint="c" * 64,
+        data_source="SERVER_MARKET_DATA",
+        data_as_of="2026-01-30",
+        evidence_config=evidence_config,
+        execution_config={
+            "config_version": 1,
+            "kind": "dsl_cross_section",
+            "interval": "1d",
+            "initial_capital": 100000.0,
+            "max_single_weight": 0.35,
+            "stop_loss_pct": None,
+            "realistic_costs": True,
+            "cost_multiplier": 1.0,
+            "warmup_bars": 30,
+            "rebalance": "weekly",
+            "top_n": 2,
+            "weight_scheme": "equal",
+            "risk_overlay": RiskOverlayConfig().to_dict(),
+            "benchmark_symbol": "QQQ",
+        },
+        universe_symbols=["NVDA", "AVGO", "AMD"],
+    )
+    trial = record_research_trial(
+        run_kind="EVOLUTION_SEARCH",
+        name_zh="V53 服务端准入证据",
+        kind="dsl_cross_section",
+        code_hash=compiled.code_hash,
+        universe_ref="group:02｜半导体与存储",
+        dataset_fingerprint=dataset_scope_fingerprint,
+        holdout_window_key=f"v53-formal-evidence|{uuid4()}",
+        holdout_unsealed=True,
+        status="SUCCEEDED",
+        metrics=envelope,
+    )
+    assert trial["experiment_uid"], trial
+    return str(trial["experiment_uid"])
+
+
 def test_c12_eligibility_gate_and_c08_replay_idempotency_and_virtual_ledger():
     client = TestClient(app)
 
@@ -105,23 +181,8 @@ def test_c12_eligibility_gate_and_c08_replay_idempotency_and_virtual_ledger():
             "kind": "dsl_cross_section",
             "name_zh": "通过盲测半导体轮动",
             "source_code": SAMPLE_ROTATION_DSL,
-            # Phase 0：PASS 由服务端按完整证据重算（客户端 verdict 不再可信）。
-            "metrics_oos": {
-                "total_return_pct": 18.4,
-                "sharpe_ratio": 1.25,
-                "max_drawdown_pct": 9.2,
-                "trade_count": 42,
-                "dsr_pct": 95.0,
-                "pbo": 0.21,
-                "stress_2x_return_pct": 4.6,
-                "lookahead_flips": 0,
-            },
-            "metrics_holdout": {
-                "total_return_pct": 7.6,
-                "sharpe_ratio": 1.05,
-                "max_drawdown_pct": 5.4,
-                "trade_count": 22,
-            },
+            # PASS 只能由服务端研究台账中的运行记录重算。
+            "evidence_run_id": _seed_pass_evidence(),
         },
     )
     assert r_pass_ver.status_code == 200
@@ -157,6 +218,8 @@ def test_c12_eligibility_gate_and_c08_replay_idempotency_and_virtual_ledger():
     assert step1["processed_bars"] == 30
     assert step1["new_signals_count"] >= 2
     assert step1["filled_virtual_orders"] >= 2
+    assert step1["classification"] == "RESEARCH_OBSERVE"
+    assert step1["data_source"] == "CLIENT_OVERRIDE"
 
     # 3. C08 Replay Idempotency: re-running step 15 times on identical bars emits ZERO duplicates!
     for _ in range(15):
@@ -188,14 +251,15 @@ def test_c12_eligibility_gate_and_c08_replay_idempotency_and_virtual_ledger():
     assert r_sigs.status_code == 200
     sigs_data = r_sigs.json()
     assert sigs_data["count"] >= 2
-    assert all(s["classification"] == "FORMAL" for s in sigs_data["items"])
+    assert all(s["classification"] == "RESEARCH_OBSERVE" for s in sigs_data["items"])
+    assert all(s["data_quality"] == "CLIENT_OVERRIDE" for s in sigs_data["items"])
     first_sig = sigs_data["items"][0]
     # 新信号必须记录组合构造口径（模型版本、上限、是否回补），页面文案要写明
     from quant_core.portfolio import NORMALIZATION_MODEL
 
     assert first_sig["construction"]["model"] == NORMALIZATION_MODEL
     assert first_sig["construction"]["max_symbol_weight_pct"] > 0
-    assert first_sig["construction"]["redistributes_excess"] is True
+    assert first_sig["construction"]["redistributes_excess"] is False
     assert "组合构造" in first_sig["detail_5part"]["why_triggered_zh"]
     for part_key in (
         "why_triggered_zh",
@@ -270,13 +334,14 @@ def test_guardian_auto_pause_on_drawdown_breach():
     assert dep_after["guardian_state"] == "PAUSED_BY_GUARDIAN"
     assert dep_after["status"] == "PAUSED"
 
-    # Subsequent step while paused must skip emitting new signals
-    r_skip = client.post(
+    # Paused deployments continue evaluating closed bars so risk-reducing exits are never hidden.
+    r_continue = client.post(
         f"/api/engine/deployments/{dep_id}/step",
         json={"bars_by_symbol": crashing_bars, "lookback_bars": 5},
     )
-    assert r_skip.status_code == 200
-    assert r_skip.json()["skipped_paused"] is True
+    assert r_continue.status_code == 200
+    assert r_continue.json().get("skipped_paused") is not True
+    assert r_continue.json()["already_up_to_date"] is True
 
     client.patch(f"/api/engine/deployments/{dep_id}", json={"is_archived": True})
     client.patch(f"/api/engine/versions/{ver_id}", json={"is_archived": True})

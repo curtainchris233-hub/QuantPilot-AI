@@ -1,4 +1,4 @@
-import type { Strategy } from "@/lib/api";
+import type { BacktestRequest, Strategy } from "@/lib/api";
 import { normalizeSymbolInput } from "@/lib/format";
 import type { PillTone } from "@/components/ui";
 
@@ -133,4 +133,35 @@ export function num(raw: string): number | undefined {
   if (!t) return undefined;
   const v = Number(t);
   return Number.isFinite(v) ? v : undefined;
+}
+
+/**
+ * Stable identity for the exact deterministic backtest request.
+ *
+ * The chart is allowed to remain visible after the user edits the form, but every
+ * comparison/label must continue to describe the result's submitted snapshot. This
+ * signature deliberately ignores UI-only values and normalizes parameter-key order.
+ */
+export function backtestRequestSignature(request: BacktestRequest): string {
+  const params = Object.fromEntries(
+    Object.entries(request.params || {})
+      .filter(([, value]) => value !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right)),
+  );
+  return JSON.stringify({
+    symbol: normalizeSymbolInput(request.symbol),
+    strategy_id: request.strategy_id.trim(),
+    params,
+    initial_capital: request.initial_capital ?? null,
+    period: request.period ?? null,
+    commission: request.commission ?? null,
+    slippage_pct: request.slippage_pct ?? null,
+    stop_loss_pct: request.stop_loss_pct ?? null,
+    take_profit_pct: request.take_profit_pct ?? null,
+    cooldown_bars: request.cooldown_bars ?? null,
+    trailing_stop_pct: request.trailing_stop_pct ?? null,
+    partial_tp_pct: request.partial_tp_pct ?? null,
+    partial_tp_ratio: request.partial_tp_ratio ?? null,
+    closed_bars_only: request.closed_bars_only ?? null,
+  });
 }

@@ -20,7 +20,11 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Mapping, Optional
 
-from quant_core.portfolio import PortfolioSpec, WeightProposal, build_portfolio_target
+from quant_core.portfolio import (
+    NORMALIZATION_MODEL,
+    PortfolioSpec,
+    build_target_from_weights,
+)
 
 DEFAULT_MAX_SYMBOL_WEIGHT = 0.25
 
@@ -122,7 +126,7 @@ def preview_portfolio_target(payload: Mapping[str, Any]) -> Dict[str, Any]:
         # 两套口径在这里就会出现分歧，所以直接拒绝并说清楚。
         raise ValueError(
             f"weights 合计 {total_weight:.6f} 超过 1.0；请先归一化再预览"
-            "（部署执行口径会自动归一，但约束链不会悄悄裁剪）。"
+            "（约束链不会替你补足、重新分配或把输入比例悄悄改写成另一组目标权重）。"
         )
     notes: list[str] = []
 
@@ -182,10 +186,9 @@ def preview_portfolio_target(payload: Mapping[str, Any]) -> Dict[str, Any]:
         equity=equity,
         prices=prices or None,
     )
-    proposal = WeightProposal("preview", "manual", weights)
-    target = build_portfolio_target(
+    target = build_target_from_weights(
         as_of,
-        [proposal],
+        weights,
         spec=spec,
         current_weights=current_weights or None,
     )
@@ -201,41 +204,48 @@ def preview_portfolio_target(payload: Mapping[str, Any]) -> Dict[str, Any]:
         "current_weights_given": bool(current_weights),
     }
 
-    # 执行口径对照：部署下单走的是 normalize_and_cap_weights（归一 + 单标的上限，
-    # 超限部分回补其它标的），与上面的"只减不增"约束链不是同一套语义。
-    # 这里把两者并排给出并明确标出差异，避免"预览一套、执行另一套"却无人知晓。
-    from quant_core.portfolio import normalize_and_cap_weights
+    # The runtime target chain currently applies the same single-symbol cap and
+    # no-redistribution rule, while the execution layer separately applies market
+    # lot sizes, costs and order-level thresholds. Keep this comparison explicit:
+    # cash buffer, turnover throttles and preview-only target filters must not be
+    # described as live runtime behavior until they are actually wired there.
+    from engine.portfolio_backtester import _apply_portfolio_constraints
 
-    execution_weights = normalize_and_cap_weights(weights, float(max_symbol_weight))
+    execution_weights = _apply_portfolio_constraints(
+        as_of,
+        weights,
+        float(max_symbol_weight),
+    )
     execution_gross = round(sum(execution_weights.values()), 6)
     chain_map = {str(item["symbol"]): float(item["weight"]) for item in result["weights"]}
     symbols = sorted(set(chain_map) | set(execution_weights))
     differences = []
     for symbol in symbols:
         chain_value = round(chain_map.get(symbol, 0.0), 6)
-        exec_value = round(execution_weights.get(symbol, 0.0), 6)
-        if abs(chain_value - exec_value) > 1e-6:
+        execution_value = round(execution_weights.get(symbol, 0.0), 6)
+        if abs(chain_value - execution_value) > 1e-6:
             differences.append(
                 {
                     "symbol": symbol,
                     "constraint_chain": chain_value,
-                    "execution": exec_value,
-                    "abs_diff": round(abs(chain_value - exec_value), 6),
+                    "execution": execution_value,
+                    "abs_diff": round(abs(chain_value - execution_value), 6),
                 }
             )
     result["execution"] = {
-        "model": "normalize_and_cap_weights",
+        "model": f"{NORMALIZATION_MODEL}.runtime-subset",
         "weights": [
             {"symbol": symbol, "weight": float(weight)}
             for symbol, weight in sorted(execution_weights.items())
         ],
         "gross_exposure": execution_gross,
         "cash_weight": round(max(0.0, 1.0 - execution_gross), 6),
-        "redistributes_excess": True,
+        "redistributes_excess": False,
         "applies_other_constraints": False,
         "note_zh": (
-            "部署实际下单口径：只做归一 + 单标的上限裁剪，超限部分回补其它标的；"
-            "不应用现金缓冲、换手阈值、整手取整与最小名义额。"
+            "历史回测与模拟下单当前共享单标的上限与“超限留现金”规则；"
+            "现金缓冲、换手阈值、最小名义额和整手处理分别属于预览约束或成交层，"
+            "尚不能概括为完整约束链已全部接入运行时。"
         ),
     }
     result["consistency"] = {
@@ -243,11 +253,10 @@ def preview_portfolio_target(payload: Mapping[str, Any]) -> Dict[str, Any]:
         "max_abs_weight_diff": max((item["abs_diff"] for item in differences), default=0.0),
         "differences": differences,
         "note_zh": (
-            "完全一致。"
+            "预览与运行时的共同子集完全一致。"
             if not differences
-            else "两套口径在本组权重上给出不同结果：约束链把输入当作绝对权重"
-            "（未用满的部分留作现金、超限只减不增），执行口径会先归一化，并把超限"
-            "部分回补给其它标的。切换执行口径前以本对照为准。"
+            else "预览包含尚未完整接入历史回测与模拟下单的约束；本对照列出差异，"
+            "不得把这些约束宣称为已统一执行。"
         ),
     }
     return result

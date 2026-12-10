@@ -2369,8 +2369,8 @@ def _submit_order_intent_impl(payload: Dict[str, Any], client_order_id: str) -> 
 
         ctx = _load_account_risk_context(db, acct, canonical)
         policy_dict = _serialize_policy(policy)
-        adv_raw = payload.get("avg_daily_volume")
-        avg_daily_volume = float(adv_raw) if adv_raw not in (None, "") else None
+        is_closing_request = side == "SELL" and ctx["existing_qty"] >= max(0.0, quantity - 1e-9)
+        avg_daily_volume = None if is_closing_request else _estimate_20d_adv(canonical)
         risk_eval = RiskGuard.evaluate(
             order_req=req,
             account_broker=acct.broker,
@@ -2382,6 +2382,7 @@ def _submit_order_intent_impl(payload: Dict[str, Any], client_order_id: str) -> 
             existing_symbol_value=ctx["existing_val"],
             total_holdings_value=ctx["total_holdings_value"],
             avg_daily_volume=avg_daily_volume,
+            require_liquidity_data=True,
             same_day_bought_qty=ctx["same_day_bought_qty"],
             day_start_equity=ctx["day_start_equity"],
             peak_equity=ctx["peak_equity"],
@@ -2870,6 +2871,7 @@ def confirm_pending_order(order_id: int) -> Dict[str, Any]:
             existing_symbol_value=ctx["existing_val"],
             total_holdings_value=ctx["total_holdings_value"],
             avg_daily_volume=adv_20d,
+            require_liquidity_data=True,
             same_day_bought_qty=ctx["same_day_bought_qty"],
             day_start_equity=ctx["day_start_equity"],
             peak_equity=ctx["peak_equity"],

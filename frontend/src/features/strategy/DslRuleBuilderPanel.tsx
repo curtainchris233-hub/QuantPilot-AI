@@ -2,14 +2,20 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CopyPlus, Layers, Play, Plus, Save } from "lucide-react";
+import { BellPlus, CopyPlus, Layers, Play, Plus, RefreshCw, Save } from "lucide-react";
 import {
   ApiError,
   createEngineSource,
+  createEngineSubscription,
   evaluateEngineDsl,
   fetchEngineUniverses,
+  fetchEngineSubscriptions,
+  testEngineSubscription,
   updateEngineSource,
+  updateEngineSubscription,
   type EngineDslEvaluateResponse,
+  type EngineSignalSubscriptionItem,
+  type EngineSubscriptionTestResponse,
   type EngineUniverseGroup,
 } from "@/lib/api";
 import type { PortfolioDraftPrefill } from "@/components/PortfolioBacktestEvolutionPanel";
@@ -105,10 +111,16 @@ export function DslRuleBuilderPanel({
   const [dslTopN, setDslTopN] = useState(initialSeed?.topN ?? 6);
   const [dslRebalance, setDslRebalance] = useState<DslRebalance>(initialSeed?.rebalance ?? "weekly");
   const [dslWeight, setDslWeight] = useState<DslWeightScheme>(initialSeed?.weightScheme ?? "inverse_vol");
+  // 范围写进规则：试算、回测、提醒、模拟运行必须用同一个标的集合。
+  const [dslScopeMode, setDslScopeMode] = useState<"limited" | "full">(initialSeed?.scopeMode ?? "limited");
+  const [dslScopeLimit, setDslScopeLimit] = useState(initialSeed?.scopeLimit ?? 35);
   const [dslLoading, setDslLoading] = useState(false);
   const [savingMode, setSavingMode] = useState<"update" | "create" | null>(null);
   const [dslResult, setDslResult] = useState<EngineDslEvaluateResponse | null>(null);
   const [dslError, setDslError] = useState<string | null>(null);
+  const [alertLoading, setAlertLoading] = useState(false);
+  const [alertSubscription, setAlertSubscription] = useState<EngineSignalSubscriptionItem | null>(null);
+  const [alertResult, setAlertResult] = useState<EngineSubscriptionTestResponse | null>(null);
 
   const hasCustomUniverseOption = useMemo(() => {
     if (!dslUniverse) return false;
@@ -144,6 +156,27 @@ export function DslRuleBuilderPanel({
     setDslError(null);
   }, [initialSeed]);
 
+  useEffect(() => {
+    setAlertResult(null);
+    setAlertSubscription(null);
+    if (!canMutate || editingSourceId === null) return;
+    let alive = true;
+    fetchEngineSubscriptions()
+      .then((res) => {
+        if (!alive) return;
+        const matched = res.subscriptions.find(
+          (item) =>
+            item.source_kind === "strategy_source" &&
+            item.source_ref === String(editingSourceId),
+        );
+        setAlertSubscription(matched || null);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [canMutate, editingSourceId]);
+
   const appendFilterClause = (clause: string) => {
     setDslFilter((prev) => {
       const trimmed = prev.trim();
@@ -165,7 +198,8 @@ export function DslRuleBuilderPanel({
         top_n: dslTopN,
         rebalance: dslRebalance,
         weight_scheme: dslWeight,
-        max_symbols: 40,
+        scope_mode: dslScopeMode,
+        scope_limit: dslScopeMode === "limited" ? dslScopeLimit : undefined,
       });
       setDslResult(res);
     } catch (e) {
@@ -175,53 +209,60 @@ export function DslRuleBuilderPanel({
     }
   };
 
+  const persistCurrentRule = async (
+    mode: "update" | "create" | "current",
+  ): Promise<{ id: number; nameZh: string }> => {
+    if (!dslUniverse.trim()) {
+      throw new Error("请先选择目标股票池后再保存规则。");
+    }
+    const label = ruleName.trim() || `条件规则 · ${dslUniverse}`;
+    const dslSpec = buildDslSpecObject({
+      nameZh: label,
+      universe: dslUniverse,
+      filter: dslFilter,
+      orderBy: dslOrderBy,
+      topN: dslTopN,
+      rebalance: dslRebalance,
+      weightScheme: dslWeight,
+      scopeMode: dslScopeMode,
+      scopeLimit: dslScopeLimit,
+    });
+    const payload = {
+      name_zh: label,
+      universe_ref: dslUniverse,
+      dsl_spec: dslSpec,
+      params: { top_n: dslTopN, rebalance: dslRebalance, weight_scheme: dslWeight },
+    };
+    if (mode !== "create" && editingSourceId !== null) {
+      const updated = await updateEngineSource(editingSourceId, payload);
+      setEditingSourceId(updated.id);
+      setParseWarnings([]);
+      return { id: updated.id, nameZh: updated.name_zh };
+    }
+    const created = await createEngineSource({ kind: "dsl_cross_section", ...payload });
+    setEditingSourceId(created.id);
+    setParseWarnings([]);
+    return { id: created.id, nameZh: created.name_zh };
+  };
+
   const handleSaveRule = async (mode: "update" | "create") => {
     if (!canMutate) {
       toast({ tone: "info", title: "保存自定义策略需管理员登录或使用本地研究模式" });
       return;
     }
-    if (!dslUniverse.trim()) {
-      setDslError("请先选择目标股票池后再保存规则。");
-      return;
-    }
     setSavingMode(mode);
     setDslError(null);
     try {
-      const label = ruleName.trim() || `条件规则 · ${dslUniverse}`;
-      const dslSpec = buildDslSpecObject({
-        nameZh: label,
-        universe: dslUniverse,
-        filter: dslFilter,
-        orderBy: dslOrderBy,
-        topN: dslTopN,
-        rebalance: dslRebalance,
-        weightScheme: dslWeight,
+      const saved = await persistCurrentRule(mode);
+      toast({
+        tone: "success",
+        title:
+          mode === "update"
+            ? `已更新原策略「${saved.nameZh}」`
+            : editingSourceId !== null
+              ? `已另存为新副本「${saved.nameZh}」`
+              : "已保存至「我的策略」规则库",
       });
-      if (mode === "update" && editingSourceId !== null) {
-        const updated = await updateEngineSource(editingSourceId, {
-          name_zh: label,
-          universe_ref: dslUniverse,
-          dsl_spec: dslSpec,
-          params: { top_n: dslTopN, rebalance: dslRebalance, weight_scheme: dslWeight },
-        });
-        setEditingSourceId(updated.id);
-        setParseWarnings([]);
-        toast({ tone: "success", title: `已更新原策略「${updated.name_zh}」` });
-      } else {
-        const created = await createEngineSource({
-          kind: "dsl_cross_section",
-          name_zh: label,
-          universe_ref: dslUniverse,
-          dsl_spec: dslSpec,
-          params: { top_n: dslTopN, rebalance: dslRebalance, weight_scheme: dslWeight },
-        });
-        setEditingSourceId(created.id);
-        setParseWarnings([]);
-        toast({
-          tone: "success",
-          title: editingSourceId !== null ? `已另存为新副本「${created.name_zh}」` : "已保存至「我的策略」规则库",
-        });
-      }
       onSaved?.();
     } catch (e) {
       toast({ tone: "danger", title: (e as ApiError).message || "保存规则失败" });
@@ -239,21 +280,95 @@ export function DslRuleBuilderPanel({
       nameZh: label,
       universeRef: dslUniverse,
       sourceCode: JSON.stringify(
-        {
-          name_zh: label,
+        buildDslSpecObject({
+          nameZh: label,
           universe: dslUniverse,
           filter: dslFilter,
-          order_by: dslOrderBy,
-          top_n: dslTopN,
+          orderBy: dslOrderBy,
+          topN: dslTopN,
           rebalance: dslRebalance,
-          weight_scheme: dslWeight,
-        },
+          weightScheme: dslWeight,
+          scopeMode: dslScopeMode,
+          scopeLimit: dslScopeLimit,
+        }),
         null,
         2,
       ),
       params: { top_n: dslTopN, rebalance: dslRebalance, weight_scheme: dslWeight },
       autoAction: "backtest",
     });
+  };
+
+  const handleRunRuleAlert = async () => {
+    if (!canMutate) {
+      toast({ tone: "info", title: "创建规则提醒需管理员登录或使用本地研究模式" });
+      return;
+    }
+    setAlertLoading(true);
+    setAlertResult(null);
+    setDslError(null);
+    try {
+      const saved = await persistCurrentRule("current");
+      const listed = await fetchEngineSubscriptions();
+      let subscription =
+        listed.subscriptions.find(
+          (item) =>
+            item.source_kind === "strategy_source" &&
+            item.source_ref === String(saved.id) &&
+            item.universe_ref === dslUniverse,
+        ) || null;
+      if (!subscription) {
+        subscription = await createEngineSubscription({
+          name_zh: `${saved.nameZh} · 规则提醒`,
+          source_kind: "strategy_source",
+          source_ref: String(saved.id),
+          universe_ref: dslUniverse,
+          timeframe: "1d",
+          scope_mode: dslScopeMode,
+          scope_limit: dslScopeMode === "limited" ? dslScopeLimit : undefined,
+          channels: ["browser"],
+        });
+      }
+      setAlertSubscription(subscription);
+      const result = await testEngineSubscription(subscription.id);
+      setAlertResult(result);
+      onSaved?.();
+      toast({
+        tone: "success",
+        title:
+          result.triggered_count > 0
+            ? `规则提醒扫描完成，命中 ${result.triggered_count} 只标的`
+            : "规则提醒扫描完成，最新闭合行情暂无命中",
+        description: result.summary_plain_zh,
+      });
+    } catch (e) {
+      const message = (e as ApiError).message || "规则提醒创建或试跑失败";
+      setDslError(message);
+      toast({ tone: "danger", title: message });
+    } finally {
+      setAlertLoading(false);
+    }
+  };
+
+  /** 显式升级：只有用户点这个按钮，旧提醒才会切到当前规则版本。 */
+  const handleUpgradeAlertSnapshot = async () => {
+    if (!alertSubscription || !canMutate) return;
+    setAlertLoading(true);
+    try {
+      const updated = await updateEngineSubscription(alertSubscription.id, {
+        refresh_strategy_snapshot: true,
+        scope_mode: dslScopeMode,
+        scope_limit: dslScopeMode === "limited" ? dslScopeLimit : undefined,
+      });
+      setAlertSubscription(updated);
+      const result = await testEngineSubscription(updated.id);
+      setAlertResult(result);
+      toast({ tone: "success", title: "提醒已升级到当前规则版本" });
+    } catch (e) {
+      toast({ tone: "danger", title: (e as ApiError).message || "升级提醒版本失败" });
+    } finally {
+      setAlertLoading(false);
+    }
   };
 
   return (
@@ -269,7 +384,7 @@ export function DslRuleBuilderPanel({
             <InfoTip text={DSL_HELP_TEXT} />
           </span>
         }
-        description="通过结构化过滤条件与综合打分公式构建截面选股与轮动规则，可直接试算最新入选组合或带入回测验证。"
+        description="同一份过滤、排序与 Top N 规则可扫描最新截面、带入历史回测、生成图表标记并持久化为自动提醒。"
         aside={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -279,7 +394,7 @@ export function DslRuleBuilderPanel({
               onClick={() => void handleRunDsl()}
               icon={<Play className="h-3.5 w-3.5" aria-hidden />}
             >
-              试算最新截面选股
+              扫描最新条件规则
             </Button>
             {editingSourceId !== null ? (
               <>
@@ -324,6 +439,26 @@ export function DslRuleBuilderPanel({
                 icon={<Layers className="h-3.5 w-3.5" aria-hidden />}
               >
                 带入回测验证
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={alertLoading}
+              onClick={() => void handleRunRuleAlert()}
+              icon={<BellPlus className="h-3.5 w-3.5" aria-hidden />}
+            >
+              {alertSubscription ? "运行规则提醒" : "创建并运行提醒"}
+            </Button>
+            {alertSubscription?.snapshot_outdated ? (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={alertLoading}
+                onClick={() => void handleUpgradeAlertSnapshot()}
+                icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />}
+              >
+                升级提醒版本
               </Button>
             ) : null}
           </div>
@@ -378,10 +513,38 @@ export function DslRuleBuilderPanel({
                 <option value="pool:CN">A 股核心池</option>
                 <option value="pool:HK">港股核心池</option>
                 <option value="pool:CRYPTO">加密现货池</option>
-                <option value="watchlist:all">全部自选池（前 40 只）</option>
+                <option value="watchlist:all">全部自选池（按下方范围设置）</option>
               </optgroup>
             </select>
           </label>
+
+          <label className="block min-w-0">
+            <span className="mb-1 block font-medium text-muted">扫描范围</span>
+            <select
+              aria-label="扫描范围模式"
+              value={dslScopeMode}
+              onChange={(e) => setDslScopeMode(e.target.value === "full" ? "full" : "limited")}
+              className="w-full min-w-[120px] rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-micro text-ink outline-none focus:border-accent"
+            >
+              <option value="limited">限定前 N 只</option>
+              <option value="full">全量（超出能力上限会明确拒绝）</option>
+            </select>
+          </label>
+
+          {dslScopeMode === "limited" ? (
+            <label className="block min-w-0">
+              <span className="mb-1 block font-medium text-muted">扫描上限（只）</span>
+              <input
+                aria-label="扫描上限"
+                type="number"
+                min={1}
+                max={200}
+                value={dslScopeLimit}
+                onChange={(e) => setDslScopeLimit(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
+                className="w-full min-w-[100px] rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-micro text-ink outline-none focus:border-accent"
+              />
+            </label>
+          ) : null}
 
           <label className="block min-w-0">
             <span className="mb-1 block font-medium text-muted">入选家数 (Top N)</span>
@@ -487,8 +650,50 @@ export function DslRuleBuilderPanel({
                 <strong className="num text-accentStrong">{dslResult.selected_count}</strong> 只
               </span>
             </div>
+            <div className="rounded-control border border-line bg-panelSolid px-2.5 py-1.5 text-nano text-muted">
+              <div>
+                {dslResult.universe_scope?.scope_statement_zh ||
+                  `${dslResult.universe_label_zh} · 实际评估 ${dslResult.total_evaluated} 只`}
+              </div>
+              {dslResult.coverage ? (
+                <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>请求 {dslResult.coverage.symbols_requested ?? "—"} 只</span>
+                  <span>取得行情 {dslResult.coverage.symbols_with_bars ?? "—"} 只</span>
+                  <span>缺行情 {dslResult.coverage.symbols_missing_bars ?? 0} 只</span>
+                  <span>预热不足 {dslResult.coverage.symbols_warmup_insufficient ?? 0} 只</span>
+                  <span>限额排除 {dslResult.universe_scope?.excluded_by_limit ?? 0} 只</span>
+                </div>
+              ) : null}
+              {dslResult.coverage?.result_status === "PARTIAL_DATA" &&
+              dslResult.coverage.symbols_missing_bars_sample?.length ? (
+                <div className="mt-0.5">
+                  缺行情示例：{dslResult.coverage.symbols_missing_bars_sample.slice(0, 6).join("、")}
+                </div>
+              ) : null}
+            </div>
             {dslResult.selected.length === 0 ? (
-              <EmptyBlock title="当前条件下无标的通过过滤门槛" description="可适当放宽入池条件后重新试算。" />
+              dslResult.coverage?.result_status === "NO_DATA" ? (
+                <EmptyBlock
+                  title="没有可用行情，不能据此判断有没有命中"
+                  description={
+                    dslResult.coverage?.result_status_zh ||
+                    "本次请求的标的都没有足够历史数据，请检查行情覆盖后重试。"
+                  }
+                />
+              ) : dslResult.coverage?.result_status === "PARTIAL_DATA" ? (
+                <EmptyBlock
+                  title="部分标的数据缺失，当前没有标的通过过滤"
+                  description={
+                    dslResult.coverage?.zero_hit_reason_zh ||
+                    "已参与计算的标的没有命中；缺失行情的标的未被计入，请勿解读为全池零命中。"
+                  }
+                />
+              ) : (
+                <EmptyBlock
+                  title="真实零命中：参与计算的标的都不满足过滤条件"
+                  description="可适当放宽入池条件后重新试算。"
+                />
+              )
             ) : (
               <TableWrap>
                 <thead>
@@ -499,6 +704,7 @@ export function DslRuleBuilderPanel({
                     <Th align="right">综合得分</Th>
                     <Th align="right">目标权重</Th>
                     <Th>引用特征快照</Th>
+                    <Th>图表</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -529,12 +735,81 @@ export function DslRuleBuilderPanel({
                           .map(([k, v]) => `${k}=${v ?? "—"}`)
                           .join(" · ")}
                       </Td>
+                      <Td>
+                        {alertSubscription ? (
+                          <Link
+                            href={`/stock/${encodeURIComponent(row.symbol)}?tab=chart&strategy_alert=${alertSubscription.id}`}
+                            className="whitespace-nowrap text-micro font-medium text-accent hover:underline"
+                          >
+                            查看标记
+                          </Link>
+                        ) : (
+                          <span className="text-nano text-muted">先运行提醒</span>
+                        )}
+                      </Td>
                     </tr>
                   ))}
                 </tbody>
               </TableWrap>
             )}
           </div>
+        ) : null}
+
+        {alertResult ? (
+          <Notice
+            tone={alertResult.triggered_count > 0 ? "success" : "info"}
+            title={`条件规则提醒 · ${alertResult.summary_plain_zh}`}
+          >
+            <p className="mb-1">
+              {alertResult.universe_scope?.scope_statement_zh ||
+                `${alertResult.universe_label_zh} · 扫描 ${alertResult.symbols_scanned} 只`}
+              {alertResult.coverage
+                ? ` · 缺行情 ${alertResult.coverage.symbols_missing_bars ?? 0} 只 · 预热不足 ${
+                    alertResult.coverage.symbols_warmup_insufficient ?? 0
+                  } 只`
+                : ""}
+            </p>
+            {alertResult.triggered_count === 0 ? (
+              <p>
+                {alertResult.coverage?.result_status === "NO_DATA"
+                  ? "本次没有任何标的取得可用行情，不能据此判断“没有命中”；不会用旧信号或模拟记录补位。"
+                  : alertResult.coverage?.result_status === "PARTIAL_DATA"
+                    ? `已使用同一份规则扫描 ${alertResult.symbols_scanned} 只标的；已参与计算的标的没有命中，另有标的因缺行情或预热不足未计入。`
+                    : `已使用保存后的同一份过滤、排序和 Top N 规则扫描 ${alertResult.symbols_scanned} 只标的；最新闭合行情真实零命中，不会用旧信号或模拟记录补位。`}
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <p>
+                  同一规则已贯通“扫描、图表标记、历史回测、自动提醒”；本次新增{" "}
+                  {alertResult.new_trigger_count ?? alertResult.triggered_count} 条，重复记录{" "}
+                  {alertResult.duplicate_trigger_count ?? 0} 条。
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {alertResult.triggers.map((item) => (
+                    <Link
+                      key={`${item.id}-${item.symbol}`}
+                      href={`/stock/${encodeURIComponent(item.symbol)}?tab=chart&strategy_alert=${alertSubscription?.id || ""}`}
+                      className="rounded-pill border border-accent/35 bg-panelSolid px-2.5 py-1 text-micro font-medium text-accentStrong hover:bg-accentSoft/50"
+                    >
+                      {item.symbol} · {item.title_zh}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+            {alertSubscription ? (
+              <p className="mt-1">
+                {alertSubscription.snapshot_status === "FROZEN"
+                  ? "提醒已冻结当前规则版本，之后修改策略不会自动影响这条提醒。"
+                  : alertSubscription.snapshot_status === "LEGACY_LIVE_SOURCE"
+                    ? "这条历史提醒尚未冻结规则版本，仍跟随当前策略源；建议显式升级后继续使用。"
+                    : ""}
+                {alertSubscription.snapshot_outdated
+                  ? " 策略源已有新版本，当前提醒仍按旧版本运行，需要时请显式升级。"
+                  : ""}
+              </p>
+            ) : null}
+          </Notice>
         ) : null}
       </div>
     </Card>

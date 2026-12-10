@@ -83,6 +83,26 @@ def isolated_m4_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     realtime_monitor.ensure_durable_job_run_schema()
     execution_service.ensure_trading_tables()
     execution_service.set_adapter_http_client_factory(None)
+    # These chaos tests exercise OMS state transitions, not market-data discovery.
+    # Pin the authoritative quote and ADV so an external provider's cached BTC price
+    # cannot change the risk verdict before the broker fault is injected.
+    monkeypatch.setattr(
+        execution_service.gateway,
+        "get_quote",
+        lambda symbol, force_refresh=False: dict(
+            {
+                "symbol": symbol,
+                "canonical_symbol": symbol,
+                "quality_status": "REALTIME",
+                "status": "OK",
+            },
+            price={
+                "BTC-USDT": 68_000.0,
+                "ETH-USDT": 3_200.0,
+            }.get(str(symbol).upper(), 100.0),
+        ),
+    )
+    monkeypatch.setattr(execution_service, "_estimate_20d_adv", lambda symbol: 10_000_000.0)
 
     yield db_url
 

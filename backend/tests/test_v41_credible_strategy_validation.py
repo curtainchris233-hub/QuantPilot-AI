@@ -27,7 +27,7 @@ from backtest.execution_model import (
 from backtest.metrics import compute_deflated_sharpe_ratio, compute_regime_split_metrics
 from backtest.robustness import run_stationary_block_bootstrap
 from backtest.strategies import BaseStrategy, get_available_strategies
-from backtest.validator import run_cpcv_pbo_validation
+from backtest.validator import compute_cpcv_pbo_from_returns, run_cpcv_pbo_validation
 from database import SessionLocal, ensure_bot_tables, ensure_shadow_tables, ensure_strategy_tables, init_db
 from decision.daily_report import generate_daily_report
 from decision.report_email import render_daily_report_html
@@ -248,6 +248,21 @@ def test_dsr_monotonic_trial_penalty_cpcv_pbo_and_stationary_bootstrap():
     assert cpcv["success"] is True
     assert 0.0 <= float(cpcv["pbo"]) <= 1.0
     assert cpcv["n_combinations"] >= 10
+
+    portfolio_matrix = rng.normal(loc=0.0004, scale=0.010, size=(240, 8))
+    portfolio_pbo = compute_cpcv_pbo_from_returns(
+        portfolio_matrix,
+        periods_per_year=252,
+        risk_free_rate=0.03,
+    )
+    assert portfolio_pbo["success"] is True
+    assert 0.0 <= float(portfolio_pbo["pbo"]) <= 1.0
+    assert portfolio_pbo["n_configs_tested"] == 8
+    assert portfolio_pbo["n_combinations"] >= 10
+    insufficient = compute_cpcv_pbo_from_returns(np.zeros((30, 4)))
+    assert insufficient["success"] is False
+    assert insufficient["pbo"] is None
+    assert "样本长度不足" in insufficient["reason"]
 
     bt = BacktestEngine.run_backtest(
         symbol="NVDA",

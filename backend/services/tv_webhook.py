@@ -1076,6 +1076,9 @@ def ingest_tradingview_webhook(
         currency="USD",
         note="TradingView Pine Webhook Probe",
     )
+    from trading.execution_service import _estimate_20d_adv
+
+    adv_20d = _estimate_20d_adv(canonical)
     risk_eval = RiskGuard.evaluate(
         order_req=probe_req,
         account_broker=default_acct.broker,
@@ -1086,6 +1089,8 @@ def ingest_tradingview_webhook(
         existing_symbol_qty=float(risk_ctx["existing_qty"]),
         existing_symbol_value=float(risk_ctx["existing_val"]),
         total_holdings_value=float(risk_ctx["total_holdings_value"]),
+        avg_daily_volume=adv_20d,
+        require_liquidity_data=True,
         same_day_bought_qty=float(risk_ctx["same_day_bought_qty"]),
         day_start_equity=float(risk_ctx["day_start_equity"]),
         peak_equity=float(risk_ctx["peak_equity"]),

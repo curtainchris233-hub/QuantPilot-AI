@@ -4637,6 +4637,63 @@
             ],
             "title": "Equity Usd"
           },
+          "evidence_execution_config_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Execution Config Fingerprint"
+          },
+          "evidence_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Issue"
+          },
+          "evidence_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Run Id"
+          },
+          "evidence_summary_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Summary Zh"
+          },
+          "evidence_universe_symbols": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Universe Symbols",
+            "type": "array"
+          },
+          "evidence_verified": {
+            "default": false,
+            "title": "Evidence Verified",
+            "type": "boolean"
+          },
           "guardian_reason_zh": {
             "anyOf": [
               {
@@ -4859,13 +4916,51 @@
             "title": "Already Up To Date",
             "type": "boolean"
           },
+          "classification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification"
+          },
           "data_blocked": {
             "default": false,
             "title": "Data Blocked",
             "type": "boolean"
           },
+          "data_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source"
+          },
           "deployment": {
             "$ref": "#/components/schemas/EngineDeploymentItemResponse"
+          },
+          "evidence_execution_config_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Execution Config Fingerprint"
+          },
+          "evidence_verified": {
+            "default": false,
+            "title": "Evidence Verified",
+            "type": "boolean"
           },
           "filled_virtual_orders": {
             "default": 0,
@@ -4963,6 +5058,12 @@
             "title": "As Of",
             "type": "string"
           },
+          "coverage": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Coverage",
+            "type": "object"
+          },
           "filter": {
             "title": "Filter",
             "type": "string"
@@ -5000,6 +5101,50 @@
             "title": "Rejected Sample",
             "type": "array"
           },
+          "result_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Status"
+          },
+          "result_status_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Status Zh"
+          },
+          "scope_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Limit"
+          },
+          "scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Mode"
+          },
           "selected": {
             "default": [],
             "items": {
@@ -5029,9 +5174,26 @@
             "title": "Universe Ref",
             "type": "string"
           },
+          "universe_scope": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Universe Scope",
+            "type": "object"
+          },
           "weight_scheme": {
             "title": "Weight Scheme",
             "type": "string"
+          },
+          "zero_hit_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zero Hit Reason Zh"
           }
         },
         "required": [
@@ -5500,6 +5662,28 @@
             "title": "Classification",
             "type": "string"
           },
+          "classification_at_emit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification At Emit"
+          },
+          "classification_reason_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification Reason Zh"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -5514,6 +5698,17 @@
           "data_quality": {
             "title": "Data Quality",
             "type": "string"
+          },
+          "data_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Source"
           },
           "delivery_status": {
             "title": "Delivery Status",
@@ -6246,6 +6441,18 @@
             },
             "title": "Equity Curve",
             "type": "array"
+          },
+          "evidence_governance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Governance"
           },
           "execution_diagnostics": {
             "additionalProperties": true,
@@ -7633,6 +7840,60 @@
         "title": "EngineSignalConfigResponse",
         "type": "object"
       },
+      "EngineSignalMarkersResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Config",
+            "type": "object"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "markers": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Markers",
+            "type": "array"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "signal_id": {
+            "title": "Signal Id",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "interval",
+          "signal_id",
+          "name_zh",
+          "direction",
+          "count"
+        ],
+        "title": "EngineSignalMarkersResponse",
+        "type": "object"
+      },
       "EngineSignalOptimizeResponse": {
         "additionalProperties": true,
         "properties": {
@@ -7671,6 +7932,11 @@
           "is_fraction": {
             "title": "Is Fraction",
             "type": "number"
+          },
+          "min_oos_samples_for_improvement": {
+            "default": 10,
+            "title": "Min Oos Samples For Improvement",
+            "type": "integer"
           },
           "name_zh": {
             "title": "Name Zh",
@@ -7947,6 +8213,104 @@
             ],
             "title": "Created At"
           },
+          "evidence_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Config"
+          },
+          "evidence_config_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Config Fingerprint"
+          },
+          "evidence_data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Data As Of"
+          },
+          "evidence_data_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Data Source"
+          },
+          "evidence_dataset_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Dataset Fingerprint"
+          },
+          "evidence_execution_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Execution Config"
+          },
+          "evidence_execution_config_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Execution Config Fingerprint"
+          },
+          "evidence_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Run Id"
+          },
+          "evidence_universe_symbols": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Universe Symbols",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -8153,6 +8517,11 @@
             "title": "Channels",
             "type": "array"
           },
+          "consecutive_failures": {
+            "default": 0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
           "custom_symbols": {
             "default": [],
             "items": {
@@ -8165,6 +8534,28 @@
             "title": "Id",
             "type": "integer"
           },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Zh"
+          },
           "last_evaluated_at": {
             "anyOf": [
               {
@@ -8175,6 +8566,33 @@
               }
             ],
             "title": "Last Evaluated At"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_run_status": {
+            "default": "NEVER_RUN",
+            "title": "Last Run Status",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
           },
           "last_summary_zh": {
             "anyOf": [
@@ -8191,11 +8609,88 @@
             "title": "Name Zh",
             "type": "string"
           },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
           "params": {
             "additionalProperties": true,
             "default": {},
             "title": "Params",
             "type": "object"
+          },
+          "scope_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Limit"
+          },
+          "scope_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Mode"
+          },
+          "snapshot_code_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Code Hash"
+          },
+          "snapshot_outdated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Outdated"
+          },
+          "snapshot_source_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Source Updated At"
+          },
+          "snapshot_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Status"
           },
           "source_kind": {
             "title": "Source Kind",
@@ -8208,6 +8703,33 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "strategy_source_available": {
+            "default": false,
+            "title": "Strategy Source Available",
+            "type": "boolean"
+          },
+          "strategy_source_code_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Source Code Hash"
+          },
+          "strategy_source_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Source Updated At"
           },
           "timeframe": {
             "title": "Timeframe",
@@ -8243,6 +8765,12 @@
       "EngineSubscriptionTestResponse": {
         "additionalProperties": true,
         "properties": {
+          "coverage": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Coverage",
+            "type": "object"
+          },
           "subscription": {
             "additionalProperties": true,
             "default": {},
@@ -8277,6 +8805,12 @@
           "universe_ref": {
             "title": "Universe Ref",
             "type": "string"
+          },
+          "universe_scope": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Universe Scope",
+            "type": "object"
           }
         },
         "required": [
@@ -8287,6 +8821,50 @@
           "summary_plain_zh"
         ],
         "title": "EngineSubscriptionTestResponse",
+        "type": "object"
+      },
+      "EngineSubscriptionTriggersResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "filters": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Filters",
+            "type": "object"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "triggers": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Triggers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "EngineSubscriptionTriggersResponse",
         "type": "object"
       },
       "EngineSubscriptionsListResponse": {
@@ -26260,7 +26838,7 @@
     },
     "/api/engine/backtest/portfolio": {
       "post": {
-        "description": "Run a fast synchronous multi-symbol portfolio backtest (capped at 35 symbols; larger pools use /api/jobs).",
+        "description": "Run a synchronous multi-symbol portfolio backtest on the frozen rule scope.",
         "operationId": "run_engine_portfolio_backtest_api_engine_backtest_portfolio_post",
         "requestBody": {
           "content": {
@@ -27507,6 +28085,50 @@
         ]
       }
     },
+    "/api/engine/portfolio/backtest": {
+      "post": {
+        "description": "Run a synchronous multi-symbol portfolio backtest on the frozen rule scope.",
+        "operationId": "run_engine_portfolio_backtest_api_engine_portfolio_backtest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "default": {},
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePortfolioBacktestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Engine Portfolio Backtest",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/portfolio/target-preview": {
       "post": {
         "description": "组合目标仓位预览：把策略权重过一遍唯一约束链，返回目标权重与被削减原因。\n\n只做计算，不下单、不写库；用于回答\"为什么最后是这个仓位\"。",
@@ -28231,6 +28853,91 @@
         ]
       }
     },
+    "/api/engine/signals/{signal_id}/markers": {
+      "get": {
+        "description": "Return causal chart markers from the canonical built-in-signal evaluator.",
+        "operationId": "get_engine_signal_markers_api_engine_signals__signal_id__markers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "signal_id",
+            "required": true,
+            "schema": {
+              "title": "Signal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "2y",
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 80,
+              "maximum": 240,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSignalMarkersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Signal Markers",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
     "/api/engine/sources": {
       "get": {
         "operationId": "list_engine_sources_api_engine_sources_get",
@@ -28520,6 +29227,7 @@
         ]
       },
       "patch": {
+        "description": "Update a subscription. Pass `refresh_strategy_snapshot: true` to explicitly upgrade\na condition-rule alert to the current strategy source version; ordinary edits never\nchange the frozen rule version.",
         "operationId": "patch_engine_subscription_api_engine_subscriptions__sub_id__patch",
         "parameters": [
           {
@@ -28610,6 +29318,117 @@
           }
         },
         "summary": "Test Engine Subscription",
+        "tags": [
+          "Unified Strategy & Signal Engine v5"
+        ]
+      }
+    },
+    "/api/engine/subscriptions/{sub_id}/triggers": {
+      "get": {
+        "description": "Query the triggers actually recorded for one subscription.\n\nCharts must read this instead of the global \"most recent 40 triggers\" list,\notherwise a busy account silently hides an older trigger that is still on screen.",
+        "operationId": "get_engine_subscription_triggers_api_engine_subscriptions__sub_id__triggers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sub_id",
+            "required": true,
+            "schema": {
+              "title": "Sub Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSubscriptionTriggersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Subscription Triggers",
         "tags": [
           "Unified Strategy & Signal Engine v5"
         ]
@@ -33506,7 +34325,7 @@
     },
     "/api/screener/scan": {
       "post": {
-        "description": "Filters the selected market/theme universe by 3D score, PE and sort order.\n\nHonesty guarantees (P0-04, P1-03, P1-08, P3-01):\n- Reads real market_cap / PE / PB from `scores.fundamentals_summary` with quote fallback;\n  missing values stay strictly `None` (never `0.0` / `$0`).\n- Crypto assets mark `valuation_applicable=False` and `pe_ratio=None, pb_ratio=None` (`N/A`).\n- Returns `all_items` alongside filtered `items` and top-5 `near_misses` so the UI can\n  re-sort, inspect excluded/near-miss candidates, or click \"查看全部\" in 0ms without re-scanning.",
+        "description": "Run the shared screener implementation synchronously for ordinary-size pools.",
         "operationId": "scan_stocks_api_screener_scan_post",
         "requestBody": {
           "content": {

@@ -72,7 +72,7 @@ def _bars(symbol, period=None, interval=None, closed_only=None, **kwargs):
         return []
     return [
         {
-            "date": "2026-12-04",
+            "date": f"2026-11-{day:02d}",
             "open": float(px),
             "high": float(px),
             "low": float(px),
@@ -80,6 +80,7 @@ def _bars(symbol, period=None, interval=None, closed_only=None, **kwargs):
             "volume": 1_000_000.0,
             "is_closed": True,
         }
+        for day in range(1, 21)
     ]
 
 

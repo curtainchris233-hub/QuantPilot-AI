@@ -38,6 +38,7 @@ export type PortfolioBacktestConfigPanelProps = {
   setStopLossPct: (value: number) => void;
   maxSymbols: number;
   setMaxSymbols: (value: number) => void;
+  declaredRuleScope: { mode: "limited"; limit: number } | { mode: "full"; limit: null } | null;
   customSymbolsText: string;
   setCustomSymbolsText: (value: string) => void;
   realisticCosts: boolean;
@@ -231,6 +232,7 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
     setStopLossPct,
     maxSymbols,
     setMaxSymbols,
+    declaredRuleScope,
     customSymbolsText,
     setCustomSymbolsText,
     realisticCosts,
@@ -440,7 +442,13 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
           title="进阶设置"
           open={advancedOpen}
           onToggle={() => setAdvancedOpen((v) => !v)}
-          summary={`上限 ${maxSymbols} 只 · 进化 ${maxTrials} 组`}
+          summary={`${
+            declaredRuleScope
+              ? declaredRuleScope.mode === "full"
+                ? "规则全量范围"
+                : `规则范围 ${declaredRuleScope.limit} 只`
+              : `上限 ${maxSymbols} 只`
+          } · 进化 ${maxTrials} 组`}
         />
         {advancedOpen ? (
           <div className="pb-1">
@@ -454,8 +462,29 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
                 className={INPUT}
               />
             </FieldRow>
-            <FieldRow label="标的数上限" hint="单次回测最多评估的标的数量；超过 35 只自动转后台异步任务">
-              <NumberStepper label="标的数上限" value={maxSymbols} min={2} max={120} onChange={setMaxSymbols} />
+            <FieldRow
+              label="标的数上限"
+              hint={
+                declaredRuleScope
+                  ? "该值由当前策略声明的扫描范围决定，回测、试算和提醒使用同一范围"
+                  : "仅用于没有内嵌扫描范围的旧策略；超过 35 只自动转后台异步任务"
+              }
+            >
+              {declaredRuleScope ? (
+                <span className="flex h-[30px] w-full items-center justify-end rounded-control border border-line bg-panelAlt px-2.5 text-label text-ink">
+                  {declaredRuleScope.mode === "full"
+                    ? "全量（超限明确拒绝）"
+                    : `规则内前 ${declaredRuleScope.limit} 只`}
+                </span>
+              ) : (
+                <NumberStepper
+                  label="标的数上限"
+                  value={maxSymbols}
+                  min={2}
+                  max={200}
+                  onChange={setMaxSymbols}
+                />
+              )}
             </FieldRow>
             <FieldRow label="自定义股票" hint="留空则使用上方股票池；多个代码用逗号分隔">
               <input

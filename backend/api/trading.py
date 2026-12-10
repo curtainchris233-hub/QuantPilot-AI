@@ -326,8 +326,11 @@ def api_list_shadow_sessions():
     response_model_exclude_unset=True,
 )
 def api_create_shadow_session(payload: Dict[str, Any] = Body(...)):
-    from trading.shadow_engine import create_shadow_session
+    from trading.shadow_engine import create_shadow_session, find_reusable_shadow_session
     try:
+        existing = find_reusable_shadow_session(payload)
+        if existing is not None:
+            return {"status": "EXISTING", "session": existing}
         return {"status": "CREATED", "session": create_shadow_session(payload)}
     except (InvalidSymbolError, ValueError) as exc:
         raise HTTPException(status_code=400, detail={"code": "INVALID_SHADOW", "message": str(exc)}) from exc

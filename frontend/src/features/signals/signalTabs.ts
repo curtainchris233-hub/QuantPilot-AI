@@ -306,6 +306,8 @@ export function labelOutcomeStatusZh(status?: string | null): {
 export function labelDataQualityZh(quality?: string | null): { label: string; tone: Tone } {
   const q = String(quality || "").trim().toUpperCase();
   if (q === "VERIFIED") return { label: "数据已校验", tone: "positive" };
+  if (q === "SERVER_MARKET_DATA") return { label: "服务端行情 · 已核验", tone: "positive" };
+  if (q === "CLIENT_OVERRIDE") return { label: "客户端测试行情 · 仅供研究", tone: "caution" };
   if (q === "PARTIAL") return { label: "数据部分可用", tone: "caution" };
   if (q === "MISSING" || q === "UNAVAILABLE") return { label: "数据不可用", tone: "negative" };
   return { label: "数据质量未标注", tone: "neutral" };

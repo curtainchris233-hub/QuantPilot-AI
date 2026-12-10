@@ -12,15 +12,39 @@ export type DslRuleSeed = {
   topN?: number;
   rebalance?: DslRebalance;
   weightScheme?: DslWeightScheme;
+  scopeMode?: "limited" | "full";
+  scopeLimit?: number;
   rawSourceCode?: string;
   parseWarnings?: string[];
 };
+
+export type DeclaredDslScope =
+  | { mode: "limited"; limit: number }
+  | { mode: "full"; limit: null };
 
 const VALID_REBALANCE = new Set<DslRebalance>(["weekly", "monthly", "daily"]);
 const VALID_WEIGHT = new Set<DslWeightScheme>(["equal", "inverse_vol", "score_weighted"]);
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+export function parseDeclaredDslScope(sourceCode: string): DeclaredDslScope | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(sourceCode);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(parsed)) return null;
+
+  const mode = String(parsed.scope_mode || "").trim().toLowerCase();
+  if (mode === "full") return { mode: "full", limit: null };
+  if (mode && mode !== "limited") return null;
+
+  const rawLimit = Number(parsed.scope_limit ?? 35);
+  if (!Number.isInteger(rawLimit) || rawLimit < 1) return null;
+  return { mode: "limited", limit: rawLimit };
 }
 
 /**
@@ -132,6 +156,26 @@ export function parseSavedDslRuleSeed(
     (typeof spec.name_zh === "string" && spec.name_zh.trim()) ||
     "";
 
+  const rawScopeMode = String(spec.scope_mode ?? "").trim().toLowerCase();
+  let scopeMode: "limited" | "full" | undefined;
+  if (rawScopeMode === "full") {
+    scopeMode = "full";
+  } else if (rawScopeMode === "limited") {
+    scopeMode = "limited";
+  } else if (rawScopeMode) {
+    warnings.push(`未识别的扫描范围模式 scope_mode（${rawScopeMode}），将按默认限定范围处理。`);
+  }
+  const rawScopeLimit = spec.scope_limit;
+  let scopeLimit: number | undefined;
+  if (rawScopeLimit !== undefined && rawScopeLimit !== null && rawScopeLimit !== "") {
+    const parsedLimit = Number(rawScopeLimit);
+    if (Number.isInteger(parsedLimit) && parsedLimit >= 1) {
+      scopeLimit = parsedLimit;
+    } else {
+      warnings.push(`未识别的扫描范围上限 scope_limit（${String(rawScopeLimit)}），请手动确认。`);
+    }
+  }
+
   return {
     sourceId: src.id,
     nameZh: resolvedName,
@@ -141,6 +185,8 @@ export function parseSavedDslRuleSeed(
     topN,
     rebalance,
     weightScheme,
+    scopeMode,
+    scopeLimit,
     rawSourceCode: rawCode,
     parseWarnings: warnings.length > 0 ? warnings : undefined,
   };
@@ -154,8 +200,10 @@ export function buildDslSpecObject(params: {
   topN: number;
   rebalance: DslRebalance;
   weightScheme: DslWeightScheme;
+  scopeMode?: "limited" | "full";
+  scopeLimit?: number;
 }): Record<string, unknown> {
-  return {
+  const spec: Record<string, unknown> = {
     name_zh: params.nameZh,
     universe: params.universe,
     filter: params.filter,
@@ -164,4 +212,9 @@ export function buildDslSpecObject(params: {
     rebalance: params.rebalance,
     weight_scheme: params.weightScheme,
   };
+  if (params.scopeMode) spec.scope_mode = params.scopeMode;
+  if (params.scopeMode === "limited" && typeof params.scopeLimit === "number") {
+    spec.scope_limit = params.scopeLimit;
+  }
+  return spec;
 }

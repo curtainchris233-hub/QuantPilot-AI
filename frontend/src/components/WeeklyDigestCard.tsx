@@ -12,6 +12,7 @@ import {
 import { readSavedBaseCurrency, saveBaseCurrency, type DisplayCurrency } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
 import { useViewer } from "@/lib/viewer";
+import { MIN_WIN_RATE_SAMPLES, formatWinRateText } from "@/features/signals/signalTabs";
 import { BriefMarkdown } from "@/components/BriefMarkdown";
 import { InfoTip, useToast } from "@/components/motion";
 import {
@@ -339,7 +340,11 @@ export function WeeklyDigestCard() {
               </div>
               <div className="mt-0.5 text-nano text-muted">
                 闭环 {data.journal.closed_roundtrips_7d} 笔 · 胜率{" "}
-                {data.journal.win_rate_pct != null ? `${data.journal.win_rate_pct.toFixed(1)}%` : "—"} · 滑点{" "}
+                {formatWinRateText(
+                  data.journal.win_rate_pct,
+                  data.journal.closed_roundtrips_total,
+                ) ?? `样本不足（<${MIN_WIN_RATE_SAMPLES} 笔，累计 ${data.journal.closed_roundtrips_total} 笔）`}{" "}
+                · 滑点{" "}
                 {data.journal.avg_slippage_bps != null
                   ? `${data.journal.avg_slippage_bps >= 0 ? "+" : ""}${data.journal.avg_slippage_bps.toFixed(1)}bps`
                   : "—"}
@@ -347,15 +352,28 @@ export function WeeklyDigestCard() {
             </div>
 
             <div className="rounded-subcard border border-line/70 bg-panelAlt/55 px-3.5 py-2.5">
-              <div className="text-nano text-muted">信号校准 · 影子盘优胜劣汰</div>
+              <div className="text-nano text-muted">自动多标的舰队 · 单标会话分口径</div>
               <div className="mt-1 text-body font-bold text-ink">
-                Brier{" "}
-                {data.signals.brier_score != null ? data.signals.brier_score.toFixed(3) : "待积累"}
+                {data.shadow.fleet?.status === "AVAILABLE" ? (
+                  <>
+                    舰队运行 {data.shadow.fleet.running_count ?? "—"}/
+                    {data.shadow.fleet.fleet_count ?? "—"}
+                  </>
+                ) : (
+                  "舰队状态暂不可读"
+                )}
               </div>
               <div className="mt-0.5 text-nano text-muted">
-                存活 {data.shadow.running_count} · 可晋级{" "}
-                <strong className="text-positive">{data.shadow.graduation_ready_count}</strong> · 淘汰{" "}
-                <strong className="text-negative">{data.shadow.killed_count}</strong>
+                单标会话运行 {data.shadow.single_symbol?.running_count ?? data.shadow.running_count} · 可晋级{" "}
+                <strong className="text-positive">
+                  {data.shadow.single_symbol?.graduation_ready_count ?? data.shadow.graduation_ready_count}
+                </strong>{" "}
+                · 淘汰{" "}
+                <strong className="text-negative">
+                  {data.shadow.single_symbol?.killed_count ?? data.shadow.killed_count}
+                </strong>
+                {" · "}Brier{" "}
+                {data.signals.brier_score != null ? data.signals.brier_score.toFixed(3) : "待积累"}
               </div>
             </div>
           </div>

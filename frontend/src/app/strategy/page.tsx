@@ -16,7 +16,7 @@ import { normalizeSymbolInput } from "@/lib/format";
 import { AiStrategyCopilotPanel, type StrategyCreateMode } from "@/components/AiStrategyCopilotPanel";
 import { ByokTriggerButton } from "@/components/ByokLocalVaultCard";
 import { MotionPanel } from "@/components/motion";
-import { Badge, Button, LoadingBlock, PageHead, Pill, SegmentedTabs } from "@/components/ui";
+import { Badge, Button, LoadingBlock, Notice, PageHead, Pill, SegmentedTabs } from "@/components/ui";
 import {
   StrategyValidationFlow,
   type ValidationStep,
@@ -24,7 +24,10 @@ import {
 } from "@/features/strategy/StrategyValidationFlow";
 import { TaskStatePill, type BacktestTaskState } from "@/features/strategy/StrategyBacktestPanels";
 import { DENSE_TABLE, type LabTab } from "@/features/strategy/strategyHelpers";
-import { useStrategyLabState } from "@/features/strategy/useStrategyLabState";
+import {
+  shadowSessionStatusLabel,
+  useStrategyLabState,
+} from "@/features/strategy/useStrategyLabState";
 
 const AsyncJobsDrawer = dynamic(
   () => import("@/components/AsyncJobsDrawer").then((m) => m.AsyncJobsDrawer),
@@ -131,6 +134,8 @@ function StrategyLabInner() {
     showAdvanced,
     setShowAdvanced,
     result,
+    singleRequest,
+    singleRequestIsStale,
     filledDefaults,
     wfSplits,
     setWfSplits,
@@ -143,6 +148,7 @@ function StrategyLabInner() {
     fillingWatchlist,
     watchGroups,
     deployingShadow,
+    shadowLaunch,
     jobsDrawerOpen,
     setJobsDrawerOpen,
     syncModalOpen,
@@ -183,6 +189,40 @@ function StrategyLabInner() {
   const wfStep = stepStatusOf(wfState.state);
   const execPayload = commonExecPayload();
   const costAssumptionSummary = `手续费 ${execPayload.commission}/笔 · 滑点 ${(execPayload.slippage_pct * 100).toFixed(2)}%`;
+  const resultHeaderSymbol =
+    tab === "single" ? normalizeSymbolInput(singleRequest?.symbol || form.symbol) : form.symbol;
+  const resultHeaderPeriod = tab === "single" ? singleRequest?.period || form.period : form.period;
+  const resultCostAssumptionSummary =
+    tab === "single" && singleRequest
+      ? `手续费 ${singleRequest.commission ?? 1}/笔 · 滑点 ${((singleRequest.slippage_pct ?? 0) * 100).toFixed(2)}%`
+      : costAssumptionSummary;
+  const launchedShadow = shadowLaunch.state === "ready" ? shadowLaunch.data : null;
+  const paperStepStatus: ValidationStepStatus =
+    deployingShadow || shadowLaunch.state === "loading"
+      ? "running"
+      : shadowLaunch.state === "error"
+        ? "failed"
+        : launchedShadow?.status === "RUNNING"
+          ? "active"
+          : launchedShadow?.status === "PAUSED"
+            ? "paused"
+            : launchedShadow?.status === "KILLED_BY_MORTALITY"
+              ? "failed"
+              : launchedShadow
+                ? "done"
+                : "pending";
+  const paperStepDetail =
+    shadowLaunch.state === "error"
+      ? shadowLaunch.error
+      : launchedShadow
+        ? `${shadowSessionStatusLabel(launchedShadow.status)} · ${launchedShadow.name}`
+        : deployingShadow
+          ? "正在创建并回查云端影子盘会话"
+          : "回测通过后可投入自动影子盘（模拟，不碰真钱）";
+  const paperStepHref =
+    launchedShadow
+      ? `/trading?tab=shadow&session=${launchedShadow.id}`
+      : "/trading?tab=shadow";
 
   const singleSteps: ValidationStep[] = [
     {
@@ -198,7 +238,7 @@ function StrategyLabInner() {
       status: backtestStep,
       detail:
         result.state === "ready"
-          ? `${form.symbol} · ${result.data.trades?.length ?? 0} 笔成交（历史模拟，非实盘）`
+          ? `${singleRequest?.symbol || result.data.request.symbol} · ${result.data.trades?.length ?? 0} 笔成交（历史模拟，非实盘）`
           : result.state === "error"
             ? result.error
             : result.state === "loading"
@@ -223,9 +263,9 @@ function StrategyLabInner() {
     {
       key: "paper",
       label: "模拟交易",
-      status: deployingShadow ? "running" : "pending",
-      detail: "回测通过后可投入自动影子盘（模拟，不碰真钱）",
-      onSelect: () => router.push("/trading"),
+      status: paperStepStatus,
+      detail: paperStepDetail,
+      onSelect: () => router.push(paperStepHref),
     },
   ];
 
@@ -400,19 +440,30 @@ function StrategyLabInner() {
                   <Pill tone="caution">历史模拟 · 非实盘业绩</Pill>
                 </h2>
                 <span className="text-nano text-muted">
-                  标的：<span className="num text-inkSoft">{form.symbol}</span> · 区间{" "}
-                  <span className="num text-inkSoft">{form.period}</span> ·{" "}
-                  <span className="num text-inkSoft">{costAssumptionSummary}</span>
+                  标的：<span className="num text-inkSoft">{resultHeaderSymbol}</span> · 区间{" "}
+                  <span className="num text-inkSoft">{resultHeaderPeriod}</span> ·{" "}
+                  <span className="num text-inkSoft">{resultCostAssumptionSummary}</span>
                 </span>
               </div>
               <MotionPanel panelKey={tab} className="space-y-3">
+                {tab === "single" && singleRequestIsStale && singleRequest ? (
+                  <Notice tone="warn" title="当前表单已修改，下方结果仍是上一次运行快照">
+                    下图与绩效仍对应{" "}
+                    <strong className="num text-ink">
+                      {singleRequest.symbol} · {singleRequest.strategy_id} · {singleRequest.period}
+                    </strong>
+                    。请重新运行后再比较新标的、策略或风控参数，避免把旧结果误读成新配置的结果。
+                  </Notice>
+                ) : null}
                 {tab === "single" || tab === "walk_forward" || tab === "batch" ? (
                   <StrategyDiagnosticsTabs
                     tab={tab}
-                    symbol={form.symbol}
-                    period={form.period}
-                    costSummary={costAssumptionSummary}
+                    symbol={resultHeaderSymbol}
+                    period={resultHeaderPeriod}
+                    costSummary={resultCostAssumptionSummary}
                     result={result}
+                    singleRequest={singleRequest}
+                    shadowSession={launchedShadow}
                     filledDefaults={filledDefaults}
                     wfState={wfState}
                     batchState={batchState}

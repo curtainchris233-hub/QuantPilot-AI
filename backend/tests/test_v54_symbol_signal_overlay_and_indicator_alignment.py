@@ -10,9 +10,14 @@ import json
 import math
 from datetime import date, timedelta
 from typing import Any, Dict, List
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from engine.dsl_compiler import compile_strategy_dsl
+from engine.evidence_provenance import build_strategy_evidence_envelope
+from engine.factors import record_research_trial
+from engine.risk_overlay import RiskOverlayConfig
 from main import app
 
 
@@ -130,29 +135,80 @@ def test_formal_signals_symbol_filter_and_replay_cutoff_isolation():
         },
         ensure_ascii=False,
     )
+    compiled = compile_strategy_dsl(dsl_code)
+    oos = {
+        "total_return_pct": 18.4,
+        "sharpe_ratio": 1.25,
+        "max_drawdown_pct": 9.2,
+        "trade_count": 42,
+        "dsr_pct": 95.0,
+        "pbo": 0.21,
+        "stress_2x_return_pct": 4.6,
+        "lookahead_flips": 0,
+    }
+    holdout = {
+        "total_return_pct": 7.6,
+        "sharpe_ratio": 1.05,
+        "max_drawdown_pct": 5.4,
+        "trade_count": 22,
+    }
+    dataset_scope_fingerprint = f"scope-{compiled.code_hash[:26]}"
+    evidence_config = {
+        "config_version": 1,
+        "initial_capital": 100000.0,
+        "interval": "1d",
+    }
+    evidence = record_research_trial(
+        run_kind="EVOLUTION_SEARCH",
+        name_zh="V54 服务端准入证据",
+        kind="dsl_cross_section",
+        code_hash=compiled.code_hash,
+        universe_ref="group:02｜半导体与存储",
+        dataset_fingerprint=dataset_scope_fingerprint,
+        holdout_window_key=f"v54-formal-evidence|{uuid4()}",
+        holdout_unsealed=True,
+        status="SUCCEEDED",
+        metrics=build_strategy_evidence_envelope(
+            kind="dsl_cross_section",
+            code_hash=compiled.code_hash,
+            params={},
+            interval="1d",
+            oos_metrics=oos,
+            holdout_metrics=holdout,
+            full_metrics=oos,
+            dataset_scope_fingerprint=dataset_scope_fingerprint,
+            dataset_content_fingerprint="c" * 64,
+            data_source="SERVER_MARKET_DATA",
+            data_as_of="2026-01-30",
+            evidence_config=evidence_config,
+            execution_config={
+                "config_version": 1,
+                "kind": "dsl_cross_section",
+                "interval": "1d",
+                "initial_capital": 100000.0,
+                "max_single_weight": 0.35,
+                "stop_loss_pct": None,
+                "realistic_costs": True,
+                "cost_multiplier": 1.0,
+                "warmup_bars": 30,
+                "rebalance": "weekly",
+                "top_n": 1,
+                "weight_scheme": "equal",
+                "risk_overlay": RiskOverlayConfig().to_dict(),
+                "benchmark_symbol": "QQQ",
+            },
+            universe_symbols=["NVDA", "AVGO", "AMD"],
+        ),
+    )
+    assert evidence["experiment_uid"], evidence
     r_ver = client.post(
         "/api/engine/versions",
         json={
             "kind": "dsl_cross_section",
             "name_zh": "V54图表信号叠加测试策略",
             "source_code": dsl_code,
-            # Phase 0：正式提醒要求服务端可复核的完整证据。
-            "metrics_oos": {
-                "total_return_pct": 18.4,
-                "sharpe_ratio": 1.25,
-                "max_drawdown_pct": 9.2,
-                "trade_count": 42,
-                "dsr_pct": 95.0,
-                "pbo": 0.21,
-                "stress_2x_return_pct": 4.6,
-                "lookahead_flips": 0,
-            },
-            "metrics_holdout": {
-                "total_return_pct": 7.6,
-                "sharpe_ratio": 1.05,
-                "max_drawdown_pct": 5.4,
-                "trade_count": 22,
-            },
+            # 正式提醒要求服务端可复核的完整证据。
+            "evidence_run_id": evidence["experiment_uid"],
         },
     )
     assert r_ver.status_code == 200, r_ver.text

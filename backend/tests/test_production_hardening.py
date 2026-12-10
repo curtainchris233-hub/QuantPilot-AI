@@ -31,6 +31,7 @@ from trading.execution_service import (
     update_risk_policy,
 )
 from trading.journal import get_trade_journal
+import trading.execution_service as execution_service_module
 from trading.protections import (
     evaluate_low_profit_symbol_guard,
     evaluate_protections,
@@ -52,6 +53,7 @@ from trading.risk_guard import RiskGuard
 def _clean_hardening_tables(monkeypatch, tmp_path):
     monkeypatch.setenv("QUANTPILOT_VAULT_KEY_PATH", str(tmp_path / "hardening_vault.key"))
     monkeypatch.delenv("QUANTPILOT_MASTER_KEY", raising=False)
+    monkeypatch.setattr(execution_service_module, "_estimate_20d_adv", lambda symbol: 10_000_000.0)
     ensure_trading_tables()
     ensure_bot_tables()
     db = SessionLocal()
@@ -253,6 +255,62 @@ def test_graduated_drawdown_halving_gross_exposure_and_adv(monkeypatch):
     assert res_halved["order"]["status"] == "FILLED"
     assert res_halved["order"]["quantity"] == 5.0  # automatically halved from 10 -> 5!
     assert res_halved["risk_evaluation"]["size_multiplier"] == 0.5
+
+
+def test_order_intent_ignores_client_adv_and_fails_closed_without_server_liquidity(monkeypatch):
+    monkeypatch.setattr(
+        execution_service_module.gateway,
+        "get_quote",
+        lambda sym, force_refresh=False: {
+            "symbol": sym,
+            "canonical_symbol": sym,
+            "price": 100.0,
+            "quality_status": "REALTIME",
+            "status": "OK",
+            "currency": "USD",
+            "market": "us_equity",
+        },
+    )
+    monkeypatch.setattr(execution_service_module, "_estimate_20d_adv", lambda symbol: 100.0)
+
+    forged_adv = submit_order_intent(
+        {
+            "client_order_id": "ADV-CLIENT-FORGED",
+            "symbol": "AAPL",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "quantity": 10,
+            "reference_price": 100.0,
+            "stop_loss_price": 95.0,
+            "avg_daily_volume": 10_000_000_000,
+        }
+    )
+    assert forged_adv["order"]["status"] == "RISK_REJECTED"
+    adv_check = next(
+        c for c in forged_adv["risk_evaluation"]["checks"] if c["rule"] == "max_adv_pct"
+    )
+    assert adv_check["passed"] is False
+    assert "10.00%" in adv_check["detail"]
+
+    monkeypatch.setattr(execution_service_module, "_estimate_20d_adv", lambda symbol: None)
+    missing_adv = submit_order_intent(
+        {
+            "client_order_id": "ADV-SERVER-MISSING",
+            "symbol": "MSFT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "quantity": 10,
+            "reference_price": 100.0,
+            "stop_loss_price": 95.0,
+            "avg_daily_volume": 10_000_000_000,
+        }
+    )
+    assert missing_adv["order"]["status"] == "RISK_REJECTED"
+    missing_check = next(
+        c for c in missing_adv["risk_evaluation"]["checks"] if c["rule"] == "max_adv_pct"
+    )
+    assert missing_check["passed"] is False
+    assert "无法验证流动性" in missing_check["detail"]
 
 
 def test_stale_pending_expiry_and_venue_order_reconciliation():
