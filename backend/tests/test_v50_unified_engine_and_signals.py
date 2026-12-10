@@ -790,8 +790,11 @@ def test_engine_and_screener_http_endpoints():
     r_uni = client.get("/api/screener/universe")
     assert r_uni.status_code == 200
     uni_body = r_uni.json()
-    assert uni_body["watchlist_total"] >= 700
-    assert len(uni_body["watchlist_groups"]) >= 19
+    # 选股池与个人自选必须一致：不再把系统目录当作个人自选总数
+    personal_wl = client.get("/api/workbench/watchlist").json()
+    personal_groups = client.get("/api/workbench/watchlist/groups").json()
+    assert uni_body["watchlist_total"] == personal_wl["count"]
+    assert len(uni_body["watchlist_groups"]) == len(personal_groups["groups"])
 
     r_comp = client.post(
         "/api/engine/compile",

@@ -145,7 +145,7 @@ export function SignalDetailPanel({
     ? emailConfigured
       ? `云端邮件通道已就绪${canAccessPrivate && emailStatus.recipients_masked?.length ? ` · 收件 ${emailStatus.recipients_masked[0]}` : ""}`
       : "尚未配置邮件推送密钥，仅在站内记录"
-    : "邮件通道待配置（可在系统设置接入）";
+    : "通知通道状态未知（本次未读取，可在系统设置核对）";
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col">

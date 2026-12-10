@@ -339,20 +339,6 @@ def _normalize_watchlist_entry(raw: Dict[str, Any], now_iso: Optional[str] = Non
     return _copy_provenance_fields(entry, raw)
 
 
-_DEFAULT_SEED_TEMPLATE: Optional[List[Dict[str, Any]]] = None
-
-
-def _seed_default_items() -> List[Dict[str, Any]]:
-    global _DEFAULT_SEED_TEMPLATE
-    now_iso = datetime.now(timezone.utc).isoformat()
-    if _DEFAULT_SEED_TEMPLATE is None:
-        _DEFAULT_SEED_TEMPLATE = [
-            _normalize_watchlist_entry(item, now_iso=now_iso)
-            for item in DEFAULT_STARTER_WATCHLIST
-        ]
-    return [{**item, "added_at": now_iso} for item in _DEFAULT_SEED_TEMPLATE]
-
-
 def _load_watchlist_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
     """Read + normalize the persisted watchlist on an existing session (no writes, no seeding commit).
 
@@ -384,7 +370,9 @@ def _load_watchlist_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional
                     seen.add(entry["canonical_symbol"])
                     items.append(entry)
             return items, True, parsed.get("updated_at")
-    return _seed_default_items(), False, None
+    # 首次使用没有自选就是空：系统核心池 ≠ 个人自选。
+    # 需要示例/完整目录时走显式 `merge_default_watchlist_catalog`，不在这里自动播种。
+    return [], False, None
 
 
 _WATCHLIST_CACHE_TTL_SECONDS = 300.0
@@ -528,17 +516,15 @@ def _load_watchlist_pg_projected_slice(
             },
         ).fetchone()
         if row is None or not bool(row[0]):
-            seeded = _seed_default_items()
-            sliced = seeded[eff_offset : eff_offset + eff_limit]
             return {
-                "items": sliced,
-                "count": len(seeded),
-                "total_count": len(seeded),
-                "loaded_count": len(sliced),
+                "items": [],
+                "count": 0,
+                "total_count": 0,
+                "loaded_count": 0,
                 "offset": eff_offset,
                 "limit": eff_limit,
-                "next_offset": eff_offset + len(sliced),
-                "has_more": (eff_offset + len(sliced)) < len(seeded),
+                "next_offset": eff_offset,
+                "has_more": False,
                 "pending_count": 0,
                 "persisted": False,
                 "updated_at": None,
@@ -638,7 +624,7 @@ def get_watchlist_page(offset: int = 0, limit: Optional[int] = None) -> Dict[str
 
 
 def get_watchlist() -> Dict[str, Any]:
-    """Load persisted personal multi-market watchlist (seeding defaults on first read)."""
+    """Load persisted personal multi-market watchlist (empty until the user adds or imports items)."""
     key = _watchlist_cache_key()
     now_mono = time.monotonic()
     with _watchlist_cache_lock:
@@ -664,13 +650,7 @@ def get_watchlist() -> Dict[str, Any]:
         return result
     except Exception as exc:
         logger.warning("Failed to load personal_watchlist: %s", exc)
-        items = _seed_default_items()
-        return {
-            "items": items,
-            "count": len(items),
-            "persisted": False,
-            "updated_at": None,
-        }
+        return {"items": [], "count": 0, "persisted": False, "updated_at": None}
     finally:
         db.close()
 
@@ -867,13 +847,8 @@ def _load_groups_state(db: Any) -> Tuple[List[Dict[str, Any]], bool, Optional[st
                     if norm:
                         groups.append(norm)
             return groups, True, parsed.get("updated_at")
-    now_iso = datetime.now(timezone.utc).isoformat()
-    seeded = [
-        g
-        for g in (_normalize_group_record(raw, now_iso=now_iso) for raw in DEFAULT_STARTER_GROUPS)
-        if g
-    ]
-    return seeded, False, None
+    # 首次使用没有个人分组就是空；系统目录分组只在显式导入时创建。
+    return [], False, None
 
 
 def _load_custom_groups_raw() -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
@@ -883,13 +858,7 @@ def _load_custom_groups_raw() -> Tuple[List[Dict[str, Any]], bool, Optional[str]
         return _load_groups_state(db)
     except Exception as exc:
         logger.warning("Failed to load personal_watchlist_groups: %s", exc)
-        now_iso = datetime.now(timezone.utc).isoformat()
-        seeded = [
-            g
-            for g in (_normalize_group_record(raw, now_iso=now_iso) for raw in DEFAULT_STARTER_GROUPS)
-            if g
-        ]
-        return seeded, False, None
+        return [], False, None
     finally:
         db.close()
 
@@ -2700,7 +2669,7 @@ def warmup_workbench_quotes() -> Dict[str, Any]:
     try:
         wl_items = get_watchlist().get("items") or []
     except Exception:
-        wl_items = _seed_default_items()
+        wl_items = []
     top_wl = [
         it["canonical_symbol"]
         for it in wl_items
@@ -2935,13 +2904,12 @@ def _load_pulse_pg_single_roundtrip(
             return None
         row_exists = bool(row[0])
         if not row_exists:
-            seeded = _seed_default_items()
-            wl_data: Dict[str, Any] = {
-                "items": seeded,
-                "count": len(seeded),
-                "total_count": len(seeded),
-                "loaded_count": len(seeded),
-                "next_offset": len(seeded),
+            wl_data = {
+                "items": [],
+                "count": 0,
+                "total_count": 0,
+                "loaded_count": 0,
+                "next_offset": 0,
                 "has_more": False,
                 "pending_count": 0,
                 "persisted": False,
@@ -3036,13 +3004,14 @@ def _load_pulse_db_bundle(
 ) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], Dict[str, Any]]:
     """Load watchlist window, holdings, and earnings radar over ONE single DB session."""
     if public_only:
-        wl_items = _seed_default_items()
+        # 公开访客没有个人自选：返回空，不用 708 只系统目录冒充「我的自选」。
+        wl_items: List[Dict[str, Any]] = []
         wl_data: Dict[str, Any] = {
             "items": wl_items,
-            "count": len(wl_items),
-            "total_count": len(wl_items),
-            "loaded_count": len(wl_items),
-            "next_offset": len(wl_items),
+            "count": 0,
+            "total_count": 0,
+            "loaded_count": 0,
+            "next_offset": 0,
             "has_more": False,
             "pending_count": 0,
             "persisted": False,

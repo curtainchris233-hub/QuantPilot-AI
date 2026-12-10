@@ -287,6 +287,8 @@ describe("Browser-local BYOK vault & visitor local storage", () => {
   it("saves BYOK keys locally, manages visitor watchlist, and exports redacted backups by default", () => {
     expect(hasActiveMarketByok()).toBe(false);
     expect(hasActiveLlmByok()).toBe(false);
+    // 首次访问没有自选就是空：不得用演示标的冒充「我的自选」。
+    expect(readVisitorWatchlist()).toEqual([]);
 
     saveByokVault({
       marketProvider: "twelvedata",
@@ -311,7 +313,7 @@ describe("Browser-local BYOK vault & visitor local storage", () => {
     expect(hasActiveMarketByok()).toBe(false);
 
     const restored = importVisitorLocalBundle(redacted);
-    expect(restored.watchlistCount).toBeGreaterThanOrEqual(8);
+    expect(restored.watchlistCount).toBe(1);
     expect(restored.keysImported).toBe(false);
   });
 

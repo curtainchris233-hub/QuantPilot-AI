@@ -20,6 +20,7 @@ import {
   labelOpportunityStatusZh,
   matchesSignalScope,
   resolvePrimarySignalTab,
+  resolveNotificationChannelState,
   resolveSignalDirection,
   resolveSignalScope,
   signalScopeToParam,
@@ -289,5 +290,41 @@ describe("信号中心 · 通知状态与统计口径真实性", () => {
       label: "客户端测试行情 · 仅供研究",
       tone: "caution",
     });
+  });
+});
+
+describe("通知状态只认后端通道事实", () => {
+  it("未配置外发通道显示仅站内归档，不写云端就绪", () => {
+    const state = resolveNotificationChannelState({
+      status: "unconfigured",
+      label_zh: "未配置外发通知通道（仅站内归档）",
+    });
+    expect(state.label).toBe("仅站内归档");
+    expect(state.configured).toBe(false);
+    expect(state.label).not.toContain("就绪");
+  });
+
+  it("确实配置了通道才显示已配置外发", () => {
+    const state = resolveNotificationChannelState({
+      status: "healthy",
+      label_zh: "已就绪 1 路外发通知通道",
+    });
+    expect(state.label).toBe("已配置外发");
+    expect(state.configured).toBe(true);
+  });
+
+  it("健康接口读取失败时是状态未知，不能默认就绪或待配置", () => {
+    const state = resolveNotificationChannelState(
+      { status: "healthy", label_zh: "已就绪 1 路外发通知通道" },
+      "网络请求失败",
+    );
+    expect(state.label).toBe("状态未知");
+    expect(state.configured).toBeNull();
+    expect(state.detail).toContain("网络请求失败");
+  });
+
+  it("没有通知通道子系统时也是未知", () => {
+    expect(resolveNotificationChannelState(undefined).label).toBe("状态未知");
+    expect(resolveNotificationChannelState(undefined).configured).toBeNull();
   });
 });

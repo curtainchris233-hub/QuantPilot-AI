@@ -778,7 +778,11 @@ def evaluate_symbol_trade_laws(payload: Dict[str, Any]) -> Dict[str, Any]:
     finally:
         db.close()
 
-    equity = _num(payload.get("equity")) or float(ctx.get("current_equity") or 100_000.0)
+    # 账户权益缺失或为 0 时不再用 10 万美元顶替：传给法则层 0，由坏数据法则 fail-closed。
+    raw_equity = _num(payload.get("equity"))
+    if raw_equity is None:
+        raw_equity = _num(ctx.get("current_equity"))
+    equity = float(raw_equity) if raw_equity is not None and raw_equity > 0 else 0.0
 
     # 2. Gather market metrics (or use caller-injected `metrics` / `bars` for deterministic tests)
     if isinstance(payload.get("metrics"), dict):

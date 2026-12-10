@@ -842,16 +842,20 @@ def _build_subsystems_v2(
         except Exception:
             pass
 
+    tz_label = {"Asia/Shanghai": "北京时间", "America/New_York": "美东时间", "UTC": "UTC"}.get(
+        report_tz, report_tz
+    )
+    schedule_zh = f"每日 {send_time}（{tz_label}）"
     if runtime_mode == "local_research":
         rep_entry = {
             "key": "daily_report_scheduler",
             "status": "disabled",
-            "label_zh": "本地研究模式已禁用云端 08:00 日报调度",
+            "label_zh": f"本地研究模式已禁用云端日报调度（计划 {schedule_zh}）",
             "last_success_at": None,
             "freshness_seconds": None,
             "data_freshness": "not_applicable",
             "error": None,
-            "next_action_zh": "每日 08:00 BJT 日报由云端单权威 Worker 定时生成与投递。",
+            "next_action_zh": f"{schedule_zh} 日报由云端单权威 Worker 定时生成与投递。",
             "blocks_operations": False,
             "details": {"enabled": False, "send_time": send_time, "timezone": report_tz},
         }
@@ -864,14 +868,14 @@ def _build_subsystems_v2(
             r_next = "请先恢复数据库连接。"
         elif not report_enabled:
             r_status, r_fresh, r_label, r_err = "disabled", "not_applicable", "定时日报外发已在设置中关闭", None
-            r_next = "如需恢复每日 08:00 自动外发，请在设置中开启日报调度。"
+            r_next = f"如需恢复{schedule_zh}自动外发，请在设置中开启日报调度。"
         elif rep_latest and rep_latest.status == "FAILED":
             r_status, r_fresh, r_label, r_err = "degraded", "stale", "最近一次日报调度执行失败", rep_latest.error_detail
             r_next = "请查看投递记录并手动触发重试（保持稳定幂等键）。"
         elif rep_latest and rep_latest.status in ("OK", "DEGRADED"):
             r_status = "healthy" if rep_latest.status == "OK" else "degraded"
             r_fresh = "fresh" if (rep_age is not None and rep_age <= 129_600) else "stale"
-            r_label = "08:00 BJT 日报调度正常" if r_status == "healthy" else "日报调度已运行但存在数据降级"
+            r_label = f"{schedule_zh} 日报调度正常" if r_status == "healthy" else "日报调度已运行但存在数据降级"
             r_err = rep_latest.error_detail if r_status != "healthy" else None
             r_next = None if r_status == "healthy" else "请核对当日数据覆盖缺口。"
         else:

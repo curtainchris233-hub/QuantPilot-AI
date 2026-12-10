@@ -45,8 +45,10 @@ import {
   deriveOverviewStats,
   deriveStrategyOptions,
   filterSignalsByDirection,
+  resolveNotificationChannelState,
   useAutopilotStatus,
   useSignalBars,
+  useSignalHealth,
   useSignalLedger,
   useSignalOverview,
   useSignalQuote,
@@ -134,6 +136,15 @@ function SignalCenterContent() {
     deploymentId: deploymentFilter,
   });
   const autopilot = useAutopilotStatus();
+  const health = useSignalHealth();
+  const notification = useMemo(
+    () =>
+      resolveNotificationChannelState(
+        health.data?.subsystems_v2?.notification_channels,
+        health.errorMessage,
+      ),
+    [health.data, health.errorMessage],
+  );
 
   const stats = useMemo(() => deriveOverviewStats(overview.data), [overview.data]);
   const strategyOptions = useMemo(
@@ -299,7 +310,7 @@ function SignalCenterContent() {
         </div>
         <div className="flex items-center gap-2">
           <span className="num text-nano text-muted">
-            {refreshedAt ? `账本更新 ${refreshedAt}` : "账本更新时间未知"}
+            {refreshedAt ? `影子盘评估 ${refreshedAt}` : "影子盘评估时间未知"}
           </span>
           <Button href="/trading" variant="ghost" size="sm">
             前往模拟盘 ›
@@ -335,6 +346,7 @@ function SignalCenterContent() {
         loading={overview.loading && !overview.data}
         ledgerError={overview.errorMessage}
         autopilotError={autopilot.errorMessage}
+        notification={notification}
         scope={scope}
         onSelectScope={changeScope}
       />
@@ -422,7 +434,7 @@ function SignalCenterContent() {
                     value={reportMode}
                     onChange={handleReportModeChange}
                     items={[
-                      { id: "daily", label: "每日 08:00 实战早晚报" },
+                      { id: "daily", label: "每日实战早晚报" },
                       { id: "weekly", label: "每周复盘归因周报" },
                     ]}
                   />

@@ -214,7 +214,7 @@ function ShadowAutopilotCockpitImpl({
       toast({
         tone: "success",
         title: sendTestNow ? "邮件提醒已加密保存并发送测试信" : "邮件提醒配置已加密保存",
-        description: res.message_plain_zh || "交易机会提醒与每日 08:00 早报已立即生效。",
+        description: res.message_plain_zh || "交易机会提醒与每日早报已立即生效。",
       });
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "保存邮件配置失败";
@@ -375,7 +375,7 @@ function ShadowAutopilotCockpitImpl({
           </div>
           <div className="rounded-subcard border border-line bg-panelSolid p-3">
             <div className="text-nano text-muted">双轨防骚扰机制</div>
-            <div className="mt-1 text-label font-semibold text-ink">精选机会/止损即时推 + 08:00 早报</div>
+            <div className="mt-1 text-label font-semibold text-ink">精选机会/止损即时推 + 每日早报</div>
             <div className="mt-0.5 text-nano text-muted">
               弱势行情直说「管住手」，同一信号绝不重复轰炸
             </div>

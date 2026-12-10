@@ -186,8 +186,8 @@ def build_public_workbench_bootstrap(refresh: bool = False) -> Dict[str, Any]:
     import database
     from data_gateway.gateway import gateway
     from intelligence.workbench_service import (
+        DEFAULT_STARTER_WATCHLIST,
         _load_earnings_radar,
-        _seed_default_items,
         get_workbench_pulse,
     )
 
@@ -199,7 +199,15 @@ def build_public_workbench_bootstrap(refresh: bool = False) -> Dict[str, Any]:
             return dict(cached)
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    public_radar_syms = [it["canonical_symbol"] for it in _seed_default_items() if not it.get("pending")][:120]
+    # 公开快照的雷达范围用系统目录，不读取、也不冒充任何访客的「我的自选」。
+    public_radar_syms = list(
+        dict.fromkeys(
+            str(it.get("canonical_symbol") or it.get("symbol") or "").strip().upper()
+            for it in DEFAULT_STARTER_WATCHLIST
+            if isinstance(it, dict) and not it.get("pending")
+        )
+    )[:120]
+    public_radar_syms = [sym for sym in public_radar_syms if sym]
 
     def _load_bootstrap_pg_single_roundtrip() -> Optional[tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]]:
         """Fetch daily_brief + earnings + autopilot + formal_signals in ONE compact PostgreSQL SQL CTE."""

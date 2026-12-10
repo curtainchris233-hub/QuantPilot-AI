@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import Link from "next/link";
 import { ArrowLeftRight, Binoculars, Info, Radio, ShieldAlert } from "lucide-react";
-import type { SignalScope } from "./signalTabs";
+import type { NotificationChannelState, SignalScope } from "./signalTabs";
 
 type StatsInput = {
   formalActive: number | null;
@@ -20,6 +20,7 @@ type StatsInput = {
   loading: boolean;
   ledgerError: string | null;
   autopilotError: string | null;
+  notification: NotificationChannelState;
   scope: SignalScope;
   onSelectScope: (scope: SignalScope) => void;
 };
@@ -117,6 +118,7 @@ export function SignalStatsCards({
   loading,
   ledgerError,
   autopilotError,
+  notification,
   scope,
   onSelectScope,
 }: StatsInput) {
@@ -183,7 +185,7 @@ export function SignalStatsCards({
       >
         <Link
           href="/settings?tab=notifications"
-          title="查看邮件、Webhook 与每日 08:00 早报投递回执状态；点击前往系统设置管理通知通道。"
+          title={`${notification.detail || "查看通知通道状态"}；点击前往系统设置管理通知通道。`}
           className="flex min-w-0 items-center gap-2 rounded-[8px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
           <span
@@ -197,7 +199,7 @@ export function SignalStatsCards({
         </Link>
         <div className="flex min-w-0 items-end justify-between gap-2">
           <span className="text-[20px] font-bold leading-none text-ink">
-            {autopilotError ? "待配置" : "云端就绪"}
+            {notification.label}
           </span>
           <span className="min-w-0 truncate text-right text-nano leading-tight text-muted">
             {latestWatermarkDate ? `水位 ${latestWatermarkDate}` : tradeSub()}

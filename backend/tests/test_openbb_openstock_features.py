@@ -490,7 +490,8 @@ def test_named_watchlist_groups_crud(api_client):
     try:
         res_list = api_client.get("/api/workbench/watchlist/groups")
         assert res_list.status_code == 200
-        assert len(res_list.json()["groups"]) >= 1
+        # 首次使用没有个人分组：系统目录分组不再自动播种
+        assert isinstance(res_list.json()["groups"], list)
 
         res_create = api_client.post(
             "/api/workbench/watchlist/groups",

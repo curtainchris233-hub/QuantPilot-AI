@@ -1517,6 +1517,13 @@ def test_t1_f17_05_frontend_honesty_labels_eod_and_measured_v2(e2e_helpers):
     stock_code = _strip_ts_comments(
         (e2e_helpers.REPO_ROOT / "frontend" / "src" / "app" / "stock" / "[symbol]" / "page.tsx").read_text(encoding="utf-8")
     )
+    # V2.0 HOME-01: 整页状态改为「每市场独立判定」，EOD 的显式文案与映射移到
+    # homeTruthfulness.ts（有独立单测），页面必须真的调用它，否则仍算缺 EOD 诚实标注。
+    home_truthfulness_code = _strip_ts_comments(
+        (e2e_helpers.REPO_ROOT / "frontend" / "src" / "features" / "home" / "homeTruthfulness.ts").read_text(
+            encoding="utf-8"
+        )
+    )
 
     eod_key_re = re.compile(r"""(?:['"]EOD['"]|\bEOD)\s*:""")
     assert eod_key_re.search(ui_code), "ui.tsx QUALITY_LABEL must explicitly map EOD"
@@ -1537,8 +1544,12 @@ def test_t1_f17_05_frontend_honesty_labels_eod_and_measured_v2(e2e_helpers):
             re.search(r"""\bTrustPanel\b""", page_code)
             or (re.search(r"""\bWorkbenchBottomRow\b""", page_code) and re.search(r"""\bTrustPanel\b""", bottom_row_code))
             or re.search(r"""quality\.has\(\s*['"]EOD['"]\s*\)""", page_code)
+            or (
+                re.search(r"""\bsummarizeMarketStatuses\b|\bmarketStatusPhrase\b""", page_code)
+                and eod_key_re.search(home_truthfulness_code)
+            )
         ), "page.tsx must render TrustPanel or explicit EOD quality honesty badge"
-        page_before_trust = page_code + "\n" + helpers_code
+        page_before_trust = page_code + "\n" + helpers_code + "\n" + home_truthfulness_code
         page_trust = _strip_ts_comments(trust_panel_path.read_text(encoding="utf-8"))
     assert eod_key_re.search(page_before_trust), "workbench QUALITY_META must explicitly map EOD"
     assert re.search(r"""(?:['"]EOD['"]|\bEOD)\s*:|===\s*['"]EOD['"]|\.EOD\b""", page_trust), (
