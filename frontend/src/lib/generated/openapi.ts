@@ -929,8 +929,11 @@ export interface components {
       count: number;
       expired_count?: number;
       formal_active_count?: number;
+      has_more?: boolean;
       items?: Array<components["schemas"]["EngineFormalSignalItemResponse"]>;
       lifecycle_counts?: Record<string, number>;
+      limit?: number;
+      offset?: number;
       posterior_stats?: Record<string, unknown>;
       research_active_count?: number;
       scope_total_count?: number;
@@ -938,6 +941,7 @@ export interface components {
       status_counts?: Record<string, number>;
       timezone_policy_zh?: string | null;
       today_new_count?: number;
+      total_count?: number;
       valid_now_count?: number;
       [key: string]: unknown;
     };
@@ -7305,12 +7309,14 @@ export interface operations {
     parameters: {
       path?: never;
       query?: {
+        action?: string | null;
         as_of?: string | null;
         before_or_on_date?: string | null;
         classification?: string | null;
         deployment_id?: number | null;
         limit?: number;
         market?: string | null;
+        offset?: number;
         opportunity_status?: string | null;
         symbol?: string | null;
       };

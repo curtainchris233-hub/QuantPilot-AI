@@ -1550,6 +1550,8 @@ def get_engine_formal_signals(
     symbol: Optional[str] = Query(None, description="Filter by symbol code (e.g. NVDA, 0700.HK)"),
     before_or_on_date: Optional[str] = Query(None, description="Causal replay cutoff YYYY-MM-DD"),
     deployment_id: Optional[int] = Query(None),
+    action: Optional[str] = Query(None, description="Comma separated actions (ENTRY,INCREASE,REDUCE,EXIT,RISK_STOP)"),
+    offset: int = Query(0, ge=0),
     limit: int = Query(80, ge=1, le=200),
     as_of: Optional[str] = Query(
         None,
@@ -1573,6 +1575,8 @@ def get_engine_formal_signals(
         symbol=symbol,
         before_or_on_date=before_or_on_date,
         deployment_id=deployment_id,
+        actions=action,
+        offset=offset,
         limit=limit,
         as_of=parsed_as_of,
     )

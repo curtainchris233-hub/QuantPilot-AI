@@ -2315,6 +2315,8 @@ def list_formal_signals_ledger(
     symbol: Optional[str] = None,
     before_or_on_date: Optional[str] = None,
     deployment_id: Optional[int] = None,
+    actions: Optional[str] = None,
+    offset: int = 0,
     limit: int = 80,
     as_of: Optional[datetime] = None,
     db: Any = None,
@@ -2343,6 +2345,10 @@ def list_formal_signals_ledger(
             base_q = base_q.filter(EngineFormalSignal.deployment_id == int(deployment_id))
 
         q = base_q
+        if actions and actions.strip().upper() != "ALL":
+            wanted = [a.strip().upper() for a in actions.split(",") if a.strip()]
+            if wanted:
+                q = q.filter(EngineFormalSignal.action.in_(wanted))
         if opportunity_status and opportunity_status.upper() != "ALL":
             if opportunity_status.upper() == "ACTIVE_OR_NEW":
                 q = q.filter(EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE")))
@@ -2351,7 +2357,14 @@ def list_formal_signals_ledger(
 
         from sqlalchemy import func as _sa_func
 
-        rows = q.order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc()).limit(limit).all()
+        filtered_total_count = int(q.count())
+        eff_offset = max(0, int(offset or 0))
+        rows = (
+            q.order_by(EngineFormalSignal.bar_date.desc(), EngineFormalSignal.id.desc())
+            .offset(eff_offset)
+            .limit(limit)
+            .all()
+        )
         scope_groups = (
             base_q.with_entities(
                 EngineFormalSignal.market,
@@ -2451,6 +2464,10 @@ def list_formal_signals_ledger(
         items = [serialize_formal_signal(r, vers.get(r.version_id), deps.get(r.deployment_id)) for r in rows]
         return {
             "count": len(items),
+            "total_count": filtered_total_count,
+            "offset": eff_offset,
+            "limit": int(limit),
+            "has_more": eff_offset + len(items) < filtered_total_count,
             "scope_total_count": int(scope_total_count),
             "formal_active_count": int(formal_active),
             "research_active_count": int(research_active),

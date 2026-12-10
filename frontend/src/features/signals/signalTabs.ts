@@ -495,6 +495,15 @@ export function deriveOverviewStats(
   };
 }
 
+/** 方向筛选 → 后端 action 参数（服务端分页时必须在后端过滤）。 */
+export function actionsQueryForDirection(direction: SignalDirectionFilter): string | null {
+  if (direction === "LONG") return "ENTRY,INCREASE";
+  if (direction === "REDUCE") return "REDUCE";
+  if (direction === "EXIT") return "EXIT";
+  if (direction === "RISK") return "RISK_STOP";
+  return null;
+}
+
 /** 方向筛选：完全落在后端 action 字段上，不引入新的分类。 */
 export function filterSignalsByDirection<T extends LedgerSignalLike>(
   items: readonly T[] | null | undefined,

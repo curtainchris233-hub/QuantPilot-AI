@@ -17,8 +17,10 @@ import { useResource, type UseResourceResult } from "@/hooks/useResource";
 import {
   SIGNAL_DETAIL_INTERVALS,
   SIGNAL_LEDGER_LIMIT,
+  actionsQueryForDirection,
   classificationQueryForScope,
   type SignalDetailInterval,
+  type SignalDirectionFilter,
   type SignalMarketFilter,
   type SignalScope,
   type SignalStatusFilter,
@@ -37,6 +39,10 @@ export type SignalLedgerParams = {
   market: SignalMarketFilter;
   status: SignalStatusFilter;
   deploymentId: number | null;
+  /** 服务端分页：当前页从 offset 开始，limit 为本页条数。 */
+  direction?: SignalDirectionFilter;
+  offset?: number;
+  limit?: number;
 };
 
 /**
@@ -49,6 +55,7 @@ export function useSignalLedger(
   options: { enabled?: boolean } = {},
 ): UseResourceResult<EngineFormalSignalsListResponse> {
   const classification = classificationQueryForScope(params.scope);
+  const action = actionsQueryForDirection(params.direction ?? "ALL");
   return useResource<EngineFormalSignalsListResponse>({
     queryKey: [
       "signals",
@@ -58,6 +65,9 @@ export function useSignalLedger(
         status: params.status,
         market: params.market,
         deploymentId: params.deploymentId,
+        action,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? SIGNAL_LEDGER_LIMIT,
       },
     ],
     queryFn: async () =>
@@ -66,7 +76,9 @@ export function useSignalLedger(
         opportunity_status: params.status,
         market: params.market === "ALL" ? undefined : params.market,
         deployment_id: params.deploymentId ?? undefined,
-        limit: SIGNAL_LEDGER_LIMIT,
+        action: action ?? undefined,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? SIGNAL_LEDGER_LIMIT,
       }),
     freshness: "standard",
     enabled: options.enabled !== false,

@@ -482,6 +482,10 @@ class EngineFormalSignalItemResponse(FlexibleSchema):
 
 class EngineFormalSignalsListResponse(FlexibleSchema):
     count: int
+    total_count: int = 0
+    offset: int = 0
+    limit: int = 80
+    has_more: bool = False
     scope_total_count: int = 0
     formal_active_count: int = 0
     research_active_count: int = 0

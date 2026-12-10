@@ -26,7 +26,6 @@ import { MotionPanel } from "@/components/motion";
 import {
   SIGNAL_TABS,
   clampPage,
-  matchesSignalScope,
   resolvePrimarySignalTab,
   resolveSignalScope,
   signalScopeToParam,
@@ -41,10 +40,8 @@ import { SignalStatsCards } from "@/features/signals/SignalStatsCards";
 import { SignalLedgerList } from "@/features/signals/SignalLedgerList";
 import { SignalDetailPanel } from "@/features/signals/SignalDetailPanel";
 import {
-  SIGNAL_LEDGER_LIMIT,
   deriveOverviewStats,
   deriveStrategyOptions,
-  filterSignalsByDirection,
   resolveNotificationChannelState,
   useAutopilotStatus,
   useSignalBars,
@@ -134,6 +131,9 @@ function SignalCenterContent() {
     market: marketFilter,
     status: statusFilter,
     deploymentId: deploymentFilter,
+    direction: directionFilter,
+    offset: Math.max(0, (pageState - 1) * pageSize),
+    limit: pageSize,
   });
   const autopilot = useAutopilotStatus();
   const health = useSignalHealth();
@@ -158,36 +158,25 @@ function SignalCenterContent() {
   );
 
   // 口径二次校验：风险提醒必须落在后端真实 action=RISK_STOP 上，正式/研究观察不得被前端改写。
-  const scopedItems = useMemo(
-    () =>
-      rawItems.filter((item) =>
-        matchesSignalScope(item.classification, item.action, scope),
-      ),
-    [rawItems, scope],
-  );
-
-  const filteredItems = useMemo(
-    () => filterSignalsByDirection(scopedItems, directionFilter),
-    [scopedItems, directionFilter],
-  );
-
-  const total = filteredItems.length;
+  // 服务端已完成分类/方向/状态/市场过滤与分页：这里只展示当前页，不再对已加载集合切片。
+  const pagedItems = rawItems;
+  const total = typeof ledger.data?.total_count === "number" ? ledger.data.total_count : 0;
   const page = clampPage(pageState, pageSize, total);
-  const pagedItems = useMemo(
-    () => filteredItems.slice((page - 1) * pageSize, page * pageSize),
-    [filteredItems, page, pageSize],
-  );
 
   const selected = useMemo(() => {
-    if (pagedItems.length === 0) return filteredItems[0] || null;
+    if (pagedItems.length === 0) return null;
     const hit = pagedItems.find((item) => item.signal_uid === selectedUid);
-    return hit || pagedItems[0] || null;
-  }, [filteredItems, pagedItems, selectedUid]);
+    return hit || pagedItems[0];
+  }, [pagedItems, selectedUid]);
+
+  useEffect(() => {
+    if (page !== pageState) setPageState(page);
+  }, [page, pageState]);
 
   const quote = useSignalQuote(selected?.symbol ?? null);
   const bars = useSignalBars(selected?.symbol ?? null, detailInterval);
 
-  const truncated = rawItems.length >= SIGNAL_LEDGER_LIMIT;
+  const listTruncated = false;
 
   /* ------------------------------ URL 同步 ---------------------------- */
 
@@ -420,7 +409,7 @@ function SignalCenterContent() {
                 onPageSizeChange={setPageSize}
                 selectedUid={selected?.signal_uid ?? null}
                 onSelect={(signal) => setSelectedUid(signal.signal_uid)}
-                truncated={truncated}
+                truncated={listTruncated}
                 updatedAt={watermark}
               />
             ) : null}
