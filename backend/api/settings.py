@@ -1258,6 +1258,11 @@ def _collect_health_snapshot(request: Request) -> Dict[str, Any]:
         "db_table_count": db_table_count,
         "db_schema_version": db_schema_version,
         "data_version": db_data_version,
+        "build": {
+            "backend_git_sha": (os.environ.get("GIT_COMMIT_SHA") or "local").strip() or "local",
+            "backend_version": settings.APP_VERSION,
+            "db_schema_version": db_schema_version,
+        },
         "environment": settings.ENVIRONMENT,
         "runtime_mode": runtime_mode,
         "database_connected": db_ok,
