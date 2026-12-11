@@ -519,6 +519,8 @@ def test_signal_expiry_registered_in_worker_and_github_actions():
     assert '"scheduled_time": slot' in workflow
     assert "SLOT_ISO" in workflow
     assert "deduplicated" in workflow
+    # 过期任务与行情刷新解耦：前面的步骤失败也必须跑（否则"接入了"等于没接入）。
+    assert "        if: always()\n" in workflow.split("Daily signal expiry (Cloud/GHA task)", 1)[1]
 
 
 def test_tv_legacy_events_are_marked_not_collected(closure_env):

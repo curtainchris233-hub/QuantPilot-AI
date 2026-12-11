@@ -238,6 +238,8 @@ jobs:
           PY
 
       - name: Daily signal expiry (Cloud/GHA task)
+        # 过期扫描与行情刷新互不依赖：即使前面的快照同步失败，也要把当天的过期信号处理掉。
+        if: always()
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL || 'https://quantpilot-backend-production.up.railway.app' }}
           INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
