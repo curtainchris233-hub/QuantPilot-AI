@@ -62,7 +62,9 @@ def _local_lake_available() -> bool:
     return bool(manifests) and bool(bars)
 
 
-pytestmark = pytest.mark.skipif(
+# S2 CI 门收窄（docs/audit/35）：只给真正依赖本机数据湖的用例打 per-test skip；
+# 合成反例/守卫不依赖数据湖，干净 CI 继续运行（t38 G1）。
+_requires_local_lake = pytest.mark.skipif(
     not _local_lake_available(),
     reason="需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4",
 )
@@ -211,6 +213,7 @@ def _rewrite_live(store: LocalMarketStore, interval: str, version: str, *, mutat
 # ---------------------------------------------------------------------------
 # 1) 真实数据：refresh 后 ≥2 条读取 live；formal 由 S2-C 准入决定
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_real_refreshed_1h_at_least_two_serve_live(real_env):
     store = real_env["store"]
     live = []
@@ -235,6 +238,7 @@ def test_real_refreshed_1h_at_least_two_serve_live(real_env):
         assert snap["allow_formal_signals"] is False
 
 
+@_requires_local_lake
 def test_real_nvda_still_archived(real_env):
     store = real_env["store"]
     snap = store.query_snapshot("NVDA", interval="1h", adjustment="raw")
@@ -251,6 +255,7 @@ def test_real_nvda_still_archived(real_env):
     assert snap["allow_formal_signals"] is False
 
 
+@_requires_local_lake
 def test_real_history_retention_and_isolated_registrations(real_env):
     store = real_env["store"]
     rows = _manifest_rows(store)
@@ -296,8 +301,11 @@ def test_shared_lake_write_blocked_and_root_guard():
     assert not target.exists()
 
 
-def test_register_apply_on_shared_root_requires_flag(real_env):
-    store = real_env["store"]
+def test_register_apply_on_shared_root_requires_flag(monkeypatch):
+    # 合成守卫：不依赖数据湖内容，只验证共享湖上的 apply 被拒绝（干净 CI 也应运行）。
+    shared_root = BACKEND_DIR / "data" / "r2_local" / "market_parquet"
+    store = LocalMarketStore(explicit_root=shared_root)
+    monkeypatch.setattr(store, "resolve_parquet_root", lambda: shared_root)
     with pytest.raises(RuntimeError, match="SHARED_PARQUET_ROOT_FORBIDDEN"):
         register_orphan_live_partitions(store=store, report={"orphan_live_partitions": []}, apply=True)
 
@@ -461,6 +469,7 @@ def test_register_orphans_only_for_manifestless_identity(isolated_store):
 # ---------------------------------------------------------------------------
 # 5) 接口层：BTC 正式可用、NVDA 归档披露
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_api_refreshed_btc_formal_and_nvda_archive(real_env, monkeypatch):
     import api.market as market_api
     from data_gateway.gateway import gateway

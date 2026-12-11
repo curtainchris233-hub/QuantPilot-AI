@@ -72,7 +72,9 @@ def _local_lake_available() -> bool:
     return bool(manifests) and bool(bars)
 
 
-pytestmark = pytest.mark.skipif(
+# S2 CI 门收窄（docs/audit/35）：只给真正依赖本机数据湖的用例打 per-test skip；
+# 合成反例/守卫不依赖数据湖，干净 CI 继续运行（t38 G1）。
+_requires_local_lake = pytest.mark.skipif(
     not _local_lake_available(),
     reason="需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4",
 )
@@ -258,6 +260,7 @@ def real_env(tmp_path_factory):
 # ---------------------------------------------------------------------------
 # 1) 真实数据：准入矩阵（非法/警告/合法）
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_s2d_real_admission_matrix(real_env):
     expected = {
         ("NVDA", "1h"): ("WARN", False),
@@ -302,6 +305,7 @@ def test_s2d_real_admission_matrix(real_env):
     assert {"INSUFFICIENT_HISTORY", "CLOSED_BEFORE_BAR_END"} <= set(hk4["admission"]["reason_codes"])
 
 
+@_requires_local_lake
 def test_s2d_real_formal_eligible_bars_remove_warn_bars(real_env):
     snap = real_env["store"].query_snapshot("SPY", interval="1h", adjustment="raw")
     bars = snap["bars"]
@@ -318,6 +322,7 @@ def test_s2d_real_formal_eligible_bars_remove_warn_bars(real_env):
 # ---------------------------------------------------------------------------
 # 2) NVDA 1h：读取 = manifest 归档；live 版本回退被识别
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_s2d_nvda_1h_archive_matches_manifest_and_detects_live_regression(real_env):
     import pyarrow.parquet as pq
 
@@ -351,6 +356,7 @@ def test_s2d_nvda_1h_archive_matches_manifest_and_detects_live_regression(real_e
     assert {str(r["dataset_version"]) for r in live_rows} == {live_version}
 
 
+@_requires_local_lake
 def test_s2d_real_reconcile_has_no_formal_leak_and_reports_orphans(real_env):
     store = real_env["store"]
     report = reconcile_snapshots(store)
@@ -371,6 +377,7 @@ def test_s2d_real_reconcile_has_no_formal_leak_and_reports_orphans(real_env):
 # ---------------------------------------------------------------------------
 # 3) 1d 新鲜度：以最后已收盘交易日为准，stale 明确
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_s2d_freshness_uses_last_closed_session(real_env):
     store = real_env["store"]
     db_path = real_env["db_path"]
@@ -395,6 +402,7 @@ def test_s2d_freshness_uses_last_closed_session(real_env):
     assert db_fresh["is_stale"] is True and db_fresh["missed_bars"] >= 1
 
 
+@_requires_local_lake
 def test_s2d_bars_endpoint_exposes_stale_and_last_closed(real_env, monkeypatch):
     import api.market as market_api
     from data_gateway.gateway import gateway
@@ -601,6 +609,7 @@ def test_s2d_write_path_quarantines_bad_series(isolated_store):
 # ---------------------------------------------------------------------------
 # 7) 接口层：真实 payload 的 422 与披露字段
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_s2d_snapshot_api_rejects_real_quarantined_series(real_env, monkeypatch):
     from fastapi import HTTPException
 
@@ -616,6 +625,7 @@ def test_s2d_snapshot_api_rejects_real_quarantined_series(real_env, monkeypatch)
     assert "INTERVAL_MISMATCH" in str(exc.value.detail)
 
 
+@_requires_local_lake
 def test_s2d_snapshot_api_discloses_admission_and_freshness(real_env, monkeypatch):
     import api.market as market_api
     from data_gateway.gateway import gateway

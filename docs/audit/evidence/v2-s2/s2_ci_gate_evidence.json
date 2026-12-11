@@ -1,0 +1,217 @@
+{
+  "generated_at_utc": "2026-12-11T13:11:23.619480+00:00",
+  "pr": {
+    "merge_commit": "7e3402b",
+    "merge_parents": [
+      "9ee527fcf7042c4936052efca6034061b9b6b0c6",
+      "a2af309ecdcd2c67982b06f189f3cbcdc22a2d7b"
+    ],
+    "tip": "a2af309",
+    "gate_commit": "a2af309",
+    "base_for_diff": "9ee527f"
+  },
+  "gate_commit_numstat": [
+    "37\t0\tbackend/tests/test_s2d_independent_verification.py",
+    "37\t0\tbackend/tests/test_s2e2_f1_reverification.py",
+    "37\t0\tbackend/tests/test_s2e_f1_independent_verification.py"
+  ],
+  "gate_block_sha256_prefix": {
+    "tests/test_s2d_independent_verification.py": "9e0192870b95642c",
+    "tests/test_s2e_f1_independent_verification.py": "9e0192870b95642c",
+    "tests/test_s2e2_f1_reverification.py": "9e0192870b95642c"
+  },
+  "pr_diff_files": [
+    "backend/api/market.py",
+    "backend/backtest/closed_bars.py",
+    "backend/backtest/engine.py",
+    "backend/data_gateway/closed_bars.py",
+    "backend/data_gateway/gateway.py",
+    "backend/data_gateway/maintenance.py",
+    "backend/data_gateway/series_admission.py",
+    "backend/storage/local_market_store.py",
+    "backend/storage/manifest_reconcile.py",
+    "backend/strategy_lab/factors.py",
+    "backend/sync/service.py",
+    "backend/tests/test_s2c_data_admission.py",
+    "backend/tests/test_s2d_independent_verification.py",
+    "backend/tests/test_s2e2_f1_reverification.py",
+    "backend/tests/test_s2e_f1_independent_verification.py",
+    "backend/trading/ai_veto.py",
+    "backend/trading/portfolio_diagnostics.py",
+    "backend/trading/trade_laws.py",
+    "backend/trend/service.py",
+    "docs/audit/26_V2.1_S2_data_fix.md",
+    "docs/audit/27_V2.1_S2_data_verification.md",
+    "docs/audit/29_V2.1_S2_F1_verification.md",
+    "docs/audit/30_V2.1_S2_F1_reverification.md",
+    "docs/audit/evidence/v2-s2/run_data_audit.py",
+    "docs/audit/evidence/v2-s2/run_s2d_verification.py",
+    "docs/audit/evidence/v2-s2/run_s2e2_f1_reverification.py",
+    "docs/audit/evidence/v2-s2/run_s2e_f1_verification.py",
+    "docs/audit/evidence/v2-s2/s2b_data_audit_evidence.json",
+    "docs/audit/evidence/v2-s2/s2d_verification_evidence.json",
+    "docs/audit/evidence/v2-s2/s2e2_f1_reverification_evidence.json",
+    "docs/audit/evidence/v2-s2/s2e_f1_verification_evidence.json"
+  ],
+  "merge_first_parent_files": [
+    "backend/api/market.py",
+    "backend/backtest/closed_bars.py",
+    "backend/backtest/engine.py",
+    "backend/data_gateway/closed_bars.py",
+    "backend/data_gateway/gateway.py",
+    "backend/data_gateway/maintenance.py",
+    "backend/data_gateway/series_admission.py",
+    "backend/storage/local_market_store.py",
+    "backend/storage/manifest_reconcile.py",
+    "backend/strategy_lab/factors.py",
+    "backend/sync/service.py",
+    "backend/tests/test_s2c_data_admission.py",
+    "backend/tests/test_s2d_independent_verification.py",
+    "backend/tests/test_s2e2_f1_reverification.py",
+    "backend/tests/test_s2e_f1_independent_verification.py",
+    "backend/trading/ai_veto.py",
+    "backend/trading/portfolio_diagnostics.py",
+    "backend/trading/trade_laws.py",
+    "backend/trend/service.py",
+    "docs/audit/26_V2.1_S2_data_fix.md",
+    "docs/audit/27_V2.1_S2_data_verification.md",
+    "docs/audit/29_V2.1_S2_F1_verification.md",
+    "docs/audit/30_V2.1_S2_F1_reverification.md",
+    "docs/audit/evidence/v2-s2/run_data_audit.py",
+    "docs/audit/evidence/v2-s2/run_s2d_verification.py",
+    "docs/audit/evidence/v2-s2/run_s2e2_f1_reverification.py",
+    "docs/audit/evidence/v2-s2/run_s2e_f1_verification.py",
+    "docs/audit/evidence/v2-s2/s2b_data_audit_evidence.json",
+    "docs/audit/evidence/v2-s2/s2d_verification_evidence.json",
+    "docs/audit/evidence/v2-s2/s2e2_f1_reverification_evidence.json",
+    "docs/audit/evidence/v2-s2/s2e_f1_verification_evidence.json"
+  ],
+  "merge_second_parent_files": [],
+  "gate_unit_checks": {
+    "real_lake": true,
+    "simulate_env": false,
+    "missing_db": false,
+    "missing_parquet": false,
+    "empty_tables": false,
+    "reason": "需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4"
+  },
+  "local_modes": {
+    "lake": {
+      "exit": 0,
+      "stdout": "...............................                                          [100%]\n=========================== short test summary info ============================\nPASSED tests/test_s2d_independent_verification.py::test_s2d_real_admission_matrix\nPASSED tests/test_s2d_independent_verification.py::test_s2d_real_formal_eligible_bars_remove_warn_bars\nPASSED tests/test_s2d_independent_verification.py::test_s2d_nvda_1h_archive_matches_manifest_and_detects_live_regression\nPASSED tests/test_s2d_independent_verification.py::test_s2d_real_reconcile_has_no_formal_leak_and_reports_orphans\nPASSED tests/test_s2d_independent_verification.py::test_s2d_freshness_uses_last_closed_session\nPASSED tests/test_s2d_independent_verification.py::test_s2d_bars_endpoint_exposes_stale_and_last_closed\nPASSED tests/test_s2d_independent_verification.py::test_s2d_counterexample_daily_as_4h_blocked\nPASSED tests/test_s2d_independent_verification.py::test_s2d_counterexample_future_closed_bar_blocked\nPASSED tests/test_s2d_independent_verification.py::test_s2d_counterexample_version_regression_and_orphan\nPASSED tests/test_s2d_independent_verification.py::test_s2d_write_path_quarantines_bad_series\nPASSED tests/test_s2d_independent_verification.py::test_s2d_snapshot_api_rejects_real_quarantined_series\nPASSED tests/test_s2d_independent_verification.py::test_s2d_snapshot_api_discloses_admission_and_freshness\nPASSED tests/test_s2e_f1_independent_verification.py::test_refreshed_1h_series_serve_live_and_record_formal_status\nPASSED tests/test_s2e_f1_independent_verification.py::test_nvda_1h_still_serves_archive_and_bad_live_not_used\nPASSED tests/test_s2e_f1_independent_verification.py::test_history_not_deleted_and_orphans_reported\nPASSED tests/test_s2e_f1_independent_verification.py::test_same_content_alias_serves_live_and_enters_formal\nPASSED tests/test_s2e_f1_independent_verification.py::test_content_change_with_rollback_version_still_falls_back\nPASSED tests/test_s2e_f1_independent_verification.py::test_multi_year_partitions_do_not_false_positive\nPASSED tests/test_s2e_f1_independent_verification.py::test_write_selfcheck_fails_on_divergent_live\nPASSED tests/test_s2e_f1_independent_verification.py::test_v1_writer_is_not_application_code_but_offpath_artifact_exists\nPASSED tests/test_s2e_f1_independent_verification.py::test_api_refreshed_btc_formal_and_nvda_archive\nPASSED tests/test_s2e2_f1_reverification.py::test_real_refreshed_1h_at_least_two_serve_live\nPASSED tests/test_s2e2_f1_reverification.py::test_real_nvda_still_archived\nPASSED tests/test_s2e2_f1_reverification.py::test_real_history_retention_and_isolated_registrations\nPASSED tests/test_s2e2_f1_reverification.py::test_shared_lake_write_blocked_and_root_guard\nPASSED tests/test_s2e2_f1_reverification.py::test_register_apply_on_shared_root_requires_flag\nPASSED tests/test_s2e2_f1_reverification.py::test_alias_same_content_serves_live\nPASSED tests/test_s2e2_f1_reverification.py::test_consecutive_orphan_live_writes_never_served_as_formal\nPASSED tests/test_s2e2_f1_reverification.py::test_overwrite_failure_restores_previous_partition_bytes\nPASSED tests/test_s2e2_f1_reverification.py::test_register_orphans_only_for_manifestless_identity\nPASSED tests/test_s2e2_f1_reverification.py::test_api_refreshed_btc_formal_and_nvda_archive\n31 passed in 11.17s\n",
+      "stderr": "<repo-root>/backend/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+      "counts": {
+        "passed": 31,
+        "skipped": 0
+      }
+    },
+    "no_lake": {
+      "exit": 0,
+      "stdout": "sssssssssssssssssssssssssssssss                                          [100%]\n=========================== short test summary info ============================\nSKIPPED [1] tests/test_s2d_independent_verification.py:261: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:305: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:321: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:354: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:374: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:398: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:423: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:461: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:527: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:572: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:604: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2d_independent_verification.py:619: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:220: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:248: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:267: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:300: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:329: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:354: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:380: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:412: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e_f1_independent_verification.py:441: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:214: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:238: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:254: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:287: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:299: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:308: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:331: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:363: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:439: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\nSKIPPED [1] tests/test_s2e2_f1_reverification.py:464: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4\n31 skipped in 0.88s\n",
+      "stderr": "<repo-root>/backend/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\". Set it to \"fixture-scope\" to keep the current behavior.\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n",
+      "counts": {
+        "skipped": 31
+      },
+      "skip_reason_present": true
+    }
+  },
+  "clean_ci": {
+    "pre_gate": {
+      "rev": "a2af309^",
+      "exit": 1,
+      "counts": {
+        "failed": 17,
+        "passed": 14
+      },
+      "passed_names": [
+        "test_alias_same_content_serves_live",
+        "test_consecutive_orphan_live_writes_never_served_as_formal",
+        "test_content_change_with_rollback_version_still_falls_back",
+        "test_multi_year_partitions_do_not_false_positive",
+        "test_overwrite_failure_restores_previous_partition_bytes",
+        "test_register_apply_on_shared_root_requires_flag",
+        "test_register_orphans_only_for_manifestless_identity",
+        "test_s2d_counterexample_daily_as_4h_blocked",
+        "test_s2d_counterexample_future_closed_bar_blocked",
+        "test_s2d_counterexample_version_regression_and_orphan",
+        "test_s2d_write_path_quarantines_bad_series",
+        "test_same_content_alias_serves_live_and_enters_formal",
+        "test_shared_lake_write_blocked_and_root_guard",
+        "test_write_selfcheck_fails_on_divergent_live"
+      ],
+      "failed_names": [
+        "test_api_refreshed_btc_formal_and_nvda_archive",
+        "test_api_refreshed_btc_formal_and_nvda_archive",
+        "test_history_not_deleted_and_orphans_reported",
+        "test_nvda_1h_still_serves_archive_and_bad_live_not_used",
+        "test_real_history_retention_and_isolated_registrations",
+        "test_real_nvda_still_archived - ...",
+        "test_real_refreshed_1h_at_least_two_serve_live",
+        "test_refreshed_1h_series_serve_live_and_record_formal_status",
+        "test_s2d_bars_endpoint_exposes_stale_and_last_closed",
+        "test_s2d_freshness_uses_last_closed_session",
+        "test_s2d_nvda_1h_archive_matches_manifest_and_detects_live_regression",
+        "test_s2d_real_admission_matrix",
+        "test_s2d_real_formal_eligible_bars_remove_warn_bars",
+        "test_s2d_real_reconcile_has_no_formal_leak_and_reports_orphans",
+        "test_s2d_snapshot_api_discloses_admission_and_freshness",
+        "test_s2d_snapshot_api_rejects_real_quarantined_series",
+        "test_v1_writer_is_not_application_code_but_offpath_artifact_exists"
+      ],
+      "tail": "17 failed, 14 passed in 4.14s"
+    },
+    "post_gate": {
+      "rev": "a2af309",
+      "exit": 0,
+      "counts": {
+        "skipped": 31
+      },
+      "passed_names": [],
+      "failed_names": [],
+      "tail": "31 skipped in 0.94s"
+    }
+  },
+  "injection": {
+    "data_test_with_lake": {
+      "exit": 1,
+      "failed": true,
+      "counts": {
+        "failed": 1,
+        "passed": 0
+      },
+      "tail": [
+        "FAILED tests/test_s2d_independent_verification.py::test_s2d_real_admission_matrix",
+        "1 failed, 11 deselected in 0.89s"
+      ]
+    },
+    "synthetic_test_without_lake": {
+      "exit": 0,
+      "swallowed_by_skip": true,
+      "counts": {
+        "skipped": 1
+      },
+      "tail": [
+        "SKIPPED [1] tests/test_s2d_independent_verification.py:423: 需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4",
+        "1 skipped, 11 deselected in 0.77s"
+      ]
+    },
+    "canary_outside_gate_without_lake": {
+      "exit": 1,
+      "canary_failed": true,
+      "tail": "FAILED ::test_deliberate_failure - AssertionError: T38_CANARY_REAL_FAILURE"
+    }
+  },
+  "assertion_integrity": {
+    "gate_additions": 111,
+    "gate_deletions": 0,
+    "current_vs_tip_diff": "",
+    "skip_occurrences_in_pr_diff": 3,
+    "pytest_skip_in_test_bodies": 0,
+    "xfail_occurrences": 0
+  },
+  "pr_boundary_counts": {
+    "frontend": 0,
+    "docs_design": 0,
+    "total": 31
+  }
+}
