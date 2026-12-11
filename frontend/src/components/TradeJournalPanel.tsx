@@ -557,7 +557,7 @@ export default function TradeJournalPanel({
                       borderRadius: 12,
                       borderColor: isDark ? "rgba(112,160,214,0.24)" : "rgba(255,255,255,0.9)",
                       background: isDark ? "rgba(13,24,41,0.95)" : "rgba(255,255,255,0.94)",
-                      color: isDark ? "#E6F0FA" : "#112440",
+                      color: "rgb(var(--qp-ink-rgb))",
                       boxShadow: isDark ? "0 12px 28px rgba(0,0,0,0.45)" : "0 8px 24px rgba(50,96,150,0.12)",
                     }}
                   />

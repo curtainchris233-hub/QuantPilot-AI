@@ -174,13 +174,19 @@ const GUEST_DEFAULT_PROVIDERS: ProviderItem[] = [
   },
 ];
 
+/**
+ * 服务图标：统一单色线稿（`Apple改版方案.md` §5.7「图标去色块」）。
+ * 以前每个服务一套品牌色（蓝/绿/琥珀/靛/天蓝）属于「彩虹图标」反模式，
+ * 且含已退役的旧品牌蓝 —— 全部收敛为 mutedSoft 单一灰度。
+ */
 function providerIcon(id: string) {
-  if (id === "twelvedata") return <Activity className="h-5 w-5 text-[#1664FF]" aria-hidden />;
-  if (id === "finnhub") return <Database className="h-5 w-5 text-emerald-600" aria-hidden />;
-  if (id === "crypto_public") return <Coins className="h-5 w-5 text-amber-500" aria-hidden />;
-  if (id === "llm") return <Bot className="h-5 w-5 text-indigo-600" aria-hidden />;
-  if (id === "resend") return <Mail className="h-5 w-5 text-sky-600" aria-hidden />;
-  return <Webhook className="h-5 w-5 text-slate-700 dark:text-slate-200" aria-hidden />;
+  const cls = "h-5 w-5 text-mutedSoft";
+  if (id === "twelvedata") return <Activity className={cls} aria-hidden />;
+  if (id === "finnhub") return <Database className={cls} aria-hidden />;
+  if (id === "crypto_public") return <Coins className={cls} aria-hidden />;
+  if (id === "llm") return <Bot className={cls} aria-hidden />;
+  if (id === "resend") return <Mail className={cls} aria-hidden />;
+  return <Webhook className={cls} aria-hidden />;
 }
 
 function statusPillMeta(status: string): { label: string; tone: "positive" | "negative" | "caution" | "accent" | "neutral" } {
@@ -402,7 +408,7 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-subcard border border-line bg-panelSolid">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center">
                       {providerIcon(p.provider)}
                     </div>
                     <div className="min-w-0">
@@ -444,7 +450,7 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
               >
                 {isKeyless ? (
                   <>
-                    <span className="min-w-[140px] flex-1 rounded-control border border-dashed border-line bg-panelAlt/45 px-3 py-1.5 text-micro text-muted">
+                    <span className="min-w-[140px] flex-1 rounded-control border border-dashed border-line bg-panelAlt px-3 py-1.5 text-micro text-muted">
                       免密钥公共接口，开箱即用
                     </span>
                     <Button
@@ -458,7 +464,7 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
                   </>
                 ) : isGuestAdminOnly ? (
                   <>
-                    <span className="min-w-[140px] flex-1 rounded-control border border-dashed border-line bg-panelAlt/45 px-3 py-1.5 text-micro text-muted">
+                    <span className="min-w-[140px] flex-1 rounded-control border border-dashed border-line bg-panelAlt px-3 py-1.5 text-micro text-muted">
                       管理员登录后可在云端加密配置
                     </span>
                     <Button size="sm" variant="secondary" href="/login?next=%2Fsettings">
@@ -521,7 +527,7 @@ export function CloudConnectionsPanel({ canAccessPrivate }: { canAccessPrivate: 
             )
           }
         />
-        <div className="grid grid-cols-1 gap-4 px-4 pb-4 md:grid-cols-3 md:divide-x md:divide-line/60">
+        <div className="grid grid-cols-1 gap-4 px-4 pb-4 md:grid-cols-3 md:divide-x md:divide-line">
           {[quota.market_requests, quota.email_deliveries, quota.compute_jobs].map((m, idx) => {
             const pct = m.connected && m.limit > 0 ? Math.min(100, Math.round((m.used / m.limit) * 100)) : 0;
             return (

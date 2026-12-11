@@ -150,7 +150,7 @@ export function SignalDetailPanel({
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
       {/* 头部：信号级别 + 标的 + 市场 + 通知状态 + 行情质量 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/80 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Pill tone={cls.tone}>{cls.label}</Pill>
           <span className="num text-lead font-bold text-ink">{signal.symbol}</span>

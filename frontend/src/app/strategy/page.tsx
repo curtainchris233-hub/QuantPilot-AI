@@ -433,7 +433,7 @@ function StrategyLabInner() {
               />
             </div>
             <div data-design-region="回测结果" aria-label="回测结果" className="min-w-0 space-y-3">
-              <div className="glass-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-caution/30 bg-cautionSoft px-3.5 py-2.5">
                 <h2 className="flex flex-wrap items-center gap-1.5 text-lead font-semibold text-ink">
                   回测结果
                   <TaskStatePill state={activeDiagnosticTaskState} />

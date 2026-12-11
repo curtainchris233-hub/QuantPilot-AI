@@ -98,7 +98,7 @@ function RadioOption({
 
 /**
  * 主题缩略预览：只用于示意「浅色/深色」视觉差异。
- * 灰色为示意画布底色（浅色 #FFFFFF / 深色 #0E1B2E，与 globals.css 的 --qp-canvas 家族一致），
+ * 灰色为示意画布底色（浅色 #F5F5F7 / 表面 #FFFFFF / 深色 #1C1C1E，与 globals.css 的 --qp-canvas / --qp-panel 一致），
  * 涨跌折线取真实语义色，随当前用户配色偏好变化。
  */
 function ThemePreview({
@@ -118,17 +118,17 @@ function ThemePreview({
       aria-hidden
       className={clsx(
         "flex h-[62px] w-full flex-col gap-1 overflow-hidden rounded-[6px] p-1.5",
-        dark ? "bg-[#0E1B2E]" : "bg-[#F3F6FC]",
+        dark ? "bg-[#1C1C1E]" : "bg-canvas",
       )}
     >
       <span className="flex items-center gap-1">
         <span
           className="h-1.5 w-1.5 rounded-full"
-          style={{ backgroundColor: dark ? "rgba(148,196,245,0.55)" : "rgba(49,92,245,0.45)" }}
+          style={{ backgroundColor: dark ? "rgba(100,168,255,0.6)" : "rgba(0,113,227,0.5)" }}
         />
         <span
           className="h-1.5 w-6 rounded-pill"
-          style={{ backgroundColor: dark ? "rgba(148,196,245,0.22)" : "rgba(17,24,39,0.10)" }}
+          style={{ backgroundColor: dark ? "rgba(161,161,166,0.28)" : "rgba(29,29,31,0.12)" }}
         />
       </span>
       <span className="flex items-end gap-1">
@@ -183,7 +183,7 @@ function Row({
   aside?: ReactNode;
 }) {
   return (
-    <div className="grid gap-x-4 gap-y-1.5 border-t border-line/70 px-4 py-2.5 md:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] md:items-start 2xl:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)]">
+    <div className="grid gap-x-4 gap-y-1.5 border-t border-line px-4 py-2.5 md:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] md:items-start 2xl:grid-cols-[minmax(0,13.5rem)_minmax(0,1fr)]">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-1.5">
           <h3 className="text-label font-semibold text-ink">{title}</h3>
@@ -277,8 +277,8 @@ export function SettingsAppearanceZone({
                   className={clsx(
                     "pointer-events-none relative block w-full rounded-[10px] border-2 p-1 transition-all duration-fast peer-focus-visible:ring-2 peer-focus-visible:ring-focus/45",
                     selected
-                      ? "border-accent bg-panelSolid shadow-subcard"
-                      : "border-line bg-panelAlt/45 group-hover:border-lineStrong",
+                      ? "border-accent bg-panel shadow-subcard"
+                      : "border-line bg-panelAlt group-hover:border-lineStrong",
                   )}
                 >
                   <ThemePreview
@@ -314,13 +314,13 @@ export function SettingsAppearanceZone({
               className={clsx(
                 "pointer-events-none relative block w-full rounded-[10px] border-2 p-1 transition-all duration-fast peer-focus-visible:ring-2 peer-focus-visible:ring-focus/45",
                 draft.theme === "system"
-                  ? "border-accent bg-panelSolid shadow-subcard"
-                  : "border-line bg-panelAlt/45 group-hover:border-lineStrong",
+                  ? "border-accent bg-panel shadow-subcard"
+                  : "border-line bg-panelAlt group-hover:border-lineStrong",
               )}
             >
               <span
                 aria-hidden
-                className="flex h-[62px] w-full flex-col items-center justify-center gap-1 rounded-[6px] bg-gradient-to-r from-[#F3F6FC] via-[#E5EEF9] to-[#0E1B2E] text-ink"
+                className="flex h-[62px] w-full flex-col items-center justify-center gap-1 rounded-[6px] bg-gradient-to-r from-[#F5F5F7] via-[#E8E8ED] to-[#1C1C1E] text-ink"
               >
                 <Monitor className="h-5 w-5 text-accent" aria-hidden />
               </span>
@@ -427,7 +427,7 @@ export function SettingsAppearanceZone({
           <span className="text-label text-inkSoft">
             {draft.privacyMasked ? "已开启" : "已关闭"}
           </span>
-          <span className="ml-auto flex items-center gap-2 rounded-control border border-line bg-panelAlt/60 px-2.5 py-1.5">
+          <span className="ml-auto flex items-center gap-2 rounded-control border border-line bg-panelAlt px-2.5 py-1.5">
             <span className="text-micro text-muted">账户资产</span>
             <span className="num text-label font-semibold text-ink">
               {draft.privacyMasked ? "******" : "显示真实金额"}
@@ -466,7 +466,7 @@ export function SettingsAppearanceZone({
         </div>
       </Row>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
         <span className="text-nano text-muted">
           偏好保存在本机浏览器，点击保存后立即生效；刷新或重开页面后保持。
         </span>

@@ -1273,7 +1273,7 @@ function Row({
   detail?: string;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-line/60 py-1 last:border-0">
+    <div className="flex items-baseline justify-between gap-3 border-b border-line py-1 last:border-0">
       <dt className="shrink-0 text-micro text-muted">{label}</dt>
       <dd className="flex min-w-0 flex-wrap items-baseline justify-end gap-1.5 text-right">
         {pill ? (

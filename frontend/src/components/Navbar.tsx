@@ -166,10 +166,19 @@ export function NavBar({
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [currentSearchStr, setCurrentSearchStr] = useState("");
+  /** 顶栏玻璃只在内容真正滚到其下方时出现（Apple 玻璃白名单①）。 */
+  const [topbarScrolled, setTopbarScrolled] = useState(false);
 
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
   const [pinnedSymbols, setPinnedSymbols] = useState<string[]>(["NVDA", "0700.HK", "600519.SH"]);
+
+  useEffect(() => {
+    const onScroll = () => setTopbarScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     try {
@@ -793,8 +802,8 @@ export function NavBar({
             aria-pressed={active}
             onClick={() => setMarket(item.id)}
             className={clsx(
-              "pressable rounded-[8px] font-semibold transition-colors duration-fast",
-              compact ? "px-2 py-1 text-nano" : "px-3 py-[5px] text-micro",
+              "qp-hit-44 pressable rounded-[8px] font-semibold transition-colors duration-fast",
+              compact ? "px-2 py-1.5 text-nano min-h-[36px]" : "px-3 py-[5px] text-micro",
               active ? "bg-accent text-onAccent shadow-sm" : "text-inkSoft hover:text-ink",
             )}
           >
@@ -884,6 +893,7 @@ export function NavBar({
       {/* Desktop sticky top bar — brand / market switch / market status / indices / search / bell / account */}
       <header
         data-design-shell="topbar"
+        data-scrolled={topbarScrolled ? "true" : "false"}
         className="qp-topbar sticky top-0 z-30 hidden h-[60px] shrink-0 items-center md:flex"
       >
         <div className="flex h-full w-full min-w-0 items-center gap-3 px-4">
@@ -979,7 +989,7 @@ export function NavBar({
                     : "查看提醒与待确认"
                 }
                 aria-expanded={notifOpen}
-                className="pressable relative flex h-8 w-8 items-center justify-center rounded-control text-inkSoft hover:bg-panelAlt hover:text-ink"
+                className="qp-hit-44 pressable relative flex h-8 w-8 items-center justify-center rounded-control text-inkSoft hover:bg-panelAlt hover:text-ink"
               >
                 <Bell className="h-[18px] w-[18px]" aria-hidden />
                 {totalNotif > 0 ? (

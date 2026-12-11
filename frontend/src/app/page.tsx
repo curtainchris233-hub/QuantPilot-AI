@@ -301,7 +301,7 @@ export default function HomeWorkbenchPage() {
         {canAccessPrivate && policy?.kill_switch_active ? (
           <div
             role="alert"
-            className="glass-card flex flex-wrap items-center justify-between gap-2 border-negative/40 bg-negativeSoft px-4 py-2.5"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-negative/30 bg-negativeSoft px-4 py-2.5"
           >
             <div className="flex items-center gap-2 text-body font-semibold text-negative">
               <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden />
@@ -339,10 +339,10 @@ export default function HomeWorkbenchPage() {
       </div>
 
       {/* Row 1: 4-Market Benchmark KPI Strip (2x2 mobile, 4-col desktop) */}
-      <section
-        data-design-region="市场概览"
-        className="grid grid-cols-2 gap-3 xl:grid-cols-4"
-      >
+      {/* Apple 化（方案 §5.1）：同一组 4 个基准指标落在一块面板上，用 1px 细线分列，
+          不再各自描边；列数/等宽/位置与合同一致，迷你走势保留。 */}
+      <section data-design-region="市场概览" className="glass-card overflow-hidden">
+        <div className="grid grid-cols-2 gap-px bg-line xl:grid-cols-4">
         {benchmarkCards.map((item, idx) => {
           const active = item.market === market;
           const status = marketStatuses[idx];
@@ -358,9 +358,10 @@ export default function HomeWorkbenchPage() {
               key={item.symbol}
               type="button"
               onClick={() => setMarketTab(item.market)}
+              aria-pressed={active}
               className={clsx(
-                "glass-card pressable flex min-w-0 items-center justify-between gap-2 p-3 sm:p-4 text-left transition-colors",
-                active && "ring-1 ring-accent/40",
+                "pressable flex min-w-0 items-center justify-between gap-2 p-3 text-left transition-colors sm:p-4",
+                active ? "bg-accentSoft" : "bg-panel hover:bg-panelAlt",
               )}
             >
               <div className="min-w-0">
@@ -399,6 +400,7 @@ export default function HomeWorkbenchPage() {
             </button>
           );
         })}
+        </div>
       </section>
 
       {/* Row 2: 今日机会 (65%) + 风险提醒 (35%) */}
@@ -422,12 +424,12 @@ export default function HomeWorkbenchPage() {
               />
             ) : (
               <>
-                <div className="space-y-2 sm:hidden">
+                <div className="divide-y divide-line sm:hidden">
                   {opportunityRows.map((row, idx) => (
                     <Link
                       key={`mob-${row.symbol}-${idx}`}
                       href={`/stock/${encodeURIComponent(row.symbol)}`}
-                      className="block rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5 transition-colors hover:border-accent/40"
+                      className="block py-2.5 transition-colors hover:bg-panelAlt"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 truncate">
@@ -452,7 +454,7 @@ export default function HomeWorkbenchPage() {
                         <th className="py-2 whitespace-nowrap text-right font-medium">信号状态</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-line/60">
+                    <tbody className="divide-y divide-line">
                       {opportunityRows.map((row, idx) => (
                         <tr key={`${row.symbol}-${idx}`} className="transition-colors hover:bg-panelAlt/50">
                           <td className="py-2.5 pr-2 whitespace-nowrap">
@@ -489,7 +491,7 @@ export default function HomeWorkbenchPage() {
               </Link>
             }
           />
-          <div className="flex-1 space-y-2.5 px-4 pb-4">
+          <div className="flex-1 divide-y divide-line px-4 pb-4">
             {alertRows.length === 0 ? (
               <EmptyBlock title="当前无高优先级风险提醒" description="市场波动、持仓止损与数据源异常将在此集中提示。" />
             ) : (
@@ -497,7 +499,7 @@ export default function HomeWorkbenchPage() {
                 <Link
                   key={a.key}
                   href={a.href}
-                  className="flex items-start gap-2.5 rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5 transition-colors hover:border-accent/40"
+                  className="flex items-start gap-2.5 py-2.5 transition-colors hover:bg-panelAlt focus-visible:bg-panelAlt"
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-negative" aria-hidden />
                   <div className="min-w-0 flex-1">
@@ -628,7 +630,7 @@ export default function HomeWorkbenchPage() {
                   <div
                     role="tablist"
                     aria-label="模拟盘账本口径"
-                    className="inline-flex items-center rounded-pill border border-line bg-panelSolid/80 p-0.5 text-[11px]"
+                    className="inline-flex items-center rounded-pill border border-line bg-panel p-0.5 text-[11px]"
                   >
                     <button
                       type="button"
@@ -667,8 +669,8 @@ export default function HomeWorkbenchPage() {
             }
           />
           <div className="flex flex-1 flex-col justify-between gap-3 px-4 pb-4">
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
+            <div className="grid grid-cols-3 divide-x divide-line">
+              <div className="min-w-0 px-2.5 py-2">
                 <div className="text-nano text-muted">
                   {paperSummary.ledger === "manual" ? "账户权益" : "虚拟权益"}
                 </div>
@@ -676,7 +678,7 @@ export default function HomeWorkbenchPage() {
                   {paperSummary.nav != null ? fmtMoney(paperSummary.nav, 0, paperSummary.ccy) : "暂无"}
                 </div>
               </div>
-              <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
+              <div className="min-w-0 px-2.5 py-2">
                 <div className="text-nano text-muted">{paperSummary.pnlLabel}</div>
                 <div
                   className={clsx(
@@ -697,7 +699,7 @@ export default function HomeWorkbenchPage() {
                     : `${paperSummary.fleetCount || 0} 组`}
                 </div>
               </div>
-              <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-2.5">
+              <div className="min-w-0 px-2.5 py-2">
                 <div className="text-nano text-muted">累计收益</div>
                 <div
                   className={clsx(
@@ -715,14 +717,14 @@ export default function HomeWorkbenchPage() {
             </div>
             <div>
               {paperSummary.ledger === "manual" ? (
-                <div className="space-y-1.5 rounded-subcard border border-line/70 bg-panelSolid/60 px-3 py-2 text-micro">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="divide-y divide-line border-t border-line text-micro">
+                  <div className="flex items-center justify-between gap-2 py-1.5">
                     <span className="text-muted">可用现金（{paperSummary.sourceLabel}）</span>
                     <span className="num font-semibold text-ink">
                       {paperSummary.cash != null ? fmtMoney(paperSummary.cash, 0, paperSummary.ccy) : "暂无"}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 py-1.5">
                     <span className="text-muted">持仓市值（{paperSummary.holdingsCount} 只）</span>
                     <span className="num font-semibold text-ink">
                       {paperSummary.holdingsValue != null
@@ -732,9 +734,9 @@ export default function HomeWorkbenchPage() {
                   </div>
                 </div>
               ) : paperSummary.fleets.length > 0 ? (
-                <div className="space-y-1.5 rounded-subcard border border-line/70 bg-panelSolid/60 px-3 py-2">
+                <div className="divide-y divide-line border-t border-line">
                   {paperSummary.fleets.map((f, idx) => (
-                    <div key={String(f.id || idx)} className="flex items-center justify-between gap-2 text-micro">
+                    <div key={String(f.id || idx)} className="flex items-center justify-between gap-2 py-1.5 text-micro">
                       <span className="truncate text-inkSoft">{f.name_zh || `模拟策略 #${idx + 1}`}</span>
                       <span
                         className={clsx(
@@ -748,7 +750,7 @@ export default function HomeWorkbenchPage() {
                   ))}
                 </div>
               ) : (
-                <div className="flex h-[56px] items-center justify-center rounded-subcard border border-dashed border-line text-nano text-muted">
+                <div className="flex h-[52px] items-center justify-center border-t border-line text-nano text-muted">
                   {wb.isVisitor ? "实盘通道已关闭 · 前往模拟交易查看风控" : "暂无模拟策略 · 策略页部署后自动跟踪"}
                 </div>
               )}
@@ -767,7 +769,7 @@ export default function HomeWorkbenchPage() {
             </Button>
           }
         />
-        <div className="divide-y divide-line/60 px-4 pb-3">
+        <div className="divide-y divide-line px-4 pb-3">
           {latestBriefItem?.date ? (
             <Link
               href="/signals?tab=brief"

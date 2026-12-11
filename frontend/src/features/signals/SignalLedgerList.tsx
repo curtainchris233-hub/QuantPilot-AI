@@ -139,7 +139,7 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line/80 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-3.5 py-2.5">
         <FilterField label="市场">
           <select
             aria-label="按市场筛选信号"
@@ -288,7 +288,7 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
                       "cursor-pointer border-l-2 transition-colors duration-fast focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
                       selected
                         ? "border-l-accent bg-accent/8"
-                        : "border-l-transparent hover:bg-panelAlt/60",
+                        : "border-l-transparent hover:bg-panelAlt",
                     )}
                   >
                     <Td className="!px-2 !py-2">
@@ -341,7 +341,7 @@ export function SignalLedgerList(props: SignalLedgerListProps) {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/80 px-3.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3.5 py-2">
         <span className="inline-flex items-center gap-1.5 text-nano text-muted">
           {refreshing ? <Loader2 className="qp-spinner h-3 w-3" aria-hidden /> : null}
           共 <b className="num font-semibold text-ink">{total}</b> 条信号

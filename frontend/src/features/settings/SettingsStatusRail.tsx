@@ -93,12 +93,12 @@ export function SettingsStatusRail({
         : "部分状态未知";
 
   return (
-    <aside className="min-w-0 space-y-3" aria-label="系统与账户状态">
+    <aside className="glass-card min-w-0 divide-y divide-line" aria-label="系统与账户状态">
       {/* 数据服务状态 */}
       <section
         data-design-region="数据服务状态"
         aria-label="数据服务状态"
-        className="glass-card min-w-0"
+        className="min-w-0"
       >
         <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3.5">
           <h2 className="text-lead font-semibold tracking-tight text-ink">数据服务状态</h2>
@@ -113,7 +113,7 @@ export function SettingsStatusRail({
 
         {servicesState === "error" ? (
           <div className="px-4 py-3">
-            <div className="flex items-start gap-2 rounded-subcard border border-negative/30 bg-negativeSoft/40 px-2.5 py-2 text-micro text-ink">
+            <div className="flex items-start gap-2 rounded-subcard border border-negative/30 bg-negativeSoft px-2.5 py-2 text-micro text-ink">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-negative" aria-hidden />
               <span className="min-w-0">
                 无法读取服务状态：{servicesError || "后端未响应"}。此时不能认为数据服务正常。
@@ -145,7 +145,7 @@ export function SettingsStatusRail({
           </ul>
         ) : null}
 
-        <div className="flex items-center justify-between gap-2 border-t border-line/70 px-4 py-2 text-micro text-muted">
+        <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2 text-micro text-muted">
           <span className="min-w-0 truncate">
             最近更新：{checkedAt ? formatDateTime(checkedAt) : "—"}
           </span>
@@ -166,14 +166,14 @@ export function SettingsStatusRail({
       <section
         data-design-region="账户与权限"
         aria-label="账户与权限"
-        className="glass-card min-w-0"
+        className="min-w-0"
         {...(isAdmin ? {} : { "data-testid": "page-admin-login-banner" })}
       >
         <div className="px-4 pb-1 pt-3.5">
           <h2 className="text-lead font-semibold tracking-tight text-ink">账户与权限</h2>
         </div>
         <div className="px-4 py-1">
-          <div className="flex items-center justify-between gap-2 border-b border-line/60 py-2 text-label">
+          <div className="flex items-center justify-between gap-2 border-b border-line py-2 text-label">
             <span className="flex min-w-0 items-center gap-2 text-inkSoft">
               <UserRound className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
               当前角色
@@ -201,7 +201,7 @@ export function SettingsStatusRail({
       </section>
 
       {/* 安全提示 */}
-      <section className="glass-card min-w-0" aria-label="安全提示">
+      <section className="min-w-0" aria-label="安全提示">
         <div className="flex items-center gap-1.5 px-4 pb-1 pt-3.5">
           <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
           <h2 className="text-lead font-semibold tracking-tight text-ink">安全提示</h2>

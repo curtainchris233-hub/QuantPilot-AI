@@ -109,14 +109,14 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
           }
         />
         <div className="grid gap-2.5 border-t border-line p-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+          <div className="rounded-control border border-line bg-panelAlt p-2.5">
             <div className="text-nano text-muted">运行中独立虚拟盘 / 部署</div>
             <div className="num mt-0.5 text-h3 font-semibold text-ink">
               {engineDeps.filter((d) => d.status === "RUNNING").length}
               <span className="ml-1 text-micro font-normal text-muted">/ 共 {engineDeps.length} 个</span>
             </div>
           </div>
-          <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+          <div className="rounded-control border border-line bg-panelAlt p-2.5">
             <div className="text-nano text-muted">人工保护底仓笔数（禁止策略平仓）</div>
             <div className="num mt-0.5 text-h3 font-semibold text-positive">
               {
@@ -126,7 +126,7 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
               }
             </div>
           </div>
-          <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+          <div className="rounded-control border border-line bg-panelAlt p-2.5">
             <div className="text-nano text-muted">虚拟盘平均开盘滑点偏差</div>
             <div className="num mt-0.5 text-h3 font-semibold text-ink">
               {engineAudit?.virtual_execution_audit?.avg_open_slippage_bps != null
@@ -134,7 +134,7 @@ export function TradingAccountsTab({ th }: { th: TradingHubState }) {
                 : "—"}
             </div>
           </div>
-          <div className="rounded-control border border-line bg-panelAlt/45 p-2.5">
+          <div className="rounded-control border border-line bg-panelAlt p-2.5">
             <div className="text-nano text-muted">策略健康守护预警 / 自动暂停</div>
             <div className="num mt-0.5 text-h3 font-semibold text-ink">
               {(engineAudit?.guardian_alerts || []).length}

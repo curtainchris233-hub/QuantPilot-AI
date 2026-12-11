@@ -128,7 +128,7 @@ export function EventAnalysisDrawer({
     <div className="fixed inset-0 z-50 flex justify-end" role="presentation">
       <div
         className={clsx(
-          "absolute inset-0 bg-[#112440]/40 backdrop-blur-[2px] transition-opacity duration-normal ease-out-expo",
+          "qp-scrim absolute inset-0 transition-opacity duration-normal ease-out-expo",
           isVisible ? "opacity-100" : "opacity-0",
         )}
         onClick={onClose}

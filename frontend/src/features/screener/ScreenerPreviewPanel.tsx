@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import clsx from "clsx";
-import { Activity, FileText, Sparkles, Star, TriangleAlert } from "lucide-react";
+import { Activity, FileText, Star, TriangleAlert } from "lucide-react";
 import { fetchBars, fetchQuote, type Bar, type Quote } from "@/lib/api";
 import { useResource } from "@/hooks/useResource";
 import { useMarketSessions } from "@/lib/marketPulse";
@@ -187,13 +187,13 @@ function ScoreBar({
   return (
     <div className="flex items-center gap-2" title={hint}>
       <span className="w-[104px] shrink-0 truncate text-micro text-inkSoft">{label}</span>
-      <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-pill bg-line/60">
+      {/* Apple 化（方案 §5.2）：三条彩条 → 灰槽 + 单一强调色细条；
+          只有「风险」保留风险语义色，其余不再用颜色争夺注意力。 */}
+      <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-pill bg-track">
         <div
           className={clsx(
             "h-full rounded-pill transition-[width] duration-gentle",
-            tone === "positive" && "bg-positive",
-            tone === "accent" && "bg-accent",
-            tone === "negative" && "bg-negative",
+            tone === "negative" ? "bg-negative" : "bg-accent",
           )}
           style={{ width: `${width}%` }}
         />
@@ -389,10 +389,7 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
 
       <details className="border-t border-line px-4 py-2">
         <summary className="flex cursor-pointer items-center justify-between gap-2 text-label font-semibold text-ink">
-          <span className="flex items-center gap-1">
-            <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-            数据覆盖明细
-          </span>
+          <span className="flex items-center gap-1">数据覆盖明细</span>
           <span className={clsx("text-nano font-medium", analysisComplete ? "text-positive" : "text-caution")}>
             {analysisStatusLabelZh(item)} · {financialCoverage.summary}
           </span>
@@ -440,10 +437,7 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
       </details>
 
       <div className="border-t border-line px-4 py-2">
-        <h3 className="flex items-center gap-1 text-label font-semibold text-ink">
-          <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
-          关键观察
-        </h3>
+        <h3 className="text-label font-semibold text-ink">关键观察</h3>
         <ul className="mt-1 list-disc space-y-0.5 pl-4 text-micro leading-relaxed text-inkSoft">
           <li>{item.primary_driver_zh || "后端未返回评分归因说明"}</li>
           <li>
@@ -458,8 +452,8 @@ export function ScreenerPreviewPanel({ data, className }: { data: ScreenerData; 
           className={clsx(
             "mx-4 mb-2 rounded-subcard border px-3 py-2 text-micro leading-relaxed",
             riskWarning.tone === "negative"
-              ? "border-negative/25 bg-negativeSoft/80 text-inkSoft"
-              : "border-caution/25 bg-cautionSoft/80 text-inkSoft",
+              ? "border-negative/25 bg-negativeSoft text-inkSoft"
+              : "border-caution/25 bg-cautionSoft text-inkSoft",
           )}
         >
           <div

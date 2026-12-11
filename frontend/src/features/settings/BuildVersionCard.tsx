@@ -41,7 +41,7 @@ export function BuildVersionCard({ health }: { health: SystemHealth | null }) {
         {row("后端构建提交", consistency.backendSha)}
         {row("后端版本", consistency.backendVersion)}
         {row("数据库 schema", consistency.dbSchemaVersion)}
-        <div className="mt-2 flex items-start gap-1.5 rounded-control bg-panelAlt/60 px-2.5 py-2 text-nano text-muted">
+        <div className="mt-2 flex items-start gap-1.5 rounded-control bg-panelAlt px-2.5 py-2 text-nano text-muted">
           <ShieldQuestion className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
           <span>{consistency.detail}</span>
         </div>

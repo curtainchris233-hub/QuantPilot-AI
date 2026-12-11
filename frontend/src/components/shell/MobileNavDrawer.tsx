@@ -73,7 +73,7 @@ export function MobileNavDrawer({
     <div className="fixed inset-0 z-50 md:hidden" role="presentation">
       <div
         className={clsx(
-          "absolute inset-0 bg-[#112440]/45 backdrop-blur-[2px] transition-opacity duration-normal ease-out-expo",
+          "qp-scrim absolute inset-0 transition-opacity duration-normal ease-out-expo",
           state === "open" ? "opacity-100" : "opacity-0",
         )}
         onClick={onClose}
@@ -115,7 +115,7 @@ export function MobileNavDrawer({
                 href={loginHref}
                 onClick={onClose}
                 data-testid="mobile-admin-login"
-                className="pressable flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[12px] bg-[#165EC4] px-3 py-2 text-label font-semibold text-white shadow-cta hover:bg-[#124FA8]"
+                className="pressable flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[12px] bg-accent px-3 py-2 text-label font-semibold text-onAccent shadow-card hover:brightness-95"
               >
                 <KeyRound className="h-4 w-4 shrink-0" aria-hidden />
                 <span>管理员登录</span>

@@ -421,7 +421,7 @@ export function StockStrategyTab({
           className="!px-3.5 !pb-2 !pt-3"
           title={
             <span className="inline-flex flex-wrap items-center gap-1.5">
-              <Compass className="h-4 w-4 text-accent" aria-hidden />
+              <Compass className="h-4 w-4 text-mutedSoft" aria-hidden />
               <span>技术结构参考点（{activeTfSpec.label}）</span>
               <Pill tone="neutral">技术观察参考 · 非正式策略信号</Pill>
               <InfoTip text="基于当前所选周期的真实闭合 K 线实时识别突破、均线交叉、回踩与 RSI 极值拐点；仅作走势结构复盘参考，与上方正式策略信号账本严格隔离。" />
@@ -457,7 +457,7 @@ export function StockStrategyTab({
                     <th className="py-1.5 text-right font-medium">参考收盘价</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-line/60">
+                <tbody className="divide-y divide-line">
                   {structurePoints.map((pt) => (
                     <tr key={pt.id} className="hover:bg-panelAlt/40">
                       <td className="num py-2 pr-2 whitespace-nowrap text-micro text-muted">{pt.date}</td>
@@ -489,7 +489,7 @@ export function StockStrategyTab({
           className="!px-3.5 !pb-2 !pt-3"
           title={
             <span className="inline-flex flex-wrap items-center gap-1.5">
-              <Calculator className="h-4 w-4 text-accent" aria-hidden />
+              <Calculator className="h-4 w-4 text-mutedSoft" aria-hidden />
               <span>ATR 仓位与止损测算器</span>
               <Pill tone="accent">免登录实时测算</Pill>
               <InfoTip text="按 14 日真实波幅（ATR14）测算波动止损距离与固定风险预算仓位：建议股数 = ⌊假设资金 × 单笔风险比例 ÷ (ATR × 倍数)⌋，并受总资金上限约束。仅作研究风控模拟，不执行下单。" />
@@ -624,8 +624,8 @@ export function StockStrategyTab({
           {/* Calculated Readout */}
           {atrCalc ? (
             <div className="space-y-2">
-              <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-                <div className="rounded-subcard border border-line/80 bg-panelAlt/45 px-3 py-2">
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-subcard border border-line bg-line lg:grid-cols-4">
+                <div className="bg-panel px-3 py-2">
                   <div className="text-nano text-muted">参考止损价（-{atrMult.toFixed(1)} ATR）</div>
                   <div className="num mt-0.5 text-lead font-bold text-down">
                     {fmtMoney(atrCalc.stopPrice, 2, currency)}
@@ -635,7 +635,7 @@ export function StockStrategyTab({
                   </div>
                 </div>
 
-                <div className="rounded-subcard border border-line/80 bg-panelAlt/45 px-3 py-2">
+                <div className="bg-panel px-3 py-2">
                   <div className="text-nano text-muted">参考目标价 · 风险回报比</div>
                   <div className="num mt-0.5 text-lead font-bold text-up">
                     {fmtMoney(atrCalc.targetPrice, 2, currency)}
@@ -645,7 +645,7 @@ export function StockStrategyTab({
                   </div>
                 </div>
 
-                <div className="rounded-subcard border border-line/80 bg-panelAlt/45 px-3 py-2">
+                <div className="bg-panel px-3 py-2">
                   <div className="text-nano text-muted">建议参考股数</div>
                   <div className="num mt-0.5 text-lead font-bold text-ink">
                     {fmtNumber(atrCalc.suggestedShares, 0)} 股
@@ -655,7 +655,7 @@ export function StockStrategyTab({
                   </div>
                 </div>
 
-                <div className="rounded-subcard border border-line/80 bg-panelAlt/45 px-3 py-2">
+                <div className="bg-panel px-3 py-2">
                   <div className="text-nano text-muted">预计占用资金与仓位占比</div>
                   <div className="num mt-0.5 text-lead font-bold text-ink">
                     {atrCalc.positionPct.toFixed(1)}%
@@ -675,7 +675,7 @@ export function StockStrategyTab({
               </div>
             </div>
           ) : (
-            <div className="rounded-subcard border border-dashed border-line px-3 py-3 text-center text-micro text-muted">
+            <div className="rounded-subcard bg-panelAlt px-3 py-3 text-center text-micro text-muted">
               {dailyBarsRes.loading || structBarsRes.loading
                 ? `正在读取 ${symbol} 日线波幅（ATR14）…`
                 : "需至少 15 根有效日线与大于 0 的假设资金/风险比例方可实时测算 ATR 止损仓位。"}
@@ -690,7 +690,7 @@ export function StockStrategyTab({
           className="!px-3.5 !pb-2 !pt-3"
           title={
             <span className="inline-flex flex-wrap items-center gap-1.5">
-              <ShieldCheck className="h-4 w-4 text-accent" aria-hidden />
+              <ShieldCheck className="h-4 w-4 text-mutedSoft" aria-hidden />
               <span>账户交易计划（按模拟账户实际净值生成）</span>
               <InfoTip text="结合模拟账户当前净值、可用现金与组合风控规则生成可执行复核单；固定风控规则生成，不是 AI 研报结论。" />
             </span>

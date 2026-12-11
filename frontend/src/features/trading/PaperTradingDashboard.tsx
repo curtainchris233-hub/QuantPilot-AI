@@ -249,8 +249,8 @@ function LockBanner({ lock }: { lock: ReturnType<typeof resolveLiveLock> }): Rea
     : lock.liveLocked === false
       ? "border-negative/35 bg-negativeSoft/70 text-negative"
       : lock.liveLocked === null
-        ? "border-caution/35 bg-cautionSoft/70 text-caution"
-        : "border-accent/30 bg-accentSoft/60 text-inkSoft";
+        ? "border-caution/35 bg-cautionSoft text-caution"
+        : "border-accent/30 bg-accentSoft text-inkSoft";
 
   const headline = lock.killSwitchActive
     ? "Kill-Switch 急停锁定中"

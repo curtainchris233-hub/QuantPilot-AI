@@ -78,7 +78,7 @@ export function TradingRiskTab({ th }: { th: TradingHubState }) {
                 className={clsx(
                   "pressable-tile flex flex-col justify-between rounded-control border p-3 text-left transition-colors duration-fast disabled:cursor-not-allowed",
                   liveLocked
-                    ? "border-dashed border-line bg-panelAlt/45 opacity-70"
+                    ? "border-dashed border-line bg-panelAlt opacity-70"
                     : active
                       ? "border-accent bg-accentSoft/35 ring-1 ring-accent"
                       : "border-line bg-panelSolid hover:border-lineStrong hover:bg-panelAlt",

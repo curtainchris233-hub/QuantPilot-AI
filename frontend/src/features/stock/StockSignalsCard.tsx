@@ -109,7 +109,7 @@ export function StockSignalsCard({
       )}
 
       {footer === "full" ? (
-        <div className="border-t border-line/70 px-3.5 py-2 text-nano text-muted">
+        <div className="border-t border-line px-3.5 py-2 text-nano text-muted">
           口径：信号来自不可变策略版本的收盘确认记录，参考价为收盘价，不代表当前可成交价；模拟与实盘均不自动下单。
         </div>
       ) : null}

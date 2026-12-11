@@ -11,7 +11,7 @@ export function QuantPilotLogo({ className }: { className?: string }) {
   return (
     <span
       className={clsx(
-        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[11px] bg-gradient-to-b from-white to-[#F2F8FE] p-[3px] shadow-subcard ring-1 ring-white/95 dark:from-[#162B47] dark:to-[#0F1F36]",
+        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[11px] bg-panel p-[3px] shadow-subcard ring-1 ring-line",
         className,
       )}
       aria-hidden
@@ -29,6 +29,14 @@ export function QuantPilotLogo({ className }: { className?: string }) {
     </span>
   );
 }
+
+/**
+ * 品牌插画（冰川山体 + 冰湖光球）。
+ *
+ * 配色规则（S4-1R）：品牌插画只允许「白 + 强调蓝」两种色相，
+ * 不再使用已退役的冰青色；所有颜色走 `rgb(var(--qp-accent*))` 令牌，
+ * 深色主题自动跟随，不写死十六进制品牌色。
+ */
 
 /**
  * Hero right-side Glacier mountain + luminous glass AI orb artwork.
@@ -65,9 +73,21 @@ export function GlacierHeroBackdrop() {
         <defs>
           <radialGradient id={orbId} cx="50%" cy="45%" r="50%">
             <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.88" />
-            <stop offset="45%" stopColor="#8AD4FF" stopOpacity="0.46" />
-            <stop offset="80%" stopColor="#3C9BF5" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#26C9BF" stopOpacity="0" />
+            <stop
+              offset="45%"
+              style={{ stopColor: "rgb(var(--qp-accent-strong-rgb))" }}
+              stopOpacity="0.44"
+            />
+            <stop
+              offset="80%"
+              style={{ stopColor: "rgb(var(--qp-accent-rgb))" }}
+              stopOpacity="0.2"
+            />
+            <stop
+              offset="100%"
+              style={{ stopColor: "rgb(var(--qp-accent-rgb))" }}
+              stopOpacity="0"
+            />
           </radialGradient>
         </defs>
         <circle cx="222" cy="78" r="56" fill={`url(#${orbId})`} />
@@ -77,8 +97,8 @@ export function GlacierHeroBackdrop() {
           rx="62"
           ry="20"
           transform="rotate(-18 222 78)"
-          stroke="#4BAEF5"
-          strokeOpacity="0.34"
+          style={{ stroke: "rgb(var(--qp-accent-rgb))" }}
+          strokeOpacity="0.32"
           strokeWidth="1"
         />
         <ellipse
@@ -87,22 +107,22 @@ export function GlacierHeroBackdrop() {
           rx="48"
           ry="15"
           transform="rotate(14 222 78)"
-          stroke="#26C9BF"
-          strokeOpacity="0.32"
+          style={{ stroke: "rgb(var(--qp-accent-strong-rgb))" }}
+          strokeOpacity="0.3"
           strokeWidth="0.9"
           strokeDasharray="3 4"
         />
         <path
           d="M92 152 C 132 128, 160 112, 192 92"
-          stroke="#2486EC"
-          strokeOpacity="0.24"
+          style={{ stroke: "rgb(var(--qp-accent-rgb))" }}
+          strokeOpacity="0.22"
           strokeWidth="1"
           strokeDasharray="2 3"
         />
-        <circle cx="164" cy="96" r="2.2" fill="#45B9F5" fillOpacity="0.7" />
-        <circle cx="272" cy="54" r="2.4" fill="#26C9BF" fillOpacity="0.72" />
-        <circle cx="268" cy="108" r="1.8" fill="#2486EC" fillOpacity="0.55" />
-        <circle cx="182" cy="48" r="1.8" fill="#8CCBFF" fillOpacity="0.8" />
+        <circle cx="164" cy="96" r="2.2" style={{ fill: "rgb(var(--qp-accent-strong-rgb))" }} fillOpacity="0.7" />
+        <circle cx="272" cy="54" r="2.4" style={{ fill: "rgb(var(--qp-accent-rgb))" }} fillOpacity="0.72" />
+        <circle cx="268" cy="108" r="1.8" style={{ fill: "rgb(var(--qp-accent-rgb))" }} fillOpacity="0.5" />
+        <circle cx="182" cy="48" r="1.8" style={{ fill: "rgb(var(--qp-accent-strong-rgb))" }} fillOpacity="0.7" />
       </svg>
     </div>
   );
@@ -147,15 +167,19 @@ export function GlacierCardWatermark() {
     >
       <defs>
         <linearGradient id={wmId} x1="110" y1="12" x2="110" y2="96" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#9CD0FA" stopOpacity="0.34" />
-          <stop offset="100%" stopColor="#D0F2F1" stopOpacity="0.02" />
+          <stop
+            offset="0%"
+            style={{ stopColor: "rgb(var(--qp-accent-strong-rgb))" }}
+            stopOpacity="0.3"
+          />
+          <stop offset="100%" style={{ stopColor: "rgb(var(--qp-accent-rgb))" }} stopOpacity="0.02" />
         </linearGradient>
       </defs>
       <path d="M12 96 L76 34 L112 64 L154 20 L218 96 Z" fill={`url(#${wmId})`} />
       <path
         d="M12 96 L76 34 L112 64 L154 20 L218 96"
-        stroke="#45A8F5"
-        strokeOpacity="0.28"
+        style={{ stroke: "rgb(var(--qp-accent-rgb))" }}
+        strokeOpacity="0.24"
         strokeWidth="1.2"
         strokeLinejoin="round"
       />

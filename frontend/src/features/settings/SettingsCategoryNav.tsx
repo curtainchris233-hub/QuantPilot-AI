@@ -119,9 +119,9 @@ export function SettingsCategoryNav({
             title={item.hint}
             onClick={() => onChange(item.id)}
             className={clsx(
-              "pressable inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-label font-medium transition-colors",
+              "qp-hit-44 pressable inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-label font-medium transition-colors",
               active
-                ? "border-[#1664FF] font-semibold text-[#1664FF] dark:border-accent dark:text-accent"
+                ? "border-accent font-semibold text-accentStrong"
                 : "border-transparent text-inkSoft hover:text-ink",
             )}
           >

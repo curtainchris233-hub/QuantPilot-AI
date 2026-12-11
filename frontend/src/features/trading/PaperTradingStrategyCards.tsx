@@ -140,7 +140,7 @@ export function RunningStrategiesCard({
 function StrategyRowView({ row }: { row: StrategyRow }) {
   const tone = statusTone(row.status);
   return (
-    <tr className="border-b border-line/60 last:border-0">
+    <tr className="border-b border-line last:border-0">
       <td className="max-w-[230px] py-[3px] pr-2">
         <div className="min-w-0">
           <span
@@ -270,7 +270,7 @@ export function RiskAlertsCard({
       </div>
 
       {alerts.length > 0 ? (
-        <ul className="mt-1 min-w-0 flex-1 divide-y divide-line/60">
+        <ul className="mt-1 min-w-0 flex-1 divide-y divide-line">
           {alerts.slice(0, 4).map((alert) => (
             <li key={alert.key} className="flex items-start gap-2 py-[3px]">
               <Pill tone={SEVERITY_TONE[alert.severity]} className="shrink-0">

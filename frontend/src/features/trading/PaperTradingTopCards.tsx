@@ -197,9 +197,9 @@ export function EquityCurveCard({
 }) {
   const { isDark } = usePreferences();
   const [range, setRange] = useState<CurveWindow>("all");
-  const tickColor = isDark ? "#92AECC" : "#64748B";
-  const gridColor = isDark ? "rgba(112,160,214,0.18)" : "rgba(98,132,169,0.16)";
-  const lineColor = "#315CF5";
+  const tickColor = "rgb(var(--qp-muted-rgb))";
+  const gridColor = "rgb(var(--qp-line-rgb))";
+  const lineColor = "rgb(var(--qp-accent-rgb))";
   const currency = aggregate?.displayCurrency ?? "CNY";
   const base = aggregate?.initialDisplay ?? null;
 
@@ -335,7 +335,7 @@ export function EquityCurveCard({
                   ]}
                   labelFormatter={(label) => `日期 ${label}`}
                   contentStyle={{
-                    backgroundColor: isDark ? "#0D1A2B" : "#FFFFFF",
+                    backgroundColor: "rgb(var(--qp-panel-solid-rgb))",
                     borderColor: gridColor,
                     borderRadius: "10px",
                     fontSize: 12,
@@ -399,7 +399,7 @@ export function AllocationCard({ aggregate, loading }: { aggregate: FleetAggrega
   const currency = aggregate?.displayCurrency ?? "CNY";
   const slices = aggregate?.allocation ?? [];
   const holdingsValue = aggregate?.holdingsDisplay ?? null;
-  const tooltipBg = isDark ? "#0D1A2B" : "#FFFFFF";
+  const tooltipBg = "rgb(var(--qp-panel-solid-rgb))";
 
   return (
     <section
@@ -525,7 +525,7 @@ export function RiskMetricsCard({ aggregate, loading }: { aggregate: FleetAggreg
       </div>
 
       {metrics.length > 0 ? (
-        <ul className="mt-1 min-w-0 flex-1 divide-y divide-line/70">
+        <ul className="mt-1 min-w-0 flex-1 divide-y divide-line">
           {metrics.map((metric) => (
             <li
               key={metric.key}

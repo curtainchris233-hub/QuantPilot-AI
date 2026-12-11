@@ -165,7 +165,7 @@ export function StockQuarterlyRevenueCard({
       <div className="flex flex-1 flex-col px-3.5 pb-3">
         {fundamentals ? (
           <div className="flex flex-1 flex-col justify-between gap-2">
-            <div className="rounded-subcard border border-dashed border-line bg-panelAlt/60 px-3 py-2.5">
+            <div className="rounded-subcard bg-panelAlt px-3 py-2.5">
               <div className="flex items-center gap-1.5 text-micro font-medium text-ink">
                 <Info className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
                 后端不提供分季度营业收入序列

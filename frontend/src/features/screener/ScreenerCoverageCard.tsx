@@ -26,7 +26,7 @@ export function ScreenerCoverageCard({
       <CardHeader
         title={
           <span className="flex items-center gap-1.5 text-body">
-            <Globe2 className="h-4 w-4 text-accent" aria-hidden />
+            <Globe2 className="h-4 w-4 text-muted" aria-hidden />
             各市场数据与功能覆盖
           </span>
         }
@@ -64,7 +64,7 @@ export function ScreenerCoverageCard({
             </thead>
             <tbody>
               {capabilities.map((cap) => (
-                <tr key={cap.market} className="border-t border-line/70">
+                <tr key={cap.market} className="border-t border-line">
                   <Td className="font-semibold text-ink">{cap.label_zh}</Td>
                   <Td><CapBadge ok={cap.quote} /></Td>
                   <Td><CapBadge ok={cap.valuation_applicable} naLabel="不适用 (N/A)" /></Td>

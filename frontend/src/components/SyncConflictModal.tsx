@@ -198,7 +198,7 @@ export function SyncConflictModal({
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3" role="presentation">
       <div
-        className="absolute inset-0 bg-[#112440]/50 backdrop-blur-[2px]"
+        className="qp-scrim absolute inset-0"
         onClick={onClose}
         aria-hidden
       />
