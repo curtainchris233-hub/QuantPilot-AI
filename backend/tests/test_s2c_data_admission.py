@@ -25,13 +25,13 @@ import sys
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from data_gateway.closed_bars import (  # noqa: E402
+from data_gateway.closed_bars import (
     annotate_closed_flags,
     freshness_for_bars,
     select_closed_bars,
     session_alignment_issues,
 )
-from data_gateway.series_admission import evaluate_series_admission  # noqa: E402
+from data_gateway.series_admission import evaluate_series_admission
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +131,9 @@ def isolated_store(tmp_path, monkeypatch):
     monkeypatch.setattr(store_mod.LocalMarketStore, "_open_session", staticmethod(lambda: Session()))
     store = store_mod.LocalMarketStore()
     store._cleaned_roots.clear()
+    root = store.resolve_parquet_root()
+    assert str(root).startswith(str(tmp_path)), f"fixture leaked shared lake: {root}"
+    assert store_mod.is_shared_parquet_root(root) is False
     yield store
     engine.dispose()
 
@@ -297,17 +300,31 @@ def test_refresh_stale_daily_series_surfaces_error(monkeypatch):
 # ---------------------------------------------------------------------------
 # 3) manifest/live 一致性：版本回退/无 manifest 记录 -> 归档回退或明确不可用
 # ---------------------------------------------------------------------------
-def _rewrite_live_version(store, symbol: str, interval: str, new_version: str) -> None:
+def _rewrite_live_version(
+    store,
+    symbol: str,
+    interval: str,
+    new_version: str,
+    *,
+    mutate_last_close: bool = False,
+    fetched_at: str | None = None,
+) -> None:
     root = store.resolve_parquet_root()
     files = sorted(root.glob(f"market=*/instrument=*/interval={interval}/source=*/adjustment=*/year=*.parquet"))
     assert files, f"no live partition for {symbol} {interval}"
     for path in files:
         df = pd.read_parquet(path)
         df["dataset_version"] = new_version
+        if fetched_at:
+            df["fetched_at_utc"] = fetched_at
+        if mutate_last_close and len(df):
+            idx = df.index[-1]
+            df.loc[idx, "close"] = float(df.loc[idx, "close"]) + 1.25
+            df.loc[idx, "high"] = max(float(df.loc[idx, "high"]), float(df.loc[idx, "close"]))
         df.to_parquet(path, index=False)
 
 
-def test_query_snapshot_falls_back_to_archive_on_version_regression(isolated_store):
+def test_query_snapshot_falls_back_to_archive_on_content_regression(isolated_store):
     store = isolated_store
     bars = _daily_bars(_business_days(date(2026, 12, 8), 60))
     first = store.commit_snapshot(
@@ -324,14 +341,77 @@ def test_query_snapshot_falls_back_to_archive_on_version_regression(isolated_sto
     )
     assert second["dataset_version"].startswith("v2-")
 
-    # Simulate an external writer resetting the live partition to a v1 version.
-    _rewrite_live_version(store, "NVDA", "1d", "v1-deadbeefdead")
+    # External writer resets the live partition to v1 AND changes content -> untrusted.
+    _rewrite_live_version(store, "NVDA", "1d", "v1-deadbeefdead", mutate_last_close=True)
     snap = store.query_snapshot("NVDA", interval="1d", adjustment="raw", source_id="yahoo_test")
     assert snap is not None
     assert snap["served_from_archive"] is True
     assert snap["manifest_consistency"]["status"] == "MISMATCH"
-    assert snap["manifest_consistency"]["code"] in ("VERSION_REGRESSION", "LIVE_PARTITION_MISMATCH")
+    assert snap["manifest_consistency"]["code"] in ("VERSION_REGRESSION", "CONTENT_HASH_MISMATCH")
     assert snap["row_count"] == second["row_count"]
+
+
+def test_legacy_content_hash_alias_is_served_live(isolated_store):
+    """A v1-<content_hash> label with the SAME content is the same dataset, not a regression (S2-D F1)."""
+    store = isolated_store
+    bars = _daily_bars(_business_days(date(2026, 12, 8), 60))
+    store.commit_snapshot(
+        symbol="NVDA", raw_bars=bars, interval="1d", source_id="yahoo_test", adjustment="raw",
+        fetched_at_utc="2026-12-09T02:00:00Z",
+    )
+    bars2 = [dict(b) for b in bars]
+    bars2[-1]["close"] = round(float(bars2[-1]["close"]) + 0.5, 4)
+    second = store.commit_snapshot(
+        symbol="NVDA", raw_bars=bars2, interval="1d", source_id="yahoo_test", adjustment="raw",
+        fetched_at_utc="2026-12-10T02:00:00Z", mode="replace",
+    )
+    assert str(second["dataset_version"]).startswith("v2-")
+    suffix = str(second["dataset_version"]).split("-", 1)[1]
+    _rewrite_live_version(store, "NVDA", "1d", f"v1-{suffix}")  # legacy counter, identical content
+    snap = store.query_snapshot("NVDA", interval="1d", adjustment="raw", source_id="yahoo_test")
+    assert snap is not None
+    assert snap["served_from_archive"] is False
+    assert snap["manifest_consistency"]["status"] == "ALIASED_CONTENT_HASH"
+    assert snap["manifest_consistency"]["code"] == "CONTENT_HASH_ALIAS"
+    assert snap["row_count"] == second["row_count"]
+
+
+def test_commit_snapshot_keeps_live_and_manifest_versions_in_sync(isolated_store):
+    store = isolated_store
+    bars = _daily_bars(_business_days(date(2026, 12, 8), 40))
+    commit = store.commit_snapshot(
+        symbol="SPY", raw_bars=bars, interval="1d", source_id="yahoo_test", adjustment="raw",
+        fetched_at_utc="2026-12-09T02:00:00Z",
+    )
+    root = store.resolve_parquet_root()
+    df = pd.read_parquet(sorted(root.glob("market=*/instrument=*/interval=1d/source=*/adjustment=*/year=*.parquet"))[0])
+    assert set(df["dataset_version"].unique()) == {commit["dataset_version"]}
+    snap = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="yahoo_test")
+    assert snap["manifest_consistency"]["status"] == "OK"
+    assert snap["served_from_archive"] is False
+
+
+def test_refresh_after_external_write_regains_consistency(isolated_store):
+    store = isolated_store
+    bars = _daily_bars(_business_days(date(2026, 12, 8), 40))
+    store.commit_snapshot(
+        symbol="SPY", raw_bars=bars, interval="1d", source_id="yahoo_test", adjustment="raw",
+        fetched_at_utc="2026-12-09T02:00:00Z",
+    )
+    _rewrite_live_version(store, "SPY", "1d", "v1-000000000000", mutate_last_close=True)
+    broken = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="yahoo_test")
+    assert broken["served_from_archive"] is True
+
+    # A real refresh goes through commit_snapshot(merge): manifest grows to v2 and live is rewritten.
+    extra = _daily_bars([date(2026, 12, 9)], start=float(bars[-1]["close"]) * 1.01)
+    refreshed = store.commit_snapshot(
+        symbol="SPY", raw_bars=extra, interval="1d", source_id="yahoo_test", adjustment="raw",
+        fetched_at_utc="2026-12-10T02:00:00Z", mode="merge",
+    )
+    assert str(refreshed["dataset_version"]).startswith("v2-")
+    snap = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="yahoo_test")
+    assert snap["served_from_archive"] is False
+    assert snap["manifest_consistency"]["status"] == "OK"
 
 
 def test_reconcile_detects_orphan_live_partition(isolated_store):
@@ -604,3 +684,259 @@ def test_snapshot_api_returns_disclosure_fields(monkeypatch):
     assert out["admission"]["allow_formal_signals"] is False
     assert out["freshness"]["expected_latest"] == "2026-12-10"
     assert out["manifest_consistency"]["code"] == "VERSION_REGRESSION"
+
+# ---------------------------------------------------------------------------
+# 7) S2-E F1-2/F1-3：隔离根、共享湖写保护、覆盖写入可回滚
+# ---------------------------------------------------------------------------
+def test_shared_lake_write_is_blocked_inside_pytest():
+    from storage import local_market_store as store_mod
+
+    shared = store_mod._REPO_SHARED_LAKE_ROOT / "market_parquet" / "market=US" / "instrument=X" / "interval=1d"
+    assert store_mod.is_shared_parquet_root(shared) is True
+    rows = _daily_bars(_business_days(date(2026, 12, 8), 2))
+    with pytest.raises(RuntimeError, match="TEST_WRITE_TO_SHARED_LAKE_BLOCKED"):
+        store_mod.LocalMarketStore._atomic_write_parquet(shared / "year=2026.parquet", rows)
+    with pytest.raises(RuntimeError, match="SHARED_PARQUET_ROOT_FORBIDDEN"):
+        store_mod.assert_isolated_parquet_root(shared)
+
+
+def test_shared_lake_guard_allows_explicit_override(tmp_path, monkeypatch):
+    """显式 override 下对“共享路径”不抛 TEST_WRITE_TO_SHARED_LAKE_BLOCKED（(t18) 弱测试修正）。"""
+    from storage import local_market_store as store_mod
+
+    target = tmp_path / "lake" / "market=US" / "instrument=X" / "year=2026.parquet"
+    rows = _daily_bars(_business_days(date(2026, 12, 8), 2))
+    store = store_mod.LocalMarketStore(explicit_root=tmp_path / "store")
+    _meta, enriched = store.enrich_bars(rows, symbol="NVDA", interval="1d", source_id="yahoo_test", adjustment="raw")
+    monkeypatch.setattr(store_mod, "is_shared_parquet_root", lambda _p: True)
+
+    with pytest.raises(RuntimeError, match="TEST_WRITE_TO_SHARED_LAKE_BLOCKED"):
+        store_mod.LocalMarketStore._atomic_write_parquet(target, enriched)
+
+    monkeypatch.setenv("QUANTPILOT_ALLOW_SHARED_LAKE_WRITES", "1")
+    store_mod.LocalMarketStore._atomic_write_parquet(target, enriched)  # 不应抛 TEST_WRITE_TO_SHARED_LAKE_BLOCKED
+    assert target.is_file()
+
+
+def test_commit_failure_restores_overwritten_partition(isolated_store, monkeypatch):
+    store = isolated_store
+    bars = _daily_bars(_business_days(date(2026, 12, 8), 40))
+    store.commit_snapshot(
+        symbol="NVDA", raw_bars=bars, interval="1d", source_id="yahoo_test", adjustment="raw",
+        fetched_at_utc="2026-12-09T02:00:00Z",
+    )
+    root = store.resolve_parquet_root()
+    live_file = sorted(root.glob("market=*/instrument=*/interval=1d/source=*/adjustment=*/year=*.parquet"))[0]
+    before = pd.read_parquet(live_file)
+    assert set(before["dataset_version"].unique()) == {"v1-" + before["dataset_version"].iloc[0].split("-", 1)[1]}
+
+    real_write = store._atomic_write_parquet
+
+    def _fail_on_archive(target, rows):
+        if "_snapshots" in str(target):
+            raise OSError("simulated archive write failure")
+        return real_write(target, rows)
+
+    monkeypatch.setattr(store, "_atomic_write_parquet", staticmethod(_fail_on_archive))
+    bars2 = [dict(b) for b in bars]
+    bars2[-1]["close"] = round(float(bars2[-1]["close"]) + 2.5, 4)
+    with pytest.raises(OSError, match="simulated archive write failure"):
+        store.commit_snapshot(
+            symbol="NVDA", raw_bars=bars2, interval="1d", source_id="yahoo_test", adjustment="raw",
+            fetched_at_utc="2026-12-10T02:00:00Z", mode="replace",
+        )
+    restored = pd.read_parquet(live_file)
+    assert list(restored["dataset_version"].unique()) == list(before["dataset_version"].unique())
+    assert float(restored["close"].iloc[-1]) == float(before["close"].iloc[-1])
+    assert not list(live_file.parent.glob(".*.bak.*"))
+    snap = store.query_snapshot("NVDA", interval="1d", adjustment="raw", source_id="yahoo_test")
+    assert snap["dataset_version"] == list(before["dataset_version"].unique())[0]
+
+
+def test_register_orphan_live_partition_is_quarantined(isolated_store):
+    from models.market_manifest import ParquetSnapshotManifest
+    from storage.manifest_reconcile import reconcile_snapshots, register_orphan_live_partitions
+
+    store = isolated_store
+    bars = _daily_bars(_business_days(date(2026, 12, 8), 30))
+    store.commit_snapshot(
+        symbol="BTC-USDT", raw_bars=bars, interval="1d", source_id="okx_test", adjustment="raw",
+        fetched_at_utc="2026-12-09T02:00:00Z",
+    )
+    db = store._open_session()
+    try:
+        db.query(ParquetSnapshotManifest).delete()
+        db.commit()
+    finally:
+        db.close()
+    assert store.query_snapshot("BTC-USDT", interval="1d", adjustment="raw", source_id="okx_test") is None
+
+    report = reconcile_snapshots(store)
+    assert report["orphan_live_partition_count"] == 1
+    orphan = report["orphan_live_partitions"][0]
+    assert orphan["legacy_v1_content_hash"] is True
+
+    result = register_orphan_live_partitions(store, report, apply=True)
+    assert result["registered_count"] == 1
+    snap = store.query_snapshot("BTC-USDT", interval="1d", adjustment="raw", source_id="okx_test")
+    assert snap is not None
+    assert snap["allow_formal_signals"] is False
+    assert snap["quality"] == "UNAVAILABLE"
+    assert snap["manifest_consistency"]["status"] == "OK"
+    assert snap["row_count"] == len(bars)
+
+def test_two_consecutive_external_live_writes_stay_isolated(isolated_store):
+    """同一 live 连续两次旁路直写（fetched_at 变化、无 manifest）不得被静默服务为正式。"""
+    store = isolated_store
+    bars = _daily_bars(_business_days(date(2026, 12, 8), 40))
+    first = store.commit_snapshot(
+        symbol="NVDA", raw_bars=bars, interval="1d", source_id="yahoo_test", adjustment="raw",
+        fetched_at_utc="2026-12-09T02:00:00Z",
+    )
+    _rewrite_live_version(
+        store, "NVDA", "1d", "v1-aaaaaaaaaaaa",
+        mutate_last_close=True, fetched_at="2026-12-11T08:59:41Z",
+    )
+    snap1 = store.query_snapshot("NVDA", interval="1d", adjustment="raw", source_id="yahoo_test")
+    assert snap1["served_from_archive"] is True
+    assert snap1["manifest_consistency"]["status"] == "MISMATCH"
+
+    _rewrite_live_version(
+        store, "NVDA", "1d", "v1-bbbbbbbbbbbb",
+        mutate_last_close=True, fetched_at="2026-12-11T09:16:21Z",
+    )
+    snap2 = store.query_snapshot("NVDA", interval="1d", adjustment="raw", source_id="yahoo_test")
+    assert snap2["served_from_archive"] is True
+    assert snap2["manifest_consistency"]["status"] == "MISMATCH"
+    assert snap2["manifest_consistency"]["live_version"] == "v1-bbbbbbbbbbbb"
+    assert snap2["row_count"] == first["row_count"]
+    assert snap2["dataset_version"] == first["dataset_version"]
+
+
+
+# ---------------------------------------------------------------------------
+# 8) S2-E3（t18 blocker）：多年度 mixed-version 内容篡改也必须回退归档
+# ---------------------------------------------------------------------------
+def _multi_year_bars() -> List[Dict[str, Any]]:
+    old = _business_days(date(2025, 12, 31), 15)
+    new = _business_days(date(2026, 1, 20), 10)
+    return _daily_bars(sorted(set(old + new)))
+
+
+def _year_file(store, year: int):
+    root = store.resolve_parquet_root()
+    files = sorted(root.glob(f"market=*/instrument=*/interval=1d/source=*/adjustment=*/year={year}.parquet"))
+    assert files, f"no year file {year}"
+    return files[0]
+
+
+def _tamper_year(path, *, close_delta: float, new_version: str | None = None) -> None:
+    df = pd.read_parquet(path)
+    idx = df.index[-1]
+    df.loc[idx, "close"] = float(df.loc[idx, "close"]) + close_delta
+    df.loc[idx, "high"] = max(float(df.loc[idx, "high"]), float(df.loc[idx, "close"]))
+    if new_version:
+        df["dataset_version"] = new_version
+    df.to_parquet(path, index=False)
+
+
+def test_multi_year_normal_content_stays_ok(isolated_store):
+    store = isolated_store
+    commit = store.commit_snapshot(
+        symbol="SPY", raw_bars=_multi_year_bars(), interval="1d", source_id="s2e_verify",
+        adjustment="raw", fetched_at_utc="2026-01-21T02:00:00Z",
+    )
+    snap = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="s2e_verify")
+    assert snap["manifest_consistency"]["status"] == "OK"
+    assert snap["served_from_archive"] is False
+    assert snap["allow_formal_signals"] is True
+    assert snap["row_count"] == commit["row_count"]
+
+
+def test_multi_year_old_year_tamper_same_version_falls_back(isolated_store):
+    store = isolated_store
+    bars = _multi_year_bars()
+    commit = store.commit_snapshot(
+        symbol="SPY", raw_bars=bars, interval="1d", source_id="s2e_verify",
+        adjustment="raw", fetched_at_utc="2026-01-21T02:00:00Z",
+    )
+    original_last_close = float(bars[-1]["close"])
+    old_file = _year_file(store, 2025)
+    _tamper_year(old_file, close_delta=40.0)  # 版本保持不变
+    snap = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="s2e_verify")
+    assert snap["manifest_consistency"]["status"] == "MISMATCH"
+    assert snap["manifest_consistency"]["code"] == "MIXED_VERSION_CONTENT_MISMATCH"
+    assert snap["served_from_archive"] is True
+    assert snap["allow_formal_signals"] is False
+    assert snap["row_count"] == commit["row_count"]
+    assert float(snap["bars"][-1]["close"]) == original_last_close
+
+
+def test_multi_year_old_year_tamper_version_changed_falls_back(isolated_store):
+    store = isolated_store
+    bars = _multi_year_bars()
+    commit = store.commit_snapshot(
+        symbol="SPY", raw_bars=bars, interval="1d", source_id="s2e_verify",
+        adjustment="raw", fetched_at_utc="2026-01-21T02:00:00Z",
+    )
+    original_last_close = float(bars[-1]["close"])
+    _tamper_year(_year_file(store, 2025), close_delta=40.0, new_version="v1-ffffffffffff")
+    snap = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="s2e_verify")
+    assert snap["manifest_consistency"]["status"] == "MISMATCH"
+    assert snap["manifest_consistency"]["code"] == "MIXED_VERSION_CONTENT_MISMATCH"
+    assert snap["served_from_archive"] is True
+    assert snap["allow_formal_signals"] is False
+    assert float(snap["bars"][-1]["close"]) == original_last_close
+
+
+def test_multi_year_current_year_tamper_falls_back(isolated_store):
+    store = isolated_store
+    bars = _multi_year_bars()
+    commit = store.commit_snapshot(
+        symbol="SPY", raw_bars=bars, interval="1d", source_id="s2e_verify",
+        adjustment="raw", fetched_at_utc="2026-01-21T02:00:00Z",
+    )
+    original_last_close = float(bars[-1]["close"])
+    # 当前 year（2026）内容被改，但版本保持 manifest 版本 -> membership 快速路径仍须拦截
+    _tamper_year(_year_file(store, 2026), close_delta=50.0)
+    snap = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="s2e_verify")
+    assert snap["manifest_consistency"]["status"] == "MISMATCH"
+    assert snap["manifest_consistency"]["code"] == "MIXED_VERSION_CONTENT_MISMATCH"
+    assert snap["served_from_archive"] is True
+    assert snap["allow_formal_signals"] is False
+    assert float(snap["bars"][-1]["close"]) == original_last_close
+
+
+def test_multi_year_version_label_only_change_is_ok_or_alias(isolated_store):
+    """只改版本号、内容不变：一个 year 保留 manifest 版本 -> OK；全部改成 v1 -> 内容别名服务 live。"""
+    store = isolated_store
+    bars = _multi_year_bars()
+    store.commit_snapshot(
+        symbol="SPY", raw_bars=bars, interval="1d", source_id="s2e_verify",
+        adjustment="raw", fetched_at_utc="2026-01-21T02:00:00Z",
+    )
+    commit = store.commit_snapshot(
+        symbol="SPY", raw_bars=_daily_bars([date(2026, 1, 21)], start=float(bars[-1]["close"]) * 1.01),
+        interval="1d", source_id="s2e_verify", adjustment="raw",
+        fetched_at_utc="2026-01-22T02:00:00Z", mode="merge",
+    )
+    assert str(commit["dataset_version"]).startswith("v2-")
+    # 仅旧 year 改版本号，当前 year 仍保留 manifest 版本 -> membership + 内容哈希一致 -> OK
+    df_old = pd.read_parquet(_year_file(store, 2025))
+    df_old["dataset_version"] = "v1-eeeeeeeeeeee"
+    df_old.to_parquet(_year_file(store, 2025), index=False)
+    snap = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="s2e_verify")
+    assert snap["manifest_consistency"]["status"] == "OK"
+    assert snap["served_from_archive"] is False
+
+    # 所有 year 都改成内容哈希 v1 标签、内容不变 -> 同一数据集别名，服务 live
+    suffix = str(commit["dataset_version"]).split("-", 1)[1]
+    for year in (2025, 2026):
+        df = pd.read_parquet(_year_file(store, year))
+        df["dataset_version"] = f"v1-{suffix}"
+        df.to_parquet(_year_file(store, year), index=False)
+    snap2 = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="s2e_verify")
+    assert snap2["manifest_consistency"]["status"] == "ALIASED_CONTENT_HASH"
+    assert snap2["manifest_consistency"]["code"] == "CONTENT_HASH_ALIAS"
+    assert snap2["served_from_archive"] is False
+    assert snap2["allow_formal_signals"] is True

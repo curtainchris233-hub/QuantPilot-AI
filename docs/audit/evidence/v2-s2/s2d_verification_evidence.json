@@ -1,0 +1,367 @@
+{
+  "generated_at_utc": "2026-12-11T08:12:40.056544+00:00",
+  "file_sha256": {
+    "backend/data_gateway/series_admission.py": "786e846a069d25851eabf6b7d95144a0c6fe024f623aabe45a88e6d4aa87beac",
+    "backend/data_gateway/closed_bars.py": "9132cddf7c6e16dd33c2718a9d5fb406d89c989be198463bff24fb92d6f3279b",
+    "backend/data_gateway/maintenance.py": "0161b9214483a6dd783e2557eb5779822325186e7672c6b17c94405abc2c7df4",
+    "backend/storage/manifest_reconcile.py": "525d1bc31b0285bc68fb47f771bfd4642af549c8852dcd41f681465d7ffce4b7",
+    "backend/storage/local_market_store.py": "7daf0e722b5d38d9ac29a99a7444d4b543e240705a85ccf11fe41baa1f239099",
+    "backend/api/market.py": "0b23923cd1a35fac17179e18b3e3a2737655969922d169bed36b8e5b88cd3ecf",
+    "backend/data_gateway/gateway.py": "155e80d567250f0bc57afe19b133cac25ee2d63c87f3a74d6aaeb68db7ef162c",
+    "backend/tests/test_s2d_independent_verification.py": "65424f74d167ef3acab1ed7e61e790abf7ecc0fcd0143427c42a51f2e864401d",
+    "backend/tests/test_s2c_data_admission.py": "2926a2a4a18e0fc61ebec59e9de6aded79420358b55c51b67153bb1663a0099e"
+  },
+  "db_sha256": "e738ec4386f420ec5897c0cf05d2ec2375c69a5c94edc3ef92d3473b319165ba",
+  "real_admission_matrix": {
+    "NVDA|1h": {
+      "rows": 454,
+      "dataset_version": "v9-8aac8da7afa4",
+      "quality": "DELAYED",
+      "allow_formal_signals": false,
+      "admission_status": "WARN",
+      "reason_codes": [
+        "ZERO_VOLUME_BAR",
+        "POST_CLOSE_BAR",
+        "FLAT_PRICE_BAR"
+      ],
+      "served_from_archive": true,
+      "consistency": "MISMATCH/VERSION_REGRESSION",
+      "live_version": "v1-23c367ff31cd",
+      "manifest_version": "v9-8aac8da7afa4",
+      "manifest_allow_formal": 0,
+      "manifest_quality": "DELAYED",
+      "manifest_is_latest": 1
+    },
+    "SPY|1h": {
+      "rows": 454,
+      "dataset_version": "v9-b38482bddbcb",
+      "quality": "DELAYED",
+      "allow_formal_signals": false,
+      "admission_status": "WARN",
+      "reason_codes": [
+        "ZERO_VOLUME_BAR",
+        "POST_CLOSE_BAR",
+        "FLAT_PRICE_BAR"
+      ],
+      "served_from_archive": true,
+      "consistency": "MISMATCH/VERSION_REGRESSION",
+      "live_version": "v1-7327401d58e1",
+      "manifest_version": "v9-b38482bddbcb",
+      "manifest_allow_formal": 0,
+      "manifest_quality": "DELAYED",
+      "manifest_is_latest": 1
+    },
+    "0700.HK|1h": {
+      "rows": 443,
+      "dataset_version": "v20-191a40a71ff0",
+      "quality": "DELAYED",
+      "allow_formal_signals": false,
+      "admission_status": "WARN",
+      "reason_codes": [
+        "ZERO_VOLUME_BAR",
+        "SPANS_LUNCH",
+        "LUNCH_BAR"
+      ],
+      "served_from_archive": true,
+      "consistency": "MISMATCH/VERSION_REGRESSION",
+      "live_version": "v1-f68d11ca3b48",
+      "manifest_version": "v20-191a40a71ff0",
+      "manifest_allow_formal": 0,
+      "manifest_quality": "DELAYED",
+      "manifest_is_latest": 1
+    },
+    "600519.SH|1h": {
+      "rows": 325,
+      "dataset_version": "v18-36c083773688",
+      "quality": "DELAYED",
+      "allow_formal_signals": false,
+      "admission_status": "WARN",
+      "reason_codes": [
+        "LUNCH_BAR",
+        "FLAT_PRICE_BAR",
+        "ZERO_VOLUME_BAR",
+        "POST_CLOSE_BAR"
+      ],
+      "served_from_archive": true,
+      "consistency": "MISMATCH/VERSION_REGRESSION",
+      "live_version": "v1-36c083773688",
+      "manifest_version": "v18-36c083773688",
+      "manifest_allow_formal": 0,
+      "manifest_quality": "DELAYED",
+      "manifest_is_latest": 1
+    },
+    "0700.HK|4h": {
+      "rows": 1,
+      "dataset_version": "v1-3da33d7e64ed",
+      "quality": "UNAVAILABLE",
+      "allow_formal_signals": false,
+      "admission_status": "QUARANTINED",
+      "reason_codes": [
+        "INSUFFICIENT_HISTORY",
+        "UNSUPPORTED_4H_MARKET",
+        "CLOSED_BEFORE_BAR_END",
+        "SPANS_LUNCH"
+      ],
+      "served_from_archive": false,
+      "consistency": "OK/None",
+      "live_version": "v1-3da33d7e64ed",
+      "manifest_version": "v1-3da33d7e64ed",
+      "manifest_allow_formal": 0,
+      "manifest_quality": "UNAVAILABLE",
+      "manifest_is_latest": 1
+    },
+    "600519.SH|4h": {
+      "rows": 81,
+      "dataset_version": "v2-9f8814e6e066",
+      "quality": "UNAVAILABLE",
+      "allow_formal_signals": false,
+      "admission_status": "QUARANTINED",
+      "reason_codes": [
+        "INTERVAL_MISMATCH",
+        "UNSUPPORTED_4H_MARKET",
+        "CLOSED_BEFORE_BAR_END",
+        "SPANS_LUNCH"
+      ],
+      "served_from_archive": false,
+      "consistency": "OK/None",
+      "live_version": "v2-9f8814e6e066",
+      "manifest_version": "v2-9f8814e6e066",
+      "manifest_allow_formal": 0,
+      "manifest_quality": "UNAVAILABLE",
+      "manifest_is_latest": 1
+    },
+    "NVDA|4h": {
+      "rows": 247,
+      "dataset_version": "v2-f4a29502e808",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "admission_status": "OK",
+      "reason_codes": [],
+      "served_from_archive": false,
+      "consistency": "OK/None",
+      "live_version": "v2-f4a29502e808",
+      "manifest_version": "v2-f4a29502e808",
+      "manifest_allow_formal": 1,
+      "manifest_quality": "DELAYED",
+      "manifest_is_latest": 1
+    },
+    "SPY|4h": {
+      "rows": 245,
+      "dataset_version": "v1-b1341d78dd90",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "admission_status": "OK",
+      "reason_codes": [],
+      "served_from_archive": false,
+      "consistency": "OK/None",
+      "live_version": "v1-b1341d78dd90",
+      "manifest_version": "v1-b1341d78dd90",
+      "manifest_allow_formal": 1,
+      "manifest_quality": "DELAYED",
+      "manifest_is_latest": 1
+    },
+    "BTC-USDT|1h": {
+      "rows": 320,
+      "dataset_version": "v16-9e43b5db59ca",
+      "quality": "REALTIME",
+      "allow_formal_signals": true,
+      "admission_status": "OK",
+      "reason_codes": [],
+      "served_from_archive": true,
+      "consistency": "MISMATCH/VERSION_REGRESSION",
+      "live_version": "v1-00b61c121038",
+      "manifest_version": "v16-9e43b5db59ca",
+      "manifest_allow_formal": 1,
+      "manifest_quality": "REALTIME",
+      "manifest_is_latest": 1
+    },
+    "BTC-USDT|4h": {
+      "rows": 78,
+      "dataset_version": "v2-ef2ac32a58db",
+      "quality": "REALTIME",
+      "allow_formal_signals": true,
+      "admission_status": "OK",
+      "reason_codes": [],
+      "served_from_archive": false,
+      "consistency": "OK/None",
+      "live_version": "v2-ef2ac32a58db",
+      "manifest_version": "v2-ef2ac32a58db",
+      "manifest_allow_formal": 1,
+      "manifest_quality": "REALTIME",
+      "manifest_is_latest": 1
+    }
+  },
+  "manifest_flags": {
+    "0700.HK|1h": {
+      "is_latest_rows": 1,
+      "formal_rows": 0
+    },
+    "0700.HK|4h": {
+      "is_latest_rows": 1,
+      "formal_rows": 0
+    },
+    "600519.SH|1h": {
+      "is_latest_rows": 1,
+      "formal_rows": 0
+    },
+    "600519.SH|4h": {
+      "is_latest_rows": 2,
+      "formal_rows": 0
+    },
+    "BTC-USDT|1h": {
+      "is_latest_rows": 1,
+      "formal_rows": 1
+    },
+    "BTC-USDT|4h": {
+      "is_latest_rows": 1,
+      "formal_rows": 1
+    },
+    "NVDA|1d": {
+      "is_latest_rows": 1,
+      "formal_rows": 1
+    },
+    "NVDA|1h": {
+      "is_latest_rows": 1,
+      "formal_rows": 0
+    },
+    "NVDA|4h": {
+      "is_latest_rows": 1,
+      "formal_rows": 1
+    },
+    "SPY|1h": {
+      "is_latest_rows": 1,
+      "formal_rows": 0
+    },
+    "SPY|4h": {
+      "is_latest_rows": 1,
+      "formal_rows": 1
+    }
+  },
+  "freshness": {
+    "NVDA|1d_db": {
+      "expected_latest": "2026-12-10",
+      "independent_expected": "2026-12-10",
+      "actual_latest": "2026-12-08",
+      "is_stale": true,
+      "missed_bars": 2,
+      "independent_missed": 2,
+      "calendar_mode": "exchange_calendars"
+    },
+    "SPY|1d_db": {
+      "expected_latest": "2026-12-10",
+      "independent_expected": "2026-12-10",
+      "actual_latest": "2026-12-08",
+      "is_stale": true,
+      "missed_bars": 2,
+      "independent_missed": 2,
+      "calendar_mode": "exchange_calendars"
+    },
+    "0700.HK|1d_db": {
+      "expected_latest": "2026-12-11",
+      "independent_expected": "2026-12-11",
+      "actual_latest": "2026-12-09",
+      "is_stale": true,
+      "missed_bars": 2,
+      "independent_missed": 2,
+      "calendar_mode": "exchange_calendars"
+    },
+    "600519.SH|1d_db": {
+      "expected_latest": "2026-12-11",
+      "independent_expected": "2026-12-11",
+      "actual_latest": "2026-12-09",
+      "is_stale": true,
+      "missed_bars": 2,
+      "independent_missed": 2,
+      "calendar_mode": "exchange_calendars"
+    },
+    "BTC-USDT|1d_db": {
+      "expected_latest": "2026-12-10",
+      "independent_expected": "2026-12-10",
+      "actual_latest": "2026-12-09",
+      "is_stale": true,
+      "missed_bars": 1,
+      "independent_missed": 1,
+      "calendar_mode": "24x7"
+    },
+    "NVDA|1d_snapshot": {
+      "expected_latest": "2026-12-10",
+      "independent_expected": "2026-12-10",
+      "actual_latest": "2026-12-10",
+      "is_stale": false,
+      "rows": 251,
+      "admission": "OK",
+      "allow_formal_signals": true
+    }
+  },
+  "reconcile": {
+    "snapshots": 33,
+    "needs_quarantine_count": 0,
+    "orphan_live_partition_count": 28,
+    "orphan_versions_sample": [
+      "v1-00b61c121038",
+      "v1-077dbf21c19d",
+      "v1-0c4a1b579c45",
+      "v1-0c5f9d2862a7",
+      "v1-0da7b876d3e3",
+      "v1-23c367ff31cd",
+      "v1-32eb5d4bd92e",
+      "v1-36c083773688",
+      "v1-482973aa26a0",
+      "v1-49d697a8e1cb"
+    ],
+    "duplicate_latest": [],
+    "non_ok_with_formal": [],
+    "quarantined_quality_not_unavailable": []
+  },
+  "counterexamples": {
+    "daily_as_4h": {
+      "status": "QUARANTINED",
+      "allow_formal_signals": false,
+      "reason_codes": [
+        "INTERVAL_MISMATCH",
+        "UNSUPPORTED_4H_MARKET"
+      ]
+    },
+    "future_closed_bar": {
+      "status": "QUARANTINED",
+      "allow_formal_signals": false,
+      "reason_codes": [
+        "CLOSED_BEFORE_BAR_END"
+      ]
+    },
+    "clean_crypto_4h": {
+      "status": "OK",
+      "allow_formal_signals": true,
+      "reason_codes": []
+    }
+  },
+  "api": {
+    "quarantined": {
+      "status_code": 422,
+      "code": "SERIES_QUARANTINED",
+      "detail": "INTERVAL_MISMATCH, UNSUPPORTED_4H_MARKET, CLOSED_BEFORE_BAR_END, SPANS_LUNCH"
+    },
+    "warn_disclosure": {
+      "row_count": 454,
+      "adjustment": "raw",
+      "quality": "DELAYED",
+      "allow_formal_signals": false,
+      "served_from_archive": true,
+      "manifest_consistency": "VERSION_REGRESSION",
+      "admission_status": "WARN",
+      "freshness_expected": "2026-12-10T15:30:00-05:00",
+      "freshness_stale": true
+    }
+  },
+  "spy_formal_eligible": {
+    "total": 454,
+    "issue_rows": 14,
+    "unique_issue_labels": 10,
+    "eligible": 444,
+    "codes": [
+      "FLAT_PRICE_BAR",
+      "POST_CLOSE_BAR",
+      "ZERO_VOLUME_BAR"
+    ]
+  }
+}

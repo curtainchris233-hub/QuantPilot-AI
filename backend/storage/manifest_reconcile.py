@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -108,6 +109,7 @@ def reconcile_snapshots(store: Optional[Any] = None) -> Dict[str, Any]:
             except Exception:  # pragma: no cover - unreadable partition reported as skipped
                 continue
             versions = sorted({str(r.get("dataset_version") or "") for r in rows if r.get("dataset_version")})
+            mtime_utc = datetime.fromtimestamp(files[-1].stat().st_mtime, timezone.utc).isoformat()
             for version in versions:
                 if version and version not in known_versions:
                     dates = sorted(str(r.get("date") or "") for r in rows)
@@ -118,16 +120,54 @@ def reconcile_snapshots(store: Optional[Any] = None) -> Dict[str, Any]:
                             "rows": len(rows),
                             "first_date": dates[0][:19] if dates else None,
                             "last_date": dates[-1][:19] if dates else None,
+                            "live_mtime_utc": mtime_utc,
+                            "legacy_v1_content_hash": version.startswith("v1-"),
                         }
                     )
+
+        # S2-E F1-2 monitoring: content-addressed v1 archives still appearing outside manifest.
+        archive_dir = root / "_snapshots"
+        v1_archive_files: List[Dict[str, Any]] = []
+        if archive_dir.is_dir():
+            for path in sorted(archive_dir.glob("*v1-*.parquet")):
+                if path.name.split("__")[-1].replace(".parquet", "") in known_versions:
+                    continue
+                v1_archive_files.append(
+                    {
+                        "path": path.relative_to(root).as_posix(),
+                        "mtime_utc": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+                        "size_bytes": path.stat().st_size,
+                    }
+                )
+        legacy_v1_orphans = [o for o in orphan_live if o.get("legacy_v1_content_hash")]
+        newest_v1 = max(v1_archive_files, key=lambda x: x["mtime_utc"], default=None)
+        newest_age_minutes = None
+        if newest_v1:
+            try:
+                newest_age_minutes = round(
+                    (datetime.now(timezone.utc) - datetime.fromisoformat(newest_v1["mtime_utc"])).total_seconds() / 60.0,
+                    1,
+                )
+            except ValueError:  # pragma: no cover - defensive
+                newest_age_minutes = None
         return {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "root": str(root),
             "snapshots": snapshots,
             "duplicate_latest": duplicate_latest,
             "orphan_live_partitions": orphan_live,
+            "legacy_v1_live_orphans": legacy_v1_orphans,
+            "v1_archive_files": {
+                "count": len(v1_archive_files),
+                "newest_mtime_utc": newest_v1["mtime_utc"] if newest_v1 else None,
+                "newest_path": newest_v1["path"] if newest_v1 else None,
+                "newest_age_minutes": newest_age_minutes,
+                "writer_active_hint": bool(newest_age_minutes is not None and newest_age_minutes <= 60.0),
+                "samples_newest": sorted(v1_archive_files, key=lambda x: x["mtime_utc"])[-3:],
+            },
             "needs_quarantine_count": sum(1 for s in snapshots if s["needs_quarantine"]),
             "orphan_live_partition_count": len(orphan_live),
+            "legacy_v1_live_orphan_count": len(legacy_v1_orphans),
         }
     finally:
         db.close()
@@ -184,14 +224,173 @@ def apply_quarantine(report: Dict[str, Any], *, store: Optional[Any] = None) -> 
     }
 
 
+def register_orphan_live_partitions(
+    store: Optional[Any] = None,
+    report: Optional[Dict[str, Any]] = None,
+    *,
+    apply: bool = False,
+    allow_shared_root: bool = False,
+) -> Dict[str, Any]:
+    """Register legacy/orphan live partitions as quarantined manifests (no deletion).
+
+    Strict rule (S2-E F1-2): only partitions whose identity has **no manifest at all** are
+    registered (as `quality=UNAVAILABLE`, `allow_formal_signals=False`). If a manifest already
+    exists for the same identity (e.g. NVDA 1h archive v9 vs bad live v1), the live partition
+    is *rejected* (read path keeps serving the archive) and only reported here.
+    """
+    if store is None:
+        from storage.local_market_store import local_market_store
+
+        store = local_market_store
+    if report is None:
+        report = reconcile_snapshots(store)
+    root = store.resolve_parquet_root()
+    from storage.local_market_store import (
+        _safe_partition_token,
+        compute_bars_snapshot_sha256,
+        is_shared_parquet_root,
+    )
+
+    if apply and is_shared_parquet_root(root) and not allow_shared_root:
+        raise RuntimeError(
+            "SHARED_PARQUET_ROOT_FORBIDDEN: --register-orphans --apply on the shared local lake "
+            "requires --allow-shared-root; tests/tools must use an isolated parquet root."
+        )
+
+    planned: List[Dict[str, Any]] = []
+    skipped: List[Dict[str, Any]] = []
+    db = store._open_session()
+    try:
+        for item in report.get("orphan_live_partitions") or []:
+            part_dir = root / item["partition"]
+            files = sorted(part_dir.glob("year=*.parquet"))
+            if not files:
+                skipped.append({"partition": item["partition"], "reason": "PARTITION_FILES_MISSING"})
+                continue
+            rows = store._duckdb_select(files)
+            if not rows:
+                skipped.append({"partition": item["partition"], "reason": "EMPTY_PARTITION"})
+                continue
+            first = rows[0]
+            instrument_id = str(first.get("instrument_id") or "")
+            interval = str(first.get("interval") or "")
+            source_id = str(first.get("source_id") or "")
+            adjustment = str(first.get("adjustment") or "")
+            existing = (
+                db.query(ParquetSnapshotManifest)
+                .filter(
+                    ParquetSnapshotManifest.instrument_id == instrument_id,
+                    ParquetSnapshotManifest.interval == interval,
+                    ParquetSnapshotManifest.source_id == source_id,
+                    ParquetSnapshotManifest.adjustment == adjustment,
+                )
+                .first()
+            )
+            if existing is not None:
+                skipped.append(
+                    {
+                        "partition": item["partition"],
+                        "reason": "MANIFEST_EXISTS",
+                        "manifest_version": existing.dataset_version,
+                        "live_version": item["dataset_version"],
+                    }
+                )
+                continue
+
+            version = str(item["dataset_version"])
+            snapshot_id = "__".join(
+                [
+                    _safe_partition_token(instrument_id),
+                    interval,
+                    _safe_partition_token(source_id),
+                    _safe_partition_token(adjustment),
+                    version,
+                ]
+            )
+            immutable_rel = f"_snapshots/{snapshot_id}.parquet"
+            record = {
+                "partition": item["partition"],
+                "dataset_version": version,
+                "snapshot_id": snapshot_id,
+                "immutable_snapshot_relpath": immutable_rel,
+                "row_count": len(rows),
+                "symbol": first.get("symbol") or "",
+                "interval": interval,
+                "source_id": source_id,
+                "adjustment": adjustment,
+                "quality": "UNAVAILABLE",
+                "allow_formal_signals": False,
+            }
+            if apply:
+                store.write_immutable_snapshot_copy(immutable_rel, rows)
+                manifest = ParquetSnapshotManifest(
+                    snapshot_id=snapshot_id,
+                    dataset_version=version,
+                    instrument_id=instrument_id,
+                    market=str(first.get("market") or ""),
+                    symbol=str(first.get("symbol") or ""),
+                    venue=str(first.get("venue") or ""),
+                    asset_type=str(first.get("asset_type") or ""),
+                    interval=interval,
+                    source_id=source_id,
+                    adjustment=adjustment,
+                    quote_currency=str(first.get("quote_currency") or ""),
+                    exchange_timezone=str(first.get("exchange_timezone") or ""),
+                    snapshot_sha256=compute_bars_snapshot_sha256(rows),
+                    row_count=len(rows),
+                    bar_start_utc=str(rows[0].get("bar_start_utc") or ""),
+                    bar_end_utc=str(rows[-1].get("bar_end_utc") or ""),
+                    available_at_utc=str(rows[-1].get("available_at_utc") or ""),
+                    fetched_at_utc=str(max(str(r.get("fetched_at_utc") or "") for r in rows)),
+                    quality="UNAVAILABLE",
+                    allow_formal_signals=False,
+                    is_latest=True,
+                    partition_files_json=json.dumps([f.relative_to(root).as_posix() for f in files]),
+                    immutable_snapshot_relpath=immutable_rel,
+                )
+                db.add(manifest)
+                db.commit()
+                record["registered"] = True
+            else:
+                record["registered"] = False
+            planned.append(record)
+    finally:
+        db.close()
+    return {
+        "apply": bool(apply),
+        "planned_count": len(planned),
+        "registered_count": sum(1 for p in planned if p.get("registered")),
+        "planned": planned,
+        "skipped": skipped,
+        "note_zh": (
+            "只登记无 manifest 的 live 分区为隔离快照（quality=UNAVAILABLE、allow_formal_signals=False），"
+            "不删除任何文件；已有 manifest 的 live 分区仍按读取对账回退归档。"
+        ),
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="S2-C market snapshot manifest reconciliation")
+    parser = argparse.ArgumentParser(description="S2-C/S2-E market snapshot manifest reconciliation")
     parser.add_argument("--apply", action="store_true", help="demote formal eligibility (no deletion)")
+    parser.add_argument(
+        "--register-orphans",
+        action="store_true",
+        help="plan registration of orphan live partitions (quarantined); combine with --apply to write",
+    )
+    parser.add_argument(
+        "--allow-shared-root",
+        action="store_true",
+        help="allow --register-orphans --apply on the shared local lake (tests must not)",
+    )
     parser.add_argument("--json-out", default=None, help="write the report to this JSON path")
     args = parser.parse_args(argv)
     report = reconcile_snapshots()
     if args.apply:
         report["quarantine_applied"] = apply_quarantine(report)
+    if args.register_orphans:
+        report["orphan_registration"] = register_orphan_live_partitions(
+            report=report, apply=args.apply, allow_shared_root=args.allow_shared_root
+        )
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "snapshots"}, ensure_ascii=False, indent=1))

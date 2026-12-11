@@ -381,7 +381,7 @@ def main() -> None:
     evidence: dict = {
         "generated_at_utc": NOW.isoformat(),
         "environment": {
-            "repo": str(REPO),
+            "repo": "<repo-root>",  # relative placeholder: never store local absolute paths
             "db": str(DB.relative_to(REPO)),
             "parquet_root": str(PARQUET_ROOT.relative_to(REPO)),
             "python": __import__("sys").version.split()[0],

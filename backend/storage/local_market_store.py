@@ -23,6 +23,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -381,6 +382,27 @@ def compute_bars_snapshot_sha256(bars: Sequence[Mapping[str, Any]]) -> str:
     return hasher.hexdigest()
 
 
+_REPO_SHARED_LAKE_ROOT = (Path(__file__).resolve().parents[1] / "data" / "r2_local").resolve()
+
+
+def is_shared_parquet_root(root: Path) -> bool:
+    """True when `root` is the repository's shared local lake (backend/data/r2_local)."""
+    try:
+        resolved = Path(root).resolve()
+    except OSError:
+        return False
+    return resolved == _REPO_SHARED_LAKE_ROOT or _REPO_SHARED_LAKE_ROOT in resolved.parents
+
+
+def assert_isolated_parquet_root(root: Path) -> None:
+    """Fail closed when a test/tool is about to use the shared local lake (S2-E F1-2)."""
+    if is_shared_parquet_root(root):
+        raise RuntimeError(
+            f"SHARED_PARQUET_ROOT_FORBIDDEN: {root} is the shared local lake; "
+            "use a tmp_path/explicit_root parquet root for tests and verification tools."
+        )
+
+
 def cleanup_orphan_parquet_temps(parquet_root: Optional[Path] = None) -> int:
     """Delete uncommitted *.tmp / *.parquet.tmp artifacts left by interrupted writes (A41 / F04)."""
     roots: List[Path] = []
@@ -480,6 +502,14 @@ class LocalMarketStore:
 
     @staticmethod
     def _atomic_write_parquet(target_path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+        # S2-E F1-2: pytest runs must never write the shared local lake by accident.
+        # Verification scripts/tools must pass an explicit isolated root (tmp dir).
+        if (
+            os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("QUANTPILOT_ALLOW_SHARED_LAKE_WRITES") != "1"
+            and is_shared_parquet_root(target_path)
+        ):
+            raise RuntimeError(f"TEST_WRITE_TO_SHARED_LAKE_BLOCKED: {target_path}")
         target_path.parent.mkdir(parents=True, exist_ok=True)
         pid = os.getpid()
         tid = threading.get_ident()
@@ -523,6 +553,16 @@ class LocalMarketStore:
             except OSError:
                 pass
             raise
+
+    def write_immutable_snapshot_copy(self, relpath: str, rows: Sequence[Mapping[str, Any]]) -> Path:
+        """Write a consolidated immutable snapshot copy (maintenance/registration helper).
+
+        Kept on the store so `local_market_store` remains the only production module that
+        writes Parquet (S2-E writer scan invariant).
+        """
+        target = self.resolve_parquet_root() / relpath
+        self._atomic_write_parquet(target, rows)
+        return target
 
     def enrich_bars(
         self,
@@ -962,12 +1002,21 @@ class LocalMarketStore:
 
                 partition_relpaths: List[str] = []
                 written_paths: List[Path] = []
+                # S2-E F1-3: overwriting an existing year partition must be reversible. Keep a
+                # backup next to it; on failure restore the old bytes instead of unlinking history.
+                backup_map: Dict[Path, Path] = {}
                 for yr in sorted(rows_by_year.keys()):
                     yr_rows = rows_by_year[yr]
                     rel_path = (part_dir_rel / f"year={yr}.parquet").as_posix()
                     full_path = root / rel_path
                     yr_sha = compute_bars_snapshot_sha256(yr_rows)
                     if prev_year_hashes.get(yr) != yr_sha or not full_path.is_file():
+                        if full_path.is_file():
+                            backup_path = full_path.parent / (
+                                f".{full_path.name}.bak.{os.getpid()}.{threading.get_ident()}"
+                            )
+                            shutil.copy2(full_path, backup_path)
+                            backup_map[full_path] = backup_path
                         self._atomic_write_parquet(full_path, yr_rows)
                         written_paths.append(full_path)
                     partition_relpaths.append(rel_path)
@@ -983,6 +1032,18 @@ class LocalMarketStore:
                                     old_p.unlink()
                                 except OSError:
                                     pass
+
+                # S2-E: after writing, prove the live partition carries the version we are about
+                # to register. A divergent live file (external writer / partial write) must fail
+                # here instead of silently poisoning every later read.
+                written_partitions = [pth for pth in written_paths if pth in {root / rel for rel in partition_relpaths}]
+                if written_partitions:
+                    verify_rows = self._duckdb_select(written_partitions, columns=["dataset_version"])
+                    live_versions = {str(r.get("dataset_version") or "") for r in verify_rows}
+                    if live_versions != {dataset_version}:
+                        raise RuntimeError(
+                            f"LIVE_VERSION_MISMATCH after write: {sorted(live_versions)} != {dataset_version}"
+                        )
 
                 snapshot_id = f"{safe_inst}__{norm_iv}__{safe_src}__{safe_adj}__{dataset_version}"
                 imm_relpath = f"_snapshots/{snapshot_id}.parquet"
@@ -1021,16 +1082,38 @@ class LocalMarketStore:
                 db.add(manifest_rec)
                 db.commit()
                 db.refresh(manifest_rec)
+                for backup_path in backup_map.values():
+                    try:
+                        backup_path.unlink()
+                    except OSError:  # pragma: no cover - best effort cleanup
+                        pass
                 meta_out = self._manifest_to_meta_dict(manifest_rec)
                 meta_out["admission"] = admission.to_dict()
                 return meta_out
             except Exception:
                 db.rollback()
-                # Only remove files written by THIS failed attempt; never touch prior history.
+                # S2-E F1-3: restore overwritten partitions, then remove only files that did not
+                # exist before this attempt. Never delete prior history.
+                restored: set = set()
+                for target, backup_path in locals().get("backup_map", {}).items():
+                    try:
+                        if backup_path.is_file():
+                            os.replace(backup_path, target)
+                            restored.add(target)
+                    except OSError:  # pragma: no cover - best effort restore
+                        logger.error("Failed to restore pre-commit partition backup %s", backup_path)
                 for pth in locals().get("written_paths", []):
+                    if pth in restored:
+                        continue
                     try:
                         if pth.is_file():
                             pth.unlink()
+                    except OSError:  # pragma: no cover - best effort cleanup
+                        pass
+                for backup_path in locals().get("backup_map", {}).values():
+                    try:
+                        if backup_path.is_file():
+                            backup_path.unlink()
                     except OSError:  # pragma: no cover - best effort cleanup
                         pass
                 raise
@@ -1138,55 +1221,100 @@ class LocalMarketStore:
         return int(match.group(1)) if match else None
 
     def _manifest_live_consistency(self, root: Path, m_dict: Dict[str, Any]) -> Dict[str, Any]:
-        """Compare the live partition's dataset_version with the manifest row (S2-C).
+        """Compare the live partition's dataset_version with the manifest row (S2-C/S2-E).
 
-        A live partition whose version is missing from the manifest, or whose version number
-        went backwards, is treated as untrusted: the caller falls back to the immutable
-        archive of the manifest (read-only) instead of serving the diverged live file.
+        Version identity has two parts: ``v<counter>-<content_hash>``. The counter orders
+        revisions; the content hash is the actual identity. Historical/external writers used
+        a content-addressed ``v1-<content_hash>`` label, so a live partition whose hash matches
+        the manifest is the *same dataset* with a different counter (``ALIASED_CONTENT_HASH``)
+        and must stay readable (S2-D F1). A different hash or a newer unregistered counter is
+        still untrusted: reads fall back to the manifest's immutable archive (or report
+        unavailable) instead of serving diverged content.
         """
         rel_list = list(m_dict.get("partition_files") or [])
         files = [root / rel for rel in rel_list if (root / rel).is_file()]
         manifest_version = str(m_dict.get("dataset_version") or "")
+        manifest_hash = str(m_dict.get("snapshot_sha256") or "")
         immutable_rel = m_dict.get("immutable_snapshot_relpath")
         archive_available = bool(immutable_rel and (root / immutable_rel).is_file())
+        base = {
+            "manifest_version": manifest_version,
+            "manifest_content_hash": manifest_hash or None,
+            "archive_available": archive_available,
+        }
         if not files:
-            return {
-                "status": "PARTITION_MISSING",
-                "code": "PARTITION_FILES_MISSING",
-                "live_version": None,
-                "manifest_version": manifest_version,
-                "archive_available": archive_available,
-            }
+            return {**base, "status": "PARTITION_MISSING", "code": "PARTITION_FILES_MISSING", "live_version": None}
         try:
-            rows = self._duckdb_select(files, columns=["dataset_version"])
+            version_rows = self._duckdb_select(files, columns=["dataset_version"])
         except Exception:  # pragma: no cover - unreadable partition is treated as missing
-            rows = []
-        live_versions = sorted({str(r.get("dataset_version") or "") for r in rows if r.get("dataset_version")})
-        live_version = live_versions[0] if live_versions else ""
-        if live_version == manifest_version:
-            return {
-                "status": "OK",
-                "code": None,
-                "live_version": live_version,
-                "manifest_version": manifest_version,
-                "archive_available": archive_available,
-            }
-        live_num = self._dataset_version_num(live_version)
+            version_rows = []
+        live_versions = sorted({str(r.get("dataset_version") or "") for r in version_rows if r.get("dataset_version")})
+        live_nums = [n for n in (self._dataset_version_num(v) for v in live_versions) if n is not None]
+        max_live_num = max(live_nums) if live_nums else None
         manifest_num = self._dataset_version_num(manifest_version)
-        if not live_version:
+
+        # S2-E2 (t18 blocker): the full live content hash is checked BEFORE any early OK.
+        # Keeping one year file at the manifest counter is not enough: every year is part of the
+        # dataset, so a mixed-version live partition with a tampered year must be rejected.
+        live_content_hash: Optional[str] = None
+        if files:
+            try:
+                full_rows = self._duckdb_select(files)
+                if full_rows:
+                    key_field = "bar_start_utc" if str(m_dict.get("interval") or "") in (
+                        "1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m",
+                    ) else "session_date"
+                    ordered_rows = sorted(full_rows, key=lambda r: str(r.get(key_field) or ""))
+                    live_content_hash = compute_bars_snapshot_sha256(ordered_rows)
+            except Exception:  # pragma: no cover - hash check must never break reads
+                live_content_hash = None
+        content_matches = bool(live_content_hash and manifest_hash and live_content_hash == manifest_hash)
+
+        if manifest_version in live_versions:
+            if content_matches:
+                # Unchanged older year files legitimately keep their previous counter.
+                return {
+                    **base,
+                    "status": "OK",
+                    "code": None,
+                    "live_version": manifest_version,
+                    "live_versions": live_versions,
+                    "live_content_hash": live_content_hash,
+                }
+            return {
+                **base,
+                "status": "MISMATCH",
+                "code": "MIXED_VERSION_CONTENT_MISMATCH",
+                "live_version": manifest_version,
+                "live_versions": live_versions,
+                "live_content_hash": live_content_hash,
+            }
+        if content_matches:
+            return {
+                **base,
+                "status": "ALIASED_CONTENT_HASH",
+                "code": "CONTENT_HASH_ALIAS",
+                "live_version": live_versions[0] if live_versions else None,
+                "live_versions": live_versions,
+                "live_content_hash": live_content_hash,
+            }
+        if not live_versions:
             code = "MANIFEST_RECORD_MISSING"
-        elif live_num is None:
-            code = "MANIFEST_RECORD_MISSING"
-        elif manifest_num is not None and live_num < manifest_num:
+        elif manifest_num is not None and max_live_num is not None and max_live_num < manifest_num:
             code = "VERSION_REGRESSION"
+        elif manifest_num is not None and max_live_num is not None and max_live_num > manifest_num:
+            code = "LIVE_AHEAD_OF_MANIFEST"
+        elif live_content_hash and manifest_hash:
+            code = "CONTENT_HASH_MISMATCH"
         else:
-            code = "LIVE_PARTITION_MISMATCH"
+            code = "MANIFEST_RECORD_MISSING"
         return {
+            **base,
             "status": "MISMATCH",
             "code": code,
-            "live_version": live_version,
-            "manifest_version": manifest_version,
-            "archive_available": archive_available,
+            "live_version": live_versions[0] if live_versions else None,
+            "live_versions": live_versions,
+            "live_content_hash": live_content_hash,
         }
 
     def query_snapshot(
@@ -1237,7 +1365,8 @@ class LocalMarketStore:
         frozen_read = bool(dataset_version or snapshot_id or not m_dict.get("is_latest"))
         if not frozen_read:
             consistency = self._manifest_live_consistency(root, m_dict)
-            if consistency["status"] != "OK" and not consistency.get("archive_available"):
+            consistent_live = consistency["status"] in ("OK", "ALIASED_CONTENT_HASH")
+            if not consistent_live and not consistency.get("archive_available"):
                 return {
                     **{k: m_dict.get(k) for k in (
                         "instrument_id", "market", "symbol", "venue", "quote_currency", "asset_type",
@@ -1265,7 +1394,10 @@ class LocalMarketStore:
                     not m_dict["is_latest"]
                     or dataset_version
                     or snapshot_id
-                    or (consistency["status"] != "OK" and consistency.get("archive_available"))
+                    or (
+                        consistency["status"] not in ("OK", "ALIASED_CONTENT_HASH")
+                        and consistency.get("archive_available")
+                    )
                 )
                 and m_dict.get("immutable_snapshot_relpath")
                 and (root / m_dict["immutable_snapshot_relpath"]).is_file()
@@ -1340,7 +1472,14 @@ class LocalMarketStore:
             if verdict.status == "QUARANTINED":
                 quality = "UNAVAILABLE"
             allow_formal = bool(m_dict.get("allow_formal_signals")) and verdict.allow_formal_signals
-        served_from_archive = consistency["status"] != "OK" and consistency.get("archive_available")
+        if consistency["status"] == "MISMATCH":
+            # Untrusted live content (mixed-version tamper, regression, orphan) must never keep
+            # formal-signal eligibility, even when the returned bytes come from the archive.
+            allow_formal = False
+        served_from_archive = (
+            consistency["status"] not in ("OK", "ALIASED_CONTENT_HASH")
+            and consistency.get("archive_available")
+        )
         return {
             "instrument_id": m_dict["instrument_id"],
             "market": m_dict["market"],
