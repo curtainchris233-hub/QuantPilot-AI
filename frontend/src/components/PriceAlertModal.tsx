@@ -168,7 +168,7 @@ export function PriceAlertModal({
       <div
         onClick={() => !submitting && onClose()}
         className={clsx(
-          "absolute inset-0 bg-[#112440]/38 backdrop-blur-[2px] transition-opacity duration-normal ease-out-expo",
+          "qp-scrim absolute inset-0 transition-opacity duration-normal ease-out-expo",
           isVisible ? "opacity-100" : "opacity-0",
         )}
         aria-hidden

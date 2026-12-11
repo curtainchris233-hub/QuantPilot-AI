@@ -458,7 +458,7 @@ export function maxDrawdownFromInitial(equity: number[], initial: number | null)
 }
 
 const MARKET_COLORS: Record<string, string> = {
-  US: "#315CF5",
+  US: "#0071E3",
   HK: "#A855F7",
   CN: "#16A34A",
   CRYPTO: "#F59E0B",

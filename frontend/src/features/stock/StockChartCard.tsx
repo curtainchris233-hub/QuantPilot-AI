@@ -444,7 +444,7 @@ export function StockChartCard({
         </div>
       </div>
 
-      <div className="mt-1.5 grid grid-cols-4 gap-x-3 gap-y-1.5 border-y border-line/70 px-4 py-1.5 sm:grid-cols-7">
+      <div className="mt-1.5 grid grid-cols-4 gap-x-3 gap-y-1.5 border-y border-line px-4 py-1.5 sm:grid-cols-7">
         {stats.map((item) => (
           <QuoteStat key={item.label} label={item.label} value={item.value} hint={item.hint} />
         ))}
@@ -454,14 +454,14 @@ export function StockChartCard({
         {strategyAlertNotice ? (
           <div
             role="status"
-            className="mb-2 flex items-start gap-1.5 rounded-control border border-caution/30 bg-cautionSoft/60 px-2.5 py-1.5 text-nano text-ink"
+            className="mb-2 flex items-start gap-1.5 rounded-control border border-caution/400 bg-cautionSoft px-2.5 py-1.5 text-nano text-ink"
           >
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
             <span>{strategyAlertNotice}</span>
           </div>
         ) : null}
         {quote.unavailable ? (
-          <div className="mb-2 flex items-center gap-1.5 rounded-control bg-cautionSoft/60 px-2.5 py-1.5 text-nano text-ink">
+          <div className="mb-2 flex items-center gap-1.5 rounded-control bg-cautionSoft px-2.5 py-1.5 text-nano text-ink">
             <Info className="h-3.5 w-3.5 shrink-0 text-caution" aria-hidden />
             实时报价不可用，下方为后端历史收盘 K 线（真实历史数据，不代表当前可成交价）。
           </div>

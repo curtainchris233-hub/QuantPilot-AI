@@ -363,7 +363,7 @@ export function ScoringWeightsCard({
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-2 border-t border-line/60 pt-2 text-micro">
+              <label className="flex items-center justify-between gap-2 border-t border-line pt-2 text-micro">
                 <span className="text-inkSoft">风险扣减系数</span>
                 <input
                   type="number"
@@ -405,7 +405,7 @@ export function ScoringWeightsCard({
               </div>
             </div>
           ) : (
-            <div className="flex flex-col justify-between rounded-subcard border border-line bg-panelAlt/45 p-3.5 text-micro">
+            <div className="flex flex-col justify-between rounded-subcard border border-line bg-panelAlt p-3.5 text-micro">
               <div className="space-y-1.5">
                 <div className="font-semibold text-ink">偏好作用范围说明</div>
                 <p className="text-nano leading-relaxed text-inkSoft">
@@ -420,7 +420,7 @@ export function ScoringWeightsCard({
         </div>
 
         {canAccessPrivate && configState.state === "ready" ? (
-          <div className="border-t border-line/60 pt-2 text-nano text-muted">
+          <div className="border-t border-line pt-2 text-nano text-muted">
             默认股票池 <span className="num text-inkSoft">{configState.data.default_universe.length}</span> 只 · 基准{" "}
             <span className="num text-inkSoft">{configState.data.benchmark}</span> ·
             {configState.data.updated_at

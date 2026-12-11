@@ -70,7 +70,7 @@ export function StrategyValidationFlow({
                 title={step.detail ? `${step.label} · ${meta.label} · ${step.detail}` : `${step.label} · ${meta.label}`}
                 className={clsx(
                   "pressable group flex min-w-0 items-center gap-2 rounded-pill px-1 py-0.5 text-left",
-                  step.onSelect ? "hover:bg-accent/8" : "cursor-default",
+                  step.onSelect ? "hover:bg-panelAlt" : "cursor-default",
                 )}
               >
                 <span className="relative inline-flex shrink-0">
@@ -78,11 +78,11 @@ export function StrategyValidationFlow({
                     className={clsx(
                       "inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors duration-fast",
                       active
-                        ? "border-accent bg-accentSoft/70 text-accentStrong ring-2 ring-accent/35"
+                        ? "border-accent bg-accentSoft text-accentStrong"
                         : step.status === "done" || step.status === "active"
-                          ? "border-accent/25 bg-accentSoft/60 text-accentStrong"
+                          ? "border-accent/30 bg-accentSoft text-accentStrong"
                           : step.status === "paused"
-                            ? "border-caution/35 bg-cautionSoft/40 text-caution"
+                            ? "border-caution/40 bg-cautionSoft text-caution"
                           : step.status === "failed"
                             ? "border-negative/40 bg-negativeSoft text-negative"
                             : "border-line bg-panelAlt text-muted",

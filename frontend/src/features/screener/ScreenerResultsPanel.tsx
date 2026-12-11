@@ -93,7 +93,7 @@ function StatTile({
   className?: string;
 }) {
   return (
-    <div className={clsx("min-w-0 px-3 py-1.5", className)}>
+    <div className={clsx("min-w-0 bg-panel px-3 py-1.5", className)}>
       <div className="truncate text-nano text-muted">{label}</div>
       <div className="mt-0.5 flex min-w-0 items-baseline gap-1 text-[19px] font-semibold leading-7 tracking-tight text-ink">
         {children}
@@ -181,7 +181,7 @@ function AnalysisCoverageSummary({
   return (
     <div
       aria-label="分析完整度摘要"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panelAlt/35 px-4 py-1.5 text-nano text-muted"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panelAlt px-4 py-1.5 text-nano text-muted"
       title={coverage.definition_zh}
     >
       <span className="font-medium text-inkSoft">分析完整度</span>
@@ -205,7 +205,7 @@ function AnalysisCoverageSummary({
         <span className="flex min-w-0 items-center gap-1 overflow-hidden">
           <span className="shrink-0">主要缺口</span>
           {gapEntries.map(([key, count]) => (
-            <span key={key} className="shrink-0 rounded-pill bg-cautionSoft/70 px-1.5 py-0.5 text-caution">
+            <span key={key} className="shrink-0 rounded-pill bg-cautionSoft px-1.5 py-0.5 text-caution">
               {coverage.gap_labels_zh?.[key] || "适用输入"} <span className="num">{count}</span>
             </span>
           ))}
@@ -318,7 +318,7 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
         </div>
       </div>
 
-      <div className="mt-2.5 grid grid-cols-2 divide-x divide-line border-y border-line sm:grid-cols-4">
+      <div className="mt-2.5 grid grid-cols-2 gap-px border-y border-line bg-line sm:grid-cols-4">
         <StatTile label="符合标的">
           <span className="num">{stats.matched}</span>
           <span className="text-micro font-normal text-muted">只</span>
@@ -338,7 +338,7 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
             <span className="text-micro font-normal text-muted">无（全部通过）</span>
           ) : (
             <span className="flex min-w-0 items-center gap-1 text-micro font-normal">
-              <span className="truncate rounded bg-cautionSoft/70 px-1.5 py-0.5 text-caution">
+              <span className="truncate rounded bg-cautionSoft px-1.5 py-0.5 text-caution">
                 {excludedRows[0].label} <span className="num">{excludedRows[0].count}</span>
               </span>
               {excludedRows.length > 1 ? (
@@ -546,8 +546,8 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                         key={item.symbol}
                         onClick={() => openItem(item.symbol)}
                         className={clsx(
-                          "group/row cursor-pointer border-b border-line/70 transition-colors duration-fast",
-                          selected ? "bg-accentSoft/70" : "hover:bg-accent/[0.04]",
+                          "group/row cursor-pointer border-b border-line transition-colors duration-fast",
+                          selected ? "bg-accentSoft" : "hover:bg-panelAlt",
                         )}
                       >
                         <Td className="px-1.5 text-center">
@@ -733,7 +733,7 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                 disabled={page <= 1}
                 onClick={() => setPage(Math.max(1, page - 1))}
                 aria-label="上一页"
-                className="pressable flex h-7 w-7 items-center justify-center rounded-control border border-line bg-panelSolid text-inkSoft disabled:cursor-not-allowed disabled:opacity-40"
+                className="qp-hit-44 pressable flex h-7 w-7 items-center justify-center rounded-control border border-line bg-panelSolid text-inkSoft disabled:cursor-not-allowed disabled:opacity-40"
               >
                 ‹
               </button>
@@ -765,7 +765,7 @@ export function ScreenerResultsPanel({ data, className }: { data: ScreenerData; 
                 disabled={page >= totalPages}
                 onClick={() => setPage(Math.min(totalPages, page + 1))}
                 aria-label="下一页"
-                className="pressable flex h-7 w-7 items-center justify-center rounded-control border border-line bg-panelSolid text-inkSoft disabled:cursor-not-allowed disabled:opacity-40"
+                className="qp-hit-44 pressable flex h-7 w-7 items-center justify-center rounded-control border border-line bg-panelSolid text-inkSoft disabled:cursor-not-allowed disabled:opacity-40"
               >
                 ›
               </button>

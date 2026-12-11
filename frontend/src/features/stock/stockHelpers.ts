@@ -308,13 +308,13 @@ export function scoreBand(
   const band = invert ? scoreBandOfRisk(value) : scoreBandOf(value);
   switch (band) {
     case "strong":
-      return { tone: "positive", boxClass: "bg-positiveSoft/70", textClass: "text-positive" };
+      return { tone: "positive", boxClass: "bg-positiveSoft", textClass: "text-positive" };
     case "healthy":
-      return { tone: "accent", boxClass: "bg-accentSoft/70", textClass: "text-accentStrong" };
+      return { tone: "accent", boxClass: "bg-accentSoft", textClass: "text-accentStrong" };
     case "neutral":
       return { tone: "neutral", boxClass: "bg-panelAlt", textClass: "text-muted" };
     case "weak":
-      return { tone: "caution", boxClass: "bg-cautionSoft/70", textClass: "text-caution" };
+      return { tone: "caution", boxClass: "bg-cautionSoft", textClass: "text-caution" };
     default:
       return { tone: "neutral", boxClass: "bg-panelAlt", textClass: "text-muted" };
   }

@@ -264,7 +264,7 @@ function OrthogonalStrategyMatrixPanelImpl({
                 <span>跨策略日收益相关性矩阵热图（真实历史行情对齐）</span>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-nano text-muted">
-                <span className="rounded bg-positiveSoft/70 px-1.5 py-0.5 text-positive">≤ 0.20 高度互补</span>
+                <span className="rounded bg-positiveSoft px-1.5 py-0.5 text-positive">≤ 0.20 高度互补</span>
                 <span className="rounded bg-cautionSoft px-1.5 py-0.5 text-caution">0.45–0.74 中度相关</span>
                 <span className="rounded bg-negativeSoft px-1.5 py-0.5 text-negative">≥ 0.75 同质预警</span>
               </div>

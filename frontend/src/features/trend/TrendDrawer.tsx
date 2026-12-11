@@ -59,11 +59,11 @@ export function TrendDrawer({
         type="button"
         aria-label="关闭面板"
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-[rgba(17,24,39,0.32)] backdrop-blur-[1px]"
+        className="qp-scrim absolute inset-0 cursor-default"
       />
       <div
         className={clsx(
-          "relative z-10 flex h-full w-full flex-col border-l border-line bg-panelSolid shadow-2xl",
+          "relative z-10 flex h-full w-full flex-col border-l border-line bg-panelSolid shadow-overlay",
           widthClass,
         )}
       >

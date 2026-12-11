@@ -241,8 +241,8 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
 
         <div className="space-y-3 border-t border-line p-4">
           {/* 4 枚事后统计概览 */}
-          <div className="num grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+          <div className="num grid grid-cols-2 gap-px overflow-hidden rounded-subcard border border-line bg-line lg:grid-cols-4">
+            <div className="bg-panel p-3">
               <div className="text-nano text-muted">5 日事后收益 / 命中率</div>
               <div
                 className={clsx(
@@ -258,7 +258,7 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
               </div>
             </div>
 
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+            <div className="bg-panel p-3">
               <div className="text-nano text-muted">20 日事后收益 / 命中率</div>
               <div
                 className={clsx(
@@ -274,7 +274,7 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
               </div>
             </div>
 
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+            <div className="bg-panel p-3">
               <div className="text-nano text-muted">信号分类分布</div>
               <div className="mt-1 text-body font-bold text-ink">
                 正式 {categoryCounts.formal} · 观察 {categoryCounts.research}
@@ -284,7 +284,7 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
               </div>
             </div>
 
-            <div className="rounded-subcard border border-line bg-panelSolid p-3">
+            <div className="bg-panel p-3">
               <div className="text-nano text-muted">风控拦截 / 止损退出</div>
               <div className="mt-1 text-body font-bold text-caution">
                 {categoryCounts.riskBlocked} 条
@@ -475,8 +475,8 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
           ) : (
             <>
               {execAudit ? (
-                <div className="num grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-                  <div className="rounded-subcard border border-line bg-panelSolid p-3">
+                <div className="num grid grid-cols-2 gap-px overflow-hidden rounded-subcard border border-line bg-line lg:grid-cols-4">
+                  <div className="bg-panel p-3">
                     <div className="text-nano text-muted">模拟委托（成交 / 拦截）</div>
                     <div className="mt-1 text-body font-bold text-ink">
                       {execAudit.filled_count ?? 0} /{" "}
@@ -486,7 +486,7 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
                       总模拟委托 {execAudit.total_orders ?? 0} 笔
                     </div>
                   </div>
-                  <div className="rounded-subcard border border-line bg-panelSolid p-3">
+                  <div className="bg-panel p-3">
                     <div className="text-nano text-muted">平均开盘滑点</div>
                     <div className="mt-1 text-body font-bold text-ink">
                       {execAudit.avg_open_slippage_bps != null
@@ -500,7 +500,7 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
                         : "—"}
                     </div>
                   </div>
-                  <div className="rounded-subcard border border-line bg-panelSolid p-3">
+                  <div className="bg-panel p-3">
                     <div className="text-nano text-muted">信号至成交平均偏离</div>
                     <div className="mt-1 text-body font-bold text-ink">
                       {execAudit.avg_signal_to_fill_bps != null
@@ -509,7 +509,7 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
                     </div>
                     <div className="mt-0.5 text-nano text-muted">含隔夜跳空与成交滑点</div>
                   </div>
-                  <div className="rounded-subcard border border-line bg-panelSolid p-3">
+                  <div className="bg-panel p-3">
                     <div className="text-nano text-muted">风控守护触发</div>
                     <div
                       className={clsx(
@@ -557,7 +557,7 @@ export function SignalValidationBoard({ refreshKey = 0 }: { refreshKey?: number 
                   ) : null}
 
                   {rejectionEntries.length > 0 ? (
-                    <div className="space-y-1.5 rounded-subcard border border-line bg-panelAlt/45 p-3">
+                    <div className="space-y-1.5 rounded-subcard border border-line bg-panelAlt p-3">
                       <div className="flex items-center gap-1.5 text-micro font-semibold text-ink">
                         <Activity className="h-3.5 w-3.5 text-accent" aria-hidden />
                         <span>风控拦截原因分布</span>

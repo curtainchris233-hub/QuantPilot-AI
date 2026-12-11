@@ -1,6 +1,13 @@
 import type { Config } from "tailwindcss";
 import tailwindcssAnimate from "tailwindcss-animate";
 
+/**
+ * QuantPilot AI · Tailwind 令牌映射（S4-1）
+ *
+ * 本文件**只做键名 → CSS 变量的映射，不写任何色值**。
+ * 唯一颜色真源是 `src/styles/globals.css` 的 `:root` / `html.dark` / `[data-clarity]`。
+ * 依据：docs/design/approved/Apple改版方案.md §4.1。
+ */
 const withAlpha = (rgbVar: string, defaultAlpha = "1"): string =>
   (({ opacityValue }: { opacityValue?: string }) =>
     opacityValue !== undefined
@@ -21,51 +28,54 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Glacier Glass <-> Glacier Dark Polar-Midnight CSS variable tokens
+        // ── 中性骨架（浅色 #F5F5F7 / #FFF，深色 #0A0A0C / #1C1C1E） ──
         canvas: withAlpha("--qp-canvas-rgb"),
         canvasDeep: withAlpha("--qp-canvas-deep-rgb"),
-        iceGlow: withAlpha("--qp-ice-glow-rgb"),
+        iceGlow: withAlpha("--qp-ice-glow-rgb"), // 兼容位（已无彩色 glow）
         panel: withAlpha("--qp-panel-rgb", "0.78"),
         panelSolid: withAlpha("--qp-panel-solid-rgb"),
         panelDense: withAlpha("--qp-panel-dense-rgb", "0.90"),
         panelAlt: withAlpha("--qp-panel-alt-rgb", "0.78"),
+        track: withAlpha("--qp-track-rgb"),
         line: withAlpha("--qp-line-rgb", "0.16"),
         lineStrong: withAlpha("--qp-line-strong-rgb", "0.30"),
-        // Ink hierarchy (WCAG AA >= 4.5:1 in both Light & Glacier Dark)
+        // 以边界为唯一识别线索的控件才用它（3.44:1 浅 / 4.94:1 深）
+        lineControl: withAlpha("--qp-line-control-rgb"),
+        // 序号/箭头/禁用图标——禁止用于文字
+        faint: withAlpha("--qp-faint-rgb"),
+        // ── 文字灰度（WCAG AA 已逐项实测，见方案 §4.3 / §4.7） ──
         ink: withAlpha("--qp-ink-rgb"),
         inkSoft: withAlpha("--qp-ink-soft-rgb"),
         muted: withAlpha("--qp-muted-rgb"),
         mutedSoft: withAlpha("--qp-muted-soft-rgb"),
-        // Glacier primary blue + ice cyan accent (zero purple on dark)
+        // ── 强调色：accent = 填充（白字 4.70）；accentStrong = 文字（5.57/5.11） ──
         accent: withAlpha("--qp-accent-rgb"),
         accentStrong: withAlpha("--qp-accent-strong-rgb"),
         accentSoft: withAlpha("--qp-accent-soft-rgb"),
-        accentCyan: withAlpha("--qp-accent-cyan-rgb"),
+        accentCyan: withAlpha("--qp-accent-cyan-rgb"), // 退役（已并入中性）
         accentCyanSoft: withAlpha("--qp-accent-cyan-soft-rgb"),
-        // System health & risk semantics (green = healthy/safe, red = error/stop)
+        // ── 系统健康与风险语义（保留原值） ──
         positive: withAlpha("--qp-positive-rgb"),
         positiveSoft: withAlpha("--qp-positive-soft-rgb"),
         negative: withAlpha("--qp-negative-rgb"),
         negativeSoft: withAlpha("--qp-negative-soft-rgb"),
         caution: withAlpha("--qp-caution-rgb"),
         cautionSoft: withAlpha("--qp-caution-soft-rgb"),
-        // Market quote movement semantics (CN Red-Up/Green-Down default, switchable to US Green-Up)
+        // ── 行情涨跌语义（保留原值；默认红涨绿跌，可切美股习惯） ──
         up: withAlpha("--qp-up-rgb"),
         upSoft: withAlpha("--qp-up-soft-rgb"),
         down: withAlpha("--qp-down-rgb"),
         downSoft: withAlpha("--qp-down-soft-rgb"),
-        // 涨跌语义文字色阶（落在 upSoft/downSoft 浅底上时用它，底色与语义不变）
         upInk: withAlpha("--qp-up-ink-rgb"),
         downInk: withAlpha("--qp-down-ink-rgb"),
-        // 落在实心语义底 / 品牌蓝底上的前景色（浅色=白，深色=深夜蓝墨色）
         onSolid: withAlpha("--qp-on-solid-rgb"),
         onAccent: withAlpha("--qp-on-accent-rgb"),
-        // 图表图例文字色阶（与线条同色相、满足 AA 对比度）
+        // ── 图表图例文字（保留原值） ──
         chartAmber: withAlpha("--qp-chart-amber-rgb"),
         chartBlue: withAlpha("--qp-chart-blue-rgb"),
         chartViolet: withAlpha("--qp-chart-violet-rgb"),
         chartGreen: withAlpha("--qp-chart-green-rgb"),
-        // Legacy aliases harmonized to CSS variables
+        // ── 遗留别名（键名保留，值仍指向令牌） ──
         background: withAlpha("--qp-canvas-rgb"),
         surface: withAlpha("--qp-panel-rgb", "0.78"),
         surfaceLight: withAlpha("--qp-panel-alt-rgb", "0.86"),
@@ -73,32 +83,17 @@ const config: Config = {
         bullish: withAlpha("--qp-up-rgb"),
         bearish: withAlpha("--qp-down-rgb"),
         warning: withAlpha("--qp-caution-rgb"),
-        // Frosted navigation tokens
+        // 顶栏/导航
         navBase: withAlpha("--qp-nav-base-rgb"),
         navHover: "var(--qp-nav-hover)",
-        // Focus ring
+        // 焦点环
         focus: withAlpha("--qp-focus-rgb"),
       },
       fontFamily: {
-        sans: [
-          "var(--font-inter)",
-          "Inter",
-          "-apple-system",
-          "BlinkMacSystemFont",
-          "PingFang SC",
-          "Hiragino Sans GB",
-          "Microsoft YaHei",
-          "Noto Sans SC",
-          "sans-serif",
-        ],
-        mono: [
-          "var(--font-inter)",
-          "ui-monospace",
-          "SFMono-Regular",
-          "Consolas",
-          "Menlo",
-          "monospace",
-        ],
+        // 系统字优先：-apple-system / SF / PingFang（Apple 字体纪律）
+        sans: ["var(--qp-font-sans)", "sans-serif"],
+        // 等宽栈必须从等宽字开始（此前首位误用 sans 变量，导致等宽失效）
+        mono: ["var(--qp-font-mono)", "monospace"],
       },
       fontSize: {
         nano: ["12px", { lineHeight: "17px" }],
@@ -112,16 +107,21 @@ const config: Config = {
         metric: ["30px", { lineHeight: "36px" }],
       },
       borderRadius: {
+        // 与布局合同「10–12px 圆角」一致；不为 Apple 化放大圆角
         card: "12px",
         subcard: "10px",
-        control: "8px",
+        control: "10px",
+        sheet: "16px",
         pill: "9999px",
       },
       boxShadow: {
         card: "var(--qp-shadow-card)",
         subcard: "var(--qp-shadow-subcard)",
         raised: "var(--qp-shadow-raised)",
-        cta: "0 6px 18px rgba(36, 116, 233, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36)",
+        panel: "var(--qp-shadow-panel)",
+        lift: "var(--qp-shadow-raised)",
+        overlay: "var(--qp-shadow-overlay)",
+        cta: "var(--qp-shadow-cta)",
       },
       ringColor: {
         focus: withAlpha("--qp-focus-rgb"),

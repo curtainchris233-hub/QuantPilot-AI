@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "面向个人投资研究者与策略开发者的多市场（美股/港股/A 股/加密现货）可追溯 AI 投研与自动模拟交易（影子盘）工作台。",
     start_url: "/",
     display: "standalone",
-    background_color: "#EAF3FC",
-    theme_color: "#165EC4",
+    background_color: "#F5F5F7",
+    theme_color: "#0071E3",
     lang: "zh-CN",
     icons: [
       {

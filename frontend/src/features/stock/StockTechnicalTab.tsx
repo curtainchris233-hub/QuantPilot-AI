@@ -9,7 +9,7 @@
  */
 
 import Link from "next/link";
-import { Info, Sparkles } from "lucide-react";
+import { Info } from "lucide-react";
 import {
   fetchOptionsWall,
   fetchSrAnchors,
@@ -142,7 +142,6 @@ export function StockTechnicalTab({
             className="!px-3.5 !pb-2 !pt-3"
             title={
               <span className="inline-flex flex-wrap items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden />
                 <span>15 日历史相似情景带</span>
               </span>
             }

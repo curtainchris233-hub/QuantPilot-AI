@@ -167,7 +167,7 @@ export function StockScoreCard({
             })}
           </div>
 
-          <div className="mt-2.5 border-t border-line/70 px-3.5 pb-3 pt-2">
+          <div className="mt-2.5 border-t border-line px-3.5 pb-3 pt-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"

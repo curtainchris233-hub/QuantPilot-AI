@@ -55,6 +55,8 @@ redis_data/
 
 # Next.js / Node
 node_modules/
+# 同名软链/文件（例如把 node_modules 链接到本机绝对路径时，目录型规则不会命中）
+node_modules
 .next/
 out/
 npm-debug.log*

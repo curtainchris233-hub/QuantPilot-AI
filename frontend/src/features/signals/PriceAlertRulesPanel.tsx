@@ -315,7 +315,7 @@ function LocalVisitorPriceAlertRulesPanel() {
         {showForm ? (
           <form
             onSubmit={handleCreate}
-            className="space-y-3 border-t border-line bg-panelAlt/40 p-4"
+            className="space-y-3 border-t border-line bg-panelAlt p-4"
             data-testid="local-price-alert-form"
           >
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

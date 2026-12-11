@@ -94,7 +94,7 @@ export function DesktopSidebar({
                     "pressable relative flex w-full rounded-subcard",
                     collapsed ? "flex-col items-center gap-1 px-1 py-2" : "items-center gap-2.5 px-2.5 py-[9px]",
                     active
-                      ? "bg-[#DDE9FE] font-semibold text-[#0F4CD6] dark:bg-accent/20 dark:text-accent"
+                      ? "bg-accentSoft font-semibold text-accentStrong"
                       : "text-inkSoft hover:bg-panelAlt hover:text-ink",
                   )}
                 >
@@ -102,7 +102,7 @@ export function DesktopSidebar({
                     className={clsx(
                       "shrink-0",
                       collapsed ? "h-[18px] w-[18px]" : "h-[17px] w-[17px]",
-                      active ? "text-[#0F4CD6] dark:text-accent" : "text-muted",
+                      active ? "text-accentStrong" : "text-muted",
                     )}
                     aria-hidden
                   />
@@ -119,7 +119,7 @@ export function DesktopSidebar({
                         <span
                           className={clsx(
                             "num rounded-full px-1.5 py-0.5 text-nano font-semibold leading-none",
-                            active ? "bg-[#1664FF] text-white" : "bg-negative text-onSolid",
+                            active ? "bg-accent text-onAccent" : "bg-negative text-onSolid",
                           )}
                         >
                           {badge}
@@ -148,7 +148,7 @@ export function DesktopSidebar({
                     "pressable relative flex w-full rounded-subcard",
                     collapsed ? "flex-col items-center gap-1 px-1 py-2" : "items-center gap-2.5 px-2.5 py-[9px]",
                     active
-                      ? "bg-[#DDE9FE] font-semibold text-[#0F4CD6] dark:bg-accent/20 dark:text-accent"
+                      ? "bg-accentSoft font-semibold text-accentStrong"
                       : "text-inkSoft hover:bg-panelAlt hover:text-ink",
                   )}
                 >
@@ -156,7 +156,7 @@ export function DesktopSidebar({
                     className={clsx(
                       "shrink-0",
                       collapsed ? "h-[18px] w-[18px]" : "h-[17px] w-[17px]",
-                      active ? "text-[#0F4CD6] dark:text-accent" : "text-muted",
+                      active ? "text-accentStrong" : "text-muted",
                     )}
                     aria-hidden
                   />

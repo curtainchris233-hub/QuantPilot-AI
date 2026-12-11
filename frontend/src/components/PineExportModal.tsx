@@ -142,7 +142,7 @@ export function PineExportAction({
             >
               <div
                 onClick={() => setOpen(false)}
-                className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+                className="qp-scrim absolute inset-0"
                 aria-hidden
               />
               <div

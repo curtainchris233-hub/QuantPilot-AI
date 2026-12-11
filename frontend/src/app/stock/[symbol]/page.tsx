@@ -313,7 +313,12 @@ function StockResearchInner() {
               </div>
               <Card data-design-region="信号历史">
                 <CardHeader title="信号历史" />
-                <div className="overflow-x-auto px-4 pb-3">
+                <div
+                  role="region"
+                  aria-label={`${activeSymbol} 历史信号表（可横向滚动）`}
+                  tabIndex={0}
+                  className="overflow-x-auto px-4 pb-3"
+                >
                   {(detail.signals.data?.items || []).length === 0 ? (
                     <p className="py-4 text-center text-micro text-muted">
                       {activeSymbol} 暂无已记录的历史策略信号。
@@ -329,7 +334,7 @@ function StockResearchInner() {
                           <th className="py-2 text-right font-medium">状态</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-line/60">
+                      <tbody className="divide-y divide-line">
                         {(detail.signals.data?.items || []).slice(0, 6).map((sig) => (
                           <tr key={sig.id}>
                             <td className="num py-2 pr-2 text-micro text-muted">{sig.bar_date || "—"}</td>
@@ -363,7 +368,7 @@ function StockResearchInner() {
                   title="多周期分析"
                   aside={<span className="text-nano text-muted">仅已闭合 K 线</span>}
                 />
-                <div className="space-y-2 px-4 pb-4 text-micro">
+                <div className="divide-y divide-line px-4 pb-4 text-micro">
                   {detail.timeframes.loading && !detail.timeframes.data ? (
                     <LoadingBlock label="正在读取逐周期分析…" rows={3} />
                   ) : detail.timeframes.error ? (
@@ -387,12 +392,12 @@ function StockResearchInner() {
                           disabled={disabled}
                           aria-disabled={disabled}
                           className={clsx(
-                            "flex w-full items-start justify-between gap-2 rounded-subcard border px-3 py-2 text-left transition-colors",
+                            "flex w-full items-start justify-between gap-2 py-2 text-left transition-colors",
                             disabled
-                              ? "cursor-not-allowed border-line/50 bg-panelAlt/40 opacity-80"
+                              ? "cursor-not-allowed opacity-60"
                               : active
-                                ? "border-accent/55 bg-accentSoft/40"
-                                : "border-line/70 bg-panelSolid/70 hover:border-accent/40",
+                                ? "bg-accentSoft"
+                                : "hover:bg-panelAlt",
                           )}
                         >
                           <div className="min-w-0 pr-1">
@@ -414,10 +419,8 @@ function StockResearchInner() {
                     <p className="pt-1 text-[10px] leading-4 text-muted">{detail.timeframes.data.note_zh}</p>
                   ) : null}
                 </div>
-              </Card>
-
-              <Card>
-                <CardHeader title="支撑与压力" />
+                <div className="border-t border-line">
+                  <CardHeader title="支撑与压力" />
                 <div className="space-y-2 px-4 pb-4 text-micro">
                   <div className="flex items-center justify-between">
                     <span className="text-muted">52周高点 / 压力参考</span>
@@ -440,10 +443,9 @@ function StockResearchInner() {
                     </span>
                   </div>
                 </div>
-              </Card>
-
-              <Card>
-                <CardHeader title="风险观察" />
+                </div>
+                <div className="border-t border-line">
+                  <CardHeader title="风险观察" />
                 <ul className="list-disc space-y-1.5 px-8 pb-4 text-micro text-inkSoft">
                   <li>
                     风控维度得分：{score?.risk_score != null ? `${Math.round(score.risk_score)} / 100` : "暂不可用"}
@@ -455,6 +457,7 @@ function StockResearchInner() {
                     历史走势与规则信号仅作研究参考，实盘交易通道默认关闭。
                   </li>
                 </ul>
+                </div>
               </Card>
             </div>
           </div>
@@ -488,26 +491,26 @@ function StockResearchInner() {
                 title={`${activeSymbol} 加密资产市场指标`}
                 description="加密资产无传统上市公司财报，此处展示真实行情波动、成交与风险指标。"
               />
-              <div className="grid grid-cols-2 gap-3 px-4 pb-4 md:grid-cols-4">
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+              <div className="mx-4 mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-subcard border border-line bg-line md:grid-cols-4">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">最新成交价</div>
                   <div className="num mt-1 text-lead font-bold text-ink">
                     {q?.price != null ? fmtMoney(q.price, 2, detail.currency) : "—"}
                   </div>
                 </div>
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">24H / 当日涨跌</div>
                   <div className="num mt-1 text-lead font-bold text-ink">
                     {q?.change_percent != null ? fmtPct(q.change_percent) : "—"}
                   </div>
                 </div>
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">52周区间高点</div>
                   <div className="num mt-1 text-lead font-bold text-ink">
                     {q?.fifty_two_week_high != null ? fmtMoney(q.fifty_two_week_high, 2, detail.currency) : "—"}
                   </div>
                 </div>
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">行情通道</div>
                   <div className="mt-1 text-label font-semibold text-inkSoft">
                     {humanizeQuoteSource(q?.source, detail.marketCode)}
@@ -521,26 +524,26 @@ function StockResearchInner() {
                 title={`${activeSymbol} ETF 基金特征与波动指标`}
                 description="ETF / 指数基金无单一公司利润表与资产负债表，系统已自动切换为基金产品波动与风险视角。"
               />
-              <div className="grid grid-cols-2 gap-3 px-4 pb-4 md:grid-cols-4">
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+              <div className="mx-4 mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-subcard border border-line bg-line md:grid-cols-4">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">参考价格</div>
                   <div className="num mt-1 text-lead font-bold text-ink">
                     {q?.price != null ? fmtMoney(q.price, 2, detail.currency) : "—"}
                   </div>
                 </div>
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">交易时机评分</div>
                   <div className="num mt-1 text-lead font-bold text-ink">
                     {score?.timing_score != null ? `${Math.round(score.timing_score)} / 100` : "—"}
                   </div>
                 </div>
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">波动与回撤风险</div>
                   <div className="num mt-1 text-lead font-bold text-ink">
                     {score?.risk_score != null ? `${Math.round(score.risk_score)} / 100` : "—"}
                   </div>
                 </div>
-                <div className="rounded-subcard border border-line/70 bg-panelSolid/70 p-3">
+                <div className="bg-panel px-3 py-3">
                   <div className="text-nano text-muted">52周价格区间</div>
                   <div className="num mt-1 text-label font-semibold text-inkSoft">
                     {q?.fifty_two_week_low != null && q?.fifty_two_week_high != null
@@ -549,7 +552,7 @@ function StockResearchInner() {
                   </div>
                 </div>
               </div>
-              <div className="border-t border-line/70 px-4 py-3 text-micro text-muted">
+              <div className="border-t border-line px-4 py-3 text-micro text-muted">
                 提示：杠杆类或主题类 ETF 的净值存在日度再平衡损耗，建议重点关注「走势」页签的多周期结构与「量化分析」页签的波动回撤分布，并在「策略与回测」中做多周期历史检验。
               </div>
             </Card>

@@ -108,14 +108,14 @@ export function ScoreBreakdownChart({ score }: { score: ScoreResult }) {
                 />
                 <Tooltip
                   formatter={(val: unknown) => [`${val} / 100`, "分项得分"]}
-                  labelStyle={{ color: isDark ? "#EAF2FB" : "#112440", fontWeight: 600 }}
+                  labelStyle={{ color: "rgb(var(--qp-ink-rgb))", fontWeight: 600 }}
                   itemStyle={{ color: isDark ? "#B8CEE5" : "#2C4566" }}
                   contentStyle={{
                     fontSize: 12,
                     borderRadius: 12,
                     borderColor: isDark ? "rgba(112,160,214,0.28)" : "rgba(196,216,238,0.9)",
                     background: isDark ? "rgba(13,24,41,0.96)" : "rgba(255,255,255,0.96)",
-                    color: isDark ? "#EAF2FB" : "#112440",
+                    color: "rgb(var(--qp-ink-rgb))",
                     boxShadow: isDark
                       ? "0 10px 28px rgba(0,0,0,0.48)"
                       : "0 8px 24px rgba(50,96,150,0.12)",

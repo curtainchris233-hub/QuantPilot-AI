@@ -154,7 +154,7 @@ export function AsyncJobsDrawer({
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end" role="presentation">
       <div
-        className="absolute inset-0 bg-[#112440]/45 backdrop-blur-[2px]"
+        className="qp-scrim absolute inset-0"
         onClick={onClose}
         aria-hidden
       />

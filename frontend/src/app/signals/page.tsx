@@ -354,7 +354,7 @@ function SignalCenterContent() {
           aria-label="信号列表"
           className="glass-card flex min-w-0 flex-col overflow-hidden p-0"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/80 px-3.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 pt-1">
             <SegmentedTabs<PrimarySignalTab>
               ariaLabel="信号中心分类"
               variant="underline"
@@ -441,7 +441,7 @@ function SignalCenterContent() {
                   <div
                     data-testid="signals-risk-focus-banner"
                     role="status"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-caution/45 bg-cautionSoft/40 px-3.5 py-2.5 text-micro text-ink"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-caution/45 bg-cautionSoft px-3.5 py-2.5 text-micro text-ink"
                   >
                     <span>
                       <strong>已定位至风控提醒与盘中异动监控</strong> · 优先展示止损、回撤红线及极端波动风险事件。

@@ -524,7 +524,7 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
           </div>
         ) : null}
 
-        <div className="mb-3 rounded-subcard border border-line bg-panelAlt/60 px-2.5 py-1.5 text-nano leading-[17px] text-muted">
+        <div className="mb-3 rounded-subcard bg-panelAlt px-2.5 py-1.5 text-nano leading-[17px] text-muted">
           {resolvedRange ? (
             <>
               区间 <span className="num text-inkSoft">{resolvedRange.start}</span> ~{" "}
@@ -538,7 +538,7 @@ export function PortfolioBacktestConfigPanel(props: PortfolioBacktestConfigPanel
         </div>
       </div>
 
-      <div className="space-y-1.5 border-t border-line bg-panelSolid/95 px-3.5 py-2.5 backdrop-blur xl:sticky xl:bottom-0">
+      <div className="space-y-1.5 border-t border-line bg-panelSolid px-3.5 py-2.5 backdrop-blur xl:sticky xl:bottom-0">
         {jobRunning ? (
           <div className="flex items-center justify-between gap-2 rounded-control bg-accent/8 px-2 py-1 text-nano text-accentStrong">
             <span className="truncate">

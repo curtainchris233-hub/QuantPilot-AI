@@ -137,7 +137,7 @@ export function CloudCronPipelinesCard({
             <div className="space-y-1.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-accentSoft/70">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-accentSoft">
                     {job.icon}
                   </span>
                   <div className="min-w-0">
@@ -153,7 +153,7 @@ export function CloudCronPipelinesCard({
               <p className="text-micro leading-relaxed text-inkSoft">{job.scope}</p>
             </div>
 
-            <div className="num border-t border-line/60 pt-2 text-nano text-muted">
+            <div className="num border-t border-line pt-2 text-nano text-muted">
               {job.lastRunText}
             </div>
           </div>

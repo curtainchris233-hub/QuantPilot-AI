@@ -353,7 +353,7 @@ function TradingHubInner() {
             </Link>
             <Link
               href="/strategy"
-              className="pressable rounded-pill border border-accent/35 bg-accentSoft/60 px-2.5 py-0.5 font-medium text-accent hover:underline"
+              className="pressable rounded-pill border border-accent/35 bg-accentSoft px-2.5 py-0.5 font-medium text-accentStrong hover:underline"
             >
               策略实验室 →
             </Link>
@@ -362,7 +362,7 @@ function TradingHubInner() {
 
         {/* 管理员专属执行与账户管理快捷条（保留全部私有 OMS 能力，不挤占 4 个主工作台页签） */}
         <div
-          className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt/45 px-2.5 py-1.5 text-nano"
+          className="flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-panelAlt px-2.5 py-1.5 text-nano"
           aria-label="管理员账户与风控子视图"
         >
           <span className="font-medium text-muted">管理子视图：</span>

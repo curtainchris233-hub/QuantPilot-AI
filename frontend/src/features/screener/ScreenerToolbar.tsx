@@ -353,7 +353,7 @@ export function ScreenerToolbar({
     </div>
 
     {advancedOpen ? (
-      <div className="rounded-subcard border border-line/80 bg-panelAlt/40 p-3">
+      <div className="rounded-subcard border border-line bg-panelAlt p-3">
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           <label className="space-y-1 text-nano text-muted">
             <span>最低综合分</span>

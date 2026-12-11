@@ -244,7 +244,7 @@ function HoldingsPanel({
 
 function tradeSideMeta(side: string): { label: string; className: string } {
   if (side === "BUY") return { label: "买入", className: "bg-accentSoft text-accentStrong" };
-  if (side === "SELL") return { label: "卖出", className: "bg-[#E7F0FA] text-inkSoft dark:bg-[#172C48]" };
+  if (side === "SELL") return { label: "卖出", className: "bg-panelAlt text-inkSoft" };
   return { label: side, className: "bg-panelAlt text-muted" };
 }
 
@@ -505,7 +505,7 @@ function PortfolioRiskPanel({
   return (
     <div className="min-w-0 space-y-2.5 pt-1">
       <div className="grid min-w-0 gap-2.5 lg:grid-cols-2">
-        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt/60 p-2.5">
+        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt p-2.5">
           <div className="mb-1.5 text-micro font-semibold text-ink">市场暴露（按持仓市值）</div>
           {allocation.length === 0 ? (
             <div className="text-nano text-muted">持仓市值为空，无法给出市场暴露。</div>
@@ -541,7 +541,7 @@ function PortfolioRiskPanel({
           )}
         </div>
 
-        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt/60 p-2.5">
+        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt p-2.5">
           <div className="mb-1.5 text-micro font-semibold text-ink">风险读数</div>
           <ul className="grid grid-cols-2 gap-x-3 gap-y-1">
             {stats.map((item) => (
@@ -555,7 +555,7 @@ function PortfolioRiskPanel({
       </div>
 
       <div className="grid min-w-0 gap-2.5 lg:grid-cols-2">
-        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt/60 p-2.5">
+        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt p-2.5">
           <div className="mb-1.5 text-micro font-semibold text-ink">前 5 大持仓</div>
           {topHoldings.length === 0 ? (
             <div className="text-nano text-muted">没有可统计的持仓。</div>
@@ -576,7 +576,7 @@ function PortfolioRiskPanel({
           )}
         </div>
 
-        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt/60 p-2.5">
+        <div className="min-w-0 rounded-subcard border border-line bg-panelAlt p-2.5">
           <div className="mb-1.5 text-micro font-semibold text-ink">账本与隔离</div>
           <ul className="space-y-1 text-nano text-muted">
             <li>
@@ -662,7 +662,7 @@ export function RecentTradesCard({
               return (
                 <li
                   key={row.id}
-                  className="grid grid-cols-[52px_minmax(0,1fr)_48px_minmax(0,0.9fr)_minmax(0,1fr)] items-center gap-x-2 border-b border-line/60 py-[6px] last:border-0"
+                  className="grid grid-cols-[52px_minmax(0,1fr)_48px_minmax(0,0.9fr)_minmax(0,1fr)] items-center gap-x-2 border-b border-line py-[6px] last:border-0"
                 >
                   <span className="num whitespace-nowrap text-[12px] text-muted">{row.timeLabel}</span>
                   <span className="num truncate text-[12px] font-semibold text-ink" title={row.strategyName}>

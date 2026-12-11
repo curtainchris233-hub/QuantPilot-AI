@@ -68,21 +68,17 @@ function StatCard({
       title={hint}
       onClick={onSelect}
       className={clsx(
-        "glass-card pressable flex min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3 text-left",
+        "pressable flex min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3 text-left transition-colors",
         "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
-        selected
-          ? "ring-2 ring-accent/45"
-          : "hover:border-accent/40",
+        selected ? "bg-accentSoft" : "bg-panel hover:bg-panelAlt",
         loading && "opacity-90",
       )}
     >
       <span className="flex min-w-0 items-center gap-2">
+        {/* 图标只做扫读辅助，不再占一个彩色方块（icons.md：图标必须挣得位置） */}
         <span
           aria-hidden
-          className={clsx(
-            "grid h-7 w-7 shrink-0 place-items-center rounded-[9px]",
-            selected ? "bg-accent text-onAccent" : "bg-accentSoft text-accentStrong",
-          )}
+          className={clsx("shrink-0", selected ? "text-accentStrong" : "text-mutedSoft")}
         >
           {icon}
         </span>
@@ -145,7 +141,8 @@ export function SignalStatsCards({
   };
 
   return (
-    <div className="grid min-w-0 grid-cols-2 gap-3 xl:grid-cols-4">
+    <div className="glass-card min-w-0 overflow-hidden">
+      <div className="grid min-w-0 grid-cols-2 gap-px bg-line xl:grid-cols-4">
       <StatCard
         region="正式交易信号"
         label="正式交易信号"
@@ -181,7 +178,7 @@ export function SignalStatsCards({
       />
       <div
         data-design-region="通知状态"
-        className="glass-card flex min-w-0 flex-col justify-between gap-2.5 px-3.5 py-3"
+        className="flex min-w-0 flex-col justify-between gap-2.5 bg-panel px-3.5 py-3"
       >
         <Link
           href="/settings?tab=notifications"
@@ -205,6 +202,7 @@ export function SignalStatsCards({
             {latestWatermarkDate ? `水位 ${latestWatermarkDate}` : tradeSub()}
           </span>
         </div>
+      </div>
       </div>
     </div>
   );

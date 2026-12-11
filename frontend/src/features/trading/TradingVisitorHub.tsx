@@ -143,7 +143,7 @@ export function TradingVisitorHub({ initialTab }: { initialTab: VisitorTradingTa
       {/* Top Identity Banner: Explicit Public Visitor Mode + Admin Login CTA */}
       <div
         data-testid="page-admin-login-banner"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-accentSoft/45 px-4 py-3 text-micro shadow-subcard"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-accent/35 bg-accentSoft px-4 py-3 text-micro shadow-subcard"
       >
         <div className="flex min-w-0 items-center gap-2.5 text-ink">
           <Lock className="h-4 w-4 shrink-0 text-accentStrong" aria-hidden />

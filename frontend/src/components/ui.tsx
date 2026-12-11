@@ -77,13 +77,13 @@ export function CardHeader({
   description,
   aside,
   icon,
-  accentBar = true,
   className,
 }: {
   title: ReactNode;
   description?: ReactNode;
   aside?: ReactNode;
   icon?: ReactNode;
+  /** @deprecated Apple 化后不再渲染彩色竖条，保留仅为兼容既有调用。 */
   accentBar?: boolean;
   className?: string;
 }) {
@@ -91,11 +91,9 @@ export function CardHeader({
     <div className={clsx("flex flex-wrap items-start justify-between gap-3 px-4 pt-3.5 pb-2.5", className)}>
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          {icon ? (
-            <span className="shrink-0 text-accent">{icon}</span>
-          ) : accentBar ? (
-            <span className="glacier-accent-bar" aria-hidden />
-          ) : null}
+          {/* Apple 化：卡片标题不再带彩色渐变竖条，层级靠字重/字号/留白。
+              accentBar 参数保留只为兼容既有调用，且已无渲染。依据 Apple改版方案 §3.3（P0）。 */}
+          {icon ? <span className="shrink-0 text-inkSoft">{icon}</span> : null}
           <h2 className="text-lead font-semibold tracking-tight text-ink">{title}</h2>
         </div>
         {description ? <p className="mt-1 text-label text-muted">{description}</p> : null}
@@ -129,7 +127,7 @@ const VARIANTS: Record<string, string> = {
   ghost:
     "pressable bg-transparent text-inkSoft hover:bg-accent/8 hover:text-ink border border-transparent",
   danger:
-    "pressable bg-negative text-onSolid hover:bg-[#AE243A] border border-white/25 shadow-[0_4px_14px_rgba(199,50,73,0.26)] hover:-translate-y-[1px]",
+    "pressable bg-negative text-onSolid border border-transparent shadow-card hover:brightness-95",
 };
 
 export function Button({
@@ -148,10 +146,10 @@ export function Button({
   ariaLabel,
 }: ButtonProps) {
   const classes = clsx(
-    "relative inline-flex max-w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium",
+    "qp-hit-44 relative inline-flex max-w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-pill font-medium",
     "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
     size === "sm"
-      ? "min-h-[40px] sm:min-h-[32px] px-3 py-1.5 text-label"
+      ? "min-h-[44px] sm:min-h-[32px] px-3 py-1.5 text-label"
       : "min-h-[44px] sm:min-h-[38px] px-4 py-2 text-body",
     VARIANTS[variant],
     (disabled || loading) && "cursor-not-allowed opacity-65",
@@ -278,7 +276,7 @@ export function Badge({
   title?: string;
 }) {
   const tones: Record<string, string> = {
-    neutral: "bg-[#E9F1FA] text-inkSoft border-[#C8DAEC]/70 dark:bg-[#162B46] dark:border-lineStrong",
+    neutral: "bg-panelAlt text-inkSoft border-line",
     positive: "bg-positiveSoft text-positive border-positive/20",
     negative: "bg-negativeSoft text-negative border-negative/20",
     caution: "bg-cautionSoft text-caution border-caution/20",
@@ -457,6 +455,7 @@ export function ScoreGauge({
       <svg viewBox="0 0 120 102" className="h-full w-full overflow-visible">
         <defs>
           <linearGradient id={gradId} x1="0%" y1="100%" x2="100%" y2="0%">
+            {/* 评分环是图表，色阶保持原值（图表豁免，见方案 §4.5） */}
             <stop offset="0%" stopColor="#26C9BF" />
             <stop offset="55%" stopColor="#29A6F2" />
             <stop offset="100%" stopColor="#2474E9" />
@@ -539,6 +538,7 @@ export function RiskGauge({
 
   const isHigh = valid && clamped >= 70;
   const isMid = valid && clamped >= 45 && clamped < 70;
+  // 风险环色阶：图表豁免，保持原值（见方案 §4.5）
   const startColor = isHigh ? "#F59E0B" : isMid ? "#26C9BF" : "#18A99F";
   const endColor = isHigh ? "#D74459" : isMid ? "#D97706" : "#13834F";
   const textTone = !valid
@@ -804,7 +804,7 @@ export function Th({
     <th
       scope="col"
       className={clsx(
-        "whitespace-nowrap border-b border-line bg-[#EBF3FC]/85 px-3 py-2 text-micro font-semibold tracking-wide text-muted dark:bg-[#112238]/90",
+        "whitespace-nowrap border-b border-line bg-panelAlt px-3 py-2 text-micro font-semibold tracking-wide text-muted",
         align === "right" && "text-right",
         align === "center" && "text-center",
         align === "left" && "text-left",
@@ -834,7 +834,7 @@ export function Td({
       colSpan={colSpan}
       title={title}
       className={clsx(
-        "border-b border-line/70 px-3 py-2 align-middle text-inkSoft",
+        "border-b border-line px-3 py-2 align-middle text-inkSoft",
         align === "right" && "text-right",
         align === "center" && "text-center",
         className,
@@ -854,7 +854,7 @@ const PILL_TONES: Record<PillTone, string> = {
   negative: "bg-negativeSoft text-negative",
   caution: "bg-cautionSoft text-caution",
   accent: "bg-accentSoft text-accentStrong",
-  neutral: "bg-[#E7F0FA] text-inkSoft dark:bg-[#172C48]",
+  neutral: "bg-panelAlt text-inkSoft",
 };
 
 export function Pill({
@@ -886,7 +886,9 @@ export const StatusPill = Pill;
 
 /* ------------------------------- sparkline ---------------------------- */
 
-/** Glacier Glass SVG chart strokes (matched to semantic palette). */
+/**
+ * SVG 走势线颜色（图表画布豁免：按 AGENTS 计算口径硬规则与 Apple改版方案 §4.5，
+ * 图表线条/系列色保持原值，不回收到 UI 令牌）。 */
 const SPARK_TONES = {
   positive: "#13834F",
   negative: "#D74459",

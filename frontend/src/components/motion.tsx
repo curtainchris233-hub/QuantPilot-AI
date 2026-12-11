@@ -332,9 +332,9 @@ export function ConfirmDialog({
   const isVisible = state === "open";
   const confirmCls =
     snap.tone === "danger"
-      ? "bg-negative text-onSolid hover:bg-[#AE243A] border border-white/25 shadow-[0_5px_16px_rgba(199,50,73,0.28)]"
+      ? "bg-negative text-onSolid border border-transparent shadow-card hover:brightness-95"
       : snap.tone === "warn"
-        ? "bg-caution text-onSolid hover:bg-[#8B4D0A] border border-white/25 shadow-[0_5px_16px_rgba(161,91,14,0.26)]"
+        ? "bg-caution text-onSolid border border-transparent shadow-card hover:brightness-95"
         : "btn-glacier-primary";
 
   return createPortal(
@@ -345,7 +345,7 @@ export function ConfirmDialog({
       <div
         onClick={() => !loading && onCancel()}
         className={clsx(
-          "absolute inset-0 bg-[#112440]/38 backdrop-blur-[2px] transition-opacity duration-normal ease-out-expo",
+          "qp-scrim absolute inset-0 transition-opacity duration-normal ease-out-expo",
           isVisible ? "opacity-100" : "opacity-0",
         )}
         aria-hidden
@@ -664,7 +664,7 @@ export function MotionTabs<T extends string>({
 
   const padCls =
     size === "xs"
-      ? "px-2.5 py-1 text-nano min-h-[30px]"
+      ? "qp-hit-44 px-2.5 py-1 text-nano min-h-[30px]"
       : size === "md"
         ? "px-3.5 py-2 text-label min-h-[40px] sm:min-h-[36px]"
         : "px-3 py-1.5 text-micro min-h-[34px]";
@@ -685,7 +685,7 @@ export function MotionTabs<T extends string>({
               transform: `translate3d(${indicator.x}px, 0, 0)`,
             }}
             className={clsx(
-              "pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-gradient-to-r from-[#26C9BF] to-[#165EC4] will-change-transform",
+              "pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-accent will-change-transform",
               indicator.animate && "transition-[transform,width] duration-normal ease-spring",
             )}
           />
@@ -782,7 +782,7 @@ export function MotionTabs<T extends string>({
             onKeyDown={(e) => handleTabKeyDown(e, idx)}
             onClick={() => onChange(it.id)}
             className={clsx(
-              "pressable relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill font-medium",
+              "qp-hit-44 pressable relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill font-medium",
               padCls,
               active
                 ? variant === "frosted"
@@ -964,11 +964,12 @@ export function MotionBar({
 }) {
   const clamped = percent != null && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
   return (
-    <div className={clsx("h-2 w-full overflow-hidden rounded-full bg-[#DCEBF9] dark:bg-[#192E49]", trackClassName)}>
+    <div className={clsx("h-2 w-full overflow-hidden rounded-full bg-track", trackClassName)}>
       <div
         className={clsx(
           "h-full w-full origin-left rounded-full transition-transform duration-data ease-out-expo will-change-transform",
-          barClassName || "bg-gradient-to-r from-[#26C9BF] to-[#2486EC]",
+          // Apple 化：默认进度条不再用已退役的冰青→蓝渐变，改为单一强调色
+          barClassName || "bg-accent",
         )}
         style={{ transform: `scaleX(${clamped / 100})` }}
       />

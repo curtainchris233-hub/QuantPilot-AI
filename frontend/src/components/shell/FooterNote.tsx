@@ -4,7 +4,7 @@ import Link from "next/link";
 
 export function FooterNote() {
   return (
-    <footer className="mt-8 border-t border-line bg-panel/65 backdrop-blur-sm">
+    <footer className="mt-8 border-t border-line bg-canvas">
       <div className="mx-auto flex max-w-[1620px] flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-micro text-muted lg:px-6">
         <span>
           <strong className="font-semibold text-inkSoft">QuantPilot AI</strong> · 结论可追溯至真实数据，策略先经历史成本与影子盘验证，真实交易默认关闭

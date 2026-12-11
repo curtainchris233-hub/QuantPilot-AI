@@ -474,7 +474,7 @@ export function ByokTriggerButton({ className }: { className?: string }) {
 
       {open ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-[2px]"
+          className="qp-scrim fixed inset-0 z-50 flex items-center justify-center p-3"
           role="dialog"
           aria-modal="true"
           aria-label="自带密钥与本地存储配置"

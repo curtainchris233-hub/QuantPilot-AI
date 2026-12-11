@@ -44,7 +44,7 @@ export function corrCellClass(val: number | null, isDiag: boolean): string {
   const absVal = Math.abs(val);
   if (absVal >= 0.75) return "bg-negativeSoft text-negative font-semibold";
   if (absVal >= 0.45) return "bg-cautionSoft text-caution font-medium";
-  if (absVal <= 0.20) return "bg-positiveSoft/70 text-positive font-medium";
+  if (absVal <= 0.20) return "bg-positiveSoft text-positive font-medium";
   return "bg-surface text-inkSoft";
 }
 

@@ -571,9 +571,9 @@ function CostSection({ result }: { result: EnginePortfolioBacktestResponse | nul
           {stress.survives_2x_cost ? "能扛住 2 倍成本" : "2 倍成本下转弱"}
         </Pill>
       </div>
-      <dl className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-subcard border border-line bg-line sm:grid-cols-3">
         {items.map((item) => (
-          <div key={item.label} className="rounded-subcard border border-line bg-panelAlt/60 px-2 py-1.5">
+          <div key={item.label} className="bg-panel px-2 py-1.5">
             <dt className="text-[10px] text-muted">{item.label}</dt>
             <dd className="num text-micro font-semibold text-ink">{item.value}</dd>
           </div>
@@ -774,7 +774,7 @@ function KpiTile({
   seriesTone?: "positive" | "negative";
 }) {
   return (
-    <div className="flex min-w-0 items-center justify-between gap-1 rounded-subcard border border-line bg-panelSolid px-2.5 py-1">
+    <div className="flex min-w-0 items-center justify-between gap-1 bg-panel px-2.5 py-2">
       <div className="min-w-0">
         <div className="truncate text-micro text-muted">{label}</div>
         <div
@@ -816,7 +816,7 @@ export function KeyMetricsStrip({ result }: { result: EnginePortfolioBacktestRes
   const enoughSample = closed >= 10;
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-line bg-line sm:grid-cols-3 xl:grid-cols-5">
       <KpiTile
         label="累计 / 年化收益"
         value={
@@ -877,7 +877,7 @@ export function SecondaryMetricsStrip({
   const m = result?.metrics;
   if (!m) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-subcard border border-line bg-panelAlt/45 px-3 py-1.5 text-nano text-muted">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-subcard border border-line bg-panelAlt px-3 py-1.5 text-nano text-muted">
       <span>
         年化收益
         <span className={clsx("num ml-1 font-semibold", m.cagr_pct >= 0 ? "text-up" : "text-down")}>
@@ -920,7 +920,7 @@ export function SecondaryMetricsStrip({
 
 export function ReplayBanner({ onReplay }: { onReplay?: () => void }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-line bg-panelAlt/45 px-3 py-1.5 text-nano text-muted">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-subcard border border-line bg-panelAlt px-3 py-1.5 text-nano text-muted">
       <span className="inline-flex items-center gap-1">
         <Play className="h-3 w-3 text-accent" aria-hidden />
         想看不同参数下的表现？直接改左侧参数再运行一次，不会覆盖已固化版本。

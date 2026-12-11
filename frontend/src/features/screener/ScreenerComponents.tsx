@@ -124,7 +124,7 @@ export function FilterSection({
 }) {
   const panelId = useId();
   return (
-    <div className="border-b border-line/80 last:border-b-0">
+    <div className="border-b border-line last:border-b-0">
       <h3 className="m-0">
         <button
           type="button"

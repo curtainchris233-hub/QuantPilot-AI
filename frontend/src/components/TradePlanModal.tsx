@@ -228,7 +228,7 @@ export default function TradePlanModal({ plan: rawPlan, open, onClose, onExecute
     <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-3">
       <div
         className={clsx(
-          "absolute inset-0 bg-[#112440]/42 backdrop-blur-[2px] transition-opacity duration-normal ease-out-expo",
+          "qp-scrim absolute inset-0 transition-opacity duration-normal ease-out-expo",
           isVisible ? "opacity-100" : "opacity-0",
         )}
         onClick={onClose}

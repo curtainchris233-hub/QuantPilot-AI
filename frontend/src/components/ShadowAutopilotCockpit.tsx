@@ -350,8 +350,8 @@ function ShadowAutopilotCockpitImpl({
         }
       />
       <div className="space-y-3 border-t border-line p-4">
-        <div className="grid gap-2.5 sm:grid-cols-3">
-          <div className="rounded-subcard border border-line bg-panelSolid p-3">
+        <div className="grid gap-px overflow-hidden rounded-subcard border border-line bg-line sm:grid-cols-3">
+          <div className="bg-panel p-3">
             <div className="text-nano text-muted">当前发信状态</div>
             <div className="mt-1 text-label font-semibold text-ink">
               {email.ready_to_send
@@ -362,7 +362,7 @@ function ShadowAutopilotCockpitImpl({
               发件人：{email.sender_masked || "默认测试发件地址（管理员可自定义域名）"}
             </div>
           </div>
-          <div className="rounded-subcard border border-line bg-panelSolid p-3">
+          <div className="bg-panel p-3">
             <div className="text-nano text-muted">默认收件邮箱</div>
             <div className="mt-1 text-label font-semibold text-ink">
               {email.recipients_masked.length > 0
@@ -373,7 +373,7 @@ function ShadowAutopilotCockpitImpl({
               管理员登录后可安全加密保存发信密钥与收件邮箱
             </div>
           </div>
-          <div className="rounded-subcard border border-line bg-panelSolid p-3">
+          <div className="bg-panel p-3">
             <div className="text-nano text-muted">双轨防骚扰机制</div>
             <div className="mt-1 text-label font-semibold text-ink">精选机会/止损即时推 + 每日早报</div>
             <div className="mt-0.5 text-nano text-muted">
@@ -392,7 +392,7 @@ function ShadowAutopilotCockpitImpl({
           <>
             {/* Inline Encrypted Email Vault Form (Env-First, DB Encrypted Fallback, Admin-Only) */}
             <div
-              className="space-y-2.5 rounded-subcard border border-line bg-panelAlt/35 p-3"
+              className="space-y-2.5 rounded-subcard border border-line bg-panelAlt p-3"
               data-testid="resend-vault-form"
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -657,7 +657,7 @@ function ShadowAutopilotCockpitImpl({
           </div>
 
           {/* 5-Strategy Cross-Market Fleet Grid */}
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-px overflow-hidden rounded-subcard border border-line bg-line md:grid-cols-2 xl:grid-cols-3">
             {deployments.slice(0, 6).map((dep) => {
               const depPos = dep.total_return_pct >= 0;
               const depCcy = dep.account_currency || "USD";
@@ -670,7 +670,7 @@ function ShadowAutopilotCockpitImpl({
               return (
                 <div
                   key={dep.id}
-                  className="flex flex-col justify-between rounded-subcard border border-line bg-panelSolid p-3 transition-colors hover:border-accent/50"
+                  className="flex flex-col justify-between bg-panel p-3 transition-colors hover:bg-panelAlt"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
@@ -774,7 +774,7 @@ function ShadowAutopilotCockpitImpl({
                           <Pill tone={execMeta.tone}>{execMeta.label}</Pill>
                         </div>
                       </div>
-                      <div className="mt-1.5 grid grid-cols-3 gap-2 rounded-control bg-panelAlt/45 px-2.5 py-1.5 text-nano">
+                      <div className="mt-1.5 grid grid-cols-3 gap-2 rounded-control bg-panelAlt px-2.5 py-1.5 text-nano">
                         <div>
                           <span className="text-muted">收盘参考</span>
                           <div className="num font-semibold text-ink">
