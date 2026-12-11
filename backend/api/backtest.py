@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Body, Request
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+from backtest.closed_bars import select_closed_bars
 from backtest.engine import BacktestEngine
 from backtest.strategies import get_available_strategies
 from backtest.validator import run_batch_strategy_scan, run_walk_forward_validation
@@ -266,15 +267,9 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
             bars = gateway.get_historical_bars(symbol, period=period, interval=interval)
 
     if closed_bars_only and bars:
-        bars = [
-            b
-            for b in bars
-            if bool(
-                b.get("closed")
-                if ("closed" in b and b["closed"] is not None)
-                else b.get("is_closed", True)
-            )
-        ]
+        # 与 /api/jobs、参数网格等入口共用同一口径（backtest.closed_bars）：
+        # 无 provider 标记的日线按交易所日历判定，不再“丢最后一根”。
+        bars = select_closed_bars(bars, symbol=symbol, interval=interval)
 
     if not bars:
         raise HTTPException(
@@ -427,6 +422,7 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     strategy_id = str(payload.get("strategy_id") or "chanlun_structure")
     period = str(payload.get("period") or "2y")
     n_splits = int(payload.get("n_splits") or 3)
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06
     take_profit = float(payload.get("take_profit_pct")) if payload.get("take_profit_pct") else 0.15
     cooldown_bars = int(payload.get("cooldown_bars") or 0)
@@ -434,6 +430,8 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
 
     bars = gateway.get_historical_bars(symbol, period=period)
+    if closed_bars_only and bars:
+        bars = select_closed_bars(bars, symbol=symbol)
     if not bars:
         raise HTTPException(
             status_code=400,
@@ -455,6 +453,7 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
         trailing_stop_pct=trailing_stop,
         partial_tp_pct=partial_tp,
         n_splits=n_splits,
+        closed_bars_only=closed_bars_only,
     )
     wsum = res.get("summary") or {}
     _safe_log_experiment(
@@ -511,6 +510,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
 
     strategy_id = str(payload.get("strategy_id") or "chanlun_structure")
     period = str(payload.get("period") or "1y")
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06
     take_profit = float(payload.get("take_profit_pct")) if payload.get("take_profit_pct") else 0.15
     cooldown_bars = int(payload.get("cooldown_bars") or 0)
@@ -520,7 +520,10 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
     symbol_bars: Dict[str, List[Dict[str, Any]]] = {}
     for sym in cleaned_symbols:
         try:
-            symbol_bars[sym] = gateway.get_historical_bars(sym, period=period) or []
+            fetched = gateway.get_historical_bars(sym, period=period) or []
+            symbol_bars[sym] = (
+                select_closed_bars(fetched, symbol=sym) if (closed_bars_only and fetched) else fetched
+            )
         except Exception:
             symbol_bars[sym] = []
 
@@ -537,6 +540,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         cooldown_bars=cooldown_bars,
         trailing_stop_pct=trailing_stop,
         partial_tp_pct=partial_tp,
+        closed_bars_only=closed_bars_only,
     )
     _safe_log_experiment(
         request,
@@ -616,13 +620,18 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
         sat_map: Dict[str, List[Dict[str, Any]]] = {}
         for sym in cleaned_sats:
             try:
-                sat_map[sym] = gateway.get_historical_bars(sym, period=period) or []
+                fetched = gateway.get_historical_bars(sym, period=period) or []
+                sat_map[sym] = (
+                    select_closed_bars(fetched, symbol=sym) if (closed_bars_only and fetched) else fetched
+                )
             except Exception:
                 sat_map[sym] = []
         try:
             p_bars = gateway.get_historical_bars(park_sym, period=parking_fetch_period) or []
         except Exception:
             p_bars = []
+        if closed_bars_only and p_bars:
+            p_bars = select_closed_bars(p_bars, symbol=park_sym)
 
         try:
             res = run_cash_parking_backtest(
@@ -637,6 +646,7 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
                 initial_capital=initial_capital,
                 commission_per_trade=commission,
                 slippage_pct=slippage,
+                closed_bars_only=closed_bars_only,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail={"code": "INVALID_PARAM", "message": str(exc)})
@@ -660,6 +670,8 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
             raise HTTPException(status_code=400, detail={"code": "INVALID_PARKING_SYMBOL", "message": str(exc)})
 
         sat_bars = gateway.get_historical_bars(symbol, period=period) or []
+        if closed_bars_only and sat_bars:
+            sat_bars = select_closed_bars(sat_bars, symbol=symbol)
         if not sat_bars:
             raise HTTPException(
                 status_code=400,
@@ -669,6 +681,8 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
             p_bars = gateway.get_historical_bars(park_sym, period=parking_fetch_period) or []
         except Exception:
             p_bars = []
+        if closed_bars_only and p_bars:
+            p_bars = select_closed_bars(p_bars, symbol=park_sym)
 
         try:
             res = run_cash_parking_backtest(
@@ -736,7 +750,10 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
 
     period = str(payload.get("period") or "2y").strip()
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
     bars = gateway.get_historical_bars(symbol, period=period) or []
+    if closed_bars_only and bars:
+        bars = select_closed_bars(bars, symbol=symbol)
     if not bars:
         raise HTTPException(
             status_code=400,
@@ -761,6 +778,7 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
             stop_loss_pct=float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06,
             take_profit_pct=float(payload.get("take_profit_pct")) if payload.get("take_profit_pct") else 0.15,
             cooldown_bars=int(payload.get("cooldown_bars") or 0),
+            closed_bars_only=closed_bars_only,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "INVALID_GRID", "message": str(exc)})
@@ -813,7 +831,10 @@ def api_monte_carlo(payload: Dict[str, Any] = Body(...)):
         except InvalidSymbolError as exc:
             raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
         period = str(payload.get("period") or "2y").strip()
+        closed_bars_only = bool(payload.get("closed_bars_only", True))
         bars = gateway.get_historical_bars(symbol, period=period) or []
+        if closed_bars_only and bars:
+            bars = select_closed_bars(bars, symbol=symbol)
         if not bars:
             raise HTTPException(status_code=400, detail={"code": "NO_BARS", "message": f"未取得 {symbol} 历史行情。"})
         bt = BacktestEngine.run_backtest(
@@ -827,6 +848,7 @@ def api_monte_carlo(payload: Dict[str, Any] = Body(...)):
             stop_loss_pct=float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06,
             take_profit_pct=float(payload.get("take_profit_pct")) if payload.get("take_profit_pct") else 0.15,
             cooldown_bars=int(payload.get("cooldown_bars") or 0),
+            closed_bars_only=closed_bars_only,
         )
         if not bt.get("success"):
             gate = bt.get("gate_error") or {}

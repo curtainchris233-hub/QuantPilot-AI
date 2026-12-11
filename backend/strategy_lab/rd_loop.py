@@ -949,8 +949,13 @@ def run_controlled_rd_discovery(
     slippage_pct: float = 0.0005,
     stop_loss_pct: Optional[float] = 0.07,
     take_profit_pct: Optional[float] = 0.18,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Execute one controlled RD-Agent discovery session with Sealed Holdout Vault isolation."""
+    """Execute one controlled RD-Agent discovery session with Sealed Holdout Vault isolation.
+
+    ``closed_bars_now_utc`` only exists so tests can pin the market clock; the closed-bar
+    set itself always comes from the single contract in ``backtest.closed_bars``.
+    """
     ensure_strategy_tables()
     thresholds = enforce_immutable_thresholds(custom_thresholds)
 
@@ -964,17 +969,13 @@ def run_controlled_rd_discovery(
     tf = str(interval or "1d").strip().lower()
     ppy = periods_per_year_for(mkt, tf)
 
+    # Single closed-bar contract (`backtest.closed_bars`), no drop-last fallback.
+    from backtest.closed_bars import select_closed_bars
+
     raw_list = [dict(b) for b in (bars or ()) if isinstance(b, Mapping)]
-    if raw_list and any(("closed" in b or "is_closed" in b) for b in raw_list):
-        closed_bars = [
-            b
-            for b in raw_list
-            if bool(b.get("closed") if ("closed" in b and b["closed"] is not None) else b.get("is_closed", True))
-        ]
-    elif len(raw_list) > 30:
-        closed_bars = raw_list[:-1]
-    else:
-        closed_bars = raw_list
+    closed_bars = select_closed_bars(
+        raw_list, symbol=canon_sym, interval=tf, now_utc=closed_bars_now_utc
+    )
 
     if len(closed_bars) < 220:
         raise ValueError(

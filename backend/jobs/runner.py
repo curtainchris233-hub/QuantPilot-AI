@@ -469,6 +469,7 @@ class LocalJobManager:
         adjustment: str = "raw",
         closed_bars_only: bool = True,
     ) -> List[Dict[str, Any]]:
+        from backtest.closed_bars import select_closed_bars
         from data_gateway.gateway import gateway
         from storage.local_market_store import LocalMarketStore
 
@@ -483,15 +484,7 @@ class LocalJobManager:
             )
             bars = list(snap["bars"]) if snap and snap.get("bars") else []
             if closed_bars_only and bars:
-                bars = [
-                    b
-                    for b in bars
-                    if bool(
-                        b.get("closed")
-                        if ("closed" in b and b["closed"] is not None)
-                        else b.get("is_closed", True)
-                    )
-                ]
+                bars = select_closed_bars(bars, symbol=symbol, interval=interval)
             return bars
 
         try:
@@ -499,7 +492,6 @@ class LocalJobManager:
                 symbol,
                 period=period,
                 interval=interval,
-                closed_only=closed_bars_only,
             )
         except Exception:
             bars = []
@@ -520,11 +512,13 @@ class LocalJobManager:
                         "low": float(b["low"]),
                         "close": float(b["close"]),
                         "volume": float(b["volume"]),
-                        "closed": bool(b.get("closed", True)),
                     }
                     for b in snap_fb["bars"]
-                    if (not closed_bars_only) or bool(b.get("closed", True))
                 ]
+
+        if closed_bars_only and bars:
+            # 与 /api/backtest/* 共用同一口径；不再各自按标记过滤或“丢最后一根”。
+            bars = select_closed_bars(bars, symbol=symbol, interval=interval)
         return bars
 
     def _execute_backtest_job(self, handle: _ActiveJobHandle) -> Tuple[Dict[str, Any], str, int]:
@@ -643,6 +637,7 @@ class LocalJobManager:
         stop_loss = float(payload["stop_loss_pct"]) if payload.get("stop_loss_pct") is not None else 0.06
         take_profit = float(payload["take_profit_pct"]) if payload.get("take_profit_pct") is not None else 0.15
         cooldown_bars = int(payload.get("cooldown_bars") or 0)
+        closed_bars_only = bool(payload.get("closed_bars_only", True))
 
         xp, xv, yp, yv = _parse_sweep_grid_axes(strategy_id, payload)
         total_cells = max(1, len(xv) * len(yv))
@@ -657,6 +652,7 @@ class LocalJobManager:
             interval=interval,
             source_id=source_id,
             adjustment=adjustment,
+            closed_bars_only=closed_bars_only,
         )
         if len(bars) < 35:
             raise RuntimeError(f"Insufficient historical bars ({len(bars)} < 35) for {symbol}")
@@ -690,6 +686,7 @@ class LocalJobManager:
                 cooldown_bars=cooldown_bars,
                 cancel_check=_check_cancelled,
                 on_cell_complete=_on_cell,
+                closed_bars_only=closed_bars_only,
             )
         except RuntimeError as exc:
             if str(exc) == "JOB_CANCELLED" or handle.cancel_event.is_set():

@@ -141,8 +141,20 @@ def prepare_portfolio_data(
     benchmark_symbol: str = "QQQ",
     benchmark_bars: Optional[Sequence[Mapping[str, Any]]] = None,
     min_bars_per_symbol: int = 30,
+    closed_bars_only: bool = True,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> PreparedPortfolioData:
-    """Normalize raw OHLCV maps and precompute strictly causal feature panels once."""
+    """Normalize raw OHLCV maps and precompute strictly causal feature panels once.
+
+    ``closed_bars_only`` applies the single closed-bar contract (`backtest.closed_bars`)
+    here, at the portfolio data choke point, so every portfolio route — synchronous
+    ``/api/engine/backtest/portfolio`` / ``/api/engine/portfolio/backtest`` and the
+    ``/api/jobs`` ``portfolio_backtest`` / ``strategy_evolution`` jobs — consumes the same
+    bar set as ``/api/backtest/run``. Bars explicitly marked ``closed=False`` are dropped
+    even when the caller bypasses the shared selector.
+    """
+    from backtest.closed_bars import select_closed_bars
+
     ohlcv_map: Dict[str, pd.DataFrame] = {}
     panel_map: Dict[str, pd.DataFrame] = {}
     bar_dicts_map: Dict[str, List[Dict[str, Any]]] = {}
@@ -154,7 +166,12 @@ def prepare_portfolio_data(
         sym = str(raw_sym).strip().upper()
         if not sym:
             continue
-        df = normalize_symbol_bars_df(raw_bars)
+        bar_list = list(raw_bars or ())
+        if closed_bars_only and bar_list:
+            bar_list = select_closed_bars(
+                bar_list, symbol=sym, interval="1d", now_utc=closed_bars_now_utc
+            )
+        df = normalize_symbol_bars_df(bar_list)
         if len(df) < max(5, int(min_bars_per_symbol)):
             skipped.append(sym)
             continue
@@ -175,7 +192,12 @@ def prepare_portfolio_data(
         markets.add(resolve_market_execution_spec(sym).market)
 
     bench_sym = str(benchmark_symbol or "QQQ").strip().upper()
-    bench_df = normalize_symbol_bars_df(benchmark_bars or ())
+    bench_list = list(benchmark_bars or ())
+    if closed_bars_only and bench_list:
+        bench_list = select_closed_bars(
+            bench_list, symbol=bench_sym, interval="1d", now_utc=closed_bars_now_utc
+        )
+    bench_df = normalize_symbol_bars_df(bench_list)
     if bench_df.empty and bench_sym in ohlcv_map:
         bench_df = ohlcv_map[bench_sym]
 

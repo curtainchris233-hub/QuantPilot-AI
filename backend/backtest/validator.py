@@ -61,8 +61,13 @@ def run_parameter_grid_accelerated(
     slippage_pct: float = 0.0005,
     engine_mode: str = "accelerated",
     max_workers: int = 1,
+    closed_bars_only: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Evaluate a batch of parameter candidates with pre-parsed frame reuse or bounded multiprocessing (max_workers <= 2)."""
+    """Evaluate a batch of parameter candidates with pre-parsed frame reuse or bounded multiprocessing (max_workers <= 2).
+
+    ``closed_bars_only`` defaults to False because callers already hand over a closed-bar
+    slice (see ``backtest.closed_bars``); pass True when the caller hands over raw provider bars.
+    """
     bar_list = list(bars or [])
     warm_list = list(warmup_bars) if warmup_bars is not None else None
     capped_workers = min(max(1, int(max_workers)), 2, max(1, (os.cpu_count() or 1)))
@@ -80,7 +85,7 @@ def run_parameter_grid_accelerated(
                 "commission_per_trade": commission_per_trade,
                 "slippage_pct": slippage_pct,
                 "engine_mode": engine_mode,
-                "exec_kw": dict(ek),
+                "exec_kw": {**dict(ek), "closed_bars_only": closed_bars_only},
             }
             for sp, ek in param_candidates
         ]
@@ -94,7 +99,11 @@ def run_parameter_grid_accelerated(
         strat_meta = get_available_strategies().get(strategy_id)
         if strat_meta is not None:
             prep = prepare_backtest_frame(
-                symbol, bar_list, warmup_bars=warm_list, interval=interval, closed_bars_only=False
+                symbol,
+                bar_list,
+                warmup_bars=warm_list,
+                interval=interval,
+                closed_bars_only=closed_bars_only,
             )
             gate = BacktestGate.validate(
                 symbol,
@@ -120,6 +129,7 @@ def run_parameter_grid_accelerated(
             _prepared_slice=prep,
             _prevalidated_gate=gate,
             engine_mode=engine_mode,
+            closed_bars_only=closed_bars_only,
             **ek,
         )
         for sp, ek in param_candidates
@@ -142,8 +152,13 @@ def run_walk_forward_validation(
     partial_tp_pct: Optional[float] = None,
     n_splits: int = 3,
     embargo_bars: int = 2,
+    closed_bars_only: bool = True,
 ) -> Dict[str, Any]:
-    """Run rolling Purged Walk-Forward In-Sample / Warmed-Up Out-of-Sample validation on historical bars."""
+    """Run rolling Purged Walk-Forward In-Sample / Warmed-Up Out-of-Sample validation on historical bars.
+
+    ``closed_bars_only`` is forwarded to every fold backtest so walk-forward uses the same
+    closed-bar set as the synchronous/async backtest entries (`backtest.closed_bars`).
+    """
     total = len(bars)
     min_fold_bars = 50
     if total < 130:
@@ -198,6 +213,7 @@ def run_walk_forward_validation(
             cooldown_bars=cooldown_bars,
             trailing_stop_pct=trailing_stop_pct,
             partial_tp_pct=partial_tp_pct,
+            closed_bars_only=closed_bars_only,
         )
         oos_res = BacktestEngine.run_backtest(
             symbol=symbol,
@@ -213,6 +229,7 @@ def run_walk_forward_validation(
             cooldown_bars=cooldown_bars,
             trailing_stop_pct=trailing_stop_pct,
             partial_tp_pct=partial_tp_pct,
+            closed_bars_only=closed_bars_only,
         )
         if not is_res["success"] or not oos_res["success"]:
             continue
@@ -672,6 +689,7 @@ def run_batch_strategy_scan(
     cooldown_bars: int = 0,
     trailing_stop_pct: Optional[float] = None,
     partial_tp_pct: Optional[float] = None,
+    closed_bars_only: bool = True,
 ) -> Dict[str, Any]:
     """Run one strategy across multiple symbols, rank results, and compute Risk-Parity allocation."""
     rows: List[Dict[str, Any]] = []
@@ -700,6 +718,7 @@ def run_batch_strategy_scan(
             cooldown_bars=cooldown_bars,
             trailing_stop_pct=trailing_stop_pct,
             partial_tp_pct=partial_tp_pct,
+            closed_bars_only=closed_bars_only,
         )
         if not res["success"]:
             rows.append(
