@@ -520,7 +520,11 @@ def test_signal_expiry_registered_in_worker_and_github_actions():
     assert "SLOT_ISO" in workflow
     assert "deduplicated" in workflow
     # 过期任务与行情刷新解耦：前面的步骤失败也必须跑（否则"接入了"等于没接入）。
-    assert "        if: always()\n" in workflow.split("Daily signal expiry (Cloud/GHA task)", 1)[1]
+    step_block = workflow.split("Daily signal expiry (Cloud/GHA task)", 1)[1]
+    assert "if: always()" in step_block
+    # 发布顺序闸门：后端支持 mode=signal_expiry 之前不得静默跑到 market_tick 分支。
+    assert "CLOUD_SIGNAL_EXPIRY_ENABLED" in step_block
+    assert 'stage.get("stage") != "signal_expiry"' in step_block
 
 
 def test_tv_legacy_events_are_marked_not_collected(closure_env):
