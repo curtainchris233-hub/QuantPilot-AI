@@ -82,3 +82,6 @@ desktop/resources/
 # Playwright / 本地浏览器调试产物（不入库）
 /output/
 /frontend/.playwright-cli/
+
+# AgentTeams 运行状态（不入库）
+.agent-teams/

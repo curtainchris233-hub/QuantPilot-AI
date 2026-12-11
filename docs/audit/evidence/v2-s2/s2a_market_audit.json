@@ -1,0 +1,1599 @@
+{
+ "generated_at_utc": "2026-12-11T06:09:02.575386+00:00",
+ "generator": "docs/audit/evidence/v2-s2/s2a_market_audit.py",
+ "db": "backend/data/quantpilot.db",
+ "parquet_root": "backend/data/r2_local/market_parquet",
+ "targets": {
+  "NVDA": {
+   "market": "US",
+   "instrument_id": "US_NMS_NVDA",
+   "intervals": {
+    "1d": {
+     "n": 1255,
+     "first": "2021-12-08",
+     "last": "2026-12-08",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "1": 1255
+     },
+     "quality_values": {},
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "adjusted"
+     ],
+     "timezones": [
+      "America/New_York"
+     ],
+     "currencies": [
+      "USD"
+     ],
+     "dataset_versions": 1,
+     "calendar_mode": "exchange_calendars",
+     "expected_sessions": 1255,
+     "actual_sessions": 1255,
+     "missing_dates": 0,
+     "missing_samples": [],
+     "unexpected_dates": 0,
+     "unexpected_samples": [],
+     "adj_close_null_ratio": 0.0,
+     "unclosed_bars": 0,
+     "unclosed_samples": []
+    },
+    "4h": {
+     "n": 247,
+     "first": "2026-06-09 09:30",
+     "last": "2026-12-08 13:30",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 247
+     },
+     "quality_values": {
+      "DELAYED": 247
+     },
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "America/New_York"
+     ],
+     "currencies": [
+      "USD"
+     ],
+     "dataset_versions": 1,
+     "timezone": "America/New_York",
+     "days": 124,
+     "bars_per_day_distribution": {
+      "1": 1,
+      "2": 123
+     },
+     "local_start_times": {
+      "09:30": 124,
+      "13:30": 123
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-07-10",
+       "bars": 1
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_NVDA/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "1h": {
+     "n": 22,
+     "first": "2026-11-11 15:00",
+     "last": "2026-12-10 15:00",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 22
+     },
+     "quality_values": {
+      "DELAYED": 22
+     },
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "America/New_York"
+     ],
+     "currencies": [
+      "USD"
+     ],
+     "dataset_versions": 1,
+     "timezone": "America/New_York",
+     "days": 22,
+     "bars_per_day_distribution": {
+      "1": 22
+     },
+     "local_start_times": {
+      "15:00": 22
+     },
+     "days_with_unusual_count": [],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_NVDA/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "4h_vs_1h": {
+     "available": true,
+     "4h_bars": 247,
+     "matched": 0,
+     "mismatched": 18,
+     "empty_windows": 229,
+     "mismatch_samples": [
+      {
+       "bar_start": "2026-11-11T18:30:00Z",
+       "n_1h": 1,
+       "agg": {
+        "open": 84.4513,
+        "high": 85.3163,
+        "low": 83.9646,
+        "close": 84.8274,
+        "volume": 21661255.83
+       },
+       "bar_4h": {
+        "open": 177.19000244,
+        "high": 177.53999329,
+        "low": 173.27999878,
+        "close": 173.8500061,
+        "volume": 59387320.0
+       }
+      },
+      {
+       "bar_start": "2026-11-12T18:30:00Z",
+       "n_1h": 1,
+       "agg": {
+        "open": 84.3566,
+        "high": 86.0297,
+        "low": 83.0558,
+        "close": 84.7233,
+        "volume": 23196981.48
+       },
+       "bar_4h": {
+        "open": 165.95500183,
+        "high": 166.63900757,
+        "low": 163.07000732,
+        "close": 166.03999329,
+        "volume": 125873780.0
+       }
+      },
+      {
+       "bar_start": "2026-11-13T18:30:00Z",
+       "n_1h": 1,
+       "agg": {
+        "open": 84.5167,
+        "high": 86.2648,
+        "low": 83.9498,
+        "close": 85.6901,
+        "volume": 22831541.59
+       },
+       "bar_4h": {
+        "open": 161.33500671,
+        "high": 163.24000549,
+        "low": 161.19999695,
+        "close": 162.82009888,
+        "volume": 81620134.0
+       }
+      },
+      {
+       "bar_start": "2026-11-16T18:30:00Z",
+       "n_1h": 1,
+       "agg": {
+        "open": 85.3719,
+        "high": 86.6655,
+        "low": 84.6906,
+        "close": 85.9794,
+        "volume": 25471455.07
+       },
+       "bar_4h": {
+        "open": 155.11500549,
+        "high": 156.57000732,
+        "low": 155.00999451,
+        "close": 156.16000366,
+        "volume": 289868007.0
+       }
+      },
+      {
+       "bar_start": "2026-11-17T18:30:00Z",
+       "n_1h": 1,
+       "agg": {
+        "open": 85.9262,
+        "high": 86.9892,
+        "low": 83.4323,
+        "close": 84.4774,
+        "volume": 25986971.72
+       },
+       "bar_4h": {
+        "open": 154.08999634,
+        "high": 155.72999573,
+        "low": 151.97000122,
+        "close": 155.47000122,
+        "volume": 95350756.0
+       }
+      }
+     ]
+    },
+    "cross_period_close": {
+     "1h": {
+      "checked_sessions": 19,
+      "close_mismatch": 19,
+      "samples": [
+       {
+        "session": "2026-11-11",
+        "daily_close": 173.45277405,
+        "intraday_close": 84.8274
+       },
+       {
+        "session": "2026-11-12",
+        "daily_close": 165.92480469,
+        "intraday_close": 84.7233
+       },
+       {
+        "session": "2026-11-13",
+        "daily_close": 162.59013367,
+        "intraday_close": 85.6901
+       },
+       {
+        "session": "2026-11-16",
+        "daily_close": 155.89083862,
+        "intraday_close": 85.9794
+       },
+       {
+        "session": "2026-11-17",
+        "daily_close": 155.21192932,
+        "intraday_close": 84.4774
+       }
+      ]
+     },
+     "4h": {
+      "checked_sessions": 124,
+      "close_mismatch": 124,
+      "samples": [
+       {
+        "session": "2026-06-09",
+        "daily_close": 207.62545776,
+        "intraday_close": 208.19000244
+       },
+       {
+        "session": "2026-06-10",
+        "daily_close": 199.87652588,
+        "intraday_close": 200.33999634
+       },
+       {
+        "session": "2026-06-11",
+        "daily_close": 204.31445312,
+        "intraday_close": 204.66999817
+       },
+       {
+        "session": "2026-06-12",
+        "daily_close": 204.63360596,
+        "intraday_close": 205.13000488
+       },
+       {
+        "session": "2026-06-15",
+        "daily_close": 211.87390137,
+        "intraday_close": 212.46000671
+       }
+      ]
+     }
+    }
+   }
+  },
+  "SPY": {
+   "market": "US",
+   "instrument_id": "US_NMS_SPY",
+   "intervals": {
+    "1d": {
+     "n": 1255,
+     "first": "2021-12-08",
+     "last": "2026-12-08",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "1": 1255
+     },
+     "quality_values": {},
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "adjusted"
+     ],
+     "timezones": [
+      "America/New_York"
+     ],
+     "currencies": [
+      "USD"
+     ],
+     "dataset_versions": 1,
+     "calendar_mode": "exchange_calendars",
+     "expected_sessions": 1255,
+     "actual_sessions": 1255,
+     "missing_dates": 0,
+     "missing_samples": [],
+     "unexpected_dates": 0,
+     "unexpected_samples": [],
+     "adj_close_null_ratio": 0.0,
+     "unclosed_bars": 0,
+     "unclosed_samples": []
+    },
+    "4h": {
+     "n": 245,
+     "first": "2026-06-10 09:30",
+     "last": "2026-12-08 13:30",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 245
+     },
+     "quality_values": {
+      "DELAYED": 245
+     },
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "America/New_York"
+     ],
+     "currencies": [
+      "USD"
+     ],
+     "dataset_versions": 1,
+     "timezone": "America/New_York",
+     "days": 123,
+     "bars_per_day_distribution": {
+      "1": 1,
+      "2": 122
+     },
+     "local_start_times": {
+      "09:30": 123,
+      "13:30": 122
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-07-10",
+       "bars": 1
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_SPY/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "1h": {
+     "n": 446,
+     "first": "2026-09-09 09:30",
+     "last": "2026-12-08 16:00",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 4,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 1,
+     "closed_values": {
+      "True": 446
+     },
+     "quality_values": {
+      "DELAYED": 446
+     },
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "America/New_York"
+     ],
+     "currencies": [
+      "USD"
+     ],
+     "dataset_versions": 1,
+     "timezone": "America/New_York",
+     "days": 64,
+     "bars_per_day_distribution": {
+      "4": 1,
+      "7": 62,
+      "8": 1
+     },
+     "local_start_times": {
+      "09:30": 64,
+      "10:30": 64,
+      "11:30": 64,
+      "12:30": 63,
+      "13:00": 1,
+      "13:30": 63,
+      "14:30": 63,
+      "15:30": 63,
+      "16:00": 1
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-11-27",
+       "bars": 4
+      },
+      {
+       "date": "2026-12-08",
+       "bars": 8
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_SPY/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "4h_vs_1h": {
+     "available": true,
+     "4h_bars": 245,
+     "matched": 126,
+     "mismatched": 0,
+     "empty_windows": 119,
+     "mismatch_samples": []
+    },
+    "cross_period_close": {
+     "1h": {
+      "checked_sessions": 64,
+      "close_mismatch": 63,
+      "samples": [
+       {
+        "session": "2026-09-09",
+        "daily_close": 760.51153564,
+        "intraday_close": 762.39001465
+       },
+       {
+        "session": "2026-09-10",
+        "daily_close": 755.95281982,
+        "intraday_close": 757.88000488
+       },
+       {
+        "session": "2026-09-11",
+        "daily_close": 762.39678955,
+        "intraday_close": 764.17999268
+       },
+       {
+        "session": "2026-09-14",
+        "daily_close": 758.99523926,
+        "intraday_close": 760.77001953
+       },
+       {
+        "session": "2026-09-15",
+        "daily_close": 755.51391602,
+        "intraday_close": 757.41998291
+       }
+      ]
+     },
+     "4h": {
+      "checked_sessions": 123,
+      "close_mismatch": 123,
+      "samples": [
+       {
+        "session": "2026-06-10",
+        "daily_close": 721.77362061,
+        "intraday_close": 725.42999268
+       },
+       {
+        "session": "2026-06-11",
+        "daily_close": 734.04150391,
+        "intraday_close": 737.64001465
+       },
+       {
+        "session": "2026-06-12",
+        "daily_close": 738.01135254,
+        "intraday_close": 741.65997314
+       },
+       {
+        "session": "2026-06-15",
+        "daily_close": 751.02545166,
+        "intraday_close": 754.65997314
+       },
+       {
+        "session": "2026-06-16",
+        "daily_close": 746.54815674,
+        "intraday_close": 750.34997559
+       }
+      ]
+     }
+    }
+   }
+  },
+  "0700.HK": {
+   "market": "HK",
+   "instrument_id": "HK_HKEX_0700.HK",
+   "intervals": {
+    "1d": {
+     "n": 1230,
+     "first": "2021-12-08",
+     "last": "2026-12-09",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 7,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 7,
+     "closed_values": {
+      "1": 1230
+     },
+     "quality_values": {},
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "adjusted"
+     ],
+     "timezones": [
+      "Asia/Hong_Kong"
+     ],
+     "currencies": [
+      "HKD"
+     ],
+     "dataset_versions": 1,
+     "calendar_mode": "exchange_calendars",
+     "expected_sessions": 1230,
+     "actual_sessions": 1230,
+     "missing_dates": 0,
+     "missing_samples": [],
+     "unexpected_dates": 0,
+     "unexpected_samples": [],
+     "adj_close_null_ratio": 0.0,
+     "unclosed_bars": 0,
+     "unclosed_samples": []
+    },
+    "4h": {
+     "n": 1,
+     "first": "2026-12-09 09:30",
+     "last": "2026-12-09 09:30",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 1
+     },
+     "quality_values": {
+      "DELAYED": 1
+     },
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "Asia/Hong_Kong"
+     ],
+     "currencies": [
+      "HKD"
+     ],
+     "dataset_versions": 1,
+     "timezone": "Asia/Hong_Kong",
+     "days": 1,
+     "bars_per_day_distribution": {
+      "1": 1
+     },
+     "local_start_times": {
+      "09:30": 1
+     },
+     "days_with_unusual_count": [],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=HK/instrument=HK_HKEX_0700.HK/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "1h": {
+     "n": 441,
+     "first": "2026-09-10 09:30",
+     "last": "2026-12-09 15:30",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 20,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 441
+     },
+     "quality_values": {
+      "DELAYED": 441
+     },
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "Asia/Hong_Kong"
+     ],
+     "currencies": [
+      "HKD"
+     ],
+     "dataset_versions": 1,
+     "timezone": "Asia/Hong_Kong",
+     "days": 63,
+     "bars_per_day_distribution": {
+      "7": 63
+     },
+     "local_start_times": {
+      "09:30": 63,
+      "10:30": 63,
+      "11:30": 63,
+      "12:30": 63,
+      "13:30": 63,
+      "14:30": 63,
+      "15:30": 63
+     },
+     "days_with_unusual_count": [],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=HK/instrument=HK_HKEX_0700.HK/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "4h_vs_1h": {
+     "available": true,
+     "4h_bars": 1,
+     "matched": 0,
+     "mismatched": 1,
+     "empty_windows": 0,
+     "mismatch_samples": [
+      {
+       "bar_start": "2026-12-09T01:30:00Z",
+       "n_1h": 4,
+       "agg": {
+        "open": 346.3999939,
+        "high": 350.3999939,
+        "low": 344.6000061,
+        "close": 349.0,
+        "volume": 8677793.0
+       },
+       "bar_4h": {
+        "open": 346.3999939,
+        "high": 350.3999939,
+        "low": 344.6000061,
+        "close": 348.3999939,
+        "volume": 10179089.0
+       }
+      }
+     ]
+    },
+    "cross_period_close": {
+     "1h": {
+      "checked_sessions": 63,
+      "close_mismatch": 0,
+      "samples": []
+     },
+     "4h": {
+      "checked_sessions": 1,
+      "close_mismatch": 1,
+      "samples": [
+       {
+        "session": "2026-12-09",
+        "daily_close": 347.6000061,
+        "intraday_close": 348.3999939
+       }
+      ]
+     }
+    }
+   }
+  },
+  "600519.SH": {
+   "market": "CN",
+   "instrument_id": "CN_SSE_600519.SH",
+   "intervals": {
+    "1d": {
+     "n": 642,
+     "first": "2024-04-18",
+     "last": "2026-12-09",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "1": 642
+     },
+     "quality_values": {},
+     "sources": [
+      "tencent"
+     ],
+     "adjustments": [
+      "qfq"
+     ],
+     "timezones": [
+      "Asia/Shanghai"
+     ],
+     "currencies": [
+      "CNY"
+     ],
+     "dataset_versions": 1,
+     "calendar_mode": "exchange_calendars",
+     "expected_sessions": 642,
+     "actual_sessions": 642,
+     "missing_dates": 0,
+     "missing_samples": [],
+     "unexpected_dates": 0,
+     "unexpected_samples": [],
+     "adj_close_null_ratio": 0.0,
+     "unclosed_bars": 0,
+     "unclosed_samples": []
+    },
+    "4h": {
+     "n": 81,
+     "first": "2026-08-11 09:30",
+     "last": "2026-12-09 09:30",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 81
+     },
+     "quality_values": {
+      "DELAYED": 81
+     },
+     "sources": [
+      "tencent_cn_toolkit",
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "Asia/Shanghai"
+     ],
+     "currencies": [
+      "CNY"
+     ],
+     "dataset_versions": 2,
+     "timezone": "Asia/Shanghai",
+     "days": 81,
+     "bars_per_day_distribution": {
+      "1": 81
+     },
+     "local_start_times": {
+      "09:30": 81
+     },
+     "days_with_unusual_count": [],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=CN/instrument=CN_SSE_600519.SH/interval=4h/source=tencent_cn_toolkit/adjustment=raw/year=2026.parquet",
+      "backend/data/r2_local/market_parquet/market=CN/instrument=CN_SSE_600519.SH/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "1h": {
+     "n": 325,
+     "first": "2026-09-10 09:30",
+     "last": "2026-12-09 15:00",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 27,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 30,
+     "closed_values": {
+      "True": 325
+     },
+     "quality_values": {
+      "DELAYED": 325
+     },
+     "sources": [
+      "yahoo_v8"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "Asia/Shanghai"
+     ],
+     "currencies": [
+      "CNY"
+     ],
+     "dataset_versions": 1,
+     "timezone": "Asia/Shanghai",
+     "days": 59,
+     "bars_per_day_distribution": {
+      "5": 30,
+      "6": 28,
+      "7": 1
+     },
+     "local_start_times": {
+      "09:30": 59,
+      "10:30": 59,
+      "11:30": 29,
+      "12:30": 59,
+      "13:30": 59,
+      "14:30": 59,
+      "15:00": 1
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-09-16",
+       "bars": 6
+      },
+      {
+       "date": "2026-09-17",
+       "bars": 6
+      },
+      {
+       "date": "2026-09-21",
+       "bars": 6
+      },
+      {
+       "date": "2026-09-22",
+       "bars": 6
+      },
+      {
+       "date": "2026-09-24",
+       "bars": 6
+      },
+      {
+       "date": "2026-09-29",
+       "bars": 6
+      },
+      {
+       "date": "2026-09-30",
+       "bars": 6
+      },
+      {
+       "date": "2026-10-16",
+       "bars": 6
+      },
+      {
+       "date": "2026-10-20",
+       "bars": 6
+      },
+      {
+       "date": "2026-10-22",
+       "bars": 6
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=CN/instrument=CN_SSE_600519.SH/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "4h_vs_1h": {
+     "available": true,
+     "4h_bars": 81,
+     "matched": 0,
+     "mismatched": 59,
+     "empty_windows": 22,
+     "mismatch_samples": [
+      {
+       "bar_start": "2026-09-10T01:30:00Z",
+       "n_1h": 3,
+       "agg": {
+        "open": 1292.0,
+        "high": 1294.98999023,
+        "low": 1282.5,
+        "close": 1283.38000488,
+        "volume": 1285192.0
+       },
+       "bar_4h": {
+        "open": 1291.0,
+        "high": 1294.99,
+        "low": 1282.0,
+        "close": 1285.13,
+        "volume": 1890022.0
+       }
+      },
+      {
+       "bar_start": "2026-09-11T01:30:00Z",
+       "n_1h": 3,
+       "agg": {
+        "open": 1285.35998535,
+        "high": 1285.98999023,
+        "low": 1263.02001953,
+        "close": 1277.55004883,
+        "volume": 2404697.0
+       },
+       "bar_4h": {
+        "open": 1285.15,
+        "high": 1285.99,
+        "low": 1263.02,
+        "close": 1275.16,
+        "volume": 3480142.0
+       }
+      },
+      {
+       "bar_start": "2026-09-14T01:30:00Z",
+       "n_1h": 3,
+       "agg": {
+        "open": 1278.0,
+        "high": 1285.16003418,
+        "low": 1270.41003418,
+        "close": 1278.23999023,
+        "volume": 1193430.0
+       },
+       "bar_4h": {
+        "open": 1277.27,
+        "high": 1285.16,
+        "low": 1270.41,
+        "close": 1277.96,
+        "volume": 1657146.0
+       }
+      },
+      {
+       "bar_start": "2026-09-15T01:30:00Z",
+       "n_1h": 3,
+       "agg": {
+        "open": 1281.0,
+        "high": 1283.97998047,
+        "low": 1274.0,
+        "close": 1276.86999512,
+        "volume": 888016.0
+       },
+       "bar_4h": {
+        "open": 1281.0,
+        "high": 1283.98,
+        "low": 1271.28,
+        "close": 1272.75,
+        "volume": 1376172.0
+       }
+      },
+      {
+       "bar_start": "2026-09-16T01:30:00Z",
+       "n_1h": 4,
+       "agg": {
+        "open": 1274.52001953,
+        "high": 1274.52001953,
+        "low": 1254.09997559,
+        "close": 1258.2800293,
+        "volume": 2014852.0
+       },
+       "bar_4h": {
+        "open": 1273.93,
+        "high": 1274.52,
+        "low": 1254.1,
+        "close": 1258.0,
+        "volume": 2623524.0
+       }
+      }
+     ]
+    },
+    "cross_period_close": {
+     "1h": {
+      "checked_sessions": 59,
+      "close_mismatch": 57,
+      "samples": [
+       {
+        "session": "2026-09-10",
+        "daily_close": 1285.13,
+        "intraday_close": 1284.79003906
+       },
+       {
+        "session": "2026-09-11",
+        "daily_close": 1275.16,
+        "intraday_close": 1276.5
+       },
+       {
+        "session": "2026-09-14",
+        "daily_close": 1277.96,
+        "intraday_close": 1277.95996094
+       },
+       {
+        "session": "2026-09-15",
+        "daily_close": 1272.75,
+        "intraday_close": 1273.69995117
+       },
+       {
+        "session": "2026-09-16",
+        "daily_close": 1258.0,
+        "intraday_close": 1258.41003418
+       }
+      ]
+     },
+     "4h": {
+      "checked_sessions": 81,
+      "close_mismatch": 1,
+      "samples": [
+       {
+        "session": "2026-12-09",
+        "daily_close": 1523.0,
+        "intraday_close": 1516.35998535
+       }
+      ]
+     }
+    }
+   }
+  },
+  "BTC-USDT": {
+   "market": "CRYPTO",
+   "instrument_id": "CRYPTO_OKX_BTC-USDT",
+   "intervals": {
+    "1d": {
+     "n": 301,
+     "first": "2026-02-12",
+     "last": "2026-12-09",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "1": 300,
+      "0": 1
+     },
+     "quality_values": {},
+     "sources": [
+      "okx_public"
+     ],
+     "adjustments": [
+      "unadjusted"
+     ],
+     "timezones": [
+      "UTC"
+     ],
+     "currencies": [
+      "USDT"
+     ],
+     "dataset_versions": 1,
+     "calendar_mode": "24x7",
+     "expected_sessions": 301,
+     "actual_sessions": 301,
+     "missing_dates": 0,
+     "missing_samples": [],
+     "unexpected_dates": 0,
+     "unexpected_samples": [],
+     "adj_close_null_ratio": 1.0,
+     "unclosed_bars": 1,
+     "unclosed_samples": [
+      "2026-12-09"
+     ]
+    },
+    "4h": {
+     "n": 78,
+     "first": "2026-11-26 04:00",
+     "last": "2026-12-09 00:00",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 78
+     },
+     "quality_values": {
+      "REALTIME": 78
+     },
+     "sources": [
+      "okx_public"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "UTC"
+     ],
+     "currencies": [
+      "USDT"
+     ],
+     "dataset_versions": 1,
+     "timezone": "UTC",
+     "days": 14,
+     "bars_per_day_distribution": {
+      "1": 1,
+      "5": 1,
+      "6": 12
+     },
+     "local_start_times": {
+      "00:00": 13,
+      "04:00": 13,
+      "08:00": 13,
+      "12:00": 13,
+      "16:00": 13,
+      "20:00": 13
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-11-26",
+       "bars": 5
+      },
+      {
+       "date": "2026-12-09",
+       "bars": 1
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_BTC-USDT/interval=4h/source=okx_public/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "1h": {
+     "n": 299,
+     "first": "2026-11-27 00:00",
+     "last": "2026-12-09 10:00",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 299
+     },
+     "quality_values": {
+      "REALTIME": 299
+     },
+     "sources": [
+      "okx_public"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "UTC"
+     ],
+     "currencies": [
+      "USDT"
+     ],
+     "dataset_versions": 1,
+     "timezone": "UTC",
+     "days": 13,
+     "bars_per_day_distribution": {
+      "11": 1,
+      "24": 12
+     },
+     "local_start_times": {
+      "00:00": 13,
+      "01:00": 13,
+      "02:00": 13,
+      "03:00": 13,
+      "04:00": 13,
+      "05:00": 13,
+      "06:00": 13,
+      "07:00": 13,
+      "08:00": 13,
+      "09:00": 13,
+      "10:00": 13,
+      "11:00": 12,
+      "12:00": 12,
+      "13:00": 12,
+      "14:00": 12,
+      "15:00": 12,
+      "16:00": 12,
+      "17:00": 12,
+      "18:00": 12,
+      "19:00": 12,
+      "20:00": 12,
+      "21:00": 12,
+      "22:00": 12,
+      "23:00": 12
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-12-09",
+       "bars": 11
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_BTC-USDT/interval=1h/source=okx_public/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "4h_vs_1h": {
+     "available": true,
+     "4h_bars": 78,
+     "matched": 73,
+     "mismatched": 0,
+     "empty_windows": 5,
+     "mismatch_samples": []
+    },
+    "cross_period_close": {
+     "1h": {
+      "checked_sessions": 13,
+      "close_mismatch": 1,
+      "samples": [
+       {
+        "session": "2026-12-09",
+        "daily_close": 48581.1,
+        "intraday_close": 48575.4
+       }
+      ]
+     },
+     "4h": {
+      "checked_sessions": 14,
+      "close_mismatch": 1,
+      "samples": [
+       {
+        "session": "2026-12-09",
+        "daily_close": 48581.1,
+        "intraday_close": 47442.0
+       }
+      ]
+     }
+    }
+   }
+  },
+  "LINK-USDT": {
+   "market": "CRYPTO",
+   "instrument_id": "CRYPTO_OKX_LINK-USDT",
+   "intervals": {
+    "1d": {
+     "n": 300,
+     "first": "2026-02-13",
+     "last": "2026-12-09",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "1": 299,
+      "0": 1
+     },
+     "quality_values": {},
+     "sources": [
+      "okx_public"
+     ],
+     "adjustments": [
+      "unadjusted"
+     ],
+     "timezones": [
+      "UTC"
+     ],
+     "currencies": [
+      "USDT"
+     ],
+     "dataset_versions": 1,
+     "calendar_mode": "24x7",
+     "expected_sessions": 300,
+     "actual_sessions": 300,
+     "missing_dates": 0,
+     "missing_samples": [],
+     "unexpected_dates": 0,
+     "unexpected_samples": [],
+     "adj_close_null_ratio": 1.0,
+     "unclosed_bars": 1,
+     "unclosed_samples": [
+      "2026-12-09"
+     ]
+    },
+    "4h": {
+     "n": 74,
+     "first": "2026-11-26 20:00",
+     "last": "2026-12-09 00:00",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 74
+     },
+     "quality_values": {
+      "REALTIME": 74
+     },
+     "sources": [
+      "okx_public"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "UTC"
+     ],
+     "currencies": [
+      "USDT"
+     ],
+     "dataset_versions": 1,
+     "timezone": "UTC",
+     "days": 14,
+     "bars_per_day_distribution": {
+      "1": 2,
+      "6": 12
+     },
+     "local_start_times": {
+      "00:00": 13,
+      "04:00": 12,
+      "08:00": 12,
+      "12:00": 12,
+      "16:00": 12,
+      "20:00": 13
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-11-26",
+       "bars": 1
+      },
+      {
+       "date": "2026-12-09",
+       "bars": 1
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_LINK-USDT/interval=4h/source=okx_public/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "1h": {
+     "n": 299,
+     "first": "2026-11-26 18:00",
+     "last": "2026-12-09 04:00",
+     "duplicates": 0,
+     "duplicate_samples": [],
+     "sorted_ascending": true,
+     "ohlc_violations": 0,
+     "ohlc_violation_samples": [],
+     "nonpositive_prices": 0,
+     "nonfinite_prices": 0,
+     "zero_volume_bars": 0,
+     "negative_volume_bars": 0,
+     "flat_ohlc_bars": 0,
+     "closed_values": {
+      "True": 299
+     },
+     "quality_values": {
+      "REALTIME": 299
+     },
+     "sources": [
+      "okx_public"
+     ],
+     "adjustments": [
+      "raw"
+     ],
+     "timezones": [
+      "UTC"
+     ],
+     "currencies": [
+      "USDT"
+     ],
+     "dataset_versions": 1,
+     "timezone": "UTC",
+     "days": 14,
+     "bars_per_day_distribution": {
+      "5": 1,
+      "6": 1,
+      "24": 12
+     },
+     "local_start_times": {
+      "00:00": 13,
+      "01:00": 13,
+      "02:00": 13,
+      "03:00": 13,
+      "04:00": 13,
+      "05:00": 12,
+      "06:00": 12,
+      "07:00": 12,
+      "08:00": 12,
+      "09:00": 12,
+      "10:00": 12,
+      "11:00": 12,
+      "12:00": 12,
+      "13:00": 12,
+      "14:00": 12,
+      "15:00": 12,
+      "16:00": 12,
+      "17:00": 12,
+      "18:00": 13,
+      "19:00": 13,
+      "20:00": 13,
+      "21:00": 13,
+      "22:00": 13,
+      "23:00": 13
+     },
+     "days_with_unusual_count": [
+      {
+       "date": "2026-11-26",
+       "bars": 6
+      },
+      {
+       "date": "2026-12-09",
+       "bars": 5
+      }
+     ],
+     "files": [
+      "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_LINK-USDT/interval=1h/source=okx_public/adjustment=raw/year=2026.parquet"
+     ]
+    },
+    "4h_vs_1h": {
+     "available": true,
+     "4h_bars": 74,
+     "matched": 74,
+     "mismatched": 0,
+     "empty_windows": 0,
+     "mismatch_samples": []
+    },
+    "cross_period_close": {
+     "1h": {
+      "checked_sessions": 14,
+      "close_mismatch": 1,
+      "samples": [
+       {
+        "session": "2026-12-09",
+        "daily_close": 7.31,
+        "intraday_close": 7.18
+       }
+      ]
+     },
+     "4h": {
+      "checked_sessions": 14,
+      "close_mismatch": 1,
+      "samples": [
+       {
+        "session": "2026-12-09",
+        "daily_close": 7.31,
+        "intraday_close": 7.176
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "quotes": {
+  "NVDA": {
+   "ok": true,
+   "price": 125.57,
+   "prev_close": null,
+   "quality_status": "EOD",
+   "source": "yahoo_v8",
+   "currency": "USD",
+   "quote_time": null,
+   "fetched_at": "2026-12-10T21:00:00+00:00",
+   "session_status": null,
+   "latency_ms": 1113.1
+  },
+  "SPY": {
+   "ok": true,
+   "price": 703.5,
+   "prev_close": null,
+   "quality_status": "EOD",
+   "source": "yahoo_v8",
+   "currency": "USD",
+   "quote_time": null,
+   "fetched_at": "2026-12-10T21:00:00+00:00",
+   "session_status": null,
+   "latency_ms": 1063.7
+  },
+  "0700.HK": {
+   "ok": true,
+   "price": 347.2,
+   "prev_close": null,
+   "quality_status": "DELAYED",
+   "source": "yahoo_v8",
+   "currency": "HKD",
+   "quote_time": null,
+   "fetched_at": "2026-12-11T05:54:04+00:00",
+   "session_status": null,
+   "latency_ms": 803.4
+  },
+  "600519.SH": {
+   "ok": true,
+   "price": 1549.7,
+   "prev_close": null,
+   "quality_status": "REALTIME",
+   "source": "tencent_rt",
+   "currency": "CNY",
+   "quote_time": null,
+   "fetched_at": "2026-12-11T06:09:01+00:00",
+   "session_status": null,
+   "latency_ms": 55.0
+  },
+  "BTC-USDT": {
+   "ok": true,
+   "price": 46613.6,
+   "prev_close": null,
+   "quality_status": "REALTIME",
+   "source": "okx_public",
+   "currency": "USDT",
+   "quote_time": null,
+   "fetched_at": "2026-12-11T06:09:06.568000+00:00",
+   "session_status": null,
+   "latency_ms": 834.4
+  },
+  "LINK-USDT": {
+   "ok": true,
+   "price": 7.051,
+   "prev_close": null,
+   "quality_status": "REALTIME",
+   "source": "okx_public",
+   "currency": "USDT",
+   "quote_time": null,
+   "fetched_at": "2026-12-11T06:09:07.572000+00:00",
+   "session_status": null,
+   "latency_ms": 831.2
+  }
+ }
+}

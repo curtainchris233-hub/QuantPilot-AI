@@ -1,0 +1,1238 @@
+{
+ "generated_at_utc": "2026-12-11T06:08:49.783967+00:00",
+ "generator": "docs/audit/evidence/v2-s2/s2a_store_sweep.py",
+ "parquet_groups": [
+  {
+   "market": "CN",
+   "symbol": "600519.SH",
+   "instrument_id": "CN_SSE_600519.SH",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CN/instrument=CN_SSE_600519.SH/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 325,
+   "first_date": "2026-09-10 09:30",
+   "last_date": "2026-12-09 15:00",
+   "dataset_versions": [
+    "v1-36c083773688"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:26.511571+00:00",
+   "closed_values": {
+    "True": 325
+   },
+   "quality_values": {
+    "DELAYED": 325
+   },
+   "zero_volume_bars": 27,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "CN",
+   "symbol": "600519.SH",
+   "instrument_id": "CN_SSE_600519.SH",
+   "interval": "4h",
+   "source": "tencent_cn_toolkit",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CN/instrument=CN_SSE_600519.SH/interval=4h/source=tencent_cn_toolkit/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 81,
+   "first_date": "2026-08-11 09:30",
+   "last_date": "2026-12-09 09:30",
+   "dataset_versions": [
+    "v2-9f8814e6e066"
+   ],
+   "fetched_at_latest": "2026-12-09T05:24:18.435858+00:00",
+   "closed_values": {
+    "True": 81
+   },
+   "quality_values": {
+    "DELAYED": 81
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": false,
+   "audit_errors": [
+    {
+     "code": "INTERVAL_MISMATCH",
+     "detail": "标注为 4h，但只有 0% 的间隔接近 240 分钟（最小 1440、中位 1440），可能是用其他周期冒充。"
+    }
+   ],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "CN",
+   "symbol": "600519.SH",
+   "instrument_id": "CN_SSE_600519.SH",
+   "interval": "4h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CN/instrument=CN_SSE_600519.SH/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 1,
+   "first_date": "2026-12-09 09:30",
+   "last_date": "2026-12-09 09:30",
+   "dataset_versions": [
+    "v1-58be4b6e09f4"
+   ],
+   "fetched_at_latest": "2026-12-09T05:19:35.984830+00:00",
+   "closed_values": {
+    "True": 1
+   },
+   "quality_values": {
+    "DELAYED": 1
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": false,
+   "audit_errors": [
+    {
+     "code": "INSUFFICIENT_HISTORY",
+     "detail": "只有 1 根 K 线（至少 20 根），不足以支撑该周期的评级/回测，应明确标记不可用而不是给出一根的结果。"
+    }
+   ],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "BTC-USDT",
+   "instrument_id": "CRYPTO_OKX_BTC-USDT",
+   "interval": "1h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_BTC-USDT/interval=1h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 299,
+   "first_date": "2026-11-27 00:00",
+   "last_date": "2026-12-09 10:00",
+   "dataset_versions": [
+    "v1-00b61c121038"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:33.707057+00:00",
+   "closed_values": {
+    "True": 299
+   },
+   "quality_values": {
+    "REALTIME": 299
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "BTC-USDT",
+   "instrument_id": "CRYPTO_OKX_BTC-USDT",
+   "interval": "4h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_BTC-USDT/interval=4h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 78,
+   "first_date": "2026-11-26 04:00",
+   "last_date": "2026-12-09 00:00",
+   "dataset_versions": [
+    "v2-ef2ac32a58db"
+   ],
+   "fetched_at_latest": "2026-12-09T05:19:37.950152+00:00",
+   "closed_values": {
+    "True": 78
+   },
+   "quality_values": {
+    "REALTIME": 78
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "ETH-USDT",
+   "instrument_id": "CRYPTO_OKX_ETH-USDT",
+   "interval": "1h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_ETH-USDT/interval=1h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 299,
+   "first_date": "2026-11-24 16:00",
+   "last_date": "2026-12-07 02:00",
+   "dataset_versions": [
+    "v1-dfa659905b95"
+   ],
+   "fetched_at_latest": "2026-12-07T03:16:38.396301+00:00",
+   "closed_values": {
+    "True": 299
+   },
+   "quality_values": {
+    "REALTIME": 299
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "ETH-USDT",
+   "instrument_id": "CRYPTO_OKX_ETH-USDT",
+   "interval": "4h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_ETH-USDT/interval=4h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 74,
+   "first_date": "2026-11-24 16:00",
+   "last_date": "2026-12-06 20:00",
+   "dataset_versions": [
+    "v1-0da7b876d3e3"
+   ],
+   "fetched_at_latest": "2026-12-07T03:16:54.842612+00:00",
+   "closed_values": {
+    "True": 74
+   },
+   "quality_values": {
+    "REALTIME": 74
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "LINK-USDT",
+   "instrument_id": "CRYPTO_OKX_LINK-USDT",
+   "interval": "1h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_LINK-USDT/interval=1h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 299,
+   "first_date": "2026-11-26 18:00",
+   "last_date": "2026-12-09 04:00",
+   "dataset_versions": [
+    "v1-3c4af3d1ee09"
+   ],
+   "fetched_at_latest": "2026-12-09T05:19:40.022766+00:00",
+   "closed_values": {
+    "True": 299
+   },
+   "quality_values": {
+    "REALTIME": 299
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "LINK-USDT",
+   "instrument_id": "CRYPTO_OKX_LINK-USDT",
+   "interval": "4h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_LINK-USDT/interval=4h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 74,
+   "first_date": "2026-11-26 20:00",
+   "last_date": "2026-12-09 00:00",
+   "dataset_versions": [
+    "v1-1d5f90ddfafd"
+   ],
+   "fetched_at_latest": "2026-12-09T05:19:40.820703+00:00",
+   "closed_values": {
+    "True": 74
+   },
+   "quality_values": {
+    "REALTIME": 74
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "SOL-USDT",
+   "instrument_id": "CRYPTO_OKX_SOL-USDT",
+   "interval": "1h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_SOL-USDT/interval=1h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 299,
+   "first_date": "2026-11-24 16:00",
+   "last_date": "2026-12-07 02:00",
+   "dataset_versions": [
+    "v1-482973aa26a0"
+   ],
+   "fetched_at_latest": "2026-12-07T03:17:09.008931+00:00",
+   "closed_values": {
+    "True": 299
+   },
+   "quality_values": {
+    "REALTIME": 299
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "CRYPTO",
+   "symbol": "SOL-USDT",
+   "instrument_id": "CRYPTO_OKX_SOL-USDT",
+   "interval": "4h",
+   "source": "okx_public",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=CRYPTO/instrument=CRYPTO_OKX_SOL-USDT/interval=4h/source=okx_public/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 74,
+   "first_date": "2026-11-24 16:00",
+   "last_date": "2026-12-06 20:00",
+   "dataset_versions": [
+    "v1-6c89bb59001a"
+   ],
+   "fetched_at_latest": "2026-12-07T03:17:24.794373+00:00",
+   "closed_values": {
+    "True": 74
+   },
+   "quality_values": {
+    "REALTIME": 74
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": []
+  },
+  {
+   "market": "HK",
+   "symbol": "0700.HK",
+   "instrument_id": "HK_HKEX_0700.HK",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=HK/instrument=HK_HKEX_0700.HK/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 441,
+   "first_date": "2026-09-10 09:30",
+   "last_date": "2026-12-09 15:30",
+   "dataset_versions": [
+    "v1-f68d11ca3b48"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:23.915758+00:00",
+   "closed_values": {
+    "True": 441
+   },
+   "quality_values": {
+    "DELAYED": 441
+   },
+   "zero_volume_bars": 20,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "HK",
+   "symbol": "0700.HK",
+   "instrument_id": "HK_HKEX_0700.HK",
+   "interval": "4h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=HK/instrument=HK_HKEX_0700.HK/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 1,
+   "first_date": "2026-12-09 09:30",
+   "last_date": "2026-12-09 09:30",
+   "dataset_versions": [
+    "v1-3da33d7e64ed"
+   ],
+   "fetched_at_latest": "2026-12-09T05:19:34.133290+00:00",
+   "closed_values": {
+    "True": 1
+   },
+   "quality_values": {
+    "DELAYED": 1
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": false,
+   "audit_errors": [
+    {
+     "code": "INSUFFICIENT_HISTORY",
+     "detail": "只有 1 根 K 线（至少 20 根），不足以支撑该周期的评级/回测，应明确标记不可用而不是给出一根的结果。"
+    }
+   ],
+   "audit_warnings": []
+  },
+  {
+   "market": "HK",
+   "symbol": "9988.HK",
+   "instrument_id": "HK_HKEX_9988.HK",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=HK/instrument=HK_HKEX_9988.HK/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 441,
+   "first_date": "2026-09-10 09:30",
+   "last_date": "2026-12-09 15:30",
+   "dataset_versions": [
+    "v1-e38dec1f9d3d"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:25.554939+00:00",
+   "closed_values": {
+    "True": 441
+   },
+   "quality_values": {
+    "DELAYED": 441
+   },
+   "zero_volume_bars": 24,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "AAPL",
+   "instrument_id": "US_NMS_AAPL",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_AAPL/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-d117b5378837"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:07.714348+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 4,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "AMAT",
+   "instrument_id": "US_NMS_AMAT",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_AMAT/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-e9b0702b82ef"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:49.659130+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "AMD",
+   "instrument_id": "US_NMS_AMD",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_AMD/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-0c5f9d2862a7"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:19.182577+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "AMZN",
+   "instrument_id": "US_NMS_AMZN",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_AMZN/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-c5eca455b810"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:10.429592+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "ASML",
+   "instrument_id": "US_NMS_ASML",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_ASML/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-9bd04f3ca7ff"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:44.174707+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "AVGO",
+   "instrument_id": "US_NMS_AVGO",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_AVGO/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-b9f9e5ee9187"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:16.138866+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "GOOGL",
+   "instrument_id": "US_NMS_GOOGL",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_GOOGL/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-52e67a3bdc19"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:02.379844+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "KLAC",
+   "instrument_id": "US_NMS_KLAC",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_KLAC/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-0c4a1b579c45"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:52.381893+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "LRCX",
+   "instrument_id": "US_NMS_LRCX",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_LRCX/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-b21329da6654"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:46.887478+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "META",
+   "instrument_id": "US_NMS_META",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_META/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-49d697a8e1cb"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:12.998727+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "MSFT",
+   "instrument_id": "US_NMS_MSFT",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_MSFT/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-32eb5d4bd92e"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:04.968173+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "MU",
+   "instrument_id": "US_NMS_MU",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_MU/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-a98e6e8547db"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:54.954507+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "NVDA",
+   "instrument_id": "US_NMS_NVDA",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_NVDA/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 22,
+   "first_date": "2026-11-11 15:00",
+   "last_date": "2026-12-10 15:00",
+   "dataset_versions": [
+    "v1-ee6940583415"
+   ],
+   "fetched_at_latest": "2026-12-11T04:06:12.428224+00:00",
+   "closed_values": {
+    "True": 22
+   },
+   "quality_values": {
+    "DELAYED": 22
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": false,
+   "audit_errors": [
+    {
+     "code": "INTERVAL_MISMATCH",
+     "detail": "标注为 1h，但只有 0% 的间隔接近 60 分钟（最小 1440、中位 1440），可能是用其他周期冒充。"
+    }
+   ],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "NVDA",
+   "instrument_id": "US_NMS_NVDA",
+   "interval": "4h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_NVDA/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 247,
+   "first_date": "2026-06-09 09:30",
+   "last_date": "2026-12-08 13:30",
+   "dataset_versions": [
+    "v2-f4a29502e808"
+   ],
+   "fetched_at_latest": "2026-12-09T05:18:15.845230+00:00",
+   "closed_values": {
+    "True": 247
+   },
+   "quality_values": {
+    "DELAYED": 247
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "QQQ",
+   "instrument_id": "US_NMS_QQQ",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_QQQ/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-5a0b648171be"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:31.417681+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 7,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "QQQM",
+   "instrument_id": "US_NMS_QQQM",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_QQQM/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-52f2d51b3b03"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:38.970208+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 6,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "RKLB",
+   "instrument_id": "US_NMS_RKLB",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_RKLB/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-95ab223bd02c"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:22.222295+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "SMH",
+   "instrument_id": "US_NMS_SMH",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_SMH/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-077dbf21c19d"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:41.605953+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 2,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "SPY",
+   "instrument_id": "US_NMS_SPY",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_SPY/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-7327401d58e1"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:28.392604+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 4,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "SPY",
+   "instrument_id": "US_NMS_SPY",
+   "interval": "4h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_SPY/interval=4h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 245,
+   "first_date": "2026-06-10 09:30",
+   "last_date": "2026-12-08 13:30",
+   "dataset_versions": [
+    "v1-b1341d78dd90"
+   ],
+   "fetched_at_latest": "2026-12-09T05:19:31.671589+00:00",
+   "closed_values": {
+    "True": 245
+   },
+   "quality_values": {
+    "DELAYED": 245
+   },
+   "zero_volume_bars": 0,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "TSM",
+   "instrument_id": "US_NMS_TSM",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_TSM/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-675dd8def991"
+   ],
+   "fetched_at_latest": "2026-12-09T11:07:59.634602+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 3,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  },
+  {
+   "market": "US",
+   "symbol": "VOO",
+   "instrument_id": "US_NMS_VOO",
+   "interval": "1h",
+   "source": "yahoo_v8",
+   "adjustment": "raw",
+   "files": [
+    "backend/data/r2_local/market_parquet/market=US/instrument=US_NMS_VOO/interval=1h/source=yahoo_v8/adjustment=raw/year=2026.parquet"
+   ],
+   "rows": 446,
+   "first_date": "2026-09-09 09:30",
+   "last_date": "2026-12-08 16:00",
+   "dataset_versions": [
+    "v1-7ff5e6cacfa3"
+   ],
+   "fetched_at_latest": "2026-12-09T11:08:36.037205+00:00",
+   "closed_values": {
+    "True": 446
+   },
+   "quality_values": {
+    "DELAYED": 446
+   },
+   "zero_volume_bars": 6,
+   "audit_ok": true,
+   "audit_errors": [],
+   "audit_warnings": [
+    "COVERAGE_GAP"
+   ]
+  }
+ ],
+ "daily_universe": {
+  "symbols_checked": 729,
+  "error_code_counts": {
+   "UNCLOSED_BARS_PRESENT": 10
+  },
+  "symbols_with_errors": 10,
+  "worst": [
+   {
+    "symbol": "BTC-USDT",
+    "rows": 301,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-12",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "ADA-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "AVAX-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "BNB-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "DOGE-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "ETH-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "LINK-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "SOL-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "SUI-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   },
+   {
+    "symbol": "XRP-USDT",
+    "rows": 300,
+    "codes": [
+     "UNCLOSED_BARS_PRESENT"
+    ],
+    "first": "2026-02-13",
+    "last": "2026-12-09"
+   }
+  ]
+ },
+ "freshness": {
+  "now_utc": "2026-12-11T06:08:51.016081+00:00",
+  "markets": {
+   "US": {
+    "expected_last_completed_daily": "2026-12-10",
+    "expected_session_close_utc": "2026-12-10T21:00:00+00:00"
+   },
+   "HK": {
+    "expected_last_completed_daily": "2026-12-10",
+    "expected_session_close_utc": "2026-12-10T08:00:00+00:00"
+   },
+   "CN": {
+    "expected_last_completed_daily": "2026-12-10",
+    "expected_session_close_utc": "2026-12-10T07:00:00+00:00"
+   },
+   "CRYPTO": {
+    "expected_last_completed_daily": "2026-12-10",
+    "calendar": "24x7"
+   }
+  },
+  "symbols": {
+   "NVDA": {
+    "last_date": "2026-12-08",
+    "last_updated_at": "2026-12-09 10:57:35.033386",
+    "market": "US"
+   },
+   "SPY": {
+    "last_date": "2026-12-08",
+    "last_updated_at": "2026-12-09 10:55:06.505042",
+    "market": "US"
+   },
+   "0700.HK": {
+    "last_date": "2026-12-09",
+    "last_updated_at": "2026-12-09 10:39:18.577962",
+    "market": "HK"
+   },
+   "600519.SH": {
+    "last_date": "2026-12-09",
+    "last_updated_at": "2026-12-09 10:39:21.224791",
+    "market": "CN"
+   },
+   "BTC-USDT": {
+    "last_date": "2026-12-09",
+    "last_updated_at": "2026-12-09 10:53:49.625180",
+    "market": "CRYPTO"
+   },
+   "LINK-USDT": {
+    "last_date": "2026-12-09",
+    "last_updated_at": "2026-12-09 10:59:58.675055",
+    "market": "CRYPTO"
+   }
+  }
+ }
+}

@@ -1,0 +1,2810 @@
+{
+  "generated_at_utc": "2026-12-11T06:16:38.950273+00:00",
+  "environment": {
+    "repo": "/Users/chris/Downloads/开发/QuantPilot-AI",
+    "db": "backend/data/quantpilot.db",
+    "parquet_root": "backend/data/r2_local/market_parquet",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "pyarrow": "26.0.1"
+  },
+  "data_sources": {
+    "NVDA|1h": {
+      "available": true,
+      "dataset_version": "v9-8aac8da7afa4",
+      "manifest_sha256": "8aac8da7afa4b522d3a2c8930e633ccb74c91054d35ecbac8eed7a2cf27e7641",
+      "recomputed_sha256": "8aac8da7afa4b522d3a2c8930e633ccb74c91054d35ecbac8eed7a2cf27e7641",
+      "sha256_match": true,
+      "manifest_row_count": 454,
+      "actual_rows": 454,
+      "bar_start_utc": "2026-09-08T13:30:00Z",
+      "bar_end_utc": "2026-12-08T22:00:00Z",
+      "available_at_utc": "2026-12-08T22:00:00Z",
+      "fetched_at_utc": "2026-12-09T02:41:58.735578+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "America/New_York",
+      "quote_currency": "USD",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 4.7
+    },
+    "NVDA|4h": {
+      "available": true,
+      "dataset_version": "v2-f4a29502e808",
+      "manifest_sha256": "f4a29502e808ec11c38ec2f91ab638129eb79b9ecf5e0efdcd2ecdc2fffde160",
+      "recomputed_sha256": "f4a29502e808ec11c38ec2f91ab638129eb79b9ecf5e0efdcd2ecdc2fffde160",
+      "sha256_match": true,
+      "manifest_row_count": 247,
+      "actual_rows": 247,
+      "bar_start_utc": "2026-06-09T13:30:00Z",
+      "bar_end_utc": "2026-12-08T21:00:00Z",
+      "available_at_utc": "2026-12-08T21:00:00Z",
+      "fetched_at_utc": "2026-12-09T05:18:15.845230+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "America/New_York",
+      "quote_currency": "USD",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 8.304
+    },
+    "SPY|1h": {
+      "available": true,
+      "dataset_version": "v9-b38482bddbcb",
+      "manifest_sha256": "b38482bddbcb43a21c69b65ba509fc2c82c68d199a294f1dd9904ad990fd438e",
+      "recomputed_sha256": "b38482bddbcb43a21c69b65ba509fc2c82c68d199a294f1dd9904ad990fd438e",
+      "sha256_match": true,
+      "manifest_row_count": 454,
+      "actual_rows": 454,
+      "bar_start_utc": "2026-09-08T13:30:00Z",
+      "bar_end_utc": "2026-12-08T22:00:00Z",
+      "available_at_utc": "2026-12-08T22:00:00Z",
+      "fetched_at_utc": "2026-12-09T02:27:18.731535+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "America/New_York",
+      "quote_currency": "USD",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 4.455
+    },
+    "SPY|4h": {
+      "available": true,
+      "dataset_version": "v1-b1341d78dd90",
+      "manifest_sha256": "b1341d78dd902e78f380018e54cc7956b4e32d8254ae711ac005ff7e80bb0164",
+      "recomputed_sha256": "b1341d78dd902e78f380018e54cc7956b4e32d8254ae711ac005ff7e80bb0164",
+      "sha256_match": true,
+      "manifest_row_count": 245,
+      "actual_rows": 245,
+      "bar_start_utc": "2026-06-10T13:30:00Z",
+      "bar_end_utc": "2026-12-08T21:00:00Z",
+      "available_at_utc": "2026-12-08T21:00:00Z",
+      "fetched_at_utc": "2026-12-09T05:19:31.671589+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "America/New_York",
+      "quote_currency": "USD",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 8.325
+    },
+    "0700.HK|1h": {
+      "available": true,
+      "dataset_version": "v20-191a40a71ff0",
+      "manifest_sha256": "191a40a71ff0e8cf6aa29cff0dc925d26a72765e29e47f1b949696e6d7ccb4e9",
+      "recomputed_sha256": "191a40a71ff0e8cf6aa29cff0dc925d26a72765e29e47f1b949696e6d7ccb4e9",
+      "sha256_match": true,
+      "manifest_row_count": 443,
+      "actual_rows": 443,
+      "bar_start_utc": "2026-09-09T06:30:00Z",
+      "bar_end_utc": "2026-12-09T08:00:00Z",
+      "available_at_utc": "2026-12-09T08:00:00Z",
+      "fetched_at_utc": "2026-12-09T10:39:19.190131+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "Asia/Hong_Kong",
+      "quote_currency": "HKD",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 2.655
+    },
+    "0700.HK|4h": {
+      "available": true,
+      "dataset_version": "v1-3da33d7e64ed",
+      "manifest_sha256": "3da33d7e64ed598a1243e12836c1ffa6f75eea57ff56721dcbf792748a16b189",
+      "recomputed_sha256": "3da33d7e64ed598a1243e12836c1ffa6f75eea57ff56721dcbf792748a16b189",
+      "sha256_match": true,
+      "manifest_row_count": 1,
+      "actual_rows": 1,
+      "bar_start_utc": "2026-12-09T01:30:00Z",
+      "bar_end_utc": "2026-12-09T05:30:00Z",
+      "available_at_utc": "2026-12-09T05:30:00Z",
+      "fetched_at_utc": "2026-12-09T05:19:34.133290+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "Asia/Hong_Kong",
+      "quote_currency": "HKD",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": -0.174
+    },
+    "600519.SH|1h": {
+      "available": true,
+      "dataset_version": "v18-36c083773688",
+      "manifest_sha256": "36c083773688a71d007d9afabab810ed27ecd5fd28677c9d0ba8babb9de9182c",
+      "recomputed_sha256": "36c083773688a71d007d9afabab810ed27ecd5fd28677c9d0ba8babb9de9182c",
+      "sha256_match": true,
+      "manifest_row_count": 325,
+      "actual_rows": 325,
+      "bar_start_utc": "2026-09-10T01:30:00Z",
+      "bar_end_utc": "2026-12-09T08:00:00Z",
+      "available_at_utc": "2026-12-09T08:00:00Z",
+      "fetched_at_utc": "2026-12-09T10:39:21.702132+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "Asia/Shanghai",
+      "quote_currency": "CNY",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 2.656
+    },
+    "600519.SH|4h": {
+      "available": true,
+      "dataset_version": "v2-9f8814e6e066",
+      "manifest_sha256": "9f8814e6e06601884d161b42b69aafa7c39dc5a682fc92fd43d92f9c1b2dc184",
+      "recomputed_sha256": "9f8814e6e06601884d161b42b69aafa7c39dc5a682fc92fd43d92f9c1b2dc184",
+      "sha256_match": true,
+      "manifest_row_count": 81,
+      "actual_rows": 81,
+      "bar_start_utc": "2026-08-11T01:30:00Z",
+      "bar_end_utc": "2026-12-09T05:30:00Z",
+      "available_at_utc": "2026-12-09T05:30:00Z",
+      "fetched_at_utc": "2026-12-09T05:24:18.435858+00:00",
+      "quality": "DELAYED",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "Asia/Shanghai",
+      "quote_currency": "CNY",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": -0.095
+    },
+    "BTC-USDT|1h": {
+      "available": true,
+      "dataset_version": "v16-9e43b5db59ca",
+      "manifest_sha256": "9e43b5db59cabd945319bccbb61c54597c03018685efef45d7e73e72f279f054",
+      "recomputed_sha256": "9e43b5db59cabd945319bccbb61c54597c03018685efef45d7e73e72f279f054",
+      "sha256_match": true,
+      "manifest_row_count": 320,
+      "actual_rows": 320,
+      "bar_start_utc": "2026-11-26T02:00:00Z",
+      "bar_end_utc": "2026-12-09T10:00:00Z",
+      "available_at_utc": "2026-12-09T10:00:00Z",
+      "fetched_at_utc": "2026-12-09T10:39:26.494044+00:00",
+      "quality": "REALTIME",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "UTC",
+      "quote_currency": "USDT",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 0.657
+    },
+    "BTC-USDT|4h": {
+      "available": true,
+      "dataset_version": "v2-ef2ac32a58db",
+      "manifest_sha256": "ef2ac32a58db9163ef654e4fe56d68bd91d57630821cb049f45d264f3b0f79bf",
+      "recomputed_sha256": "ef2ac32a58db9163ef654e4fe56d68bd91d57630821cb049f45d264f3b0f79bf",
+      "sha256_match": true,
+      "manifest_row_count": 78,
+      "actual_rows": 78,
+      "bar_start_utc": "2026-11-26T04:00:00Z",
+      "bar_end_utc": "2026-12-09T04:00:00Z",
+      "available_at_utc": "2026-12-09T04:00:00Z",
+      "fetched_at_utc": "2026-12-09T05:19:37.950152+00:00",
+      "quality": "REALTIME",
+      "allow_formal_signals": true,
+      "adjustment": "raw",
+      "exchange_timezone": "UTC",
+      "quote_currency": "USDT",
+      "source_id_masked": true,
+      "fetched_lag_hours_vs_bar_end": 1.327
+    }
+  },
+  "series": {
+    "NVDA|1d": {
+      "rows": 1255,
+      "first": "2021-12-08",
+      "last": "2026-12-08",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "expected_sessions": 1255,
+      "actual_rows": 1255,
+      "missing_count": 0,
+      "missing_first": [],
+      "extra_count": 0,
+      "extra_first": [],
+      "coverage_ratio": 1.0,
+      "unclosed_rows": 0,
+      "unclosed_dates": [],
+      "adjustment_modes": [
+        "adjusted"
+      ],
+      "tz_labels": [
+        "America/New_York"
+      ],
+      "currency_labels": [
+        "USD"
+      ],
+      "updated_at_min": "2026-12-08 13:29:28.304306",
+      "updated_at_max": "2026-12-09 10:57:35.033386"
+    },
+    "NVDA|4h": {
+      "rows": 247,
+      "first": "2026-06-09 09:30",
+      "last": "2026-12-08 13:30",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 150.0,
+        "median": 240.0,
+        "max": 240.0,
+        "not_equal_interval": 123
+      },
+      "session_window_violations": 0,
+      "session_violation_first": [],
+      "days": 124,
+      "bars_per_day": {
+        "min": 1,
+        "median": 2.0,
+        "max": 2,
+        "mode": 2,
+        "days_not_mode": 1
+      },
+      "start_gap_minutes": {
+        "max": 7200.0,
+        "median": 720.0,
+        "gaps_gt_interval": 123
+      },
+      "closed_flags": {
+        "true": 247,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "NVDA|1h": {
+      "rows": 454,
+      "first": "2026-09-08 09:30",
+      "last": "2026-12-08 16:00",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 10,
+      "flat_ohlc": 2,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 64
+      },
+      "session_window_violations": 3,
+      "session_violation_first": [
+        {
+          "date": "2026-11-27 13:00:00",
+          "start_utc": "2026-11-27T18:00:00+00:00",
+          "end_utc": "2026-11-27T19:00:00+00:00"
+        },
+        {
+          "date": "2026-12-07 16:00:00",
+          "start_utc": "2026-12-07T21:00:00+00:00",
+          "end_utc": "2026-12-07T22:00:00+00:00"
+        },
+        {
+          "date": "2026-12-08 16:00:00",
+          "start_utc": "2026-12-08T21:00:00+00:00",
+          "end_utc": "2026-12-08T22:00:00+00:00"
+        }
+      ],
+      "days": 65,
+      "bars_per_day": {
+        "min": 4,
+        "median": 7.0,
+        "max": 8,
+        "mode": 7,
+        "days_not_mode": 3
+      },
+      "start_gap_minutes": {
+        "max": 4110.0,
+        "median": 60.0,
+        "gaps_gt_interval": 65
+      },
+      "closed_flags": {
+        "true": 454,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "SPY|1d": {
+      "rows": 1255,
+      "first": "2021-12-08",
+      "last": "2026-12-08",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "expected_sessions": 1255,
+      "actual_rows": 1255,
+      "missing_count": 0,
+      "missing_first": [],
+      "extra_count": 0,
+      "extra_first": [],
+      "coverage_ratio": 1.0,
+      "unclosed_rows": 0,
+      "unclosed_dates": [],
+      "adjustment_modes": [
+        "adjusted"
+      ],
+      "tz_labels": [
+        "America/New_York"
+      ],
+      "currency_labels": [
+        "USD"
+      ],
+      "updated_at_min": "2026-12-08 13:29:49.701169",
+      "updated_at_max": "2026-12-09 10:55:06.505042"
+    },
+    "SPY|4h": {
+      "rows": 245,
+      "first": "2026-06-10 09:30",
+      "last": "2026-12-08 13:30",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 150.0,
+        "median": 240.0,
+        "max": 240.0,
+        "not_equal_interval": 122
+      },
+      "session_window_violations": 0,
+      "session_violation_first": [],
+      "days": 123,
+      "bars_per_day": {
+        "min": 1,
+        "median": 2.0,
+        "max": 2,
+        "mode": 2,
+        "days_not_mode": 1
+      },
+      "start_gap_minutes": {
+        "max": 7200.0,
+        "median": 720.0,
+        "gaps_gt_interval": 122
+      },
+      "closed_flags": {
+        "true": 245,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "SPY|1h": {
+      "rows": 454,
+      "first": "2026-09-08 09:30",
+      "last": "2026-12-08 16:00",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 10,
+      "flat_ohlc": 2,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 64
+      },
+      "session_window_violations": 3,
+      "session_violation_first": [
+        {
+          "date": "2026-11-27 13:00:00",
+          "start_utc": "2026-11-27T18:00:00+00:00",
+          "end_utc": "2026-11-27T19:00:00+00:00"
+        },
+        {
+          "date": "2026-12-07 16:00:00",
+          "start_utc": "2026-12-07T21:00:00+00:00",
+          "end_utc": "2026-12-07T22:00:00+00:00"
+        },
+        {
+          "date": "2026-12-08 16:00:00",
+          "start_utc": "2026-12-08T21:00:00+00:00",
+          "end_utc": "2026-12-08T22:00:00+00:00"
+        }
+      ],
+      "days": 65,
+      "bars_per_day": {
+        "min": 4,
+        "median": 7.0,
+        "max": 8,
+        "mode": 7,
+        "days_not_mode": 3
+      },
+      "start_gap_minutes": {
+        "max": 4110.0,
+        "median": 60.0,
+        "gaps_gt_interval": 65
+      },
+      "closed_flags": {
+        "true": 454,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "0700.HK|1d": {
+      "rows": 1230,
+      "first": "2021-12-08",
+      "last": "2026-12-09",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 7,
+      "flat_ohlc": 7,
+      "price_fields_null": 0,
+      "expected_sessions": 1230,
+      "actual_rows": 1230,
+      "missing_count": 0,
+      "missing_first": [],
+      "extra_count": 0,
+      "extra_first": [],
+      "coverage_ratio": 1.0,
+      "unclosed_rows": 0,
+      "unclosed_dates": [],
+      "adjustment_modes": [
+        "adjusted"
+      ],
+      "tz_labels": [
+        "Asia/Hong_Kong"
+      ],
+      "currency_labels": [
+        "HKD"
+      ],
+      "updated_at_min": "2026-12-08 13:29:45.424963",
+      "updated_at_max": "2026-12-09 10:39:18.577962"
+    },
+    "0700.HK|4h": {
+      "rows": 1,
+      "first": "2026-12-09 09:30",
+      "last": "2026-12-09 09:30",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 240.0,
+        "median": 240.0,
+        "max": 240.0,
+        "not_equal_interval": 0
+      },
+      "session_window_violations": 1,
+      "session_violation_first": [
+        {
+          "date": "2026-12-09 09:30:00",
+          "start_utc": "2026-12-09T01:30:00+00:00",
+          "end_utc": "2026-12-09T05:30:00+00:00"
+        }
+      ],
+      "days": 1,
+      "bars_per_day": {
+        "min": 1,
+        "median": 1.0,
+        "max": 1,
+        "mode": 1,
+        "days_not_mode": 0
+      },
+      "start_gap_minutes": {
+        "max": null,
+        "median": null,
+        "gaps_gt_interval": 0
+      },
+      "closed_flags": {
+        "true": 1,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "0700.HK|1h": {
+      "rows": 443,
+      "first": "2026-09-09 14:30",
+      "last": "2026-12-09 15:30",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 21,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 64
+      },
+      "session_window_violations": 126,
+      "session_violation_first": [
+        {
+          "date": "2026-09-10 11:30:00",
+          "start_utc": "2026-09-10T03:30:00+00:00",
+          "end_utc": "2026-09-10T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-10 12:30:00",
+          "start_utc": "2026-09-10T04:30:00+00:00",
+          "end_utc": "2026-09-10T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-11 11:30:00",
+          "start_utc": "2026-09-11T03:30:00+00:00",
+          "end_utc": "2026-09-11T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-11 12:30:00",
+          "start_utc": "2026-09-11T04:30:00+00:00",
+          "end_utc": "2026-09-11T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-14 11:30:00",
+          "start_utc": "2026-09-14T03:30:00+00:00",
+          "end_utc": "2026-09-14T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-14 12:30:00",
+          "start_utc": "2026-09-14T04:30:00+00:00",
+          "end_utc": "2026-09-14T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-15 11:30:00",
+          "start_utc": "2026-09-15T03:30:00+00:00",
+          "end_utc": "2026-09-15T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-15 12:30:00",
+          "start_utc": "2026-09-15T04:30:00+00:00",
+          "end_utc": "2026-09-15T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 11:30:00",
+          "start_utc": "2026-09-16T03:30:00+00:00",
+          "end_utc": "2026-09-16T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 12:30:00",
+          "start_utc": "2026-09-16T04:30:00+00:00",
+          "end_utc": "2026-09-16T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 11:30:00",
+          "start_utc": "2026-09-17T03:30:00+00:00",
+          "end_utc": "2026-09-17T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 12:30:00",
+          "start_utc": "2026-09-17T04:30:00+00:00",
+          "end_utc": "2026-09-17T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-18 11:30:00",
+          "start_utc": "2026-09-18T03:30:00+00:00",
+          "end_utc": "2026-09-18T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-18 12:30:00",
+          "start_utc": "2026-09-18T04:30:00+00:00",
+          "end_utc": "2026-09-18T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-21 11:30:00",
+          "start_utc": "2026-09-21T03:30:00+00:00",
+          "end_utc": "2026-09-21T04:30:00+00:00"
+        }
+      ],
+      "days": 64,
+      "bars_per_day": {
+        "min": 2,
+        "median": 7.0,
+        "max": 7,
+        "mode": 7,
+        "days_not_mode": 1
+      },
+      "start_gap_minutes": {
+        "max": 5400.0,
+        "median": 60.0,
+        "gaps_gt_interval": 63
+      },
+      "closed_flags": {
+        "true": 443,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "600519.SH|1d": {
+      "rows": 642,
+      "first": "2024-04-18",
+      "last": "2026-12-09",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "expected_sessions": 642,
+      "actual_rows": 642,
+      "missing_count": 0,
+      "missing_first": [],
+      "extra_count": 0,
+      "extra_first": [],
+      "coverage_ratio": 1.0,
+      "unclosed_rows": 0,
+      "unclosed_dates": [],
+      "adjustment_modes": [
+        "qfq"
+      ],
+      "tz_labels": [
+        "Asia/Shanghai"
+      ],
+      "currency_labels": [
+        "CNY"
+      ],
+      "updated_at_min": "2026-12-08 15:49:54.041911",
+      "updated_at_max": "2026-12-09 10:39:21.224791"
+    },
+    "600519.SH|4h": {
+      "rows": 81,
+      "first": "2026-08-11 09:30",
+      "last": "2026-12-09 09:30",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 240.0,
+        "median": 240.0,
+        "max": 240.0,
+        "not_equal_interval": 0
+      },
+      "session_window_violations": 81,
+      "session_violation_first": [
+        {
+          "date": "2026-08-11 09:30:00",
+          "start_utc": "2026-08-11T01:30:00+00:00",
+          "end_utc": "2026-08-11T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-12 09:30:00",
+          "start_utc": "2026-08-12T01:30:00+00:00",
+          "end_utc": "2026-08-12T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-13 09:30:00",
+          "start_utc": "2026-08-13T01:30:00+00:00",
+          "end_utc": "2026-08-13T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-14 09:30:00",
+          "start_utc": "2026-08-14T01:30:00+00:00",
+          "end_utc": "2026-08-14T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-17 09:30:00",
+          "start_utc": "2026-08-17T01:30:00+00:00",
+          "end_utc": "2026-08-17T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-18 09:30:00",
+          "start_utc": "2026-08-18T01:30:00+00:00",
+          "end_utc": "2026-08-18T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-19 09:30:00",
+          "start_utc": "2026-08-19T01:30:00+00:00",
+          "end_utc": "2026-08-19T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-20 09:30:00",
+          "start_utc": "2026-08-20T01:30:00+00:00",
+          "end_utc": "2026-08-20T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-21 09:30:00",
+          "start_utc": "2026-08-21T01:30:00+00:00",
+          "end_utc": "2026-08-21T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-24 09:30:00",
+          "start_utc": "2026-08-24T01:30:00+00:00",
+          "end_utc": "2026-08-24T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-25 09:30:00",
+          "start_utc": "2026-08-25T01:30:00+00:00",
+          "end_utc": "2026-08-25T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-26 09:30:00",
+          "start_utc": "2026-08-26T01:30:00+00:00",
+          "end_utc": "2026-08-26T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-27 09:30:00",
+          "start_utc": "2026-08-27T01:30:00+00:00",
+          "end_utc": "2026-08-27T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-28 09:30:00",
+          "start_utc": "2026-08-28T01:30:00+00:00",
+          "end_utc": "2026-08-28T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-31 09:30:00",
+          "start_utc": "2026-08-31T01:30:00+00:00",
+          "end_utc": "2026-08-31T05:30:00+00:00"
+        }
+      ],
+      "days": 81,
+      "bars_per_day": {
+        "min": 1,
+        "median": 1.0,
+        "max": 1,
+        "mode": 1,
+        "days_not_mode": 0
+      },
+      "start_gap_minutes": {
+        "max": 11520.0,
+        "median": 1440.0,
+        "gaps_gt_interval": 80
+      },
+      "closed_flags": {
+        "true": 81,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "600519.SH|1h": {
+      "rows": 325,
+      "first": "2026-09-10 09:30",
+      "last": "2026-12-09 15:00",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 27,
+      "flat_ohlc": 30,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 59
+      },
+      "session_window_violations": 89,
+      "session_violation_first": [
+        {
+          "date": "2026-09-10 12:30:00",
+          "start_utc": "2026-09-10T04:30:00+00:00",
+          "end_utc": "2026-09-10T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-11 12:30:00",
+          "start_utc": "2026-09-11T04:30:00+00:00",
+          "end_utc": "2026-09-11T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-14 12:30:00",
+          "start_utc": "2026-09-14T04:30:00+00:00",
+          "end_utc": "2026-09-14T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-15 12:30:00",
+          "start_utc": "2026-09-15T04:30:00+00:00",
+          "end_utc": "2026-09-15T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 11:30:00",
+          "start_utc": "2026-09-16T03:30:00+00:00",
+          "end_utc": "2026-09-16T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 12:30:00",
+          "start_utc": "2026-09-16T04:30:00+00:00",
+          "end_utc": "2026-09-16T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 11:30:00",
+          "start_utc": "2026-09-17T03:30:00+00:00",
+          "end_utc": "2026-09-17T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 12:30:00",
+          "start_utc": "2026-09-17T04:30:00+00:00",
+          "end_utc": "2026-09-17T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-18 12:30:00",
+          "start_utc": "2026-09-18T04:30:00+00:00",
+          "end_utc": "2026-09-18T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-21 11:30:00",
+          "start_utc": "2026-09-21T03:30:00+00:00",
+          "end_utc": "2026-09-21T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-21 12:30:00",
+          "start_utc": "2026-09-21T04:30:00+00:00",
+          "end_utc": "2026-09-21T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-22 11:30:00",
+          "start_utc": "2026-09-22T03:30:00+00:00",
+          "end_utc": "2026-09-22T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-22 12:30:00",
+          "start_utc": "2026-09-22T04:30:00+00:00",
+          "end_utc": "2026-09-22T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-23 12:30:00",
+          "start_utc": "2026-09-23T04:30:00+00:00",
+          "end_utc": "2026-09-23T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-24 11:30:00",
+          "start_utc": "2026-09-24T03:30:00+00:00",
+          "end_utc": "2026-09-24T04:30:00+00:00"
+        }
+      ],
+      "days": 59,
+      "bars_per_day": {
+        "min": 5,
+        "median": 5.0,
+        "max": 7,
+        "mode": 5,
+        "days_not_mode": 29
+      },
+      "start_gap_minutes": {
+        "max": 11220.0,
+        "median": 60.0,
+        "gaps_gt_interval": 88
+      },
+      "closed_flags": {
+        "true": 325,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "BTC-USDT|1d": {
+      "rows": 301,
+      "first": "2026-02-12",
+      "last": "2026-12-09",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "expected_sessions": 301,
+      "actual_rows": 301,
+      "missing_count": 0,
+      "missing_first": [],
+      "extra_count": 0,
+      "extra_first": [],
+      "coverage_ratio": 1.0,
+      "unclosed_rows": 1,
+      "unclosed_dates": [
+        "2026-12-09"
+      ],
+      "adjustment_modes": [
+        "unadjusted"
+      ],
+      "tz_labels": [
+        "UTC"
+      ],
+      "currency_labels": [
+        "USDT"
+      ],
+      "updated_at_min": "2026-12-08 23:54:54.025813",
+      "updated_at_max": "2026-12-09 10:53:49.625180"
+    },
+    "BTC-USDT|4h": {
+      "rows": 78,
+      "first": "2026-11-26 04:00",
+      "last": "2026-12-09 00:00",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 240.0,
+        "median": 240.0,
+        "max": 240.0,
+        "not_equal_interval": 0
+      },
+      "session_window_violations": 0,
+      "session_violation_first": [],
+      "days": 14,
+      "bars_per_day": {
+        "min": 1,
+        "median": 6.0,
+        "max": 6,
+        "mode": 6,
+        "days_not_mode": 2
+      },
+      "start_gap_minutes": {
+        "max": 240.0,
+        "median": 240.0,
+        "gaps_gt_interval": 0
+      },
+      "closed_flags": {
+        "true": 78,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    },
+    "BTC-USDT|1h": {
+      "rows": 320,
+      "first": "2026-11-26 02:00",
+      "last": "2026-12-09 09:00",
+      "duplicates": 0,
+      "out_of_order": 0,
+      "nonpositive_price": 0,
+      "bad_high": 0,
+      "bad_low": 0,
+      "bad_high_low": 0,
+      "negative_volume": 0,
+      "zero_volume": 0,
+      "flat_ohlc": 0,
+      "price_fields_null": 0,
+      "local_to_bar_start_utc_mismatch": 0,
+      "duration_minutes": {
+        "min": 60.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 0
+      },
+      "session_window_violations": 0,
+      "session_violation_first": [],
+      "days": 14,
+      "bars_per_day": {
+        "min": 10,
+        "median": 24.0,
+        "max": 24,
+        "mode": 24,
+        "days_not_mode": 2
+      },
+      "start_gap_minutes": {
+        "max": 60.0,
+        "median": 60.0,
+        "gaps_gt_interval": 0
+      },
+      "closed_flags": {
+        "true": 320,
+        "false": 0
+      },
+      "unclosed_rows": 0
+    }
+  },
+  "cross_checks": {
+    "NVDA": {
+      "1d_close_vs_last_1h_close": {
+        "overlap_days": 65,
+        "max_rel_diff": 0.004258653210255296,
+        "median_rel_diff": 0.0016427359942117862,
+        "days_rel_gt_1e-4": 63,
+        "example_worst": {
+          "d1": 150.24986267,
+          "h1": 149.61000061
+        }
+      },
+      "4h_vs_1h": {
+        "open_overlap_days": 64,
+        "open_max_abs_diff": 0.0,
+        "close_overlap_days": 64,
+        "close_max_abs_diff": 0.13999938999998562,
+        "4h_rows": 247
+      },
+      "1d_adj_close": {
+        "rows_with_adj": 1255,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    "SPY": {
+      "1d_close_vs_last_1h_close": {
+        "overlap_days": 65,
+        "max_rel_diff": 0.002549345685963495,
+        "median_rel_diff": 7.953543042554266e-05,
+        "days_rel_gt_1e-4": 30,
+        "example_worst": {
+          "d1": 755.95281982,
+          "h1": 757.88000488
+        }
+      },
+      "4h_vs_1h": {
+        "open_overlap_days": 64,
+        "open_max_abs_diff": 0.0,
+        "close_overlap_days": 64,
+        "close_max_abs_diff": 0.030029300000023795,
+        "4h_rows": 245
+      },
+      "1d_adj_close": {
+        "rows_with_adj": 1255,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    "0700.HK": {
+      "1d_close_vs_last_1h_close": {
+        "overlap_days": 64,
+        "max_rel_diff": 0.0,
+        "median_rel_diff": 0.0,
+        "days_rel_gt_1e-4": 0,
+        "example_worst": {
+          "d1": 434.0,
+          "h1": 434.0
+        }
+      },
+      "4h_vs_1h": {
+        "open_overlap_days": 1,
+        "open_max_abs_diff": 0.0,
+        "close_overlap_days": 1,
+        "close_max_abs_diff": 0.7999878000000535,
+        "4h_rows": 1
+      },
+      "1d_adj_close": {
+        "rows_with_adj": 1230,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    "600519.SH": {
+      "1d_close_vs_last_1h_close": {
+        "overlap_days": 59,
+        "max_rel_diff": 0.005343754656228717,
+        "median_rel_diff": 0.0008834485250996605,
+        "days_rel_gt_1e-4": 52,
+        "example_worst": {
+          "d1": 1469.0,
+          "h1": 1461.15002441
+        }
+      },
+      "4h_vs_1h": {
+        "open_overlap_days": 59,
+        "open_max_abs_diff": 11.339975589999995,
+        "close_overlap_days": 59,
+        "close_max_abs_diff": 7.8499755899999855,
+        "4h_rows": 81
+      },
+      "1d_adj_close": {
+        "rows_with_adj": 642,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    "BTC-USDT": {
+      "1d_close_vs_last_1h_close": {
+        "overlap_days": 14,
+        "max_rel_diff": 0.00829129023426797,
+        "median_rel_diff": 0.0,
+        "days_rel_gt_1e-4": 1,
+        "example_worst": {
+          "d1": 48581.1,
+          "h1": 48178.3
+        }
+      },
+      "4h_vs_1h": {
+        "open_overlap_days": 14,
+        "open_max_abs_diff": 89.80000000000291,
+        "close_overlap_days": 14,
+        "close_max_abs_diff": 736.3000000000029,
+        "4h_rows": 78
+      },
+      "1d_adj_close": {
+        "rows_with_adj": 0,
+        "rows_adj_differs": 0,
+        "max_abs_diff": null,
+        "ratio_min": null,
+        "ratio_max": null
+      }
+    }
+  },
+  "adjustment": {
+    "NVDA_split_2024_06_10_close_ratio": 1.007462,
+    "NVDA_1d_adjusted_vs_1h_raw": {
+      "overlap_days": 65,
+      "ratio_median": 0.99840425,
+      "ratio_min": 0.99634063,
+      "ratio_max": 1.00427687,
+      "rel_diff_median": 0.00164274,
+      "note": "1d close (adjusted) vs last 1h close (raw) at the same session close; ratio != 1 means adjustment/vendor mismatch"
+    },
+    "0700.HK_1d_adjusted_vs_1h_raw": {
+      "overlap_days": 64,
+      "ratio_median": 1.0,
+      "ratio_min": 1.0,
+      "ratio_max": 1.0,
+      "rel_diff_median": 0.0,
+      "note": "1d close (adjusted) vs last 1h close (raw) at the same session close; ratio != 1 means adjustment/vendor mismatch"
+    },
+    "600519.SH_1d_adjusted_vs_1h_raw": {
+      "overlap_days": 59,
+      "ratio_median": 1.00033446,
+      "ratio_min": 0.99700069,
+      "ratio_max": 1.00537246,
+      "rel_diff_median": 0.00088345,
+      "note": "1d close (adjusted) vs last 1h close (raw) at the same session close; ratio != 1 means adjustment/vendor mismatch"
+    },
+    "BTC-USDT_1d_adjusted_vs_1h_raw": {
+      "overlap_days": 14,
+      "ratio_median": 1.0,
+      "ratio_min": 1.0,
+      "ratio_max": 1.00836061,
+      "rel_diff_median": 0.0,
+      "note": "1d close (adjusted) vs last 1h close (raw) at the same session close; ratio != 1 means adjustment/vendor mismatch"
+    }
+  },
+  "indicators": [
+    {
+      "series": "NVDA|1d",
+      "EMA20_vs_source": {
+        "overlap": 1236,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 5.684341886080802e-14,
+        "mean_abs": 1.1444279540569737e-14,
+        "max_rel": 4.517548529160518e-16
+      },
+      "RSI14_conventional_vs_source": {
+        "overlap": 1241,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 17.21176549451851,
+        "mean_abs": 0.22178334922419388,
+        "max_rel": 0.6697254358023338
+      },
+      "RSI14_source_formula_replica_vs_source": {
+        "overlap": 1241,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "ATR14_vs_source": {
+        "overlap": 1242,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "last_values": {
+        "EMA20_mine": 154.913866,
+        "EMA20_source": 154.913866,
+        "RSI14_mine": 31.520784,
+        "RSI14_source": 31.520784,
+        "ATR14_mine": 11.049111,
+        "ATR14_source": 11.049111
+      }
+    },
+    {
+      "series": "SPY|1d",
+      "EMA20_vs_source": {
+        "overlap": 1236,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 3.410605131648481e-13,
+        "mean_abs": 7.781477727547505e-14,
+        "max_rel": 5.705166317267484e-16
+      },
+      "RSI14_conventional_vs_source": {
+        "overlap": 1241,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 13.613224817850075,
+        "mean_abs": 0.17675352082060444,
+        "max_rel": 0.31421335434397213
+      },
+      "RSI14_source_formula_replica_vs_source": {
+        "overlap": 1241,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "ATR14_vs_source": {
+        "overlap": 1242,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "last_values": {
+        "EMA20_mine": 733.280963,
+        "EMA20_source": 733.280963,
+        "RSI14_mine": 43.725612,
+        "RSI14_source": 43.725612,
+        "ATR14_mine": 12.425773,
+        "ATR14_source": 12.425773
+      }
+    },
+    {
+      "series": "0700.HK|1d",
+      "EMA20_vs_source": {
+        "overlap": 1211,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 3.410605131648481e-13,
+        "mean_abs": 6.282817187877087e-14,
+        "max_rel": 7.854141689591683e-16
+      },
+      "RSI14_conventional_vs_source": {
+        "overlap": 1216,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 18.3918152865281,
+        "mean_abs": 0.20066682551479403,
+        "max_rel": 0.31898781950584215
+      },
+      "RSI14_source_formula_replica_vs_source": {
+        "overlap": 1216,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "ATR14_vs_source": {
+        "overlap": 1217,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "last_values": {
+        "EMA20_mine": 356.866506,
+        "EMA20_source": 356.866506,
+        "RSI14_mine": 40.647229,
+        "RSI14_source": 40.647229,
+        "ATR14_mine": 11.823707,
+        "ATR14_source": 11.823707
+      }
+    },
+    {
+      "series": "600519.SH|1d",
+      "EMA20_vs_source": {
+        "overlap": 623,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 6.821210263296962e-13,
+        "mean_abs": 2.16059736536747e-13,
+        "max_rel": 4.68308537885612e-16
+      },
+      "RSI14_conventional_vs_source": {
+        "overlap": 628,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 29.88506949269552,
+        "mean_abs": 0.8311037960347848,
+        "max_rel": 1.067521010112629
+      },
+      "RSI14_source_formula_replica_vs_source": {
+        "overlap": 628,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "ATR14_vs_source": {
+        "overlap": 629,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "last_values": {
+        "EMA20_mine": 1473.301688,
+        "EMA20_source": 1473.301688,
+        "RSI14_mine": 64.685992,
+        "RSI14_source": 64.685992,
+        "ATR14_mine": 32.173169,
+        "ATR14_source": 32.173169
+      }
+    },
+    {
+      "series": "BTC-USDT|1d",
+      "EMA20_vs_source": {
+        "overlap": 282,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 4.3655745685100555e-11,
+        "mean_abs": 9.159450188067789e-12,
+        "max_rel": 5.693194201459001e-16
+      },
+      "RSI14_conventional_vs_source": {
+        "overlap": 287,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 24.07645759163026,
+        "mean_abs": 1.2586382227624062,
+        "max_rel": 0.329307709414575
+      },
+      "RSI14_source_formula_replica_vs_source": {
+        "overlap": 287,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "ATR14_vs_source": {
+        "overlap": 288,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "last_values": {
+        "EMA20_mine": 54976.429553,
+        "EMA20_source": 54976.429553,
+        "RSI14_mine": 29.336058,
+        "RSI14_source": 29.336058,
+        "ATR14_mine": 3648.033716,
+        "ATR14_source": 3648.033716
+      }
+    },
+    {
+      "series": "NVDA|1h",
+      "EMA20_vs_source": {
+        "overlap": 435,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 8.526512829121202e-14,
+        "mean_abs": 2.3194728385732006e-14,
+        "max_rel": 5.826930626142638e-16
+      },
+      "RSI14_conventional_vs_source": {
+        "overlap": 440,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 6.1909061522136,
+        "mean_abs": 0.26915850829821386,
+        "max_rel": 0.9275125070561366
+      },
+      "RSI14_source_formula_replica_vs_source": {
+        "overlap": 440,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "ATR14_vs_source": {
+        "overlap": 441,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "last_values": {
+        "EMA20_mine": 133.164477,
+        "EMA20_source": 133.164477,
+        "RSI14_mine": 32.095614,
+        "RSI14_source": 32.095614,
+        "ATR14_mine": 2.100672,
+        "ATR14_source": 2.100672
+      }
+    },
+    {
+      "series": "BTC-USDT|1h",
+      "EMA20_vs_source": {
+        "overlap": 301,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 2.1827872842550278e-11,
+        "mean_abs": 1.1240266746163764e-11,
+        "max_rel": 4.851788083037077e-16
+      },
+      "RSI14_conventional_vs_source": {
+        "overlap": 306,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 8.528680217349994,
+        "mean_abs": 0.4486684866110418,
+        "max_rel": 0.15627829374875202
+      },
+      "RSI14_source_formula_replica_vs_source": {
+        "overlap": 306,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "ATR14_vs_source": {
+        "overlap": 307,
+        "nan_mismatch": 0,
+        "first_valid_index_same": true,
+        "max_abs": 0.0,
+        "mean_abs": 0.0,
+        "max_rel": 0.0
+      },
+      "last_values": {
+        "EMA20_mine": 47646.391324,
+        "EMA20_source": 47646.391324,
+        "RSI14_mine": 58.549975,
+        "RSI14_source": 58.549975,
+        "ATR14_mine": 527.666238,
+        "ATR14_source": 527.666238
+      }
+    }
+  ],
+  "quotes": {
+    "0700.HK": {
+      "symbol": "0700.HK",
+      "name": "TENCENT",
+      "exchange": "HKG",
+      "currency": "HKD",
+      "price": 347.2,
+      "previous_close": 349.4,
+      "volume": 11553925.0,
+      "quality_status": "DELAYED",
+      "source": "yahoo_v8",
+      "updated_at": "2026-12-11 05:54:04.000000",
+      "age_hours_vs_audit": 0.38,
+      "last_1d_close": 347.6000061,
+      "price_vs_last_1d_close_pct": -0.1151,
+      "last_1d_date": "2026-12-09"
+    },
+    "600519.SH": {
+      "symbol": "600519.SH",
+      "name": "贵州茅台",
+      "exchange": "SSE",
+      "currency": "CNY",
+      "price": 1548.0,
+      "previous_close": 1525.52,
+      "volume": 3935700.0,
+      "quality_status": "REALTIME",
+      "source": "tencent_rt",
+      "updated_at": "2026-12-11 06:14:37.000000",
+      "age_hours_vs_audit": 0.03,
+      "last_1d_close": 1523.0,
+      "price_vs_last_1d_close_pct": 1.6415,
+      "last_1d_date": "2026-12-09"
+    },
+    "BTC-USDT": {
+      "symbol": "BTC-USDT",
+      "name": "BTC-USDT Spot",
+      "exchange": "OKX",
+      "currency": "USDT",
+      "price": 46601.2,
+      "previous_close": 48702.0,
+      "volume": 12427.0,
+      "quality_status": "REALTIME",
+      "source": "okx_public",
+      "updated_at": "2026-12-11 06:14:41.570000",
+      "age_hours_vs_audit": 0.03,
+      "last_1d_close": 48581.1,
+      "price_vs_last_1d_close_pct": -4.0755,
+      "last_1d_date": "2026-12-09"
+    },
+    "NVDA": {
+      "symbol": "NVDA",
+      "name": "NVIDIA Corporation",
+      "exchange": "NMS",
+      "currency": "USD",
+      "price": 125.57,
+      "previous_close": 132.82,
+      "volume": 263043196.0,
+      "quality_status": "EOD",
+      "source": "yahoo_v8",
+      "updated_at": "2026-12-10 21:00:00.000000",
+      "age_hours_vs_audit": 9.28,
+      "last_1d_close": 129.86000061,
+      "price_vs_last_1d_close_pct": -3.3036,
+      "last_1d_date": "2026-12-08"
+    },
+    "SPY": {
+      "symbol": "SPY",
+      "name": "State Street SPDR S&P 500 ETF T",
+      "exchange": "PCX",
+      "currency": "USD",
+      "price": 703.5,
+      "previous_close": 724.75,
+      "volume": 69000076.0,
+      "quality_status": "EOD",
+      "source": "yahoo_v8",
+      "updated_at": "2026-12-10 21:00:00.000000",
+      "age_hours_vs_audit": 9.28,
+      "last_1d_close": 724.35998535,
+      "price_vs_last_1d_close_pct": -2.8798,
+      "last_1d_date": "2026-12-08"
+    }
+  },
+  "source_health": [
+    {
+      "source_name": "binance_public",
+      "status": "DEGRADED",
+      "latency_ms": 489.89,
+      "success_rate": 0.0,
+      "error_count": 9,
+      "last_sync_at": "2026-12-09 10:55:01.549274",
+      "details": "Binance public ticker HTTP 451"
+    },
+    {
+      "source_name": "cboe_cdn",
+      "status": "DEGRADED",
+      "latency_ms": 5367.35,
+      "success_rate": 0.0,
+      "error_count": 16,
+      "last_sync_at": "2026-12-09 11:02:05.514136",
+      "details": "CBOE historical HTTP 403 (JNPR)"
+    },
+    {
+      "source_name": "federal_reserve",
+      "status": "HEALTHY",
+      "latency_ms": 576.04,
+      "success_rate": 100.0,
+      "error_count": 0,
+      "last_sync_at": "2026-12-08 23:55:15.988917",
+      "details": "Operational"
+    },
+    {
+      "source_name": "nasdaq_api",
+      "status": "DEGRADED",
+      "latency_ms": 4850.88,
+      "success_rate": 3.7,
+      "error_count": 142,
+      "last_sync_at": "2026-12-09 11:02:10.366286",
+      "details": "Nasdaq historical failed for JNPR: empty tradesTable (etf)"
+    },
+    {
+      "source_name": "okx_public",
+      "status": "HEALTHY",
+      "latency_ms": 1186.01,
+      "success_rate": 100.0,
+      "error_count": 9,
+      "last_sync_at": "2026-12-11 06:14:42.112707",
+      "details": "Operational"
+    },
+    {
+      "source_name": "sec_edgar",
+      "status": "DEGRADED",
+      "latency_ms": 835.14,
+      "success_rate": 0.0,
+      "error_count": 127,
+      "last_sync_at": "2026-12-09 11:02:20.906243",
+      "details": "SEC EDGAR ticker map HTTP 403"
+    },
+    {
+      "source_name": "stooq",
+      "status": "DEGRADED",
+      "latency_ms": 1116.63,
+      "success_rate": 0.0,
+      "error_count": 6,
+      "last_sync_at": "2026-12-09 11:01:57.990030",
+      "details": "Bar series rejected: 0 invalid bar(s) (codes=UNKNOWN)"
+    },
+    {
+      "source_name": "tencent",
+      "status": "DEGRADED",
+      "latency_ms": 324.39,
+      "success_rate": 84.62,
+      "error_count": 6,
+      "last_sync_at": "2026-12-09 11:01:56.872481",
+      "details": "Tencent K-line failed for JNPR: empty node (usJNPR)"
+    },
+    {
+      "source_name": "tencent_cn_toolkit",
+      "status": "DEGRADED",
+      "latency_ms": 57.01,
+      "success_rate": 0.0,
+      "error_count": 7,
+      "last_sync_at": "2026-12-09 05:33:35.622174",
+      "details": "INVALID_4H_SERIES: 聚合出的 4h 序列不满足行情契约（INTERVAL_MISMATCH），按不可用处理，不以日线冒充：标注为 4h，但只有 0% 的间隔接近 240 分钟（最小 1440、中位 1440），可能是用其他周期冒充。"
+    },
+    {
+      "source_name": "tencent_hk_toolkit",
+      "status": "DEGRADED",
+      "latency_ms": 233.99,
+      "success_rate": 0.0,
+      "error_count": 11,
+      "last_sync_at": "2026-12-09 05:33:32.901907",
+      "details": "Tencent HK mkline empty node for hk00700"
+    },
+    {
+      "source_name": "tencent_rt",
+      "status": "HEALTHY",
+      "latency_ms": 37.46,
+      "success_rate": 100.0,
+      "error_count": 300,
+      "last_sync_at": "2026-12-11 06:14:40.924882",
+      "details": "Operational"
+    },
+    {
+      "source_name": "yahoo_v8",
+      "status": "HEALTHY",
+      "latency_ms": 1360.35,
+      "success_rate": 100.0,
+      "error_count": 81,
+      "last_sync_at": "2026-12-11 06:14:40.868877",
+      "details": "Operational"
+    },
+    {
+      "source_name": "yfinance",
+      "status": "DEGRADED",
+      "latency_ms": 1071.29,
+      "success_rate": 98.1,
+      "error_count": 53,
+      "last_sync_at": "2026-12-09 11:03:12.390044",
+      "details": "yfinance returned no valid price for NGD"
+    }
+  ],
+  "findings": [
+    {
+      "code": "FOUR_HOUR_SERIES_IS_DAILY",
+      "severity": "high",
+      "detail": "600519.SH 的 4h 快照每天只有 1.0 根，且与 1d 逐日 OHLCV 基本相同（open 匹配 100%、close 匹配 99%、量比 1.00000116），是把日线标成 4h，不能当作 4 小时周期使用",
+      "data": {
+        "overlap_days": 81,
+        "rows_4h": 81,
+        "rows_per_day": 1.0,
+        "open_match_rel_le_1e-3": 1.0,
+        "close_match_rel_le_1e-3": 0.9877,
+        "volume_ratio_median": 1.00000116
+      }
+    },
+    {
+      "code": "SNAPSHOT_FETCHED_BEFORE_BAR_END",
+      "severity": "high",
+      "detail": "0700.HK|4h 的 fetched_at_utc 早于 bar_end_utc 0.174 小时，最后一根 bar 在抓取时不可能已形成，却被标 closed=True",
+      "data": {
+        "bar_end_utc": "2026-12-09T05:30:00Z",
+        "fetched_at_utc": "2026-12-09T05:19:34.133290+00:00",
+        "quality": "DELAYED",
+        "allow_formal_signals": true
+      }
+    },
+    {
+      "code": "SNAPSHOT_FETCHED_BEFORE_BAR_END",
+      "severity": "high",
+      "detail": "600519.SH|4h 的 fetched_at_utc 早于 bar_end_utc 0.095 小时，最后一根 bar 在抓取时不可能已形成，却被标 closed=True",
+      "data": {
+        "bar_end_utc": "2026-12-09T05:30:00Z",
+        "fetched_at_utc": "2026-12-09T05:24:18.435858+00:00",
+        "quality": "DELAYED",
+        "allow_formal_signals": true
+      }
+    },
+    {
+      "code": "CROSS_INTERVAL_INCONSISTENT",
+      "severity": "medium",
+      "detail": "600519.SH 的 4h 与 1h 完整交易日 OHLC 不一致：open 最大差 9.180053710000038，close 最大差 7.8499755899999855",
+      "data": {
+        "complete_days": 30,
+        "open_overlap": 30,
+        "open_max_abs_diff": 9.180053710000038,
+        "close_overlap": 30,
+        "close_max_abs_diff": 7.8499755899999855
+      }
+    },
+    {
+      "code": "CROSS_SERIES_ADJUSTMENT_MISMATCH",
+      "severity": "medium",
+      "detail": "NVDA 的日线收盘（复权）与 1h 原始收盘中位相对差 0.001643，最大区间 0.99634063..1.00427687；同一标的不同周期价格口径不一致，跨周期信号会看到不同价位",
+      "data": {
+        "overlap_days": 65,
+        "ratio_median": 0.99840425,
+        "ratio_min": 0.99634063,
+        "ratio_max": 1.00427687,
+        "rel_diff_median": 0.00164274,
+        "note": "1d close (adjusted) vs last 1h close (raw) at the same session close; ratio != 1 means adjustment/vendor mismatch"
+      }
+    },
+    {
+      "code": "CROSS_SERIES_ADJUSTMENT_MISMATCH",
+      "severity": "medium",
+      "detail": "600519.SH 的日线收盘（复权）与 1h 原始收盘中位相对差 0.000883，最大区间 0.99700069..1.00537246；同一标的不同周期价格口径不一致，跨周期信号会看到不同价位",
+      "data": {
+        "overlap_days": 59,
+        "ratio_median": 1.00033446,
+        "ratio_min": 0.99700069,
+        "ratio_max": 1.00537246,
+        "rel_diff_median": 0.00088345,
+        "note": "1d close (adjusted) vs last 1h close (raw) at the same session close; ratio != 1 means adjustment/vendor mismatch"
+      }
+    },
+    {
+      "code": "FOUR_HOUR_SERIES_INSUFFICIENT",
+      "severity": "medium",
+      "detail": "0700.HK|4h 只有 1 根 bar，不能作为该周期的有效样本",
+      "data": {
+        "actual_rows": 1,
+        "bar_start_utc": "2026-12-09T01:30:00Z",
+        "bar_end_utc": "2026-12-09T05:30:00Z",
+        "dataset_version": "v1-3da33d7e64ed"
+      }
+    },
+    {
+      "code": "INTRADAY_VOLUME_MISMATCH",
+      "severity": "medium",
+      "detail": "NVDA 的 1h 成交量按日累计 / 日线成交量 中位 0.811396，仅 0/65 天在 ±2% 内",
+      "data": {
+        "days": 65,
+        "ratio_median": 0.811396,
+        "days_within_2pct": 0
+      }
+    },
+    {
+      "code": "INTRADAY_VOLUME_MISMATCH",
+      "severity": "medium",
+      "detail": "SPY 的 1h 成交量按日累计 / 日线成交量 中位 0.845811，仅 0/65 天在 ±2% 内",
+      "data": {
+        "days": 65,
+        "ratio_median": 0.845811,
+        "days_within_2pct": 0
+      }
+    },
+    {
+      "code": "INTRADAY_VOLUME_MISMATCH",
+      "severity": "medium",
+      "detail": "0700.HK 的 1h 成交量按日累计 / 日线成交量 中位 0.977603，仅 31/64 天在 ±2% 内",
+      "data": {
+        "days": 64,
+        "ratio_median": 0.977603,
+        "days_within_2pct": 31
+      }
+    },
+    {
+      "code": "INTRADAY_VOLUME_MISMATCH",
+      "severity": "medium",
+      "detail": "600519.SH 的 1h 成交量按日累计 / 日线成交量 中位 0.957926，仅 11/59 天在 ±2% 内",
+      "data": {
+        "days": 59,
+        "ratio_median": 0.957926,
+        "days_within_2pct": 11
+      }
+    },
+    {
+      "code": "MULTIPLE_LATEST_MANIFESTS",
+      "severity": "medium",
+      "detail": "600519.SH|4h 同时存在 2 个 is_latest=1 快照，latest 指针不唯一",
+      "data": {
+        "symbol": "600519.SH",
+        "interval": "4h",
+        "latest_count": 2
+      }
+    },
+    {
+      "code": "OPEN_PRICE_CROSS_SERIES_MISMATCH",
+      "severity": "medium",
+      "detail": "NVDA 的 1h 首根开盘（原始）与日线开盘（复权）中位相对差 0.00159825，最大 0.02262612（2026-11-23）",
+      "data": {
+        "overlap_days": 65,
+        "median_rel_diff": 0.00159825,
+        "max_rel_diff": 0.02262612,
+        "worst_day": "2026-11-23"
+      }
+    },
+    {
+      "code": "OPEN_PRICE_CROSS_SERIES_MISMATCH",
+      "severity": "medium",
+      "detail": "600519.SH 的 1h 首根开盘（原始）与日线开盘（复权）中位相对差 0.00070175，最大 0.00840004（2026-10-29）",
+      "data": {
+        "overlap_days": 59,
+        "median_rel_diff": 0.00070175,
+        "max_rel_diff": 0.00840004,
+        "worst_day": "2026-10-29"
+      }
+    },
+    {
+      "code": "RSI_SEED_CONVENTION",
+      "severity": "medium",
+      "detail": "NVDA|1d：教科书 Wilder（SMA 种子）与真源 RSI14 前段最大差 17.2118 点；按仓库公式独立复写则误差 0，说明差异来自种子约定（真源用 ewm 递推，不是 SMA 种子），长序列会收敛",
+      "data": {
+        "conventional_wilder": {
+          "overlap": 1241,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 17.21176549451851,
+          "mean_abs": 0.22178334922419388,
+          "max_rel": 0.6697254358023338
+        },
+        "source_formula_replica": {
+          "overlap": 1241,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "max_rel": 0.0
+        }
+      }
+    },
+    {
+      "code": "RSI_SEED_CONVENTION",
+      "severity": "medium",
+      "detail": "SPY|1d：教科书 Wilder（SMA 种子）与真源 RSI14 前段最大差 13.6132 点；按仓库公式独立复写则误差 0，说明差异来自种子约定（真源用 ewm 递推，不是 SMA 种子），长序列会收敛",
+      "data": {
+        "conventional_wilder": {
+          "overlap": 1241,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 13.613224817850075,
+          "mean_abs": 0.17675352082060444,
+          "max_rel": 0.31421335434397213
+        },
+        "source_formula_replica": {
+          "overlap": 1241,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "max_rel": 0.0
+        }
+      }
+    },
+    {
+      "code": "RSI_SEED_CONVENTION",
+      "severity": "medium",
+      "detail": "0700.HK|1d：教科书 Wilder（SMA 种子）与真源 RSI14 前段最大差 18.3918 点；按仓库公式独立复写则误差 0，说明差异来自种子约定（真源用 ewm 递推，不是 SMA 种子），长序列会收敛",
+      "data": {
+        "conventional_wilder": {
+          "overlap": 1216,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 18.3918152865281,
+          "mean_abs": 0.20066682551479403,
+          "max_rel": 0.31898781950584215
+        },
+        "source_formula_replica": {
+          "overlap": 1216,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "max_rel": 0.0
+        }
+      }
+    },
+    {
+      "code": "RSI_SEED_CONVENTION",
+      "severity": "medium",
+      "detail": "600519.SH|1d：教科书 Wilder（SMA 种子）与真源 RSI14 前段最大差 29.8851 点；按仓库公式独立复写则误差 0，说明差异来自种子约定（真源用 ewm 递推，不是 SMA 种子），长序列会收敛",
+      "data": {
+        "conventional_wilder": {
+          "overlap": 628,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 29.88506949269552,
+          "mean_abs": 0.8311037960347848,
+          "max_rel": 1.067521010112629
+        },
+        "source_formula_replica": {
+          "overlap": 628,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "max_rel": 0.0
+        }
+      }
+    },
+    {
+      "code": "RSI_SEED_CONVENTION",
+      "severity": "medium",
+      "detail": "BTC-USDT|1d：教科书 Wilder（SMA 种子）与真源 RSI14 前段最大差 24.0765 点；按仓库公式独立复写则误差 0，说明差异来自种子约定（真源用 ewm 递推，不是 SMA 种子），长序列会收敛",
+      "data": {
+        "conventional_wilder": {
+          "overlap": 287,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 24.07645759163026,
+          "mean_abs": 1.2586382227624062,
+          "max_rel": 0.329307709414575
+        },
+        "source_formula_replica": {
+          "overlap": 287,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "max_rel": 0.0
+        }
+      }
+    },
+    {
+      "code": "RSI_SEED_CONVENTION",
+      "severity": "medium",
+      "detail": "NVDA|1h：教科书 Wilder（SMA 种子）与真源 RSI14 前段最大差 6.1909 点；按仓库公式独立复写则误差 0，说明差异来自种子约定（真源用 ewm 递推，不是 SMA 种子），长序列会收敛",
+      "data": {
+        "conventional_wilder": {
+          "overlap": 440,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 6.1909061522136,
+          "mean_abs": 0.26915850829821386,
+          "max_rel": 0.9275125070561366
+        },
+        "source_formula_replica": {
+          "overlap": 440,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "max_rel": 0.0
+        }
+      }
+    },
+    {
+      "code": "RSI_SEED_CONVENTION",
+      "severity": "medium",
+      "detail": "BTC-USDT|1h：教科书 Wilder（SMA 种子）与真源 RSI14 前段最大差 8.5287 点；按仓库公式独立复写则误差 0，说明差异来自种子约定（真源用 ewm 递推，不是 SMA 种子），长序列会收敛",
+      "data": {
+        "conventional_wilder": {
+          "overlap": 306,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 8.528680217349994,
+          "mean_abs": 0.4486684866110418,
+          "max_rel": 0.15627829374875202
+        },
+        "source_formula_replica": {
+          "overlap": 306,
+          "nan_mismatch": 0,
+          "first_valid_index_same": true,
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "max_rel": 0.0
+        }
+      }
+    },
+    {
+      "code": "SESSION_WINDOW_VIOLATION",
+      "severity": "medium",
+      "detail": "NVDA|1h 有 3 根 bar 的起止时间落在常规交易时段之外",
+      "data": [
+        {
+          "date": "2026-11-27 13:00:00",
+          "start_utc": "2026-11-27T18:00:00+00:00",
+          "end_utc": "2026-11-27T19:00:00+00:00"
+        },
+        {
+          "date": "2026-12-07 16:00:00",
+          "start_utc": "2026-12-07T21:00:00+00:00",
+          "end_utc": "2026-12-07T22:00:00+00:00"
+        },
+        {
+          "date": "2026-12-08 16:00:00",
+          "start_utc": "2026-12-08T21:00:00+00:00",
+          "end_utc": "2026-12-08T22:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "code": "SESSION_WINDOW_VIOLATION",
+      "severity": "medium",
+      "detail": "SPY|1h 有 3 根 bar 的起止时间落在常规交易时段之外",
+      "data": [
+        {
+          "date": "2026-11-27 13:00:00",
+          "start_utc": "2026-11-27T18:00:00+00:00",
+          "end_utc": "2026-11-27T19:00:00+00:00"
+        },
+        {
+          "date": "2026-12-07 16:00:00",
+          "start_utc": "2026-12-07T21:00:00+00:00",
+          "end_utc": "2026-12-07T22:00:00+00:00"
+        },
+        {
+          "date": "2026-12-08 16:00:00",
+          "start_utc": "2026-12-08T21:00:00+00:00",
+          "end_utc": "2026-12-08T22:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "code": "SESSION_WINDOW_VIOLATION",
+      "severity": "medium",
+      "detail": "0700.HK|4h 有 1 根 bar 的起止时间落在常规交易时段之外",
+      "data": [
+        {
+          "date": "2026-12-09 09:30:00",
+          "start_utc": "2026-12-09T01:30:00+00:00",
+          "end_utc": "2026-12-09T05:30:00+00:00"
+        }
+      ]
+    },
+    {
+      "code": "SESSION_WINDOW_VIOLATION",
+      "severity": "medium",
+      "detail": "0700.HK|1h 有 126 根 bar 的起止时间落在常规交易时段之外",
+      "data": [
+        {
+          "date": "2026-09-10 11:30:00",
+          "start_utc": "2026-09-10T03:30:00+00:00",
+          "end_utc": "2026-09-10T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-10 12:30:00",
+          "start_utc": "2026-09-10T04:30:00+00:00",
+          "end_utc": "2026-09-10T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-11 11:30:00",
+          "start_utc": "2026-09-11T03:30:00+00:00",
+          "end_utc": "2026-09-11T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-11 12:30:00",
+          "start_utc": "2026-09-11T04:30:00+00:00",
+          "end_utc": "2026-09-11T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-14 11:30:00",
+          "start_utc": "2026-09-14T03:30:00+00:00",
+          "end_utc": "2026-09-14T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-14 12:30:00",
+          "start_utc": "2026-09-14T04:30:00+00:00",
+          "end_utc": "2026-09-14T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-15 11:30:00",
+          "start_utc": "2026-09-15T03:30:00+00:00",
+          "end_utc": "2026-09-15T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-15 12:30:00",
+          "start_utc": "2026-09-15T04:30:00+00:00",
+          "end_utc": "2026-09-15T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 11:30:00",
+          "start_utc": "2026-09-16T03:30:00+00:00",
+          "end_utc": "2026-09-16T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 12:30:00",
+          "start_utc": "2026-09-16T04:30:00+00:00",
+          "end_utc": "2026-09-16T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 11:30:00",
+          "start_utc": "2026-09-17T03:30:00+00:00",
+          "end_utc": "2026-09-17T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 12:30:00",
+          "start_utc": "2026-09-17T04:30:00+00:00",
+          "end_utc": "2026-09-17T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-18 11:30:00",
+          "start_utc": "2026-09-18T03:30:00+00:00",
+          "end_utc": "2026-09-18T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-18 12:30:00",
+          "start_utc": "2026-09-18T04:30:00+00:00",
+          "end_utc": "2026-09-18T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-21 11:30:00",
+          "start_utc": "2026-09-21T03:30:00+00:00",
+          "end_utc": "2026-09-21T04:30:00+00:00"
+        }
+      ]
+    },
+    {
+      "code": "SESSION_WINDOW_VIOLATION",
+      "severity": "medium",
+      "detail": "600519.SH|1h 有 89 根 bar 的起止时间落在常规交易时段之外",
+      "data": [
+        {
+          "date": "2026-09-10 12:30:00",
+          "start_utc": "2026-09-10T04:30:00+00:00",
+          "end_utc": "2026-09-10T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-11 12:30:00",
+          "start_utc": "2026-09-11T04:30:00+00:00",
+          "end_utc": "2026-09-11T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-14 12:30:00",
+          "start_utc": "2026-09-14T04:30:00+00:00",
+          "end_utc": "2026-09-14T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-15 12:30:00",
+          "start_utc": "2026-09-15T04:30:00+00:00",
+          "end_utc": "2026-09-15T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 11:30:00",
+          "start_utc": "2026-09-16T03:30:00+00:00",
+          "end_utc": "2026-09-16T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-16 12:30:00",
+          "start_utc": "2026-09-16T04:30:00+00:00",
+          "end_utc": "2026-09-16T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 11:30:00",
+          "start_utc": "2026-09-17T03:30:00+00:00",
+          "end_utc": "2026-09-17T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-17 12:30:00",
+          "start_utc": "2026-09-17T04:30:00+00:00",
+          "end_utc": "2026-09-17T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-18 12:30:00",
+          "start_utc": "2026-09-18T04:30:00+00:00",
+          "end_utc": "2026-09-18T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-21 11:30:00",
+          "start_utc": "2026-09-21T03:30:00+00:00",
+          "end_utc": "2026-09-21T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-21 12:30:00",
+          "start_utc": "2026-09-21T04:30:00+00:00",
+          "end_utc": "2026-09-21T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-22 11:30:00",
+          "start_utc": "2026-09-22T03:30:00+00:00",
+          "end_utc": "2026-09-22T04:30:00+00:00"
+        },
+        {
+          "date": "2026-09-22 12:30:00",
+          "start_utc": "2026-09-22T04:30:00+00:00",
+          "end_utc": "2026-09-22T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-23 12:30:00",
+          "start_utc": "2026-09-23T04:30:00+00:00",
+          "end_utc": "2026-09-23T05:30:00+00:00"
+        },
+        {
+          "date": "2026-09-24 11:30:00",
+          "start_utc": "2026-09-24T03:30:00+00:00",
+          "end_utc": "2026-09-24T04:30:00+00:00"
+        }
+      ]
+    },
+    {
+      "code": "UNCLOSED_BAR",
+      "severity": "medium",
+      "detail": "BTC-USDT|1d 含未收盘 bar",
+      "data": {
+        "rows": 301,
+        "first": "2026-02-12",
+        "last": "2026-12-09",
+        "duplicates": 0,
+        "out_of_order": 0,
+        "nonpositive_price": 0,
+        "bad_high": 0,
+        "bad_low": 0,
+        "bad_high_low": 0,
+        "negative_volume": 0,
+        "zero_volume": 0,
+        "flat_ohlc": 0,
+        "price_fields_null": 0,
+        "expected_sessions": 301,
+        "actual_rows": 301,
+        "missing_count": 0,
+        "missing_first": [],
+        "extra_count": 0,
+        "extra_first": [],
+        "coverage_ratio": 1.0,
+        "unclosed_rows": 1,
+        "unclosed_dates": [
+          "2026-12-09"
+        ],
+        "adjustment_modes": [
+          "unadjusted"
+        ],
+        "tz_labels": [
+          "UTC"
+        ],
+        "currency_labels": [
+          "USDT"
+        ],
+        "updated_at_min": "2026-12-08 23:54:54.025813",
+        "updated_at_max": "2026-12-09 10:53:49.625180"
+      }
+    },
+    {
+      "code": "ADJ_CLOSE_NOT_SEPARATE",
+      "severity": "low",
+      "detail": "NVDA 的 adj_close 与 close 全量相同（1255 行），存储层没有保留“原始价 vs 复权价”的对照，复权因子无法从数据中独立复核",
+      "data": {
+        "rows_with_adj": 1255,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    {
+      "code": "ADJ_CLOSE_NOT_SEPARATE",
+      "severity": "low",
+      "detail": "SPY 的 adj_close 与 close 全量相同（1255 行），存储层没有保留“原始价 vs 复权价”的对照，复权因子无法从数据中独立复核",
+      "data": {
+        "rows_with_adj": 1255,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    {
+      "code": "ADJ_CLOSE_NOT_SEPARATE",
+      "severity": "low",
+      "detail": "0700.HK 的 adj_close 与 close 全量相同（1230 行），存储层没有保留“原始价 vs 复权价”的对照，复权因子无法从数据中独立复核",
+      "data": {
+        "rows_with_adj": 1230,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    {
+      "code": "ADJ_CLOSE_NOT_SEPARATE",
+      "severity": "low",
+      "detail": "600519.SH 的 adj_close 与 close 全量相同（642 行），存储层没有保留“原始价 vs 复权价”的对照，复权因子无法从数据中独立复核",
+      "data": {
+        "rows_with_adj": 642,
+        "rows_adj_differs": 0,
+        "max_abs_diff": 0.0,
+        "ratio_min": 1.0,
+        "ratio_max": 1.0
+      }
+    },
+    {
+      "code": "SESSION_WINDOW_VIOLATION",
+      "severity": "low",
+      "detail": "600519.SH|4h 有 81 根 bar 的起止时间落在常规交易时段之外（已单独判定该 4h 序列实为日线，此处从轻）",
+      "data": [
+        {
+          "date": "2026-08-11 09:30:00",
+          "start_utc": "2026-08-11T01:30:00+00:00",
+          "end_utc": "2026-08-11T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-12 09:30:00",
+          "start_utc": "2026-08-12T01:30:00+00:00",
+          "end_utc": "2026-08-12T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-13 09:30:00",
+          "start_utc": "2026-08-13T01:30:00+00:00",
+          "end_utc": "2026-08-13T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-14 09:30:00",
+          "start_utc": "2026-08-14T01:30:00+00:00",
+          "end_utc": "2026-08-14T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-17 09:30:00",
+          "start_utc": "2026-08-17T01:30:00+00:00",
+          "end_utc": "2026-08-17T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-18 09:30:00",
+          "start_utc": "2026-08-18T01:30:00+00:00",
+          "end_utc": "2026-08-18T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-19 09:30:00",
+          "start_utc": "2026-08-19T01:30:00+00:00",
+          "end_utc": "2026-08-19T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-20 09:30:00",
+          "start_utc": "2026-08-20T01:30:00+00:00",
+          "end_utc": "2026-08-20T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-21 09:30:00",
+          "start_utc": "2026-08-21T01:30:00+00:00",
+          "end_utc": "2026-08-21T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-24 09:30:00",
+          "start_utc": "2026-08-24T01:30:00+00:00",
+          "end_utc": "2026-08-24T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-25 09:30:00",
+          "start_utc": "2026-08-25T01:30:00+00:00",
+          "end_utc": "2026-08-25T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-26 09:30:00",
+          "start_utc": "2026-08-26T01:30:00+00:00",
+          "end_utc": "2026-08-26T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-27 09:30:00",
+          "start_utc": "2026-08-27T01:30:00+00:00",
+          "end_utc": "2026-08-27T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-28 09:30:00",
+          "start_utc": "2026-08-28T01:30:00+00:00",
+          "end_utc": "2026-08-28T05:30:00+00:00"
+        },
+        {
+          "date": "2026-08-31 09:30:00",
+          "start_utc": "2026-08-31T01:30:00+00:00",
+          "end_utc": "2026-08-31T05:30:00+00:00"
+        }
+      ]
+    },
+    {
+      "code": "BAR_DURATION_MISMATCH",
+      "severity": "info",
+      "detail": "NVDA|4h 有 123 根 bar 时长不等于名义周期（多为收盘前最后一根按剩余时长截断，属常见约定，需下游知晓）",
+      "data": {
+        "min": 150.0,
+        "median": 240.0,
+        "max": 240.0,
+        "not_equal_interval": 123
+      }
+    },
+    {
+      "code": "BAR_DURATION_MISMATCH",
+      "severity": "info",
+      "detail": "NVDA|1h 有 64 根 bar 时长不等于名义周期（多为收盘前最后一根按剩余时长截断，属常见约定，需下游知晓）",
+      "data": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 64
+      }
+    },
+    {
+      "code": "BAR_DURATION_MISMATCH",
+      "severity": "info",
+      "detail": "SPY|4h 有 122 根 bar 时长不等于名义周期（多为收盘前最后一根按剩余时长截断，属常见约定，需下游知晓）",
+      "data": {
+        "min": 150.0,
+        "median": 240.0,
+        "max": 240.0,
+        "not_equal_interval": 122
+      }
+    },
+    {
+      "code": "BAR_DURATION_MISMATCH",
+      "severity": "info",
+      "detail": "SPY|1h 有 64 根 bar 时长不等于名义周期（多为收盘前最后一根按剩余时长截断，属常见约定，需下游知晓）",
+      "data": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 64
+      }
+    },
+    {
+      "code": "BAR_DURATION_MISMATCH",
+      "severity": "info",
+      "detail": "0700.HK|1h 有 64 根 bar 时长不等于名义周期（多为收盘前最后一根按剩余时长截断，属常见约定，需下游知晓）",
+      "data": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 64
+      }
+    },
+    {
+      "code": "BAR_DURATION_MISMATCH",
+      "severity": "info",
+      "detail": "600519.SH|1h 有 59 根 bar 时长不等于名义周期（多为收盘前最后一根按剩余时长截断，属常见约定，需下游知晓）",
+      "data": {
+        "min": 30.0,
+        "median": 60.0,
+        "max": 60.0,
+        "not_equal_interval": 59
+      }
+    }
+  ],
+  "targeted_checks": {
+    "NVDA|4h_vs_1d": {
+      "overlap_days": 124,
+      "rows_4h": 247,
+      "rows_per_day": 1.9919,
+      "open_match_rel_le_1e-3": 0.0726,
+      "close_match_rel_le_1e-3": 0.0565,
+      "volume_ratio_median": 0.81073882
+    },
+    "NVDA|1h_open_vs_1d_open": {
+      "overlap_days": 65,
+      "median_rel_diff": 0.00159825,
+      "max_rel_diff": 0.02262612,
+      "worst_day": "2026-11-23"
+    },
+    "NVDA|1h_volume_vs_1d": {
+      "days": 65,
+      "ratio_median": 0.811396,
+      "days_within_2pct": 0
+    },
+    "NVDA|4h_vs_1h_complete_days": {
+      "complete_days": 62,
+      "open_overlap": 62,
+      "open_max_abs_diff": 0.0,
+      "close_overlap": 62,
+      "close_max_abs_diff": 0.0
+    },
+    "SPY|4h_vs_1d": {
+      "overlap_days": 123,
+      "rows_4h": 245,
+      "rows_per_day": 1.9919,
+      "open_match_rel_le_1e-3": 0.4553,
+      "close_match_rel_le_1e-3": 0.4472,
+      "volume_ratio_median": 0.83994575
+    },
+    "SPY|1h_open_vs_1d_open": {
+      "overlap_days": 65,
+      "median_rel_diff": 0.0,
+      "max_rel_diff": 0.00258892,
+      "worst_day": "2026-09-14"
+    },
+    "SPY|1h_volume_vs_1d": {
+      "days": 65,
+      "ratio_median": 0.845811,
+      "days_within_2pct": 0
+    },
+    "SPY|4h_vs_1h_complete_days": {
+      "complete_days": 62,
+      "open_overlap": 62,
+      "open_max_abs_diff": 0.0,
+      "close_overlap": 62,
+      "close_max_abs_diff": 0.0
+    },
+    "0700.HK|1h_open_vs_1d_open": {
+      "overlap_days": 64,
+      "median_rel_diff": 0.0,
+      "max_rel_diff": 0.00641912,
+      "worst_day": "2026-09-09"
+    },
+    "0700.HK|1h_volume_vs_1d": {
+      "days": 64,
+      "ratio_median": 0.977603,
+      "days_within_2pct": 31
+    },
+    "600519.SH|4h_vs_1d": {
+      "overlap_days": 81,
+      "rows_4h": 81,
+      "rows_per_day": 1.0,
+      "open_match_rel_le_1e-3": 1.0,
+      "close_match_rel_le_1e-3": 0.9877,
+      "volume_ratio_median": 1.00000116
+    },
+    "600519.SH|1h_open_vs_1d_open": {
+      "overlap_days": 59,
+      "median_rel_diff": 0.00070175,
+      "max_rel_diff": 0.00840004,
+      "worst_day": "2026-10-29"
+    },
+    "600519.SH|1h_volume_vs_1d": {
+      "days": 59,
+      "ratio_median": 0.957926,
+      "days_within_2pct": 11
+    },
+    "600519.SH|4h_vs_1h_complete_days": {
+      "complete_days": 30,
+      "open_overlap": 30,
+      "open_max_abs_diff": 9.180053710000038,
+      "close_overlap": 30,
+      "close_max_abs_diff": 7.8499755899999855
+    },
+    "BTC-USDT|4h_vs_1d": {
+      "overlap_days": 14,
+      "rows_4h": 78,
+      "rows_per_day": 5.5714,
+      "open_match_rel_le_1e-3": 0.9286,
+      "close_match_rel_le_1e-3": 0.9286,
+      "volume_ratio_median": 1.0
+    },
+    "BTC-USDT|1h_open_vs_1d_open": {
+      "overlap_days": 14,
+      "median_rel_diff": 0.0,
+      "max_rel_diff": 0.00683602,
+      "worst_day": "2026-11-26"
+    },
+    "BTC-USDT|1h_volume_vs_1d": {
+      "days": 14,
+      "ratio_median": 1.0,
+      "days_within_2pct": 12
+    },
+    "BTC-USDT|4h_vs_1h_complete_days": {
+      "complete_days": 12,
+      "open_overlap": 12,
+      "open_max_abs_diff": 0.0,
+      "close_overlap": 12,
+      "close_max_abs_diff": 0.0
+    }
+  },
+  "manifest_latest_summary": {
+    "latest_rows": [
+      {
+        "symbol": "0700.HK",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "0700.HK",
+        "interval": "4h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "600519.SH",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "600519.SH",
+        "interval": "4h",
+        "latest_count": 2
+      },
+      {
+        "symbol": "9988.HK",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "AAPL",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "AMAT",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "AMD",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "AMZN",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "ASML",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "AVGO",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "BTC-USDT",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "BTC-USDT",
+        "interval": "4h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "GOOGL",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "KLAC",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "LINK-USDT",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "LINK-USDT",
+        "interval": "4h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "LRCX",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "META",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "MSFT",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "MU",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "NVDA",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "NVDA",
+        "interval": "4h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "QQQ",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "QQQM",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "RKLB",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "SMH",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "SPY",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "SPY",
+        "interval": "4h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "TSM",
+        "interval": "1h",
+        "latest_count": 1
+      },
+      {
+        "symbol": "VOO",
+        "interval": "1h",
+        "latest_count": 1
+      }
+    ],
+    "duplicate_latest": [
+      {
+        "symbol": "600519.SH",
+        "interval": "4h",
+        "latest_count": 2
+      }
+    ]
+  }
+}
