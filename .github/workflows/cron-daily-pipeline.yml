@@ -237,6 +237,58 @@ jobs:
           print(f"OK: synced {kv_res['updated_count']} sanitized snapshots via Singapore backend at {generated_at}")
           PY
 
+      - name: Daily signal expiry (Cloud/GHA task)
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL || 'https://quantpilot-backend-production.up.railway.app' }}
+          INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
+          GHA_SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          # 幂等槽位：常规 schedule 用「UTC 日期 + cron 的 HH:MM」，同一班次的重跑/重试会拿到
+          # 同一个 business_key（后端据此 dedupe，不会重复扫过期信号）；手动 dispatch 才退化到当前分钟。
+          SLOT_HHMM="$(printf '%s' "${GHA_SCHEDULE:-}" | awk 'NF>=2 {printf "%02d:%02d", $2, $1}')"
+          if [ -z "${SLOT_HHMM}" ]; then SLOT_HHMM="$(date -u +%H:%M)"; fi
+          SLOT_ISO="$(date -u +%Y-%m-%d)T${SLOT_HHMM}"
+          export SLOT_ISO
+          echo "signal_expiry slot=${SLOT_ISO}"
+          python3 -u - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          backend_url = os.environ["BACKEND_URL"].rstrip("/")
+          secret = os.environ.get("INTERNAL_SERVICE_SECRET", "").strip()
+          if not secret:
+              raise SystemExit("ERROR: INTERNAL_SERVICE_SECRET secret is not configured.")
+
+          slot = os.environ.get("SLOT_ISO", "").strip()
+          if not slot:
+              raise SystemExit("ERROR: SLOT_ISO is empty; idempotent business_key cannot be guaranteed.")
+          payload = json.dumps({"mode": "signal_expiry", "scheduled_time": slot}).encode("utf-8")
+          req = urllib.request.Request(
+              f"{backend_url}/api/internal/cron/tick",
+              data=payload,
+              method="POST",
+              headers={
+                  "Content-Type": "application/json",
+                  "X-QuantPilot-Service-Secret": secret,
+              },
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  body = json.loads(resp.read().decode("utf-8"))
+                  status = resp.status
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"ERROR: signal_expiry HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')}")
+          print(f"signal_expiry HTTP {status} deduplicated={body.get('deduplicated')}: {json.dumps(body, ensure_ascii=False)}")
+          if status != 200 or not body.get("ok"):
+              raise SystemExit(f"ERROR: signal_expiry did not succeed: HTTP {status} {body}")
+          summary = body.get("summary") or {}
+          expiry = (summary.get("stages") or [{}])[0] if summary.get("stages") else {}
+          if int(expiry.get("expired") or 0) < 0:
+              raise SystemExit("ERROR: invalid expiry coverage")
+          PY
+
       - name: Checkout repository (Direct Neon Fallback)
         if: steps.primary.outputs.primary_ok != 'true'
         uses: actions/checkout@v4

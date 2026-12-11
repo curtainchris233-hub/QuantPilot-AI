@@ -1135,7 +1135,11 @@ def test_t1_f10_05_incremental_delta_append_updates_latest_year_partition_cleanl
     r2 = local_research_client.get("/api/market/snapshots/NVDA?interval=1d&adjustment=raw&refresh=true")
     assert r2.status_code == 200, r2.text
     d2 = r2.json()
-    assert d2["row_count"] == 255
+    # S3-E B1: a single forming last bar may be trimmed; row_count must match bars.
+    assert d2["row_count"] in (255, 254)
+    assert d2["row_count"] == len(d2["bars"])
+    if d2["row_count"] == 254:
+        assert d2.get("partial_last_bar_trimmed") is True
     assert d2["snapshot_sha256"] != d1["snapshot_sha256"]
 
 
@@ -2552,3 +2556,91 @@ def test_t1_f23_05_pilot_acceptance_matrix_dossier_covers_all_a01_to_a48_honestl
     for idx in range(1, 49):
         code = f"A{idx:02d}"
         assert code in text, f"V45_ACCEPTANCE_MATRIX_A01_A48.md missing scenario {code}"
+
+
+def test_t1_f08_03_intraday_fixture_never_emits_unfinished_bar():
+    """Regression for the 16:30–18:30 UTC window: no 4h bar may end after the fixture 'now'."""
+    from datetime import datetime, timedelta, timezone
+
+    from tests.e2e_v45.conftest import generate_intraday_bars
+
+    daily = []
+    start = datetime(2026, 5, 1)
+    for i in range(25):
+        d = (start + timedelta(days=i)).strftime("%Y-%m-%d")
+        daily.append(
+            {"date": d, "open": 100.0, "high": 102.0, "low": 99.0, "close": 101.0, "volume": 1_000_000}
+        )
+    now = datetime(2026, 6, 1, 19, 45, tzinfo=timezone.utc)  # 15:45 ET, mid 13:30–17:30 4h bar
+    bars = generate_intraday_bars(daily, tz_name="America/New_York", interval="4h", now_utc=now, max_bars=320)
+    assert bars, "fixture must still emit closed 4h bars"
+    assert max(int(b["time"]) for b in bars) + 4 * 3600 <= int(now.timestamp())
+
+
+def test_t1_f08_03_snapshot_api_trims_forming_tail_with_synced_metadata(local_research_client, monkeypatch):
+    """Product-level trim: forming 4h/1d tail -> 200, one bar removed, metadata synced, idempotent."""
+    from copy import deepcopy
+    from datetime import datetime, timedelta, timezone
+
+    from data_gateway.gateway import MarketDataGateway, gateway
+
+    now = datetime.now(timezone.utc)
+    bars = []
+    for i in range(30):
+        day = (datetime(2026, 4, 1, tzinfo=timezone.utc) + timedelta(days=i)).strftime("%Y-%m-%d")
+        forming = i == 29
+        bars.append(
+            {
+                "date": day,
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 101.0,
+                "volume": 1_000_000,
+                "closed": True,
+                "bar_end_utc": (now + timedelta(hours=1) if forming else now - timedelta(days=1)).isoformat(),
+                "available_at_utc": (now + timedelta(hours=1) if forming else now - timedelta(days=1)).isoformat(),
+                "fetched_at_utc": now.isoformat(),
+            }
+        )
+    raw = {
+        "instrument_id": "US:NMS:NVDA",
+        "market": "US",
+        "symbol": "NVDA",
+        "venue": "NMS",
+        "quote_currency": "USD",
+        "asset_type": "equity",
+        "interval": "1d",
+        "source_id": "yahoo_test",
+        "adjustment": "raw",
+        "exchange_timezone": "America/New_York",
+        "dataset_version": "v1-test",
+        "snapshot_sha256": "0" * 64,
+        "bars": bars,
+        "row_count": len(bars),
+        "bar_count": len(bars),
+        "bar_end_utc": bars[-1]["bar_end_utc"],
+        "data_as_of": bars[-1]["bar_end_utc"],
+        "fetched_at_utc": now.isoformat(),
+        "quality": "DELAYED",
+        "cache_hit": False,
+        "available": True,
+    }
+
+    def _fake_snapshot(*args, **kwargs):
+        return MarketDataGateway._enrich_snapshot_contract(deepcopy(raw), "NVDA", "1d")
+
+    monkeypatch.setattr(gateway, "get_or_fetch_market_snapshot", _fake_snapshot)
+    r1 = local_research_client.get("/api/market/snapshots/NVDA?interval=1d&adjustment=raw")
+    assert r1.status_code == 200, r1.text
+    b1 = r1.json()
+    assert len(b1["bars"]) == len(bars) - 1
+    assert b1["row_count"] == len(b1["bars"])
+    assert b1["bar_end_utc"] == b1["bars"][-1]["bar_end_utc"]
+    assert b1["bars"][-1]["date"] != bars[-1]["date"]  # forming bar not served
+    r2 = local_research_client.get("/api/market/snapshots/NVDA?interval=1d&adjustment=raw")
+    assert r2.status_code == 200, r2.text
+    b2 = r2.json()
+    assert len(b2["bars"]) == len(b1["bars"])  # repeated reads do not delete another bar
+    assert b2["row_count"] == b1["row_count"]
+    assert b2["bar_end_utc"] == b1["bar_end_utc"]

@@ -170,8 +170,13 @@ def test_admission_rejects_closed_before_bar_end():
         interval="1d",
         fetched_at="2026-12-09T18:00:00Z",  # before the bar ended
     )
-    assert verdict.status == "QUARANTINED"
-    assert "CLOSED_BEFORE_BAR_END" in verdict.reason_codes
+    # S3-E B1: a single forming last bar is dropped (WARN) instead of quarantining
+    # the whole closed history; the forming bar itself must never be served.
+    assert verdict.status == "WARN"
+    assert "PARTIAL_LAST_BAR_DROPPED" in verdict.reason_codes
+    assert verdict.partial_last_bar_dropped is True
+    assert verdict.bar_count == len(bars) - 1
+    assert verdict.allow_formal_signals is False
 
 
 def test_admission_flags_us_post_close_bar():
@@ -940,3 +945,25 @@ def test_multi_year_version_label_only_change_is_ok_or_alias(isolated_store):
     assert snap2["manifest_consistency"]["code"] == "CONTENT_HASH_ALIAS"
     assert snap2["served_from_archive"] is False
     assert snap2["allow_formal_signals"] is True
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("symbol", ["NVDA", "0700.HK", "600519.SH"])
+def test_forming_tail_bar_dropped_warn_for_us_hk_cn(symbol):
+    """Fixed-clock regression for the 16:30–18:30 UTC provider window (all three markets)."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime(2026, 12, 11, 17, 0, tzinfo=timezone.utc)
+    bars = _daily_bars(_business_days(date(2026, 10, 1), 40))
+    bars[-1]["closed"] = True
+    bars[-1]["bar_end_utc"] = (now + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
+    verdict = evaluate_series_admission(
+        bars, symbol=symbol, interval="1d", fetched_at=now.isoformat()
+    )
+    assert verdict.status == "WARN"
+    assert verdict.partial_last_bar_dropped is True
+    assert "PARTIAL_LAST_BAR_DROPPED" in verdict.reason_codes
+    assert verdict.bar_count == len(bars) - 1
+    assert verdict.allow_formal_signals is False

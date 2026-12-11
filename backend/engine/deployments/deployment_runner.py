@@ -138,6 +138,146 @@ _SIGNAL_MARKET_TIMEZONE: Dict[str, ZoneInfo] = {
 }
 
 
+def _deployment_risk_policy(
+    db,
+    *,
+    symbol: Optional[str] = None,
+    cash_parking_symbol: Optional[str] = None,
+) -> Dict[str, Any]:
+    """S3-C2: reuse the single RiskGuard policy for deployment virtual orders.
+
+    Stop-loss is enforced by the deployment's daily ATR stop overlay, not by a per-order
+    stop instruction, so `require_stop_loss` is turned off for this virtual book; all other
+    hard limits (equity, market data trust, position/gross concentration, drawdown) stay on.
+    """
+    from models.trading import RiskPolicy
+    from trading.execution_service import _serialize_policy
+
+    row = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
+    if row is None:
+        return {
+            "execution_mode": "READ_ONLY_PAPER",
+            "kill_switch_active": False,
+            "max_risk_per_trade_pct": 1.5,
+            "max_position_pct": 20.0,
+            "max_gross_exposure_pct": 95.0,
+            "max_daily_loss_pct": 4.0,
+            "halve_drawdown_pct": 5.0,
+            "max_total_drawdown_pct": 10.0,
+            "max_adv_pct": 2.0,
+            "max_daily_orders": 100,
+            "pending_order_ttl_minutes": 60,
+            "require_stop_loss": False,
+            "symbol_whitelist": [],
+        }
+    policy = _serialize_policy(row)
+    policy["require_stop_loss"] = False
+    # Deployment virtual books are concentrated by construction (target weights can be
+    # 25–40%); the live-account 20% cap would reject every rebalance and break backtest/
+    # shadow parity. Use a deployment ceiling while still enforcing concentration:
+    # >40% single-name new exposure is rejected; cash-parking ETF is exempt up to 100%.
+    is_parking = bool(cash_parking_symbol and str(symbol or "").upper() == str(cash_parking_symbol).upper())
+    policy["max_position_pct"] = 100.0 if is_parking else max(float(policy.get("max_position_pct") or 20.0), 40.0)
+    policy["max_gross_exposure_pct"] = 100.0
+    return policy
+
+
+def _same_day_bought_qty(db, deployment_id: int, symbol: str, bar_date: str) -> float:
+    """Today's filled BUY quantity for one deployment/symbol (T+1 only locks that portion)."""
+    from models.engine_models import EngineVirtualOrder
+
+    try:
+        db.flush()
+    except Exception:
+        pass
+    rows = (
+        db.query(EngineVirtualOrder)
+        .filter(
+            EngineVirtualOrder.deployment_id == int(deployment_id),
+            EngineVirtualOrder.symbol == str(symbol).upper(),
+            EngineVirtualOrder.side == "BUY",
+            EngineVirtualOrder.status == "FILLED",
+            EngineVirtualOrder.filled_bar_date == str(bar_date),
+        )
+        .all()
+    )
+    return float(sum(float(row.filled_qty or 0.0) for row in rows))
+
+
+def _deployment_risk_gate(
+    db,
+    dep: EngineDeployment,
+    *,
+    symbol: str,
+    side: str,
+    quantity: float,
+    price: float,
+    current_equity: float,
+    existing_qty: float,
+    existing_value: float,
+    holdings_value: float,
+    held_symbols: Sequence[str],
+    prices_unreliable: bool = False,
+    cash_parking_symbol: Optional[str] = None,
+    same_day_bought_qty: float = 0.0,
+) -> Dict[str, Any]:
+    """Run the same RiskGuard as live/manual orders before a virtual fill (S3-C2)."""
+    from trading.brokers.base import OrderRequest
+    from trading.risk_guard import RiskGuard
+
+    norm_side = str(side or "BUY").upper()
+    if norm_side != "SELL" and (not math.isfinite(float(current_equity)) or float(current_equity) <= 0):
+        return {
+            "allowed": False,
+            "reason": "账户有效净值不可用（<=0 或非有限值），RiskGuard 拒绝新开仓。",
+            "size_multiplier": 1.0,
+            "checks": [],
+        }
+    policy = _deployment_risk_policy(db, symbol=symbol, cash_parking_symbol=cash_parking_symbol)
+    # RiskGuard expects venue market names, not the deployment timeframe ("1d").
+    try:
+        from data_gateway.symbols import resolve_symbol_identity
+
+        market_for_risk = str(resolve_symbol_identity(str(symbol)).get("market") or "us_equity")
+    except Exception:
+        market_for_risk = "us_equity"
+    req = OrderRequest(
+        client_order_id=f"virt_{dep.id}_{str(symbol).upper()}"[:96],
+        symbol=str(symbol).upper(),
+        market=market_for_risk,
+        side=norm_side,
+        order_type="MARKET",
+        quantity=max(float(quantity or 0.0), 1e-9),
+        reference_price=max(float(price or 0.0), 1e-9),
+        currency="USD",
+        note="deployment virtual paper",
+    )
+    res = RiskGuard.evaluate(
+        order_req=req,
+        account_broker="local_paper",
+        account_environment="PAPER",
+        account_access_mode="TRADE_ENABLED",
+        policy=policy,
+        current_equity=float(current_equity),
+        existing_symbol_qty=float(existing_qty or 0.0),
+        existing_symbol_value=float(existing_value or 0.0),
+        total_holdings_value=float(holdings_value or 0.0),
+        peak_equity=float(dep.peak_equity or current_equity),
+        prices_unreliable=bool(prices_unreliable),
+        held_symbols=list(held_symbols or []),
+        same_day_bought_qty=float(same_day_bought_qty or 0.0),
+    )
+    hard = [c for c in res.checks if not c.passed and str(c.severity).upper() == "HARD"]
+    reason = "；".join(c.detail for c in hard) if hard else (res.summary or "")
+    return {
+        "allowed": bool(res.allowed),
+        "reason": reason or "通过 RiskGuard",
+        "size_multiplier": float(res.size_multiplier or 1.0),
+        "checks": [c.to_dict() for c in res.checks],
+        "auto_kill_switch": bool(res.auto_trigger_kill_switch),
+    }
+
+
 def _signal_market_date(market: str, as_of: Optional[datetime]) -> date:
     """Convert the audit instant to the market-local civil date used by daily bars."""
     instant = as_of or datetime.now(timezone.utc)
@@ -316,6 +456,73 @@ def revoke_invalid_formal_signals(
     if revoked_count:
         session.commit()
     return revoked_count
+
+
+def expire_overdue_signals(
+    session: Any,
+    *,
+    now_utc: Optional[datetime] = None,
+    deployment_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """S3-C2: persist NEW/ACTIVE -> EXPIRED for signals past their market-local validity.
+
+    The nightly step only expires signals it happens to re-evaluate; this explicit sweep
+    guarantees a daily job can expire stale opportunities even when a deployment is paused
+    or no market data arrives.
+    """
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    q = session.query(EngineFormalSignal).filter(
+        EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE"))
+    )
+    if deployment_id is not None:
+        q = q.filter(EngineFormalSignal.deployment_id == int(deployment_id))
+    rows = q.all()
+    expired = 0
+    by_market: Dict[str, int] = {}
+    by_classification: Dict[str, int] = {}
+    for row in rows:
+        local_today = _signal_market_date(getattr(row, "market", None), now)
+        try:
+            valid_until = date.fromisoformat(str(row.valid_until_date or "")[:10])
+        except (TypeError, ValueError):
+            valid_until = None
+        if valid_until is not None and valid_until >= local_today:
+            continue
+        detail = _parse_json(row.detail_json, {})
+        if not isinstance(detail, Mapping):
+            detail = {}
+        detail = dict(detail)
+        detail["expiry_sweep"] = {
+            "expired_at": _iso_utc(now),
+            "market_local_today": local_today.isoformat(),
+            "valid_until_date": str(row.valid_until_date or "")[:10] or None,
+            "reason_zh": "有效期已过，由每日信号过期任务统一转为 EXPIRED",
+        }
+        row.opportunity_status = "EXPIRED"
+        row.detail_json = json.dumps(detail, ensure_ascii=False)
+        row.updated_at = now.replace(tzinfo=None) if now.tzinfo else now
+        expired += 1
+        mkey = str(getattr(row, "market", "") or "UNKNOWN").upper()
+        ckey = str(getattr(row, "classification", "") or "UNKNOWN").upper()
+        by_market[mkey] = by_market.get(mkey, 0) + 1
+        by_classification[ckey] = by_classification.get(ckey, 0) + 1
+    if expired:
+        session.commit()
+    remaining = session.query(EngineFormalSignal).filter(
+        EngineFormalSignal.opportunity_status.in_(("NEW", "ACTIVE"))
+    ).count()
+    return {
+        "scanned": len(rows),
+        "expired": expired,
+        "remaining_active": int(remaining),
+        "by_market": by_market,
+        "by_classification": by_classification,
+        "coverage_pct": round((expired / len(rows)) * 100.0, 2) if rows else 100.0,
+        "as_of_utc": now.astimezone(timezone.utc).isoformat(),
+        "policy_zh": "按每条信号所属市场当地交易日判断 valid_until_date；过期即 EXPIRED，历史字段不重写（仅追加 expiry_sweep 明细）。",
+    }
 
 
 def _utcnow_naive() -> datetime:
@@ -1612,13 +1819,9 @@ def step_deployment(
                     held_qty = float(pr.quantity) if pr else 0.0
 
                     if vo.side == "SELL":
-                        if spec.t_plus_one and pr and pr.last_buy_date == dk:
-                            vo.status = "REJECTED_T_PLUS_ONE"
-                            vo.filled_bar_date = dk
-                            vo.reason_zh = f"{dk} 触发 A 股 T+1 限制，当日买入份额不可卖出"
-                            if sig_row:
-                                sig_row.execution_status = "VIRTUAL_REJECTED"
-                            continue
+                        # A-share T+1 is enforced by the same RiskGuard below with
+                        # same_day_bought_qty, so the rejection status is REJECTED_RISK_GUARD
+                        # (not a separate deployment-only T+1 status).
                         tgt_val = open_eq * (float(vo.target_weight_pct) / 100.0)
                         tgt_q = round_buy_quantity(tgt_val / max(b["open"], 1e-9), spec) if vo.target_weight_pct > 0 else 0.0
                         sell_q = max(0.0, held_qty - tgt_q)
@@ -1628,6 +1831,30 @@ def step_deployment(
                             vo.status = "CANCELLED"
                             vo.filled_bar_date = dk
                             vo.reason_zh = "无需减仓（当前持仓已满足目标比例）"
+                            continue
+
+                        # SELL is closing risk, but must still pass venue rules (A-share T+1 etc.).
+                        sell_gate = _deployment_risk_gate(
+                            db,
+                            dep,
+                            symbol=sym,
+                            side="SELL",
+                            quantity=sell_q,
+                            price=float(b["open"]),
+                            current_equity=open_eq,
+                            existing_qty=held_qty,
+                            existing_value=held_qty * float(b["open"]),
+                            holdings_value=0.0,
+                            held_symbols=[],
+                            prices_unreliable=False,
+                            same_day_bought_qty=_same_day_bought_qty(db, int(dep.id), sym, str(dk)),
+                        )
+                        if not sell_gate["allowed"]:
+                            vo.status = "REJECTED_RISK_GUARD"
+                            vo.filled_bar_date = dk
+                            vo.reason_zh = f"RiskGuard 拒绝减仓：{sell_gate['reason']}"[:900]
+                            if sig_row:
+                                sig_row.execution_status = "VIRTUAL_REJECTED"
                             continue
 
                         leg = compute_leg_execution(
@@ -1701,6 +1928,62 @@ def step_deployment(
                             if sig_row:
                                 sig_row.execution_status = "VIRTUAL_REJECTED"
                             continue
+
+                        # S3-C2: every NEW deployment exposure must pass the same RiskGuard.
+                        holdings_value = 0.0
+                        held_symbols: List[str] = []
+                        prices_unreliable = False
+                        for sym2, pr2 in pos_rows.items():
+                            if float(pr2.quantity or 0.0) <= 1e-9:
+                                continue
+                            b2 = bar_lookup.get(sym2, {}).get(dk)
+                            px2 = (
+                                float(b2["open"])
+                                if b2
+                                else float(pr2.last_price or pr2.avg_entry_price or 0.0)
+                            )
+                            holdings_value += float(pr2.quantity) * px2
+                            held_symbols.append(str(sym2))
+                            if b2 is None and float(pr2.last_price or 0.0) <= 0:
+                                prices_unreliable = True
+                        gate = _deployment_risk_gate(
+                            db,
+                            dep,
+                            symbol=sym,
+                            side="BUY",
+                            quantity=buy_q,
+                            price=b["open"],
+                            current_equity=open_eq,
+                            existing_qty=held_qty,
+                            existing_value=held_qty * float(b["open"]),
+                            holdings_value=holdings_value,
+                            held_symbols=held_symbols,
+                            prices_unreliable=prices_unreliable,
+                            cash_parking_symbol=(
+                                str(overlay_cfg.cash_parking_symbol)
+                                if getattr(overlay_cfg, "cash_parking_symbol", None)
+                                else None
+                            ),
+                        )
+                        if not gate["allowed"]:
+                            vo.status = "REJECTED_RISK_GUARD"
+                            vo.filled_bar_date = dk
+                            vo.reason_zh = f"RiskGuard 拒绝新开仓：{gate['reason']}"[:900]
+                            if sig_row:
+                                sig_row.execution_status = "VIRTUAL_REJECTED"
+                            continue
+                        risk_scale = max(0.0, min(1.0, float(gate.get("size_multiplier") or 1.0)))
+                        if risk_scale < 1.0:
+                            scaled_q = round_buy_quantity(buy_q * risk_scale, spec)
+                            if scaled_q <= 1e-9:
+                                vo.status = "REJECTED_RISK_GUARD"
+                                vo.filled_bar_date = dk
+                                vo.reason_zh = f"RiskGuard 半仓减速后不足最小交易单位：{gate['reason']}"[:900]
+                                if sig_row:
+                                    sig_row.execution_status = "VIRTUAL_REJECTED"
+                                continue
+                            buy_q = scaled_q
+                            vo.reason_zh = (f"{vo.reason_zh}【RiskGuard 减仓 {risk_scale:.2f}x】")[:900]
 
                         leg = compute_leg_execution(
                             side="BUY",

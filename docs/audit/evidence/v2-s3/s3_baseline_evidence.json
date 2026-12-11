@@ -1,0 +1,1842 @@
+{
+ "generated_at_utc": "2026-12-11T13:09:34.021513+00:00",
+ "repo_head": "802468a91249a348bcdef8867eef180305a98dc9",
+ "db": {
+  "path": "backend/data/quantpilot.db",
+  "size_bytes": 95621120,
+  "sha256": "bcf1d9264bbd7bbe81736631fabfd381beb3a795ceabf67e2720a6b04a124c98",
+  "mtime_utc": "2026-12-11T10:28:56.453171+00:00"
+ },
+ "table_counts": {
+  "background_job_runs": 68,
+  "universe_scan_runs": 1,
+  "universe_scan_items": 721,
+  "engine_deployments": 10,
+  "engine_formal_signals": 135,
+  "engine_virtual_orders": 135,
+  "engine_virtual_positions": 49,
+  "engine_virtual_valuations": 172,
+  "engine_research_trials": 5,
+  "signal_ledger_entries": 20,
+  "simulated_account": 1,
+  "broker_accounts": 1,
+  "account_snapshots": 2,
+  "execution_orders": 0,
+  "execution_fills": 25,
+  "strategy_positions": 0,
+  "shadow_sessions": 0,
+  "shadow_trades": 0,
+  "risk_policies": 1,
+  "tv_webhook_events": 5,
+  "provider_webhook_events": 0,
+  "service_connections": 5,
+  "daily_briefs": 7,
+  "daily_report_deliveries": 6,
+  "weekly_digests": 1,
+  "notification_deliveries": 0
+ },
+ "jobs_and_universe": {
+  "background_job_runs": {
+   "by_status": [
+    {
+     "status": "DEGRADED",
+     "c": 21
+    },
+    {
+     "status": "OK",
+     "c": 47
+    }
+   ],
+   "by_job": [
+    {
+     "job_name": "daily_report",
+     "status": "DEGRADED",
+     "c": 20
+    },
+    {
+     "job_name": "market_sync",
+     "status": "OK",
+     "c": 46
+    },
+    {
+     "job_name": "monitor_cycle",
+     "status": "OK",
+     "c": 1
+    },
+    {
+     "job_name": "universe_scan",
+     "status": "DEGRADED",
+     "c": 1
+    }
+   ],
+   "coverage_fields": [
+    {
+     "job_name": "daily_report",
+     "n": 20,
+     "started": 20,
+     "finished": 20,
+     "duration": 20,
+     "stage": 20,
+     "summary": 20,
+     "errors": 20
+    },
+    {
+     "job_name": "market_sync",
+     "n": 46,
+     "started": 46,
+     "finished": 46,
+     "duration": 46,
+     "stage": 46,
+     "summary": 0,
+     "errors": 0
+    },
+    {
+     "job_name": "monitor_cycle",
+     "n": 1,
+     "started": 1,
+     "finished": 1,
+     "duration": 1,
+     "stage": 1,
+     "summary": 0,
+     "errors": 0
+    },
+    {
+     "job_name": "universe_scan",
+     "n": 1,
+     "started": 1,
+     "finished": 1,
+     "duration": 1,
+     "stage": 1,
+     "summary": 1,
+     "errors": 0
+    }
+   ],
+   "duplicate_business_keys": [],
+   "recent_non_ok": [
+    {
+     "id": 56,
+     "job_name": "universe_scan",
+     "status": "DEGRADED",
+     "stage": "DEGRADED",
+     "errors_count": 3,
+     "error_detail": null,
+     "summary_json": "{\"run_id\": \"scan_20261209T042650_2bbeba961c\", \"idempotency_key\": \"universe-scan:20261209T04\", \"reused\": false, \"source_digest\": \"63fa26243bba57262fcbe960305b73dfaa423e74f93a12f1ded25ae4e967185e\", \"success_count\": 678, \"partial_count\": 40, \"failed_count\": 3, \"permission_missing_count\": 0, \"unresolved_count\": 0, \"unsupported_count\": 0, \"pending_count\": 0, \"queue_backlog_at_completion\": 0, \"duration_ms\": 369953.17, \"coverage\": {\"history_available\": 717, \"history_sufficient\": 684, \"quote_available\": 711, \"simulation_eligible\": 677}, \"market_stats\": {\"CN\": {\"error_code_counts\": {}, \"history_available\": 15, \"history_available_pct\": 100.0, \"history_source_counts\": {\"tencent\": 15}, \"history_sufficient\": 15, \"history_sufficient_pct\": 100.0, \"latency_ms_avg\": 291.9, \"latency_ms_max\": 852.24, \"quote_available\": 15, \"quote_available_pct\": 100.0, \"quote_source_counts\": {\"tencent_rt\": 15}, \"simulation_eligible\": 15, \"simulation_eligible_pct\": 100.0, \"status_counts\": {\"CANCELLED\": 0, \"FAILED\": 0, \"PARTIAL\": 0, \"PENDING\": 0, \"PERMISSION_MISSING\": 0, \"SUCCESS\": 15, \"UNRESOLVED\": 0, \"UNSUPPORTED\": 0}, \"total\": 15}, \"CRYPTO\": {\"error_code_counts\": {}, \"history_available\": 10, \"history_available_pct\": 100.0, \"history_source_counts\": {\"okx_public\": 10}, \"history_sufficient\": 10, \"history_sufficient_pct\": 100.0, \"latency_ms_avg\": 1903.18, \"latency_ms_max\": 1999.4, \"quote_available\": 10, \"quote_available_pct\": 100.0, \"quote_source_counts\": {\"okx_public\": 10}, \"simulation_eligible\": 10, \"simulation_eligible_pct\": 100.0, \"status_counts\": {\"CANCELLED\": 0, \"FAILED\": 0, \"PARTIAL\": 0, \"PENDING\": 0, \"PERMISSION_MISSING\": 0, \"SUCCESS\": 10, \"UNRESOLVED\": 0, \"UNSUPPORTED\": 0}, \"total\": 10}, \"HK\": {\"error_code_counts\": {\"HISTORY_INSUFFICIENT\": 1}, \"history_available\": 11, \"history_available_pct\": 100.0, \"history_source_counts\": {\"tencent\": 1, \"yahoo_v8\": 10}, \"history_sufficient\": 10, \"history_sufficient_pct\": 90.91, \"latency_ms_avg\": 2520.53, \"latency_ms_max\": 8935.89, \"quote_available\": 11, \"quote_available_pct\": 100.0, \"quote_source_counts\": {\"yahoo_v8\": 11}, \"simulation_eligible\": 10, \"simulation_eligible_pct\": 90.91, \"status_counts\": {\"CANCELLED\": 0, \"FAILED\": 0, \"PARTIAL\": 1, \"PENDING\": 0, \"PERMISSION_MISSING\": 0, \"SUCCESS\": 10, \"UNRESOLVED\": 0, \"UNSUPPORTED\": 0}, \"total\": 11}, \"US\": {\"error_code_counts\": {\"HISTORY_EMPTY\": 1, \"HISTORY_INSUFFICIENT\": 31, \"QUOTE_UNAVAILABLE\": 8}, \"history_available\": 681, \"history_available_pct\": 99.71, \"history_source_counts\": {\"none\": 2, \"tencent\": 8, \"yahoo_v8\": 673}, \"history_sufficient\": 649, \"history_sufficient_pct\": 95.02, \"latency_ms_avg\": 1832.02, \"latency_ms_max\": 21619.94, \"quote_available\": 675, \"quote_available_pct\": 98.83, \"quote_source_counts\": {\"none\": 8, \"yahoo_v8\": 675}, \"simulation_eligible\": 642, \"simulation_eligible_pct\": 94.0, \"status_counts\": {\"CANCELLED\": 0, \"FAILED\": 1, \"PARTIAL\": 39, \"PENDING\": 0, \"PERMISSION_MISSING\": 0, \"SUCCESS\": 643, \"UNRESOLVED\": 0, \"UNSUPPORTED\": 0}, \"total\": 683}, \"US_EQUITY\": {\"error_code_counts\": {\"ITEM_TIMEOUT\": 2}, \"history_available\": 0, \"history_available_pct\": 0.0, \"history_source_counts\": {}, \"history_sufficient\": 0, \"history_sufficient_pct\": 0.0, \"latency_ms_avg\": null, \"latency_ms_max\": null, \"quote_available\": 0, \"quote_available_pct\": 0.0, \"quote_source_counts\": {}, \"simulation_eligible\": 0, \"simulation_eligible_pct\": 0.0, \"status_counts\": {\"CANCELLED\": 0, \"FAILED\": 2, \"PARTIAL\": 0, \"PENDING\": 0, \"PERMISSION_MISSING\": 0, \"SUCCESS\": 0, \"UNRESOLVED\": 0, \"UNSUPPORTED\": 0}, \"total\": 2}}}"
+    },
+    {
+     "id": 39,
+     "job_name": "daily_report",
+     "status": "DEGRADED",
+     "stage": "DEGRADED",
+     "errors_count": 1,
+     "error_detail": "DAILY_REPORT_DELIVERY_INCOMPLETE",
+     "summary_json": "{\"date\": \"2026-12-09\", \"trigger\": \"scheduler\"}"
+    },
+    {
+     "id": 38,
+     "job_name": "daily_report",
+     "status": "DEGRADED",
+     "stage": "DEGRADED",
+     "errors_count": 1,
+     "error_detail": "DAILY_REPORT_DELIVERY_INCOMPLETE",
+     "summary_json": "{\"date\": \"2026-12-09\", \"trigger\": \"scheduler\"}"
+    },
+    {
+     "id": 37,
+     "job_name": "daily_report",
+     "status": "DEGRADED",
+     "stage": "DEGRADED",
+     "errors_count": 1,
+     "error_detail": "DAILY_REPORT_DELIVERY_INCOMPLETE",
+     "summary_json": "{\"date\": \"2026-12-09\", \"trigger\": \"scheduler\"}"
+    },
+    {
+     "id": 25,
+     "job_name": "daily_report",
+     "status": "DEGRADED",
+     "stage": "DEGRADED",
+     "errors_count": 1,
+     "error_detail": "DAILY_REPORT_DELIVERY_INCOMPLETE",
+     "summary_json": "{\"date\": \"2026-12-08\", \"trigger\": \"scheduler\"}"
+    }
+   ]
+  },
+  "universe_scan_runs": [
+   {
+    "run_id": "scan_20261209T042650_2bbeba961c",
+    "idempotency_key": "universe-scan:20261209T04",
+    "scope_type": "all_watchlist",
+    "scope_key": "all",
+    "status": "PARTIAL",
+    "total_count": 721,
+    "processed_count": 721,
+    "success_count": 678,
+    "partial_count": 40,
+    "failed_count": 3,
+    "unresolved_count": 0,
+    "pending_count": 0,
+    "truncated": 0,
+    "source_digest": "63fa26243bba57262fcbe960305b73dfaa423e74f93a12f1ded25ae4e967185e",
+    "definition_json": "{\"additional_local_count\": 721, \"explicit_limit\": null, \"first_symbol\": \"NVDA\", \"last_symbol\": \"SUI-USDT\", \"position_41\": \"SPCX\", \"position_61\": \"VIK\", \"scheduled_count\": 721, \"scope_key\": \"all\", \"scope_type\": \"all_watchlist\", \"source_identity_count\": 0, \"source_total_count\": 721, \"truncated\": false}",
+    "last_error": null
+   }
+  ],
+  "universe_scan_items": {
+   "by_status": [
+    {
+     "status": "FAILED",
+     "c": 3
+    },
+    {
+     "status": "PARTIAL",
+     "c": 40
+    },
+    {
+     "status": "SUCCESS",
+     "c": 678
+    }
+   ],
+   "by_market": [
+    {
+     "market": null,
+     "status": "FAILED",
+     "c": 2
+    },
+    {
+     "market": "CN",
+     "status": "SUCCESS",
+     "c": 15
+    },
+    {
+     "market": "CRYPTO",
+     "status": "SUCCESS",
+     "c": 10
+    },
+    {
+     "market": "HK",
+     "status": "PARTIAL",
+     "c": 1
+    },
+    {
+     "market": "HK",
+     "status": "SUCCESS",
+     "c": 10
+    },
+    {
+     "market": "US",
+     "status": "FAILED",
+     "c": 1
+    },
+    {
+     "market": "US",
+     "status": "PARTIAL",
+     "c": 39
+    },
+    {
+     "market": "US",
+     "status": "SUCCESS",
+     "c": 643
+    }
+   ],
+   "simulation_eligible": [
+    {
+     "simulation_eligible": null,
+     "c": 2
+    },
+    {
+     "simulation_eligible": 0,
+     "c": 42
+    },
+    {
+     "simulation_eligible": 1,
+     "c": 677
+    }
+   ]
+  },
+  "scheduler_ledger": {
+   "purpose": "W3 单一调度台账：每个真实存在的计划任务都要登记角色。新增未登记的 cron 会让 CI 失败。",
+   "intended_single_source": "cloudflare-cron",
+   "effective_source": "github-actions-cron-daily-pipeline",
+   "known_gap": "Cloudflare Cron 已声明但依赖 Worker 的 BACKEND_URL/INTERNAL_SERVICE_SECRET，线上未验证生效；实际刷新数据的是 GitHub Actions，且实测漏跑过一次（2026-12-08T23:30Z）。",
+   "entries": [
+    {
+     "id": "cloudflare-cron",
+     "location": "frontend/wrangler.jsonc",
+     "expressions": [
+      "0 0 * * *",
+      "5 2,7,9,14,18,21 * * 1-5",
+      "10 */4 * * *"
+     ],
+     "role": "INTENDED_PRIMARY",
+     "evidence": "Worker scheduled() 会 POST /api/internal/cron/tick；缺配置时抛 CRON_BACKEND_UNCONFIGURED"
+    },
+    {
+     "id": "github-actions-cron-daily-pipeline",
+     "location": ".github/workflows/cron-daily-pipeline.yml",
+     "expressions": [
+      "30 23 * * 1-5",
+      "30 8 * * 1-5"
+     ],
+     "role": "EFFECTIVE_PRODUCTION",
+     "evidence": "最近 5 次运行中 4 次成功刷新 KV 快照；2026-12-08T23:30Z 班次缺失"
+    },
+    {
+     "id": "github-actions-quant-worker",
+     "location": ".github/workflows/quant_worker.yml",
+     "expressions": [
+      "15 21 * * 5",
+      "0 1 * * 6"
+     ],
+     "role": "SECONDARY_ENGINEERING",
+     "evidence": "周末唤醒检查，不承担常规刷新"
+    },
+    {
+     "id": "github-actions-snapshot-freshness",
+     "location": ".github/workflows/snapshot-freshness.yml",
+     "expressions": [
+      "15 */6 * * *"
+     ],
+     "role": "WATCHDOG",
+     "evidence": "只读检查快照年龄，不产生业务数据"
+    }
+   ]
+  },
+  "anchors": {
+   "claim_durable_job_run": {
+    "file": "services/realtime_monitor.py",
+    "line": 694,
+    "snippet": "        db.close()\n\n\ndef claim_durable_job_run(\n    job_name: str,\n    *,\n    business_key: Optional[str] = None,",
+    "found": true
+   },
+   "complete_durable_job_run": {
+    "file": "services/realtime_monitor.py",
+    "line": 865,
+    "snippet": "        return (res.rowcount or 0) == 1\n\n\ndef complete_durable_job_run(\n    run_id: int,\n    owner_id: str,\n    *,",
+    "found": true
+   },
+   "recover_stale_job_runs": {
+    "file": "services/realtime_monitor.py",
+    "line": 628,
+    "snippet": "    return \"background_scan\"\n\n\ndef recover_stale_job_runs(\n    job_name: Optional[str] = None,\n    *,\n    now_utc: Optional[datetime] = None,",
+    "found": true
+   },
+   "universe_resolver": {
+    "file": "engine/universe_resolver.py",
+    "line": 29,
+    "snippet": "SOURCE_THEME_POOL = \"theme_pool\"\n\n\ndef _canonicalize_unique(raw_symbols: Sequence[str], *, limit: Optional[int] = 200) -> List[str]:\n    \"\"\"Canonicalize + de-duplicate while preserving first-seen order.\n\n    ``limit=None`` resolves the complete pool so callers can report the real",
+    "found": true
+   }
+  }
+ },
+ "signals": {
+  "formal_signals": {
+   "by_classification": [
+    {
+     "classification": "FORMAL",
+     "c": 5
+    },
+    {
+     "classification": "RESEARCH_OBSERVE",
+     "c": 130
+    }
+   ],
+   "by_action": [
+    {
+     "action": "ENTRY",
+     "c": 56
+    },
+    {
+     "action": "EXIT",
+     "c": 23
+    },
+    {
+     "action": "INCREASE",
+     "c": 23
+    },
+    {
+     "action": "REDUCE",
+     "c": 22
+    },
+    {
+     "action": "RISK_STOP",
+     "c": 11
+    }
+   ],
+   "by_status_matrix": [
+    {
+     "opportunity_status": "SUPERSEDED",
+     "execution_status": "VIRTUAL_FILLED",
+     "delivery_status": "NOT_CONFIGURED",
+     "outcome_status": "PARTIAL",
+     "c": 71
+    },
+    {
+     "opportunity_status": "ACTIVE",
+     "execution_status": "VIRTUAL_FILLED",
+     "delivery_status": "NOT_CONFIGURED",
+     "outcome_status": "PARTIAL",
+     "c": 30
+    },
+    {
+     "opportunity_status": "EXPIRED",
+     "execution_status": "VIRTUAL_FILLED",
+     "delivery_status": "NOT_CONFIGURED",
+     "outcome_status": "PARTIAL",
+     "c": 28
+    },
+    {
+     "opportunity_status": "NEW",
+     "execution_status": "VIRTUAL_PENDING",
+     "delivery_status": "NOT_CONFIGURED",
+     "outcome_status": "PENDING_WINDOW",
+     "c": 3
+    },
+    {
+     "opportunity_status": "ACTIVE",
+     "execution_status": "VIRTUAL_REJECTED",
+     "delivery_status": "NOT_CONFIGURED",
+     "outcome_status": "PARTIAL",
+     "c": 1
+    },
+    {
+     "opportunity_status": "EXPIRED",
+     "execution_status": "VIRTUAL_REJECTED",
+     "delivery_status": "NOT_CONFIGURED",
+     "outcome_status": "PARTIAL",
+     "c": 1
+    },
+    {
+     "opportunity_status": "SUPERSEDED",
+     "execution_status": "VIRTUAL_REJECTED",
+     "delivery_status": "NOT_CONFIGURED",
+     "outcome_status": "PARTIAL",
+     "c": 1
+    }
+   ],
+   "duplicate_dedupe_keys": [],
+   "past_validity_still_active": [
+    {
+     "id": 35,
+     "symbol": "PLTR",
+     "action": "EXIT",
+     "valid_until_date": "2026-12-10",
+     "opportunity_status": "ACTIVE"
+    },
+    {
+     "id": 109,
+     "symbol": "600900.SH",
+     "action": "INCREASE",
+     "valid_until_date": "2026-12-10",
+     "opportunity_status": "ACTIVE"
+    },
+    {
+     "id": 110,
+     "symbol": "688981.SH",
+     "action": "ENTRY",
+     "valid_until_date": "2026-12-10",
+     "opportunity_status": "ACTIVE"
+    }
+   ]
+  },
+  "research_trials": [
+   {
+    "id": 1,
+    "status": "SUCCEEDED",
+    "created_at": "2026-12-07 00:29:30.241605"
+   },
+   {
+    "id": 2,
+    "status": "SUCCEEDED",
+    "created_at": "2026-12-07 00:29:30.606249"
+   },
+   {
+    "id": 3,
+    "status": "SUCCEEDED",
+    "created_at": "2026-12-07 00:29:30.926480"
+   },
+   {
+    "id": 4,
+    "status": "SUCCEEDED",
+    "created_at": "2026-12-07 07:40:12.715202"
+   },
+   {
+    "id": 5,
+    "status": "SUCCEEDED",
+    "created_at": "2026-12-07 07:40:13.070852"
+   }
+  ],
+  "signal_ledger_entries": {
+   "by_source_status": [
+    {
+     "source": "DESK_LAWS",
+     "status": "PARTIAL",
+     "is_simulation": 0,
+     "c": 3
+    },
+    {
+     "source": "TRADINGVIEW_PINE",
+     "status": "PARTIAL",
+     "is_simulation": 0,
+     "c": 1
+    },
+    {
+     "source": "TRADINGVIEW_PINE",
+     "status": "PARTIAL",
+     "is_simulation": 1,
+     "c": 2
+    },
+    {
+     "source": "TREND_ALERT",
+     "status": "OPEN",
+     "is_simulation": 0,
+     "c": 3
+    },
+    {
+     "source": "TREND_ALERT",
+     "status": "PARTIAL",
+     "is_simulation": 0,
+     "c": 11
+    }
+   ],
+   "duplicate_dedupe_keys": []
+  },
+  "anchors": {
+   "revoke_invalid_formal_signals": {
+    "file": "engine/deployments/deployment_runner.py",
+    "line": 255,
+    "snippet": "    return True\n\n\ndef revoke_invalid_formal_signals(\n    session: Any,\n    *,\n    deployment_id: Optional[int] = None,",
+    "found": true
+   },
+   "signal_is_usable": {
+    "file": "engine/deployments/deployment_runner.py",
+    "line": 150,
+    "snippet": "    return instant.astimezone(tz).date()\n\n\ndef _signal_is_usable(row: EngineFormalSignal, local_today: date) -> bool:\n    \"\"\"A signal is usable only while its stated market-local validity date is still open.\"\"\"\n    if str(row.opportunity_status or \"\").upper() not in (\"NEW\", \"ACTIVE\"):\n        return False",
+    "found": true
+   },
+   "opportunity_mailer_revoke": {
+    "file": "engine/opportunity_mailer.py",
+    "line": 324,
+    "snippet": "    database.ensure_engine_tables()\n    db = database.SessionLocal()\n    try:\n        from engine.deployments.deployment_runner import revoke_invalid_formal_signals\n\n        revoke_invalid_formal_signals(db)\n        rows = (",
+    "found": true
+   },
+   "step_deployment_revoke": {
+    "file": "engine/deployments/deployment_runner.py",
+    "line": 255,
+    "snippet": "    return True\n\n\ndef revoke_invalid_formal_signals(\n    session: Any,\n    *,\n    deployment_id: Optional[int] = None,",
+    "found": true
+   }
+  }
+ },
+ "deployment_ledger": {
+  "deployments": [
+   {
+    "deployment_id": 1,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 1569.0103372844387,
+    "current_equity": 100211.00838150445,
+    "latest_valuation": {
+     "id": 163,
+     "deployment_id": 1,
+     "bar_date": "2026-12-08",
+     "cash": 1569.0103372844387,
+     "holdings_value": 98641.99804422,
+     "equity": 100211.00838150445,
+     "benchmark_equity": 95128.63354861156,
+     "drawdown_pct": 0.0,
+     "holdings_count": 3,
+     "created_at": "2026-12-08 17:37:46.338286"
+    },
+    "positions": {
+     "deployment_id": 1,
+     "rows_total": 3,
+     "holdings_count": 3,
+     "market_value": 98641.99804422
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 1569.0103,
+     "recorded_cash": 1569.0103,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 2,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 2380.1706117942704,
+    "current_equity": 100354.11871381427,
+    "latest_valuation": {
+     "id": 164,
+     "deployment_id": 2,
+     "bar_date": "2026-12-08",
+     "cash": 2380.1706117942704,
+     "holdings_value": 97973.94810202,
+     "equity": 100354.11871381427,
+     "benchmark_equity": 95128.63354861156,
+     "drawdown_pct": 0.09028275280247867,
+     "holdings_count": 3,
+     "created_at": "2026-12-08 17:37:49.180181"
+    },
+    "positions": {
+     "deployment_id": 2,
+     "rows_total": 9,
+     "holdings_count": 3,
+     "market_value": 97973.94810202
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 2380.1706,
+     "recorded_cash": 2380.1706,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 3,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 1147.5464227419689,
+    "current_equity": 96372.99460824196,
+    "latest_valuation": {
+     "id": 165,
+     "deployment_id": 3,
+     "bar_date": "2026-12-08",
+     "cash": 1147.5464227419689,
+     "holdings_value": 95225.44818549999,
+     "equity": 96372.99460824196,
+     "benchmark_equity": 95727.56330732997,
+     "drawdown_pct": 3.627005391758037,
+     "holdings_count": 2,
+     "created_at": "2026-12-08 17:37:50.418751"
+    },
+    "positions": {
+     "deployment_id": 3,
+     "rows_total": 7,
+     "holdings_count": 2,
+     "market_value": 95225.44818549999
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 1147.5464,
+     "recorded_cash": 1147.5464,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 4,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 321.57966604523244,
+    "current_equity": 97258.53840380523,
+    "latest_valuation": {
+     "id": 166,
+     "deployment_id": 4,
+     "bar_date": "2026-12-08",
+     "cash": 321.57966604523244,
+     "holdings_value": 96936.95873776,
+     "equity": 97258.53840380523,
+     "benchmark_equity": 95727.56330732997,
+     "drawdown_pct": 2.741461596194771,
+     "holdings_count": 2,
+     "created_at": "2026-12-08 17:37:51.893750"
+    },
+    "positions": {
+     "deployment_id": 4,
+     "rows_total": 4,
+     "holdings_count": 2,
+     "market_value": 96936.95873776
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 321.5797,
+     "recorded_cash": 321.5797,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 5,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 70.99642893748,
+    "current_equity": 100999.98406604747,
+    "latest_valuation": {
+     "id": 167,
+     "deployment_id": 5,
+     "bar_date": "2026-12-08",
+     "cash": 70.99642893748,
+     "holdings_value": 100928.98763711,
+     "equity": 100999.98406604747,
+     "benchmark_equity": 95727.56330732997,
+     "drawdown_pct": 0.0,
+     "holdings_count": 3,
+     "created_at": "2026-12-08 17:37:52.645706"
+    },
+    "positions": {
+     "deployment_id": 5,
+     "rows_total": 11,
+     "holdings_count": 3,
+     "market_value": 100928.98763711001
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 70.9964,
+     "recorded_cash": 70.9964,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 6,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 6771.323118121683,
+    "current_equity": 98048.27642595168,
+    "latest_valuation": {
+     "id": 168,
+     "deployment_id": 6,
+     "bar_date": "2026-12-08",
+     "cash": 6771.323118121683,
+     "holdings_value": 91276.95330783,
+     "equity": 98048.27642595168,
+     "benchmark_equity": 95727.56330732997,
+     "drawdown_pct": 1.9517235740483154,
+     "holdings_count": 4,
+     "created_at": "2026-12-08 17:37:53.380338"
+    },
+    "positions": {
+     "deployment_id": 6,
+     "rows_total": 7,
+     "holdings_count": 4,
+     "market_value": 91276.95330783
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 6771.3231,
+     "recorded_cash": 6771.3231,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 7,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 95439.99372195205,
+    "current_equity": 95439.99372195205,
+    "latest_valuation": {
+     "id": 169,
+     "deployment_id": 7,
+     "bar_date": "2026-12-09",
+     "cash": 95439.99372195205,
+     "holdings_value": 0.0,
+     "equity": 95439.99372195205,
+     "benchmark_equity": 77579.28477236228,
+     "drawdown_pct": 4.560006278047949,
+     "holdings_count": 0,
+     "created_at": "2026-12-09 00:56:56.492991"
+    },
+    "positions": {
+     "deployment_id": 7,
+     "rows_total": 2,
+     "holdings_count": 0,
+     "market_value": 0.0
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 95439.9937,
+     "recorded_cash": 95439.9937,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 8,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 100000.0,
+    "cash": 100000.0,
+    "current_equity": 100000.0,
+    "latest_valuation": {
+     "id": 170,
+     "deployment_id": 8,
+     "bar_date": "2026-12-09",
+     "cash": 100000.0,
+     "holdings_value": 0.0,
+     "equity": 100000.0,
+     "benchmark_equity": 77579.28477236228,
+     "drawdown_pct": 0.0,
+     "holdings_count": 0,
+     "created_at": "2026-12-09 00:56:56.663936"
+    },
+    "positions": {
+     "rows_total": 0,
+     "holdings_count": 0,
+     "market_value": 0.0
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 100000.0,
+     "recorded_cash": 100000.0,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 9,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 585000.0,
+    "cash": 577013.9502755661,
+    "current_equity": 577013.9502755661,
+    "latest_valuation": {
+     "id": 171,
+     "deployment_id": 9,
+     "bar_date": "2026-12-09",
+     "cash": 577013.9502755661,
+     "holdings_value": 0.0,
+     "equity": 577013.9502755661,
+     "benchmark_equity": 557049.4239962217,
+     "drawdown_pct": 1.6270721321389778,
+     "holdings_count": 0,
+     "created_at": "2026-12-09 01:26:59.155189"
+    },
+    "positions": {
+     "deployment_id": 9,
+     "rows_total": 2,
+     "holdings_count": 0,
+     "market_value": 0.0
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 577013.9503,
+     "recorded_cash": 577013.9503,
+     "matches": true
+    }
+   },
+   {
+    "deployment_id": 10,
+    "mode": "VIRTUAL_PAPER",
+    "status": "RUNNING",
+    "initial_capital": 540000.0,
+    "cash": 346682.181764148,
+    "current_equity": 533497.341764148,
+    "latest_valuation": {
+     "id": 172,
+     "deployment_id": 10,
+     "bar_date": "2026-12-09",
+     "cash": 346682.181764148,
+     "holdings_value": 186815.16,
+     "equity": 533497.341764148,
+     "benchmark_equity": 542131.228416379,
+     "drawdown_pct": 1.804246721917377,
+     "holdings_count": 2,
+     "created_at": "2026-12-09 01:26:59.618290"
+    },
+    "positions": {
+     "deployment_id": 10,
+     "rows_total": 4,
+     "holdings_count": 2,
+     "market_value": 186815.16
+    },
+    "equity_equals_cash_plus_holdings": true,
+    "holdings_value_matches_positions": true,
+    "holdings_count_matches_positions": true,
+    "cash_replay_from_fills": {
+     "expected_cash": 346682.1818,
+     "recorded_cash": 346682.1818,
+     "matches": true
+    }
+   }
+  ],
+  "orders_by_status_side": [
+   {
+    "status": "FILLED",
+    "side": "BUY",
+    "c": 75,
+    "notional": 1582827.4408174956,
+    "fee": 519.2493541472154,
+    "pnl": null
+   },
+   {
+    "status": "FILLED",
+    "side": "SELL",
+    "c": 54,
+    "notional": 790180.7004891157,
+    "fee": 437.25797088194577,
+    "pnl": -24264.989851115737
+   },
+   {
+    "status": "PENDING_NEXT_OPEN",
+    "side": "BUY",
+    "c": 1,
+    "notional": 0.0,
+    "fee": 0.0,
+    "pnl": null
+   },
+   {
+    "status": "PENDING_NEXT_OPEN",
+    "side": "SELL",
+    "c": 2,
+    "notional": 0.0,
+    "fee": 0.0,
+    "pnl": null
+   },
+   {
+    "status": "REJECTED_CASH",
+    "side": "BUY",
+    "c": 3,
+    "notional": 0.0,
+    "fee": 0.0,
+    "pnl": null
+   }
+  ],
+  "all_equity_consistent": true,
+  "all_holdings_consistent": true,
+  "all_holdings_count_consistent": true,
+  "all_cash_replay_consistent": true
+ },
+ "broker_ledger": {
+  "broker_accounts": [
+   {
+    "id": 1,
+    "name": "QuantPilot 本地模拟盘",
+    "broker": "local_paper",
+    "environment": "PAPER",
+    "access_mode": "TRADE_ENABLED",
+    "status": "ACTIVE",
+    "last_sync_at": "2026-12-08 17:43:13.125150",
+    "last_error": null,
+    "is_default": 1
+   }
+  ],
+  "account_snapshots": [
+   {
+    "id": 2,
+    "account_id": 1,
+    "base_currency": "USD",
+    "total_equity": 200000.0,
+    "available_cash": 200000.0,
+    "holdings_value": 0.0,
+    "unrealized_pnl": 0.0,
+    "positions_json": "[]",
+    "synced_at": "2026-12-08 17:43:13.125150"
+   },
+   {
+    "id": 1,
+    "account_id": 1,
+    "base_currency": "USD",
+    "total_equity": 200000.0,
+    "available_cash": 200000.0,
+    "holdings_value": 0.0,
+    "unrealized_pnl": 0.0,
+    "positions_json": "[]",
+    "synced_at": "2026-12-08 17:43:13.126853"
+   }
+  ],
+  "execution_orders_count": 0,
+  "execution_fills_count": 25,
+  "orphan_fills": [
+   {
+    "id": 1,
+    "order_id": 2,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 166.0,
+    "fill_price": 100.03,
+    "filled_at": "2026-12-07 00:28:40.397913"
+   },
+   {
+    "id": 2,
+    "order_id": 3,
+    "symbol": "NVDA",
+    "side": "SELL",
+    "fill_qty": 166.0,
+    "fill_price": 117.9646,
+    "filled_at": "2026-12-07 00:28:40.422288"
+   },
+   {
+    "id": 3,
+    "order_id": 4,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 163.0,
+    "fill_price": 105.0315,
+    "filled_at": "2026-12-07 00:28:40.455758"
+   },
+   {
+    "id": 4,
+    "order_id": 5,
+    "symbol": "NVDA",
+    "side": "SELL",
+    "fill_qty": 163.0,
+    "fill_price": 94.9715,
+    "filled_at": "2026-12-07 00:28:40.476144"
+   },
+   {
+    "id": 5,
+    "order_id": 1,
+    "symbol": "AAPL",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 100.03,
+    "filled_at": "2026-12-07 00:28:40.516746"
+   },
+   {
+    "id": 6,
+    "order_id": 2,
+    "symbol": "AAPL",
+    "side": "SELL",
+    "fill_qty": 10.0,
+    "fill_price": 115.9652,
+    "filled_at": "2026-12-07 00:28:40.530348"
+   },
+   {
+    "id": 7,
+    "order_id": 3,
+    "symbol": "MSFT",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 200.06,
+    "filled_at": "2026-12-07 00:28:40.542683"
+   },
+   {
+    "id": 8,
+    "order_id": 4,
+    "symbol": "MSFT",
+    "side": "SELL",
+    "fill_qty": 10.0,
+    "fill_price": 187.9436,
+    "filled_at": "2026-12-07 00:28:40.554768"
+   },
+   {
+    "id": 9,
+    "order_id": 1,
+    "symbol": "AAPL",
+    "side": "BUY",
+    "fill_qty": 5.0,
+    "fill_price": 100.03,
+    "filled_at": "2026-12-07 00:29:28.170831"
+   },
+   {
+    "id": 10,
+    "order_id": 1,
+    "symbol": "BTC-USDT",
+    "side": "BUY",
+    "fill_qty": 0.1,
+    "fill_price": 90027.0,
+    "filled_at": "2026-12-07 00:29:56.729178"
+   },
+   {
+    "id": 11,
+    "order_id": 1,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 122.43672,
+    "filled_at": "2026-12-07 00:29:58.524022"
+   },
+   {
+    "id": 12,
+    "order_id": 1,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 100.03,
+    "filled_at": "2026-12-07 00:30:53.464448"
+   },
+   {
+    "id": 13,
+    "order_id": 2,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 6.0,
+    "fill_price": 110.033,
+    "filled_at": "2026-12-07 00:30:53.477868"
+   },
+   {
+    "id": 14,
+    "order_id": 3,
+    "symbol": "NVDA",
+    "side": "SELL",
+    "fill_qty": 4.0,
+    "fill_price": 114.9655,
+    "filled_at": "2026-12-07 00:30:53.489088"
+   },
+   {
+    "id": 15,
+    "order_id": 4,
+    "symbol": "AAPL",
+    "side": "BUY",
+    "fill_qty": 5.0,
+    "fill_price": 180.054,
+    "filled_at": "2026-12-07 00:30:53.521682"
+   },
+   {
+    "id": 16,
+    "order_id": 1,
+    "symbol": "AAPL",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 100.03,
+    "filled_at": "2026-12-07 07:39:27.062527"
+   },
+   {
+    "id": 17,
+    "order_id": 2,
+    "symbol": "AAPL",
+    "side": "SELL",
+    "fill_qty": 10.0,
+    "fill_price": 115.9652,
+    "filled_at": "2026-12-07 07:39:27.077448"
+   },
+   {
+    "id": 18,
+    "order_id": 3,
+    "symbol": "MSFT",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 200.06,
+    "filled_at": "2026-12-07 07:39:27.087838"
+   },
+   {
+    "id": 19,
+    "order_id": 4,
+    "symbol": "MSFT",
+    "side": "SELL",
+    "fill_qty": 10.0,
+    "fill_price": 187.9436,
+    "filled_at": "2026-12-07 07:39:27.099310"
+   },
+   {
+    "id": 20,
+    "order_id": 1,
+    "symbol": "AAPL",
+    "side": "BUY",
+    "fill_qty": 5.0,
+    "fill_price": 100.03,
+    "filled_at": "2026-12-07 07:40:10.643740"
+   },
+   {
+    "id": 21,
+    "order_id": 1,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 122.43672,
+    "filled_at": "2026-12-07 07:40:21.335095"
+   },
+   {
+    "id": 22,
+    "order_id": 1,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 10.0,
+    "fill_price": 100.03,
+    "filled_at": "2026-12-07 07:41:18.033280"
+   },
+   {
+    "id": 23,
+    "order_id": 2,
+    "symbol": "NVDA",
+    "side": "BUY",
+    "fill_qty": 6.0,
+    "fill_price": 110.033,
+    "filled_at": "2026-12-07 07:41:18.049714"
+   },
+   {
+    "id": 24,
+    "order_id": 3,
+    "symbol": "NVDA",
+    "side": "SELL",
+    "fill_qty": 4.0,
+    "fill_price": 114.9655,
+    "filled_at": "2026-12-07 07:41:18.061958"
+   },
+   {
+    "id": 25,
+    "order_id": 4,
+    "symbol": "AAPL",
+    "side": "BUY",
+    "fill_qty": 5.0,
+    "fill_price": 180.054,
+    "filled_at": "2026-12-07 07:41:20.321118"
+   }
+  ],
+  "strategy_positions_count": 0,
+  "legacy_simulated_account": [
+   {
+    "id": 1,
+    "base_currency": "USD",
+    "starting_cash": 200000.0,
+    "cash": 200000.0,
+    "created_at": "2026-12-07 07:39:21.502463",
+    "updated_at": "2026-12-07 07:41:20.364975"
+   }
+  ],
+  "shadow_tables": {
+   "shadow_sessions": 0,
+   "shadow_trades": 0
+  },
+  "anchors": {
+   "record_execution_fills": {
+    "file": "trading/execution_service.py",
+    "line": 511,
+    "snippet": "    return []\n\n\ndef record_execution_fills(\n    db,\n    order_row: ExecutionOrder,\n    fills: List[Dict[str, Any]],",
+    "found": true
+   },
+   "load_account_risk_context": {
+    "file": "trading/execution_service.py",
+    "line": 1737,
+    "snippet": "    return 0.0, \"UNAVAILABLE\", True\n\n\ndef _load_account_risk_context(\n    db,\n    account: BrokerAccount,\n    symbol: str,",
+    "found": true
+   },
+   "delete_broker_account": {
+    "file": "trading/execution_service.py",
+    "line": 1236,
+    "snippet": "        db.close()\n\n\ndef delete_broker_account(account_id: int) -> Dict[str, Any]:\n    ensure_trading_tables()\n    db = SessionLocal()\n    try:",
+    "found": true
+   },
+   "deployment_step": {
+    "file": "engine/deployments/deployment_runner.py",
+    "line": 1153,
+    "snippet": "        dep.guardian_reason_zh = f\"运行健康：当前回撤 -{dd:.2f}%（红线 -{dd_limit:.1f}%），水位与账本一致。\"\n\n\ndef step_deployment(\n    deployment_id: int,\n    *,\n    bars_by_symbol: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,",
+    "found": true
+   }
+  }
+ },
+ "risk": {
+  "risk_policies": [
+   {
+    "id": 1,
+    "execution_mode": "READ_ONLY_PAPER",
+    "kill_switch_active": 0,
+    "kill_switch_reason": null,
+    "kill_switch_triggered_at": null,
+    "max_risk_per_trade_pct": 1.5,
+    "max_position_pct": 20.0,
+    "max_gross_exposure_pct": 95.0,
+    "max_daily_loss_pct": 4.0,
+    "halve_drawdown_pct": 5.0,
+    "max_total_drawdown_pct": 10.0,
+    "max_adv_pct": 2.0,
+    "max_daily_orders": 15,
+    "pending_order_ttl_minutes": 60,
+    "require_stop_loss": 1,
+    "symbol_whitelist_json": "[]",
+    "live_unlocked_at": null,
+    "updated_at": "2026-12-08 13:30:11.069232"
+   }
+  ],
+  "anchors": {
+   "valuation_trust_gate": {
+    "file": "trading/risk_guard.py",
+    "line": 275,
+    "snippet": "                )\n            )\n\n        # 4c. Valuation trust gate (P0-1): never size NEW exposure on stale/unavailable marks.\n        # Closing orders stay allowed so risk can always be reduced.\n        if prices_unreliable:\n            checks.append(",
+    "found": true
+   },
+   "equity_available_gate": {
+    "file": "trading/risk_guard.py",
+    "line": 377,
+    "snippet": "            if current_equity <= 0:\n                checks.append(\n                    RiskCheckItem(\n                        rule=\"account_equity_available\",\n                        label=\"账户有效净值\",\n                        passed=False,\n                        detail=\"当前账户净值未知或 <= 0，无法计算仓位占比与单笔最大亏损。\",",
+    "found": true
+   },
+   "risk_budget_gate": {
+    "file": "trading/risk_guard.py",
+    "line": 22,
+    "snippet": "\n# Non-overridable safety ceilings preventing misconfiguration\nHARD_LIMIT_BOUNDS = {\n    \"max_risk_per_trade_pct\": (0.1, 5.0),\n    \"max_position_pct\": (1.0, 50.0),\n    \"max_gross_exposure_pct\": (10.0, 100.0),\n    \"max_daily_loss_pct\": (0.5, 15.0),",
+    "found": true
+   },
+   "position_limit": {
+    "file": "trading/risk_guard.py",
+    "line": 23,
+    "snippet": "# Non-overridable safety ceilings preventing misconfiguration\nHARD_LIMIT_BOUNDS = {\n    \"max_risk_per_trade_pct\": (0.1, 5.0),\n    \"max_position_pct\": (1.0, 50.0),\n    \"max_gross_exposure_pct\": (10.0, 100.0),\n    \"max_daily_loss_pct\": (0.5, 15.0),\n    \"halve_drawdown_pct\": (1.0, 25.0),",
+    "found": true
+   },
+   "gross_limit": {
+    "file": "trading/risk_guard.py",
+    "line": 24,
+    "snippet": "HARD_LIMIT_BOUNDS = {\n    \"max_risk_per_trade_pct\": (0.1, 5.0),\n    \"max_position_pct\": (1.0, 50.0),\n    \"max_gross_exposure_pct\": (10.0, 100.0),\n    \"max_daily_loss_pct\": (0.5, 15.0),\n    \"halve_drawdown_pct\": (1.0, 25.0),\n    \"max_total_drawdown_pct\": (2.0, 30.0),",
+    "found": true
+   },
+   "drawdown_circuit_breaker": {
+    "file": "trading/risk_guard.py",
+    "line": 516,
+    "snippet": "                        kill_reason = f\"账户从历史峰值 {peak_equity:,.2f} 回撤 {dd_pct:.2f}%，突破硬熔断线 {max_dd_pct:.2f}%\"\n                        checks.append(\n                            RiskCheckItem(\n                                rule=\"total_drawdown_circuit_breaker\",\n                                label=\"总回撤熔断（自动急停）\",\n                                passed=False,\n                                detail=f\"{kill_reason}，已自动触发全局 Kill-Switch！\",",
+    "found": true
+   },
+   "halve_drawdown_guard": {
+    "file": "trading/risk_guard.py",
+    "line": 536,
+    "snippet": "                        )\n                        checks.append(\n                            RiskCheckItem(\n                                rule=\"halve_drawdown_guard\",\n                                label=\"分级回撤半仓减速带\",\n                                passed=True,\n                                severity=\"INFO\",",
+    "found": true
+   },
+   "mirror_conflict": {
+    "file": "trading/risk_guard.py",
+    "line": 86,
+    "snippet": ")\n\n\ndef find_mirror_conflicts(symbol: str, held_symbols: Optional[List[str]]) -> List[str]:\n    \"\"\"Return any currently held symbols in the same mirror/leveraged group (excluding `symbol` itself).\"\"\"\n    if not held_symbols:\n        return []",
+    "found": true
+   },
+   "risk_overlay": {
+    "file": "engine/risk_overlay.py",
+    "line": 259,
+    "snippet": "    return 1.0, \"\"\n\n\ndef apply_vol_target_overlay(\n    desired_weights_pct: Mapping[str, float],\n    feature_panels: Mapping[str, pd.DataFrame],\n    dk: str,",
+    "found": true
+   },
+   "daily_position_stops": {
+    "file": "engine/risk_overlay.py",
+    "line": 342,
+    "snippet": "    return out, park_sym, reason\n\n\ndef evaluate_daily_position_stops(\n    held_positions: Mapping[str, Mapping[str, Any]],\n    feature_panels: Mapping[str, pd.DataFrame],\n    ohlcv_by_symbol: Mapping[str, pd.DataFrame],",
+    "found": true
+   }
+  }
+ },
+ "tradingview": {
+  "events": [
+   {
+    "id": 1,
+    "dedupe_key": "tv:2026-12-07:NVDA:4h:PINE_ENTRY_BREAKOUT:1764201600000",
+    "raw_symbol": "NASDAQ:NVDA",
+    "canonical_symbol": "NVDA",
+    "interval": "4h",
+    "signal_type": "PINE_ENTRY_BREAKOUT",
+    "direction": "LONG",
+    "verdict": "GO_SMALLER",
+    "status": "PENDING_CONFIRM",
+    "execution_policy": "HUMAN_CONFIRM_REQUIRED",
+    "auto_executed": 0,
+    "source_mode": "EXTERNAL_WEBHOOK",
+    "execution_order_id": 3,
+    "ledger_entry_id": 2,
+    "blocking_reasons_json": "[]",
+    "risk_guard_json": "{\"allowed\": true, \"verdict\": \"GO\", \"size_multiplier\": 1.0, \"summary\": \"硬风控校验全部通过（14/14），允许执行。\"}",
+    "note": "TradingView PINE_ENTRY_BREAKOUT (4h)",
+    "received_at": "2026-12-07 07:40:22.411088"
+   },
+   {
+    "id": 2,
+    "dedupe_key": "tv:2026-12-07:0700.HK:1d:PINE_ENTRY_BREAKOUT:1764205200000",
+    "raw_symbol": "HKEX:700",
+    "canonical_symbol": "0700.HK",
+    "interval": "1d",
+    "signal_type": "PINE_ENTRY_BREAKOUT",
+    "direction": "LONG",
+    "verdict": "NO_GO",
+    "status": "BLOCKED_BY_GATE",
+    "execution_policy": "HUMAN_CONFIRM_REQUIRED",
+    "auto_executed": 0,
+    "source_mode": "EXTERNAL_WEBHOOK",
+    "execution_order_id": null,
+    "ledger_entry_id": null,
+    "blocking_reasons_json": "[\"[18-Law Gate] 拒绝追高杀跌: 入场价偏离最新收盘 +91.10 ATR，超过不追价上限 +1.0 ATR。\", \"[18-Law Gate] 公允价值入场门: 入场价 400.00 劣于保守公允价值 376.28（0.37×T1 + 0.63×Stop）。\"]",
+    "risk_guard_json": "{\"allowed\": true, \"verdict\": \"GO\", \"size_multiplier\": 1.0, \"summary\": \"硬风控校验全部通过（14/14），允许执行。\"}",
+    "note": "TradingView PINE_ENTRY_BREAKOUT (1d)",
+    "received_at": "2026-12-07 07:40:22.427030"
+   },
+   {
+    "id": 3,
+    "dedupe_key": "tv:2026-12-07:BTC-USDT:1d:PINE_ENTRY_BREAKOUT:sim-31fd804630",
+    "raw_symbol": "BINANCE:BTCUSDT",
+    "canonical_symbol": "BTC-USDT",
+    "interval": "1d",
+    "signal_type": "PINE_ENTRY_BREAKOUT",
+    "direction": "LONG",
+    "verdict": "NO_GO",
+    "status": "BLOCKED_BY_GATE",
+    "execution_policy": "HUMAN_CONFIRM_REQUIRED",
+    "auto_executed": 0,
+    "source_mode": "LOCAL_SIMULATION",
+    "execution_order_id": null,
+    "ledger_entry_id": null,
+    "blocking_reasons_json": "[\"[RiskGuard · 全局一键急停（Kill-Switch）] 全局 Kill-Switch 处于锁定状态（原因：极端波动人工熔断测试），禁止所有新开仓。\", \"[18-Law Gate] 限额冻结守卫: 全局 Kill-Switch 急停处于激活状态，冻结所有新开仓。\"]",
+    "risk_guard_json": "{\"allowed\": false, \"verdict\": \"NO_GO\", \"size_multiplier\": 1.0, \"summary\": \"风控拦截（1 项未通过）：全局 Kill-Switch 处于锁定状态（原因：极端波动人工熔断测试），禁止所有新开仓。\"}",
+    "note": "TradingView PINE_ENTRY_BREAKOUT (1d)",
+    "received_at": "2026-12-07 07:40:22.447328"
+   },
+   {
+    "id": 4,
+    "dedupe_key": "tv:2026-12-07:600519.SH:1d:PINE_ENTRY_BREAKOUT:1764288000000",
+    "raw_symbol": "SSE:600519",
+    "canonical_symbol": "600519.SH",
+    "interval": "1d",
+    "signal_type": "PINE_ENTRY_BREAKOUT",
+    "direction": "LONG",
+    "verdict": "NO_GO",
+    "status": "BLOCKED_BY_GATE",
+    "execution_policy": "HUMAN_CONFIRM_REQUIRED",
+    "auto_executed": 0,
+    "source_mode": "EXTERNAL_WEBHOOK",
+    "execution_order_id": null,
+    "ledger_entry_id": null,
+    "blocking_reasons_json": "[\"[RiskGuard · 单标的最高仓位占比] 成交后 600519.SH 仓位将达 22.80%，超过上限 20.00%。\", \"[18-Law Gate] 拒绝追高杀跌: 入场价偏离最新收盘 +477.31 ATR，超过不追价上限 +1.0 ATR。\"]",
+    "risk_guard_json": "{\"allowed\": false, \"verdict\": \"NO_GO\", \"size_multiplier\": 1.0, \"summary\": \"风控拦截（1 项未通过）：成交后 600519.SH 仓位将达 22.80%，超过上限 20.00%。\"}",
+    "note": "TradingView PINE_ENTRY_BREAKOUT (1d)",
+    "received_at": "2026-12-07 07:40:22.458362"
+   },
+   {
+    "id": 5,
+    "dedupe_key": "tv:2026-12-07:NVDA:1d:PINE_ENTRY_BREAKOUT:sim-fbf8677411",
+    "raw_symbol": "NASDAQ:NVDA",
+    "canonical_symbol": "NVDA",
+    "interval": "1d",
+    "signal_type": "PINE_ENTRY_BREAKOUT",
+    "direction": "LONG",
+    "verdict": "GO_SMALLER",
+    "status": "PENDING_CONFIRM",
+    "execution_policy": "HUMAN_CONFIRM_REQUIRED",
+    "auto_executed": 0,
+    "source_mode": "LOCAL_SIMULATION",
+    "execution_order_id": 4,
+    "ledger_entry_id": 4,
+    "blocking_reasons_json": "[]",
+    "risk_guard_json": "{\"allowed\": true, \"verdict\": \"GO\", \"size_multiplier\": 1.0, \"summary\": \"硬风控校验全部通过，当前为半自动模式，已进入「待人工确认」队列。\"}",
+    "note": "TradingView PINE_ENTRY_BREAKOUT (1d)",
+    "received_at": "2026-12-07 07:40:22.468128"
+   }
+  ],
+  "duplicate_dedupe_keys": [],
+  "columns": [
+   "id",
+   "dedupe_key",
+   "raw_symbol",
+   "canonical_symbol",
+   "market",
+   "interval",
+   "signal_type",
+   "direction",
+   "trigger_price",
+   "stop_loss_price",
+   "target_1_price",
+   "target_2_price",
+   "verdict",
+   "status",
+   "execution_policy",
+   "auto_executed",
+   "source_mode",
+   "execution_order_id",
+   "ledger_entry_id",
+   "blocking_reasons_json",
+   "risk_guard_json",
+   "veto_json",
+   "laws_json",
+   "trade_plan_json",
+   "note",
+   "received_at"
+  ],
+  "anchors": {
+   "verify_webhook_secret": {
+    "file": "services/tv_webhook.py",
+    "line": 449,
+    "snippet": "# ---------------------------------------------------------------------------\n\n\ndef verify_webhook_secret(provided_secret: Optional[str]) -> None:\n    \"\"\"Verify incoming `webhook_secret` in constant time; fail closed when unconfigured.\"\"\"\n    expected, _src, _ts = resolve_webhook_secret()\n    if not expected:",
+    "found": true
+   },
+   "dedupe_key_build": {
+    "file": "services/tv_webhook.py",
+    "line": 862,
+    "snippet": "    else:\n        bar_bucket = f\"{trigger_day}-{px:.4f}\"\n\n    dedupe_key = f\"tv:{trigger_day}:{canonical}:{interval}:{sig_type}:{bar_bucket}\"[:155]\n\n    # Idempotency check BEFORE running heavy evaluation or recording ledger entries\n    db = SessionLocal()",
+    "found": true
+   },
+   "ingest": {
+    "file": "services/tv_webhook.py",
+    "line": 797,
+    "snippet": "    }\n\n\ndef ingest_tradingview_webhook(\n    payload: Dict[str, Any],\n    *,\n    is_admin_simulation: bool = False,",
+    "found": true
+   },
+   "price_freshness_gate": {
+    "file": "services/tv_webhook.py",
+    "line": 548,
+    "snippet": "    max_age = int(_PRICE_MAX_AGE_MINUTES.get(str(interval or \"\").lower(), 1560))\n    if age_minutes > max_age:\n        issues.append(\n            f\"PRICE_STALE: 报价更新于 {int(age_minutes)} 分钟前，超过 {interval} 周期 {max_age} 分钟上限。\"\n        )\n    return issues\n",
+    "found": true
+   },
+   "route": {
+    "file": "api/signals.py",
+    "line": 1068,
+    "snippet": "    response_model=WebhookIngestResponse,\n    response_model_exclude_unset=True,\n)\ndef api_ingest_tradingview_webhook(payload: Dict[str, Any] = Body(...)):\n    \"\"\"Receive an external TradingView Pine v6 webhook alert.\n\n    Authenticates via constant-time `hmac.compare_digest` on `payload[\"webhook_secret\"]`,",
+    "found": true
+   }
+  }
+ },
+ "resend": {
+  "service_connections": [
+   {
+    "id": 1,
+    "owner_scope": "cloud_owner",
+    "provider": "twelvedata",
+    "status": "UNCONFIGURED",
+    "masked_hint": null,
+    "last_verified_at": null,
+    "last_used_at": "2026-12-07 07:39:27.835304",
+    "last_error": null
+   },
+   {
+    "id": 2,
+    "owner_scope": "cloud_owner",
+    "provider": "llm",
+    "status": "UNCONFIGURED",
+    "masked_hint": null,
+    "last_verified_at": null,
+    "last_used_at": null,
+    "last_error": null
+   },
+   {
+    "id": 3,
+    "owner_scope": "cloud_owner",
+    "provider": "resend",
+    "status": "UNCONFIGURED",
+    "masked_hint": null,
+    "last_verified_at": null,
+    "last_used_at": "2026-12-07 07:40:26.060151",
+    "last_error": null
+   },
+   {
+    "id": 4,
+    "owner_scope": "cloud_owner",
+    "provider": "tradingview",
+    "status": "UNCONFIGURED",
+    "masked_hint": null,
+    "last_verified_at": null,
+    "last_used_at": null,
+    "last_error": null
+   },
+   {
+    "id": 5,
+    "owner_scope": "cloud_owner",
+    "provider": "crypto_public",
+    "status": "VERIFIED",
+    "masked_hint": null,
+    "last_verified_at": "2026-12-09 10:58:03.362686",
+    "last_used_at": null,
+    "last_error": null
+   }
+  ],
+  "daily_report_deliveries": [
+   {
+    "id": 10,
+    "report_date": "2026-12-09",
+    "kind": "SCHEDULED",
+    "channel": "email",
+    "provider": null,
+    "status": "NOT_CONFIGURED",
+    "attempts": 3,
+    "provider_message_id": null,
+    "error_detail": "未配置邮件服务（优先配置 RESEND_API_KEY，发件人可留空自动用 onboarding@resend.dev；或配置 SMTP）",
+    "trigger": "scheduler",
+    "claimed_at": "2026-12-09 00:38:50.548595",
+    "sent_at": null,
+    "updated_at": "2026-12-09 00:38:50.554616"
+   },
+   {
+    "id": 9,
+    "report_date": "2026-12-08",
+    "kind": "SCHEDULED",
+    "channel": "email",
+    "provider": null,
+    "status": "NOT_CONFIGURED",
+    "attempts": 17,
+    "provider_message_id": null,
+    "error_detail": "未配置邮件服务（优先配置 RESEND_API_KEY，发件人可留空自动用 onboarding@resend.dev；或配置 SMTP）",
+    "trigger": "scheduler",
+    "claimed_at": "2026-12-08 15:53:35.004502",
+    "sent_at": null,
+    "updated_at": "2026-12-08 15:53:35.011638"
+   },
+   {
+    "id": 8,
+    "report_date": "2026-11-22",
+    "kind": "SCHEDULED",
+    "channel": "email",
+    "provider": "resend",
+    "status": "SENT",
+    "attempts": 1,
+    "provider_message_id": "msg_sched_0800",
+    "error_detail": null,
+    "trigger": "scheduler",
+    "claimed_at": "2026-11-22 00:02:00.000000",
+    "sent_at": "2026-12-07 07:40:26.060701",
+    "updated_at": "2026-12-07 07:40:26.060761"
+   },
+   {
+    "id": 7,
+    "report_date": "2026-11-25",
+    "kind": "SCHEDULED",
+    "channel": "email",
+    "provider": "resend",
+    "status": "SENT",
+    "attempts": 1,
+    "provider_message_id": "msg_recovered_1",
+    "error_detail": null,
+    "trigger": "api",
+    "claimed_at": "2026-12-07 07:40:24.223729",
+    "sent_at": "2026-12-07 07:40:26.042550",
+    "updated_at": "2026-12-07 07:40:26.042655"
+   },
+   {
+    "id": 6,
+    "report_date": "2026-11-26",
+    "kind": "TEST",
+    "channel": "email",
+    "provider": "resend",
+    "status": "SENT",
+    "attempts": 1,
+    "provider_message_id": "msg_recovered_1",
+    "error_detail": null,
+    "trigger": "api_test",
+    "claimed_at": "2026-12-07 07:40:24.215590",
+    "sent_at": "2026-12-07 07:40:24.216723",
+    "updated_at": "2026-12-07 07:40:24.216925"
+   },
+   {
+    "id": 5,
+    "report_date": "2026-11-26",
+    "kind": "SCHEDULED",
+    "channel": "email",
+    "provider": "resend",
+    "status": "SENT",
+    "attempts": 4,
+    "provider_message_id": "msg_recovered_1",
+    "error_detail": null,
+    "trigger": "api",
+    "claimed_at": "2026-12-07 07:40:24.204512",
+    "sent_at": "2026-12-07 07:40:24.205450",
+    "updated_at": "2026-12-07 07:40:24.205572"
+   }
+  ],
+  "delivery_status_counts": [
+   {
+    "status": "NOT_CONFIGURED",
+    "c": 2
+   },
+   {
+    "status": "SENT",
+    "c": 4
+   }
+  ],
+  "provider_webhook_events_count": 0,
+  "notification_deliveries_count": 0,
+  "anchors": {
+   "resend_endpoint": {
+    "file": "sentinel/email_providers.py",
+    "line": 29,
+    "snippet": "\nlogger = logging.getLogger(__name__)\n\nRESEND_ENDPOINT = \"https://api.resend.com/emails\"\n_EMAIL_RE = re.compile(r\"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$\")\n_URL_RE = re.compile(r\"https?://\\S+\", re.IGNORECASE)\n_SECRET_RE = re.compile(r\"(re_[A-Za-z0-9_]{6,}|Bearer\\s+\\S+|password=\\S+|token=\\S+|key=\\S+)\", re.IGNORECASE)",
+    "found": true
+   },
+   "resend_configured": {
+    "file": "sentinel/email_providers.py",
+    "line": 236,
+    "snippet": "    return vault_from or DEFAULT_RESEND_FROM\n\n\ndef _resend_configured() -> bool:\n    \"\"\"Resend is active as soon as RESEND_API_KEY (env or encrypted vault) is provided.\"\"\"\n    return bool(_resolve_resend_api_key())\n",
+    "found": true
+   },
+   "delivery_ledger": {
+    "file": "sentinel/email_providers.py",
+    "line": 35,
+    "snippet": "_SECRET_RE = re.compile(r\"(re_[A-Za-z0-9_]{6,}|Bearer\\s+\\S+|password=\\S+|token=\\S+|key=\\S+)\", re.IGNORECASE)\n\n\ndef sanitize_provider_error(raw: Any, limit: int = 480) -> str:\n    text = str(raw or \"\")\n    text = _URL_RE.sub(\"[URL]\", text)\n    text = _SECRET_RE.sub(\"[REDACTED]\", text)",
+    "found": true
+   },
+   "webhook_route": {
+    "file": "api/settings_connections.py",
+    "line": 491,
+    "snippet": "        )\n\n\n@router.post(\"/api/webhooks/resend\", response_model=ResendWebhookOut)\nasync def receive_resend_delivery_webhook(request: Request):\n    \"\"\"Receive Resend delivery receipts (svix-signed) and advance the delivery ledger.\n",
+    "found": true
+   },
+   "webhook_signature": {
+    "file": "api/settings_connections.py",
+    "line": 442,
+    "snippet": "    return base64.b64decode(raw)\n\n\ndef _verify_resend_signature(\n    raw_body: bytes,\n    *,\n    svix_id: str,",
+    "found": true
+   },
+   "report_delivery": {
+    "file": "services/report_delivery.py",
+    "line": 62,
+    "snippet": "_TIME_RE = re.compile(r\"^([01]\\d|2[0-3]):([0-5]\\d)$\")\n\n\ndef SessionLocal():\n    \"\"\"Dynamic proxy to database.SessionLocal() so engine rebinds always apply.\"\"\"\n    return database.SessionLocal()\n",
+    "found": true
+   }
+  }
+ },
+ "reports": {
+  "daily_briefs": [
+   {
+    "id": 11,
+    "date_str": "2026-12-09",
+    "l1_count": 6,
+    "l2_count": 0,
+    "l3_count": 18,
+    "calendar_mode": "exchange_calendars",
+    "created_at": "2026-12-08 23:55:56.955200"
+   },
+   {
+    "id": 10,
+    "date_str": "2026-12-08",
+    "l1_count": 9,
+    "l2_count": 0,
+    "l3_count": 15,
+    "calendar_mode": "exchange_calendars",
+    "created_at": "2026-12-08 13:03:11.828250"
+   },
+   {
+    "id": 9,
+    "date_str": "2026-11-22",
+    "l1_count": 0,
+    "l2_count": 0,
+    "l3_count": 0,
+    "calendar_mode": null,
+    "created_at": "2026-12-07 07:40:26.049817"
+   },
+   {
+    "id": 8,
+    "date_str": "2026-11-25",
+    "l1_count": 0,
+    "l2_count": 0,
+    "l3_count": 0,
+    "calendar_mode": null,
+    "created_at": "2026-12-07 07:40:24.218688"
+   },
+   {
+    "id": 7,
+    "date_str": "2026-11-26",
+    "l1_count": 0,
+    "l2_count": 0,
+    "l3_count": 0,
+    "calendar_mode": null,
+    "created_at": "2026-12-07 07:40:24.193793"
+   },
+   {
+    "id": 2,
+    "date_str": "2026-11-24",
+    "l1_count": 0,
+    "l2_count": 0,
+    "l3_count": 2,
+    "calendar_mode": "exchange_calendars",
+    "created_at": "2026-12-07 00:30:00.857462"
+   },
+   {
+    "id": 1,
+    "date_str": "2026-11-27",
+    "l1_count": 0,
+    "l2_count": 0,
+    "l3_count": 3,
+    "calendar_mode": "exchange_calendars",
+    "created_at": "2026-12-07 00:30:00.749798"
+   }
+  ],
+  "daily_briefs_count": 7,
+  "weekly_digests": [
+   {
+    "id": 1,
+    "period_key": "2026-W50",
+    "week_start": "2026-12-07",
+    "week_end": "2026-12-13",
+    "len": 1908,
+    "created_at": "2026-12-07 07:40:23.773201"
+   }
+  ],
+  "weekly_summary_keys": [
+   "period_key",
+   "week_start",
+   "week_end",
+   "portfolio_fx",
+   "journal",
+   "signals",
+   "shadow",
+   "forward_risk"
+  ],
+  "anchors": {
+   "daily_report": {
+    "file": "decision/daily_report.py",
+    "line": 1358,
+    "snippet": "    return \"\\n\".join(lines)\n\n\ndef generate_daily_report(\n    *,\n    universe: Optional[Sequence[str]] = None,\n    markets: Optional[Sequence[str]] = None,",
+    "found": true
+   },
+   "watchlist_changes": {
+    "file": "decision/daily_report.py",
+    "line": 546,
+    "snippet": "    }\n\n\ndef _compute_watchlist_changes(\n    date_bjt: str,\n    evaluated_map: Dict[str, str],\n    now_utc: datetime,",
+    "found": true
+   },
+   "holdings_risk": {
+    "file": "decision/daily_report.py",
+    "line": 629,
+    "snippet": "    now_bjt = _fmt_bjt(now_utc)\n    holdings = _load_holding_map() or {}\n    if not holdings:\n        return [], \"当前账户暂无记录在册的持仓。\"\n\n    risks_out: List[Dict[str, Any]] = []\n    for sym, h in holdings.items():",
+    "found": true
+   },
+   "shadow_section": {
+    "file": "decision/daily_report.py",
+    "line": 785,
+    "snippet": "    now_bjt = _fmt_bjt(now_utc)\n    sources: List[str] = []\n\n    shadow_info = {\n        \"total_sessions\": 0,\n        \"running_count\": 0,\n        \"killed_count\": 0,",
+    "found": true
+   },
+   "v5_deployments_section": {
+    "file": "decision/daily_report.py",
+    "line": 996,
+    "snippet": "        pass\n\n    # Unified V5.3 Authoritative Formal Signal Ledger & Virtual Accounts (Manual Ch. 11 & 12)\n    v5_deployments_info: Dict[str, Any] = {\n        \"running_count\": 0,\n        \"guardian_alert_count\": 0,\n        \"formal_active_count\": 0,",
+    "found": true
+   },
+   "weekly_generator": {
+    "file": "decision/weekly_digest.py",
+    "line": 666,
+    "snippet": "    return \"\\n\".join(lines)\n\n\nclass WeeklyDigestGenerator:\n    \"\"\"Idempotent ISO-week executive attribution digest builder & cache manager.\"\"\"\n\n    @classmethod",
+    "found": true
+   },
+   "weekly_account_source": {
+    "file": "decision/weekly_digest.py",
+    "line": 26,
+    "snippet": "from database import Base, SessionLocal, _schema_lock, engine, ensure_default_account, ensure_trading_tables\nfrom models.market import FundamentalSnapshotRecord\nfrom models.signal import WeeklyDigest\nfrom models.trade import PortfolioHolding, SimulatedAccount\nfrom runtime_config import get_runtime_config\nfrom sentinel.dispatcher import dispatcher\nfrom services.fx_rates import (",
+    "found": true
+   },
+   "weekly_push": {
+    "file": "decision/weekly_digest.py",
+    "line": 830,
+    "snippet": "        }\n\n\ndef push_weekly_digest(\n    *,\n    base_currency: str = \"CNY\",\n    channels: Optional[List[str]] = None,",
+    "found": true
+   }
+  }
+ },
+ "independent_ledger_verifier": {
+  "exit_code": 0,
+  "result": {
+   "ok": true,
+   "deployments": 10,
+   "fail_count": 0,
+   "warn_count": 3,
+   "checks": [
+    {
+     "level": "WARN",
+     "deployment_id": 3,
+     "code": "SIGNAL_ACTIVE_PAST_VALIDITY",
+     "message": "信号 35 已过有效期 2026-12-10 仍为 ACTIVE（等待下一次 step 标记过期）"
+    },
+    {
+     "level": "WARN",
+     "deployment_id": 10,
+     "code": "SIGNAL_ACTIVE_PAST_VALIDITY",
+     "message": "信号 109 已过有效期 2026-12-10 仍为 ACTIVE（等待下一次 step 标记过期）"
+    },
+    {
+     "level": "WARN",
+     "deployment_id": 10,
+     "code": "SIGNAL_ACTIVE_PAST_VALIDITY",
+     "message": "信号 110 已过有效期 2026-12-10 仍为 ACTIVE（等待下一次 step 标记过期）"
+    }
+   ]
+  },
+  "stderr_tail": ""
+ }
+}

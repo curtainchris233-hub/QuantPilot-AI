@@ -254,7 +254,7 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
         "target_1": round(last_px + 15.0, 2),
         "target_2": round(last_px + 24.0, 2),
         "p_win": 0.64,
-        "bar_time": 1764201600000,
+        "bar_time": int(datetime.now(timezone.utc).timestamp() * 1000),
     }
     r_ok = client.post("/api/signals/webhook/tradingview", json=valid_payload)
     assert r_ok.status_code == 200
@@ -298,7 +298,7 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
         "stop_loss": 360.0,  # risk = 40
         "target_1": 404.0,  # reward = 4 (0.1 R:R -> negative EV!)
         "p_win": 0.42,
-        "bar_time": 1764205200000,
+        "bar_time": int((datetime.now(timezone.utc).timestamp() - 3600) * 1000),
     }
     r_nogo = client.post("/api/signals/webhook/tradingview", json=bad_rr_payload)
     assert r_nogo.status_code == 200
@@ -352,7 +352,7 @@ def test_webhook_auth_idempotency_3_gates_and_zero_auto_execution(monkeypatch):
             "stop_loss": 1450.0,
             "target_1": 1680.0,
             "p_win": 0.65,
-            "bar_time": 1764288000000,
+            "bar_time": int((datetime.now(timezone.utc).timestamp() - 7200) * 1000),
         },
     )
     assert r_ext_via_bff.status_code == 200

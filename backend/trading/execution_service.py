@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Generator, List, Optional
 
 import httpx
-from sqlalchemy import func, text as sa_text
+from sqlalchemy import func, inspect as sa_inspect, text as sa_text
 from sqlalchemy.exc import IntegrityError
 
 import database
@@ -108,6 +108,16 @@ def ensure_trading_tables(target_engine=None) -> None:
             bind=eng,
             tables=[ExecutionFill.__table__, ExecutorLease.__table__],
         )
+        # S3-C1 migration: existing DBs (real lake) predate the orphan isolation column.
+        try:
+            insp = sa_inspect(eng)
+            if "execution_fills" in insp.get_table_names():
+                cols = {c["name"] for c in insp.get_columns("execution_fills")}
+                if "orphan_reason" not in cols:
+                    with eng.begin() as conn:
+                        conn.execute(sa_text("ALTER TABLE execution_fills ADD COLUMN orphan_reason VARCHAR(64)"))
+        except Exception:  # pragma: no cover - non-fatal; queries keep working without the marker
+            logger.warning("execution_fills.orphan_reason migration skipped", exc_info=True)
         if target_engine is None:
             _oms_m4_ready_engine_id = id(eng)
 
@@ -606,13 +616,133 @@ def record_execution_fills(
     }
 
 
+def _fill_to_dict(row: ExecutionFill) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "order_id": row.order_id,
+        "account_id": row.account_id,
+        "broker": row.broker,
+        "client_order_id": row.client_order_id,
+        "broker_order_id": row.broker_order_id,
+        "venue_fill_id": row.venue_fill_id,
+        "symbol": row.symbol,
+        "side": row.side,
+        "fill_qty": float(row.fill_qty),
+        "fill_price": float(row.fill_price),
+        "fee": float(row.fee or 0.0),
+        "fee_currency": row.fee_currency,
+        "filled_at": _iso_utc(row.filled_at),
+        "created_at": _iso_utc(row.created_at),
+        "orphan_reason": row.orphan_reason,
+    }
+
+
+def reconcile_execution_fills(*, apply: bool = True) -> Dict[str, Any]:
+    """S3-C1: repair fill→order references or explicitly isolate orphan fills.
+
+    - valid: fill.order_id resolves to an ExecutionOrder with the same account/symbol;
+    - repaired: order found by client_order_id/broker_order_id, fill.order_id fixed;
+    - orphan: no resolvable order -> `orphan_reason='ORDER_MISSING'` (never counted as a valid fill).
+
+    Historical rows are never deleted. `apply=False` performs a dry-run.
+    """
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        orders = db.query(ExecutionOrder).all()
+        by_id = {int(o.id): o for o in orders}
+        by_client = {str(o.client_order_id): o for o in orders if o.client_order_id}
+        by_broker = {str(o.broker_order_id): o for o in orders if o.broker_order_id}
+        fills = db.query(ExecutionFill).all()
+        stats = {"total": len(fills), "valid": 0, "repaired": 0, "orphans": 0, "cleared": 0}
+        orphan_ids: List[int] = []
+        for fill in fills:
+            order = by_id.get(int(fill.order_id))
+            if order is None and fill.client_order_id:
+                order = by_client.get(str(fill.client_order_id))
+            if order is None and fill.broker_order_id:
+                order = by_broker.get(str(fill.broker_order_id))
+            same_book = (
+                order is not None
+                and int(order.account_id) == int(fill.account_id)
+                and str(order.symbol or "").upper() == str(fill.symbol or "").upper()
+            )
+            if same_book:
+                if int(fill.order_id) != int(order.id):
+                    fill.order_id = int(order.id)
+                    stats["repaired"] += 1
+                if fill.orphan_reason is not None:
+                    fill.orphan_reason = None
+                    stats["cleared"] += 1
+                stats["valid"] += 1
+            else:
+                fill.orphan_reason = fill.orphan_reason or "ORDER_MISSING"
+                stats["orphans"] += 1
+                orphan_ids.append(int(fill.id))
+        if apply:
+            db.commit()
+        else:
+            db.rollback()
+        return {
+            **stats,
+            "applied": bool(apply),
+            "orphan_ids": orphan_ids,
+            "note_zh": "孤儿成交只做显式隔离（orphan_reason），不删除历史；查询/报表默认排除。",
+        }
+    finally:
+        db.close()
+
+
+def verify_execution_referential_integrity() -> Dict[str, Any]:
+    """Read-only integrity check for fill→order→account and position→account references."""
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        issues: List[Dict[str, Any]] = []
+        valid_orders = {int(o.id) for o in db.query(ExecutionOrder.id).all()}
+        account_ids = {int(a.id) for a in db.query(BrokerAccount.id).all()}
+        isolated_orphans = 0
+        for fill in db.query(ExecutionFill).all():
+            if int(fill.order_id) not in valid_orders:
+                if fill.orphan_reason:
+                    # Explicitly isolated historical fill: not a live integrity violation.
+                    isolated_orphans += 1
+                else:
+                    issues.append({"kind": "FILL_ORDER_MISSING", "fill_id": int(fill.id), "order_id": int(fill.order_id)})
+            if int(fill.account_id) not in account_ids:
+                issues.append({"kind": "FILL_ACCOUNT_MISSING", "fill_id": int(fill.id), "account_id": int(fill.account_id)})
+        for order in db.query(ExecutionOrder).all():
+            if int(order.account_id) not in account_ids:
+                issues.append({"kind": "ORDER_ACCOUNT_MISSING", "order_id": int(order.id), "account_id": int(order.account_id)})
+        for pos in db.query(StrategyPosition).all():
+            if int(pos.account_id) not in account_ids:
+                issues.append({"kind": "POSITION_ACCOUNT_MISSING", "position_id": int(pos.id), "account_id": int(pos.account_id)})
+        orphan_marked = db.query(ExecutionFill).filter(ExecutionFill.orphan_reason.is_not(None)).count()
+        return {
+            "ok": not issues,
+            "issue_count": len(issues),
+            "issues": issues[:50],
+            "orphan_marked_count": int(orphan_marked),
+            "isolated_orphan_count": int(isolated_orphans),
+            "counts": {
+                "orders": len(valid_orders),
+                "fills": db.query(ExecutionFill).count(),
+                "accounts": len(account_ids),
+                "positions": db.query(StrategyPosition).count(),
+            },
+        }
+    finally:
+        db.close()
+
+
 def list_execution_fills(
     *,
     account_id: Optional[int] = None,
     order_id: Optional[int] = None,
     limit: int = 100,
+    include_orphans: bool = False,
 ) -> Dict[str, Any]:
-    """List deduplicated `ExecutionFill` records for audit and reconciliation inspection."""
+    """List deduplicated `ExecutionFill` records; orphan fills are excluded by default (S3-C1)."""
     ensure_trading_tables()
     db = SessionLocal()
     try:
@@ -621,28 +751,21 @@ def list_execution_fills(
             q = q.filter(ExecutionFill.account_id == int(account_id))
         if order_id is not None:
             q = q.filter(ExecutionFill.order_id == int(order_id))
+        if not include_orphans:
+            q = q.filter(ExecutionFill.orphan_reason.is_(None))
         rows = q.order_by(ExecutionFill.id.desc()).limit(max(1, min(int(limit or 100), 500))).all()
-        items = [
-            {
-                "id": r.id,
-                "order_id": r.order_id,
-                "account_id": r.account_id,
-                "broker": r.broker,
-                "client_order_id": r.client_order_id,
-                "broker_order_id": r.broker_order_id,
-                "venue_fill_id": r.venue_fill_id,
-                "symbol": r.symbol,
-                "side": r.side,
-                "fill_qty": float(r.fill_qty),
-                "fill_price": float(r.fill_price),
-                "fee": float(r.fee or 0.0),
-                "fee_currency": r.fee_currency,
-                "filled_at": _iso_utc(r.filled_at),
-                "created_at": _iso_utc(r.created_at),
-            }
-            for r in rows
-        ]
-        return {"count": len(items), "items": items}
+        items = [_fill_to_dict(r) for r in rows]
+        orphan_q = db.query(ExecutionFill).filter(ExecutionFill.orphan_reason.is_not(None))
+        orphan_count = int(orphan_q.count())
+        orphans = [_fill_to_dict(r) for r in orphan_q.order_by(ExecutionFill.id.desc()).limit(50).all()] if include_orphans else []
+        return {
+            "count": len(items),
+            "items": items,
+            "valid_count": int(db.query(ExecutionFill).filter(ExecutionFill.orphan_reason.is_(None)).count()),
+            "orphan_count": orphan_count,
+            "orphans": orphans,
+            "include_orphans": bool(include_orphans),
+        }
     finally:
         db.close()
 
@@ -1059,7 +1182,12 @@ def list_broker_accounts() -> Dict[str, Any]:
     try:
         if not read_only_guard:
             _ensure_defaults(db)
-        accounts = db.query(BrokerAccount).order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc()).all()
+        accounts = (
+            db.query(BrokerAccount)
+            .filter(BrokerAccount.status != "ARCHIVED")
+            .order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc())
+            .all()
+        )
         acct_ids = [acct.id for acct in accounts]
         latest_snap_by_acct: Dict[int, AccountSnapshot] = {}
         if acct_ids:
@@ -1242,10 +1370,17 @@ def delete_broker_account(account_id: int) -> Dict[str, Any]:
             raise LookupError("账户不存在。")
         if acct.broker == "local_paper" or acct.is_default:
             raise ValueError("内置本地模拟盘不可删除。")
-        db.query(AccountSnapshot).filter_by(account_id=acct.id).delete()
-        db.delete(acct)
+        # S3-C1: never delete order/fill/position history. Archive the account instead, so
+        # fills keep a resolvable order and account reference (no new orphans).
+        acct.status = "ARCHIVED"
+        acct.is_default = False
         db.commit()
-        return {"deleted": True, "account_id": account_id}
+        return {
+            "deleted": True,
+            "account_id": account_id,
+            "archived": True,
+            "note_zh": "账户已归档（历史订单/成交/快照保留只读，不产生新孤儿）。",
+        }
     except Exception:
         db.rollback()
         raise
@@ -1327,7 +1462,12 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
     db = SessionLocal()
     try:
         _ensure_defaults(db)
-        accounts = db.query(BrokerAccount).order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc()).all()
+        accounts = (
+            db.query(BrokerAccount)
+            .filter(BrokerAccount.status != "ARCHIVED")
+            .order_by(BrokerAccount.is_default.desc(), BrokerAccount.id.asc())
+            .all()
+        )
         totals_by_currency: Dict[str, Dict[str, float]] = {}
         all_positions: List[Dict[str, Any]] = []
         account_cards: List[Dict[str, Any]] = []
@@ -1402,9 +1542,51 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
 
         pending_confirm_count = db.query(ExecutionOrder).filter_by(status="PENDING_CONFIRM").count()
         policy = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
+        from services.deployment_ledger import (
+            DEPLOYMENT_LEDGER_SOURCE,
+            LEGACY_SIMULATED_ACCOUNT_SOURCE,
+            get_fleet_ledger,
+        )
+
+        fleet = get_fleet_ledger(db=db)
+        legacy_broker_totals = totals_by_currency
+        if fleet.get("available"):
+            # S3-C1: portfolio headline is the deployment virtual ledger; broker/legacy totals
+            # stay available as an explicitly labelled read-only historical section.
+            totals_by_currency = {
+                ccy: {
+                    "total_equity": round(float(v.get("equity") or 0.0), 4),
+                    "available_cash": round(float(v.get("cash") or 0.0), 4),
+                    "holdings_value": round(float(v.get("holdings_value") or 0.0), 4),
+                    "unrealized_pnl": round(float(v.get("unrealized_pnl") or 0.0), 4),
+                }
+                for ccy, v in (fleet.get("views") or {}).items()
+            }
 
         return {
             "as_of": datetime.now(timezone.utc).isoformat(),
+            "deployment_ledger": fleet,
+            "ledger_primary": DEPLOYMENT_LEDGER_SOURCE if fleet.get("available") else LEGACY_SIMULATED_ACCOUNT_SOURCE,
+            "legacy_simulated_account": fleet.get("legacy_simulated_account"),
+            "shadow_fleet": {
+                "ledger_source": DEPLOYMENT_LEDGER_SOURCE if fleet.get("available") else LEGACY_SIMULATED_ACCOUNT_SOURCE,
+                "fleet_count": int(fleet.get("deployments_count") or 0) if fleet.get("available") else 0,
+                "running_count": int(fleet.get("running_count") or 0) if fleet.get("available") else 0,
+                "total_equity_cny": (fleet.get("views") or {}).get("CNY", {}).get("equity") if fleet.get("available") else None,
+                "filled_trades": int((fleet.get("orders") or {}).get("filled_total") or 0) if fleet.get("available") else 0,
+                "fx_quality": fleet.get("fx_quality"),
+                "note_zh": "与部署虚拟账本同一 FX 快照；无部署时不展示旧 fallback NAV。" if fleet.get("available") else "旧 fallback 口径，非统一账本，不展示 NAV。",
+            },
+            "broker_ledger": {
+                "status": "LEGACY_READONLY" if fleet.get("available") else "ACTIVE_PRIMARY",
+                "accounts_count": len(account_cards),
+                "totals_by_currency": legacy_broker_totals,
+                "note_zh": (
+                    "券商模拟账户/legacy SimulatedAccount 为历史只读；组合总览已切换到部署虚拟盘统一账本。"
+                    if fleet.get("available")
+                    else "未发现部署虚拟盘，本次组合总览暂用券商模拟账户账本（legacy 口径）。"
+                ),
+            },
             "accounts_count": len(account_cards),
             "available_accounts_count": available_accounts_count,
             "unavailable_accounts_count": len(account_cards) - available_accounts_count,

@@ -884,8 +884,17 @@ def test_t2_f08_04_duplicate_and_out_of_order_upstream_bars_deduplicated_and_sor
     assert snap.status_code == 200, snap.text
     ret_bars = snap.json()["bars"]
     dates = [str(b.get("session_date") or b.get("date"))[:10] for b in ret_bars]
+    expected_dates = sorted({str(b.get("date"))[:10] for b in with_gap})
+    # Dedupe + sort + no fabricated gap fill. S3-E B1: a single currently-forming last
+    # daily bar may be dropped from the served series; that is the only allowed omission.
     assert dates == sorted(set(dates))
-    assert len(ret_bars) == len(with_gap), "Suspension gap dates must not be filled with fabricated candles"
+    assert set(dates) <= set(expected_dates)
+    assert len(dates) in (len(expected_dates), len(expected_dates) - 1)
+    if len(dates) == len(expected_dates) - 1:
+        assert dates == expected_dates[:-1]
+        assert snap.json()["admission"]["partial_last_bar_dropped"] is True
+    else:
+        assert dates == expected_dates
 
 
 @pytest.mark.tier2

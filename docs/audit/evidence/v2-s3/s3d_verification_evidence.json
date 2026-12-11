@@ -1,0 +1,481 @@
+{
+  "generated_at_utc": "2026-12-11T15:09:08.217033+00:00",
+  "db_sha256": "bce0d06e67cd56fdeb9da7e86b305cf1483666d2bfb4668d580a23ad5dcc5e30",
+  "ledger": {
+    "deployments": 10,
+    "failed_deployments": 0,
+    "rows": [
+      {
+        "deployment_id": 1,
+        "name": "美股机构买盘吸收与高效趋势（五维主力）",
+        "currency": "USD",
+        "calc_cash": 1569.01,
+        "stored_cash": 1569.01,
+        "calc_equity": 100211.01,
+        "stored_equity": 100211.01,
+        "positions": 3,
+        "filled": 5,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 2,
+        "name": "美股波动压缩与流动性扩张凸性突破",
+        "currency": "USD",
+        "calc_cash": 2380.17,
+        "stored_cash": 2380.17,
+        "calc_equity": 100354.12,
+        "stored_equity": 100354.12,
+        "positions": 9,
+        "filled": 20,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 3,
+        "name": "美股跨行业长牛缩量回踩与资金承接",
+        "currency": "USD",
+        "calc_cash": 1147.55,
+        "stored_cash": 1147.55,
+        "calc_equity": 96372.99,
+        "stored_equity": 96372.99,
+        "positions": 7,
+        "filled": 23,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 4,
+        "name": "美股跨资产市场状态与股债金双动量",
+        "currency": "USD",
+        "calc_cash": 321.58,
+        "stored_cash": 321.58,
+        "calc_equity": 97258.54,
+        "stored_equity": 97258.54,
+        "positions": 4,
+        "filled": 8,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 5,
+        "name": "美股催化定价不足与放量吸收漂移（PEAD）",
+        "currency": "USD",
+        "calc_cash": 71.0,
+        "stored_cash": 71.0,
+        "calc_equity": 100999.98,
+        "stored_equity": 100999.98,
+        "positions": 11,
+        "filled": 31,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 6,
+        "name": "美股多周期中枢筹码沉淀与结构共振",
+        "currency": "USD",
+        "calc_cash": 6771.32,
+        "stored_cash": 6771.32,
+        "calc_equity": 98048.28,
+        "stored_equity": 98048.28,
+        "positions": 7,
+        "filled": 26,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 7,
+        "name": "主流加密现货路径效率与右尾凸性趋势（7×24）",
+        "currency": "USD",
+        "calc_cash": 95439.99,
+        "stored_cash": 95439.99,
+        "calc_equity": 95439.99,
+        "stored_equity": 95439.99,
+        "positions": 2,
+        "filled": 4,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 8,
+        "name": "加密现货订单流吸收与冲击成本护盾（0× 现货）",
+        "currency": "USD",
+        "calc_cash": 100000.0,
+        "stored_cash": 100000.0,
+        "calc_equity": 100000.0,
+        "stored_equity": 100000.0,
+        "positions": 0,
+        "filled": 0,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 9,
+        "name": "港股核心龙头流动性改善与趋势双核",
+        "currency": "HKD",
+        "calc_cash": 577013.95,
+        "stored_cash": 577013.95,
+        "calc_equity": 577013.95,
+        "stored_equity": 577013.95,
+        "positions": 2,
+        "filled": 4,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 10,
+        "name": "A 股核心蓝筹资金吸收与稳健趋势",
+        "currency": "CNY",
+        "calc_cash": 346682.18,
+        "stored_cash": 346682.18,
+        "calc_equity": 533497.34,
+        "stored_equity": 533497.34,
+        "positions": 4,
+        "filled": 8,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      }
+    ]
+  },
+  "reports": {
+    "weekly_cny_nav": 6293690.4,
+    "independent_cny_nav": 6293690.37,
+    "weekly_shadow_fleet_cny_nav": 6744656.45,
+    "weekly_vs_independent_diff": 0.03,
+    "shadow_vs_independent_diff": 450966.08,
+    "weekly_holdings_count": 11,
+    "weekly_journal": {
+      "closed_roundtrips_total": 54,
+      "closed_roundtrips_7d": 14,
+      "realized": -101176.76
+    },
+    "weekly_legacy_strings": {
+      "1,332,500": false,
+      "200,000": false
+    },
+    "daily_brief_id": 12,
+    "daily_date": "2026-12-11",
+    "daily_no_holdings_legacy_text": false,
+    "daily_has_11_holdings": true,
+    "daily_has_legacy_numbers": false,
+    "daily_has_fleet_ledger": true
+  },
+  "orphans": {
+    "fills_total": 25,
+    "orphan_reason_counts": {
+      "ORDER_MISSING": 25
+    },
+    "fills_null_reason": 0,
+    "orders": 0,
+    "list_default": {
+      "count": 0,
+      "valid_count": 0,
+      "orphan_count": 25
+    },
+    "list_include_orphans": {
+      "count": 5,
+      "valid_count": 0,
+      "orphan_count": 25
+    },
+    "dry_reconcile": {
+      "total": 25,
+      "valid": 0,
+      "repaired": 0,
+      "orphans": 25,
+      "cleared": 0
+    },
+    "integrity": {
+      "ok": true,
+      "issue_count": 0,
+      "orphan_marked_count": 25,
+      "isolated_orphan_count": 25,
+      "counts": {
+        "orders": 0,
+        "fills": 25,
+        "accounts": 1,
+        "positions": 0
+      }
+    },
+    "deployment_refs": {
+      "virtual_orders_missing_signal": 0,
+      "positions_missing_deployment": 0,
+      "valuations_missing_deployment": 0
+    }
+  },
+  "risk": {
+    "baseline": {
+      "allowed": true,
+      "size_multiplier": 1.0,
+      "reason": "硬风控校验全部通过（10/10），允许执行。"
+    },
+    "equity_zero": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "reason": "账户有效净值不可用（<=0 或非有限值），RiskGuard 拒绝新开仓。"
+    },
+    "prices_unreliable": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "reason": "账户存在无法取得可信最新价格的持仓，净值不可信；仅允许减仓/平仓，禁止新开仓。"
+    },
+    "concentration_65pct": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "reason": "成交后 NVDA 仓位将达 65.00%，超过上限 40.00%。"
+    },
+    "drawdown_50pct": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "reason": "账户从历史峰值 100,211.01 回撤 50.11%，突破硬熔断线 10.00%，已自动触发全局 Kill-Switch！"
+    },
+    "sell_allowed": {
+      "allowed": true,
+      "size_multiplier": 1.0,
+      "reason": "closing_order_allowed"
+    }
+  },
+  "expiry": {
+    "job": {
+      "id": 69,
+      "status": "OK",
+      "summary_json": {
+        "scanned": 31,
+        "expired": 3,
+        "remaining_active": 28,
+        "by_market": {
+          "US": 1,
+          "CN": 2
+        },
+        "by_classification": {
+          "RESEARCH_OBSERVE": 3
+        },
+        "coverage_pct": 9.68,
+        "as_of_utc": "2026-12-11T14:39:04.121167+00:00",
+        "policy_zh": "按每条信号所属市场当地交易日判断 valid_until_date；过期即 EXPIRED，历史字段不重写（仅追加 expiry_sweep 明细）。"
+      }
+    },
+    "status_counts": {
+      "ACTIVE": 25,
+      "EXPIRED": 32,
+      "NEW": 3,
+      "REVOKED": 3,
+      "SUPERSEDED": 72
+    },
+    "overdue_active": 0,
+    "target_rows": [
+      {
+        "id": 35,
+        "symbol": "PLTR",
+        "classification": "RESEARCH_OBSERVE",
+        "opportunity_status": "EXPIRED",
+        "valid_until_date": "2026-12-10"
+      },
+      {
+        "id": 109,
+        "symbol": "600900.SH",
+        "classification": "RESEARCH_OBSERVE",
+        "opportunity_status": "EXPIRED",
+        "valid_until_date": "2026-12-10"
+      },
+      {
+        "id": 110,
+        "symbol": "688981.SH",
+        "classification": "RESEARCH_OBSERVE",
+        "opportunity_status": "EXPIRED",
+        "valid_until_date": "2026-12-10"
+      }
+    ]
+  },
+  "tv": {
+    "events": 5,
+    "ref_status_counts": {
+      "NO_ORDER": 3,
+      "ORDER_NOT_FOUND": 2
+    },
+    "historical_raw_null": 5,
+    "historical_bar_time_null": 5,
+    "bounded_raw": {
+      "len": 8000,
+      "secret_leaked": false,
+      "sha256_len": 64
+    },
+    "bar_time_checks": {
+      "future_10m": {
+        "accepted": false,
+        "error": "BAR_TIME_SKEW: bar_time 位于未来 600 秒，拒绝该外部信号。"
+      },
+      "old_2d": {
+        "accepted": false,
+        "error": "BAR_TIME_SKEW: bar_time 早于当前 172800 秒，超过 1560 分钟窗口，拒绝该外部信号。"
+      },
+      "ok_1h": {
+        "accepted": true,
+        "bar_time_utc": "2026-12-11T07:00:00+00:00",
+        "skew_seconds": 3600.0
+      }
+    },
+    "order_ref_999": [
+      null,
+      "ORDER_NOT_FOUND"
+    ],
+    "order_ref_none": [
+      null,
+      "NO_ORDER"
+    ]
+  },
+  "resend": {
+    "real_status_counts": {
+      "NOT_CONFIGURED": 2,
+      "SENT": 4
+    },
+    "real_notification_deliveries": 0,
+    "temp_transitions": [
+      {
+        "event": "accepted",
+        "result": {
+          "updated_rows": 0,
+          "skipped_regression": 1,
+          "target_status": "SENT",
+          "matched_rows": 1
+        },
+        "status": "SENT",
+        "error_detail": null
+      },
+      {
+        "event": "delivered",
+        "result": {
+          "updated_rows": 1,
+          "skipped_regression": 0,
+          "target_status": "DELIVERED",
+          "matched_rows": 1
+        },
+        "status": "DELIVERED",
+        "error_detail": null
+      },
+      {
+        "event": "delayed_accepted",
+        "result": {
+          "updated_rows": 0,
+          "skipped_regression": 1,
+          "target_status": "SENT",
+          "matched_rows": 1
+        },
+        "status": "DELIVERED",
+        "error_detail": null
+      },
+      {
+        "event": "bounced",
+        "result": {
+          "updated_rows": 1,
+          "skipped_regression": 0,
+          "target_status": "FAILED",
+          "matched_rows": 1
+        },
+        "status": "FAILED",
+        "error_detail": "RESEND_BOUNCED: provider receipt reported email.bounced"
+      }
+    ]
+  },
+  "history": {
+    "counts": {
+      "engine_deployments": 10,
+      "engine_virtual_orders": 135,
+      "engine_virtual_positions": 49,
+      "engine_formal_signals": 135,
+      "tv_webhook_events": 5,
+      "execution_fills": 25,
+      "execution_orders": 0,
+      "daily_report_deliveries": 6,
+      "daily_briefs": 8,
+      "weekly_digests": 1,
+      "simulated_account": 1
+    },
+    "daily_brief_ids": [
+      1,
+      2,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "signal_status_counts": {
+      "ACTIVE": 25,
+      "EXPIRED": 32,
+      "NEW": 3,
+      "REVOKED": 3,
+      "SUPERSEDED": 72
+    }
+  }
+}

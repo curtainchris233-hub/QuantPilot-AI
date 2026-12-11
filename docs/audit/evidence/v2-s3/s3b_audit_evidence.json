@@ -1,0 +1,569 @@
+{
+  "generated_at_utc": "2026-12-11T13:22:41.271740+00:00",
+  "db_sha256": "bcf1d9264bbd7bbe81736631fabfd381beb3a795ceabf67e2720a6b04a124c98",
+  "ledger": {
+    "deployments": 10,
+    "failed_deployments": 0,
+    "rows": [
+      {
+        "deployment_id": 1,
+        "name": "美股机构买盘吸收与高效趋势（五维主力）",
+        "orders": 5,
+        "filled_orders": 5,
+        "positions": 3,
+        "calc_cash": 1569.01,
+        "stored_cash": 1569.01,
+        "calc_equity": 100211.01,
+        "stored_equity": 100211.01,
+        "fees": 29.22,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 2,
+        "name": "美股波动压缩与流动性扩张凸性突破",
+        "orders": 20,
+        "filled_orders": 20,
+        "positions": 9,
+        "calc_cash": 2380.17,
+        "stored_cash": 2380.17,
+        "calc_equity": 100354.12,
+        "stored_equity": 100354.12,
+        "fees": 46.45,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 3,
+        "name": "美股跨行业长牛缩量回踩与资金承接",
+        "orders": 23,
+        "filled_orders": 23,
+        "positions": 7,
+        "calc_cash": 1147.55,
+        "stored_cash": 1147.55,
+        "calc_equity": 96372.99,
+        "stored_equity": 96372.99,
+        "fees": 54.52,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 4,
+        "name": "美股跨资产市场状态与股债金双动量",
+        "orders": 8,
+        "filled_orders": 8,
+        "positions": 4,
+        "calc_cash": 321.58,
+        "stored_cash": 321.58,
+        "calc_equity": 97258.54,
+        "stored_equity": 97258.54,
+        "fees": 50.64,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 5,
+        "name": "美股催化定价不足与放量吸收漂移（PEAD）",
+        "orders": 34,
+        "filled_orders": 31,
+        "positions": 11,
+        "calc_cash": 71.0,
+        "stored_cash": 71.0,
+        "calc_equity": 100999.98,
+        "stored_equity": 100999.98,
+        "fees": 58.09,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 6,
+        "name": "美股多周期中枢筹码沉淀与结构共振",
+        "orders": 26,
+        "filled_orders": 26,
+        "positions": 7,
+        "calc_cash": 6771.32,
+        "stored_cash": 6771.32,
+        "calc_equity": 98048.28,
+        "stored_equity": 98048.28,
+        "fees": 95.44,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 7,
+        "name": "主流加密现货路径效率与右尾凸性趋势（7×24）",
+        "orders": 4,
+        "filled_orders": 4,
+        "positions": 2,
+        "calc_cash": 95439.99,
+        "stored_cash": 95439.99,
+        "calc_equity": 95439.99,
+        "stored_equity": 95439.99,
+        "fees": 42.08,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 8,
+        "name": "加密现货订单流吸收与冲击成本护盾（0× 现货）",
+        "orders": 0,
+        "filled_orders": 0,
+        "positions": 0,
+        "calc_cash": 100000.0,
+        "stored_cash": 100000.0,
+        "calc_equity": 100000.0,
+        "stored_equity": 100000.0,
+        "fees": 0.0,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 9,
+        "name": "港股核心龙头流动性改善与趋势双核",
+        "orders": 4,
+        "filled_orders": 4,
+        "positions": 2,
+        "calc_cash": 577013.95,
+        "stored_cash": 577013.95,
+        "calc_equity": 577013.95,
+        "stored_equity": 577013.95,
+        "fees": 353.6,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      },
+      {
+        "deployment_id": 10,
+        "name": "A 股核心蓝筹资金吸收与稳健趋势",
+        "orders": 11,
+        "filled_orders": 8,
+        "positions": 4,
+        "calc_cash": 346682.18,
+        "stored_cash": 346682.18,
+        "calc_equity": 533497.34,
+        "stored_equity": 533497.34,
+        "fees": 226.47,
+        "checks": {
+          "cash": true,
+          "equity": true,
+          "position_qty": true,
+          "valuation_equity": true,
+          "valuation_cash": true,
+          "holdings_count": true
+        },
+        "failed": []
+      }
+    ]
+  },
+  "local_paper": {
+    "execution_orders": 0,
+    "execution_fills": 25,
+    "fills_with_missing_order": 25,
+    "strategy_positions": 0,
+    "simulated_account": [
+      {
+        "id": 1,
+        "base_currency": "USD",
+        "starting_cash": 200000.0,
+        "cash": 200000.0,
+        "created_at": "2026-12-07 07:39:21.502463",
+        "updated_at": "2026-12-07 07:41:20.364975"
+      }
+    ],
+    "account_snapshots": [
+      {
+        "id": 1,
+        "account_id": 1,
+        "total_equity": 200000.0,
+        "available_cash": 200000.0,
+        "holdings_value": 0.0,
+        "positions_json": "[]"
+      },
+      {
+        "id": 2,
+        "account_id": 1,
+        "total_equity": 200000.0,
+        "available_cash": 200000.0,
+        "holdings_value": 0.0,
+        "positions_json": "[]"
+      }
+    ],
+    "trade_journal": 0
+  },
+  "signals": {
+    "total": 135,
+    "classification": {},
+    "expired_active": [
+      {
+        "id": 35,
+        "symbol": "PLTR",
+        "classification": "RESEARCH_OBSERVE",
+        "action": "EXIT",
+        "valid_until_date": "2026-12-10"
+      },
+      {
+        "id": 109,
+        "symbol": "600900.SH",
+        "classification": "RESEARCH_OBSERVE",
+        "action": "INCREASE",
+        "valid_until_date": "2026-12-10"
+      },
+      {
+        "id": 110,
+        "symbol": "688981.SH",
+        "classification": "RESEARCH_OBSERVE",
+        "action": "ENTRY",
+        "valid_until_date": "2026-12-10"
+      }
+    ],
+    "delivery_not_configured": 135,
+    "classification_counts": {
+      "FORMAL": 5,
+      "RESEARCH_OBSERVE": 130
+    },
+    "opportunity_counts": {
+      "ACTIVE": 31,
+      "EXPIRED": 29,
+      "NEW": 3,
+      "SUPERSEDED": 72
+    },
+    "execution_counts": {
+      "VIRTUAL_FILLED": 129,
+      "VIRTUAL_PENDING": 3,
+      "VIRTUAL_REJECTED": 3
+    },
+    "delivery_counts": {
+      "NOT_CONFIGURED": 135
+    }
+  },
+  "risk": {
+    "baseline": {
+      "allowed": true,
+      "size_multiplier": 1.0,
+      "failed_rules": [],
+      "summary": "硬风控校验全部通过（10/10），允许执行。"
+    },
+    "prices_unreliable": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "failed_rules": [
+        "market_data_freshness"
+      ],
+      "summary": "风控拦截（1 项未通过）：账户存在无法取得可信最新价格的持仓，净值不可信；仅允许减仓/平仓，禁止新开仓。"
+    },
+    "equity_zero": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "failed_rules": [
+        "account_equity_available"
+      ],
+      "summary": "风控拦截（1 项未通过）：当前账户净值未知或 <= 0，无法计算仓位占比与单笔最大亏损。"
+    },
+    "concentration_30pct": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "failed_rules": [
+        "max_position_pct"
+      ],
+      "summary": "风控拦截（1 项未通过）：成交后 NVDA 仓位将达 30.00%，超过上限 20.00%。"
+    },
+    "drawdown_15pct": {
+      "allowed": false,
+      "size_multiplier": 1.0,
+      "failed_rules": [
+        "daily_loss_circuit_breaker",
+        "total_drawdown_circuit_breaker"
+      ],
+      "summary": "风控拦截（2 项未通过）：今日账户净值已回撤 -15.00%，触及单日熔断线 -4.00%，禁止继续开仓。"
+    },
+    "halve_only_7pct": {
+      "allowed": true,
+      "size_multiplier": 0.5,
+      "failed_rules": [],
+      "summary": "硬风控校验通过（10/10，已触发回撤自动半仓 0.5x），允许执行。"
+    },
+    "deployment_runner_calls_risk_guard": false
+  },
+  "tv": {
+    "events": 5,
+    "unique_dedupe_keys": 5,
+    "verdicts": {
+      "GO_SMALLER": 2,
+      "NO_GO": 3
+    },
+    "statuses": {
+      "PENDING_CONFIRM": 2,
+      "BLOCKED_BY_GATE": 3
+    },
+    "auto_executed": 0,
+    "dangling_execution_order_ids": [
+      {
+        "id": 1,
+        "execution_order_id": 3
+      },
+      {
+        "id": 5,
+        "execution_order_id": 4
+      }
+    ],
+    "raw_body_persisted": false,
+    "bar_time_persisted": false,
+    "code_bar_time_used_only_for_dedupe": true,
+    "signature_compare_digest": true,
+    "signature_fail_closed": true
+  },
+  "resend": {
+    "daily_report_deliveries": [
+      {
+        "id": 5,
+        "status": "SENT",
+        "provider_message_id": "msg_recovered_1",
+        "error_detail": null
+      },
+      {
+        "id": 6,
+        "status": "SENT",
+        "provider_message_id": "msg_recovered_1",
+        "error_detail": null
+      },
+      {
+        "id": 7,
+        "status": "SENT",
+        "provider_message_id": "msg_recovered_1",
+        "error_detail": null
+      },
+      {
+        "id": 8,
+        "status": "SENT",
+        "provider_message_id": "msg_sched_0800",
+        "error_detail": null
+      },
+      {
+        "id": 9,
+        "status": "NOT_CONFIGURED",
+        "provider_message_id": null,
+        "error_detail": "未配置邮件服务（优先配置 RESEND_API_KEY，发件人可留空自动用 onboarding@resend.dev；或配置 SMTP）"
+      },
+      {
+        "id": 10,
+        "status": "NOT_CONFIGURED",
+        "provider_message_id": null,
+        "error_detail": "未配置邮件服务（优先配置 RESEND_API_KEY，发件人可留空自动用 onboarding@resend.dev；或配置 SMTP）"
+      }
+    ],
+    "status_counts": {
+      "SENT": 4,
+      "NOT_CONFIGURED": 2
+    },
+    "notification_deliveries": 0,
+    "report_msg_ids_matching_notification_rows": 0,
+    "stage_for_sent_msg_id": {
+      "delivery_stage": "PROVIDER_ACCEPTED",
+      "delivery_stage_label_zh": "服务商已受理"
+    },
+    "stage_for_delivered_prefix": {
+      "delivery_stage": "DELIVERED",
+      "delivery_stage_label_zh": "收件箱已送达"
+    },
+    "receipt_updates_notification_delivery_only": true,
+    "error_detail_present": [
+      "未配置邮件服务（优先配置 RESEND_API_KEY，发件人可留空自动用 onboarding@resend.dev；或配置 SMTP）",
+      "未配置邮件服务（优先配置 RESEND_API_KEY，发件人可留空自动用 onboarding@resend.dev；或配置 SMTP）"
+    ]
+  },
+  "reports": {
+    "daily_brief_id": 11,
+    "daily_generated_at": "2026-12-08 23:54:32.010903",
+    "daily_declares_no_holdings": true,
+    "deployment_positions": 49,
+    "daily_watchlist_mentions": true,
+    "weekly_portfolio_fx": {
+      "fx_quality": "LIVE",
+      "rates_per_usd": {
+        "USD": 1.0,
+        "CNY": 6.6625,
+        "HKD": 7.8276,
+        "USDT": 1.0006,
+        "USDC": 1.0
+      },
+      "views": {
+        "CNY": {
+          "currency": "CNY",
+          "total_nav": 1332500.0,
+          "cash": 1332500.0,
+          "holdings_value": 0.0,
+          "starting_cash": 1332500.0,
+          "return_pct": 0.0,
+          "unrealized_total_pnl": 0.0,
+          "asset_alpha_pnl": 0.0,
+          "fx_translation_pnl": 0.0,
+          "holdings_count": 0,
+          "top_positions": []
+        },
+        "USD": {
+          "currency": "USD",
+          "total_nav": 200000.0,
+          "cash": 200000.0,
+          "holdings_value": 0.0,
+          "starting_cash": 200000.0,
+          "return_pct": 0.0,
+          "unrealized_total_pnl": 0.0,
+          "asset_alpha_pnl": 0.0,
+          "fx_translation_pnl": 0.0,
+          "holdings_count": 0,
+          "top_positions": []
+        },
+        "HKD": {
+          "currency": "HKD",
+          "total_nav": 1565520.0,
+          "cash": 1565520.0,
+          "holdings_value": 0.0,
+          "starting_cash": 1565520.0,
+          "return_pct": 0.0,
+          "unrealized_total_pnl": 0.0,
+          "asset_alpha_pnl": 0.0,
+          "fx_translation_pnl": 0.0,
+          "holdings_count": 0,
+          "top_positions": []
+        }
+      }
+    },
+    "weekly_journal": {
+      "closed_roundtrips_total": 0,
+      "closed_roundtrips_7d": 0,
+      "win_rate_pct": null,
+      "profit_factor": null,
+      "avg_slippage_bps": null,
+      "veto_blocked_count": 0,
+      "risk_rejected_count": 0,
+      "best_trade": null,
+      "worst_trade": null,
+      "fx_views": {
+        "CNY": {
+          "realized_7d_pnl": 0,
+          "cumulative_realized_pnl": 0.0,
+          "cumulative_alpha_pnl": 0.0,
+          "cumulative_fx_pnl": 0.0
+        },
+        "USD": {
+          "realized_7d_pnl": 0,
+          "cumulative_realized_pnl": 0.0,
+          "cumulative_alpha_pnl": 0.0,
+          "cumulative_fx_pnl": 0.0
+        },
+        "HKD": {
+          "realized_7d_pnl": 0,
+          "cumulative_realized_pnl": 0.0,
+          "cumulative_alpha_pnl": 0.0,
+          "cumulative_fx_pnl": 0.0
+        }
+      }
+    },
+    "weekly_shadow_fleet": {
+      "status": "AVAILABLE",
+      "fleet_count": 10,
+      "running_count": 10,
+      "paused_count": 0,
+      "total_equity_cny": 6744656.45,
+      "total_return_pct": -1.39,
+      "total_virtual_trades": 129,
+      "worst_drawdown_pct": 4.56,
+      "portfolio_max_drawdown_pct": 1.46,
+      "latest_watermark_date": "2026-12-09"
+    },
+    "weekly_signals": {
+      "total_signals_7d": 18,
+      "long_total_7d": 5,
+      "long_settled_7d": 5,
+      "long_win_rate_pct": 20.0,
+      "long_avg_t3_pct": null,
+      "defense_total_7d": 13,
+      "defense_settled_7d": 10,
+      "defense_effectiveness_pct": 70.0,
+      "brier_score": 0.3592,
+      "calibration_active": false,
+      "resolved_count": 12,
+      "downward_scale_factor": 1.0,
+      "t1_wins": 0,
+      "t1_losses": 2,
+      "tv_webhook_summary": {
+        "total": 5,
+        "go_count": 0,
+        "go_smaller_count": 2,
+        "no_go_count": 3
+      }
+    },
+    "deployment_equity_sum": 1899196.21
+  },
+  "code_refs": {
+    "deployment_signal_classification": "engine/deployments/deployment_runner.py:1461,2164",
+    "deployment_runner_risk_guard": "engine/deployments/deployment_runner.py (no RiskGuard reference)",
+    "daily_report_legacy_account": "decision/daily_report.py:1397-1401",
+    "daily_report_no_holdings_note": "decision/daily_report.py:629",
+    "weekly_digest_legacy_account": "decision/weekly_digest.py:95",
+    "tv_bar_time_only_bucket": "services/tv_webhook.py:854-856",
+    "resend_receipt_updates": "api/settings_connections.py:577-581"
+  }
+}

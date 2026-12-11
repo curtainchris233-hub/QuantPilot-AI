@@ -228,6 +228,62 @@ def run_internal_cron_tick(
     summary: Dict[str, Any] = {"mode": mode, "slot": slot_iso, "stages": [], "universe": {}}
     errors_count = 0
     scanned_count = 0
+
+    # S3-C2: daily signal-expiry mode is callable from Cloudflare/GitHub Actions/worker.
+    if mode == "signal_expiry":
+        from jobs.signal_expiry import run_daily_signal_expiry
+
+        started = datetime.now(timezone.utc)
+        try:
+            expiry = run_daily_signal_expiry(record_run=False)
+            status_final = "SUCCESS"
+            scanned_count = int(expiry.get("scanned") or 0)
+            events_created = int(expiry.get("expired") or 0)
+            summary["stages"].append({"stage": "signal_expiry", "status": "OK", **expiry})
+        except Exception as exc:
+            status_final = "FAILED"
+            errors_count = 1
+            expiry = {"error": f"{type(exc).__name__}: {exc}"[:240]}
+            summary["stages"].append({"stage": "signal_expiry", "status": "FAILED", "error": expiry["error"]})
+        summary["result"] = {
+            "expected_symbols": 0,
+            "scanned": scanned_count,
+            "empty": 0,
+            "errors": errors_count,
+            "events_created": events_created,
+        }
+        dur_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        db2 = database.SessionLocal()
+        try:
+            row = db2.query(BackgroundJobRun).filter(BackgroundJobRun.id == job_id).first()
+            if row is not None:
+                row.status = status_final
+                row.stage = "COMPLETED" if status_final != "FAILED" else "FAILED"
+                row.finished_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                row.duration_ms = dur_ms
+                row.scanned_count = scanned_count
+                row.events_created = events_created
+                row.errors_count = errors_count
+                row.summary_json = json.dumps(summary, ensure_ascii=False)
+                row.error_detail = expiry.get("error")
+                db2.commit()
+        finally:
+            db2.close()
+        return {
+            "ok": status_final == "SUCCESS",
+            "deduplicated": False,
+            "job_run_id": job_id,
+            "business_key": business_key,
+            "status": status_final,
+            "mode": mode,
+            "duration_ms": dur_ms,
+            "expected_count": 0,
+            "scanned_count": scanned_count,
+            "empty_count": 0,
+            "errors_count": errors_count,
+            "events_created": events_created,
+            "summary": summary,
+        }
     empty_count = 0
     events_created = 0
     expected_count = 0
@@ -587,6 +643,17 @@ async def receive_resend_delivery_webhook(request: Request):
                 row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 updated += 1
 
+        # S3-C2: the same signed receipt must advance the daily-report delivery ledger;
+        # provider acceptance (SENT) is not delivery (DELIVERED).
+        from sentinel.receipts import apply_resend_receipt
+
+        daily_receipt = apply_resend_receipt(
+            db,
+            provider_message_id=provider_msg_id,
+            mapped_status=mapped_status,
+            event_type=event_type,
+        )
+
         db.commit()
         return {
             "ok": True,
@@ -597,6 +664,8 @@ async def receive_resend_delivery_webhook(request: Request):
             "mapped_status": mapped_status or "IGNORED",
             "updated_rows": updated,
             "skipped_regression": skipped,
+            "daily_report_updated_rows": daily_receipt.get("updated_rows", 0),
+            "daily_report_skipped_regression": daily_receipt.get("skipped_regression", 0),
             "ignored_reason": ignored_reason,
         }
     except HTTPException:

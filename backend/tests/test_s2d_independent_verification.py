@@ -218,6 +218,23 @@ def _expected_missed_sessions(market: str, actual: date, expected: date) -> int:
     return max(0, len(sessions) - 1)
 
 
+def _expected_intraday_latest_date(market: str, now: datetime) -> date:
+    """During an open session the latest closed intraday bar is today, not yesterday's close."""
+    if market == "CRYPTO":
+        return now.astimezone(timezone.utc).date()
+    cal = get_calendar({"US": "XNYS", "HK": "XHKG", "CN": "XSHG"}[market])
+    sessions = cal.sessions_in_range(
+        (now.astimezone(timezone.utc) - timedelta(days=7)).date().isoformat(),
+        now.astimezone(timezone.utc).date().isoformat(),
+    )
+    for session in sessions:
+        open_utc = cal.session_open(session).to_pydatetime().astimezone(timezone.utc)
+        close_utc = cal.session_close(session).to_pydatetime().astimezone(timezone.utc)
+        if open_utc <= now < close_utc:
+            return session.date()
+    return _expected_last_closed(market, now)
+
+
 def _fake_request():
     return types.SimpleNamespace(state=types.SimpleNamespace(can_access_private_data=True))
 
@@ -300,9 +317,10 @@ def test_s2d_real_admission_matrix(real_env):
     cn = store.query_snapshot("600519.SH", interval="1h", adjustment="raw")
     assert "LUNCH_BAR" in cn["admission"]["reason_codes"]
     cn4 = store.query_snapshot("600519.SH", interval="4h", adjustment="raw")
-    assert {"INTERVAL_MISMATCH", "UNSUPPORTED_4H_MARKET", "CLOSED_BEFORE_BAR_END"} <= set(cn4["admission"]["reason_codes"])
+    assert {"INTERVAL_MISMATCH", "UNSUPPORTED_4H_MARKET"} <= set(cn4["admission"]["reason_codes"])
     hk4 = store.query_snapshot("0700.HK", interval="4h", adjustment="raw")
-    assert {"INSUFFICIENT_HISTORY", "CLOSED_BEFORE_BAR_END"} <= set(hk4["admission"]["reason_codes"])
+    assert hk4["admission"]["status"] == "QUARANTINED"
+    assert "PARTIAL_LAST_BAR_DROPPED" in hk4["admission"]["reason_codes"]
 
 
 @_requires_local_lake
@@ -399,7 +417,14 @@ def test_s2d_freshness_uses_last_closed_session(real_env):
     assert fresh["expected_latest"] == fresh["actual_latest"] == _expected_last_closed("US", now).isoformat()
     assert fresh["is_stale"] is False
     db_fresh = freshness_for_bars(_db_bars("NVDA", db_path), symbol="NVDA", interval="1d", now_utc=now)
-    assert db_fresh["is_stale"] is True and db_fresh["missed_bars"] >= 1
+    # 数据湖可能已被后续任务刷新：断言“新鲜度如实反映 actual vs expected”，
+    # 而不是把 S2-D 当时的落后状态冻结成永久预期。
+    assert db_fresh["expected_latest"] == _expected_last_closed("US", now).isoformat()
+    db_actual = date.fromisoformat(str(db_fresh["actual_latest"])[:10])
+    if db_actual < date.fromisoformat(db_fresh["expected_latest"]):
+        assert db_fresh["is_stale"] is True and db_fresh["missed_bars"] >= 1
+    else:
+        assert db_fresh["is_stale"] is False
 
 
 @_requires_local_lake
@@ -414,15 +439,18 @@ def test_s2d_bars_endpoint_exposes_stale_and_last_closed(real_env, monkeypatch):
     resp = Response()
     out = market_api.get_bars("SPY", resp, period="1y", interval="1d")
     assert out and out[-1]["date"] == spy_bars[-1]["date"]
-    assert resp.headers["X-Bar-Is-Stale"] == "true"
+    spy_fresh = freshness_for_bars(spy_bars, symbol="SPY", interval="1d")
+    assert resp.headers["X-Bar-Is-Stale"] == ("true" if spy_fresh["is_stale"] else "false")
     assert resp.headers["X-Bar-Last"] == spy_bars[-1]["date"]
     assert resp.headers["X-Bar-Expected-Latest"] == _expected_last_closed("US", datetime.now(timezone.utc)).isoformat()
     assert resp.headers["X-Bar-Last-Closed"] == "true"
 
     resp2 = Response()
     market_api.get_bars("BTC-USDT", resp2, period="1y", interval="1d")
-    assert resp2.headers["X-Bar-Last-Closed"] == "false"  # 2026-12-09 未收盘 bar 被如实披露
-    assert resp2.headers["X-Bar-Is-Stale"] == "true"
+    btc_fresh = freshness_for_bars(btc_bars, symbol="BTC-USDT", interval="1d")
+    # 最新日线是否未收盘/数据是否落后，都要如实披露，不能冻结某个历史日期。
+    assert resp2.headers["X-Bar-Last-Closed"] == ("true" if bool(btc_bars[-1].get("closed", True)) else "false")
+    assert resp2.headers["X-Bar-Is-Stale"] == ("true" if btc_fresh["is_stale"] else "false")
 
 
 # ---------------------------------------------------------------------------
@@ -475,8 +503,10 @@ def test_s2d_counterexample_future_closed_bar_blocked():
     verdict = evaluate_series_admission(
         bars, symbol="NVDA", interval="1d", fetched_at=now.isoformat()
     )
-    assert verdict.status == "QUARANTINED"
-    assert "CLOSED_BEFORE_BAR_END" in verdict.reason_codes
+    # S3-E B1: the single forming tail bar is dropped -> WARN, still not formal.
+    assert verdict.status == "WARN"
+    assert "PARTIAL_LAST_BAR_DROPPED" in verdict.reason_codes
+    assert verdict.partial_last_bar_dropped is True
     assert verdict.allow_formal_signals is False
 
     # 同一批数据，若最后一根在抓取时确实已结束，则不应触发该反例
@@ -486,6 +516,7 @@ def test_s2d_counterexample_future_closed_bar_blocked():
     safe = evaluate_series_admission(
         safe_bars, symbol="NVDA", interval="1d", fetched_at=now.isoformat()
     )
+    assert "PARTIAL_LAST_BAR_DROPPED" not in safe.reason_codes
     assert "CLOSED_BEFORE_BAR_END" not in safe.reason_codes
 
 
@@ -602,8 +633,11 @@ def test_s2d_write_path_quarantines_bad_series(isolated_store):
     )
     assert commit2["allow_formal_signals"] is False
     snap2 = store.query_snapshot("SPY", interval="1d", adjustment="raw", source_id="s2d_verify_spy")
-    assert "CLOSED_BEFORE_BAR_END" in snap2["admission"]["reason_codes"]
+    assert "PARTIAL_LAST_BAR_DROPPED" in snap2["admission"]["reason_codes"]
+    assert snap2["admission"]["partial_last_bar_dropped"] is True
     assert snap2["allow_formal_signals"] is False
+    # The forming bar must not be exposed as closed history by the query contract.
+    assert snap2["admission"].get("last_bar") != str(future[-1]["date"])
 
 
 # ---------------------------------------------------------------------------
@@ -643,6 +677,6 @@ def test_s2d_snapshot_api_discloses_admission_and_freshness(real_env, monkeypatc
     assert out["admission"]["status"] == "WARN"
     assert out["freshness"]["is_stale"] is True
     # intraday expected_latest is a timestamp in exchange tz: assert its date + EST offset independently
-    expected_date = _expected_last_closed("US", datetime.now(timezone.utc)).isoformat()
+    expected_date = _expected_intraday_latest_date("US", datetime.now(timezone.utc)).isoformat()
     assert str(out["freshness"]["expected_latest"]).startswith(expected_date)
     assert str(out["freshness"]["expected_latest"]).endswith("-05:00")

@@ -104,6 +104,12 @@ class TradingViewWebhookEvent(Base):
     trade_plan_json = Column(Text, nullable=True)
 
     note = Column(String(255), nullable=True)
+    # S3-C2: bounded raw payload + bar_time clock-skew audit + explicit order-ref status.
+    raw_payload_json = Column(Text, nullable=True)
+    raw_payload_sha256 = Column(String(64), nullable=True, index=True)
+    bar_time_utc = Column(String(64), nullable=True)
+    bar_time_skew_seconds = Column(Float, nullable=True)
+    execution_order_ref_status = Column(String(32), nullable=True)
     received_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), index=True)
 
 
@@ -123,6 +129,26 @@ def ensure_tv_webhook_tables(target_engine=None) -> None:
             bind=eng,
             tables=[TradingViewWebhookEvent.__table__, AppSetting.__table__],
         )
+        try:
+            from sqlalchemy import inspect as sa_inspect, text as sa_text
+
+            insp = sa_inspect(eng)
+            if "tv_webhook_events" in insp.get_table_names():
+                cols = {c["name"] for c in insp.get_columns("tv_webhook_events")}
+                additive = {
+                    "raw_payload_json": "TEXT",
+                    "raw_payload_sha256": "VARCHAR(64)",
+                    "bar_time_utc": "VARCHAR(64)",
+                    "bar_time_skew_seconds": "FLOAT",
+                    "execution_order_ref_status": "VARCHAR(32)",
+                }
+                missing = {name: ddl for name, ddl in additive.items() if name not in cols}
+                if missing:
+                    with eng.begin() as conn:
+                        for name, ddl in missing.items():
+                            conn.execute(sa_text(f"ALTER TABLE tv_webhook_events ADD COLUMN {name} {ddl}"))
+        except Exception:  # pragma: no cover - additive migration must not break ingest
+            logger.warning("tv_webhook_events additive migration skipped", exc_info=True)
         if target_engine is None:
             _tv_tables_ready_engine_id = id(eng)
 
@@ -367,6 +393,50 @@ def _normalize_interval(raw_interval: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
+def reconcile_webhook_order_refs(*, apply: bool = True) -> Dict[str, Any]:
+    """S3-C2: clear dangling execution_order_id on historical events and record the reason.
+
+    Never deletes an event; only nulls an unresolvable reference and stamps
+    `execution_order_ref_status="ORDER_NOT_FOUND"`.
+    """
+    ensure_tv_webhook_tables()
+    from models.trading import ExecutionOrder
+
+    db = SessionLocal()
+    try:
+        rows = db.query(TradingViewWebhookEvent).all()
+        cleared = 0
+        valid = 0
+        no_order = 0
+        for row in rows:
+            if row.execution_order_id is None:
+                if not row.execution_order_ref_status:
+                    row.execution_order_ref_status = "NO_ORDER"
+                    no_order += 1
+                continue
+            exists = db.query(ExecutionOrder.id).filter(ExecutionOrder.id == int(row.execution_order_id)).first()
+            if exists is None:
+                row.execution_order_id = None
+                row.execution_order_ref_status = "ORDER_NOT_FOUND"
+                cleared += 1
+            else:
+                row.execution_order_ref_status = "LINKED"
+                valid += 1
+        if apply:
+            db.commit()
+        else:
+            db.rollback()
+        return {
+            "scanned": len(rows),
+            "linked": valid,
+            "cleared_dangling": cleared,
+            "no_order_stamped": no_order,
+            "applied": bool(apply),
+        }
+    finally:
+        db.close()
+
+
 def _serialize_event(row: TradingViewWebhookEvent) -> Dict[str, Any]:
     return {
         "id": row.id,
@@ -394,6 +464,18 @@ def _serialize_event(row: TradingViewWebhookEvent) -> Dict[str, Any]:
         "laws": _parse_json_safe(row.laws_json, None),
         "trade_plan": _parse_json_safe(row.trade_plan_json, None),
         "note": row.note,
+        "raw_payload_sha256": row.raw_payload_sha256,
+        "bar_time_utc": row.bar_time_utc,
+        "bar_time_skew_seconds": row.bar_time_skew_seconds,
+        "execution_order_ref_status": row.execution_order_ref_status,
+        "raw_capture_status": (
+            "COLLECTED" if (row.raw_payload_sha256 or row.raw_payload_json) else "NOT_COLLECTED_LEGACY"
+        ),
+        "raw_capture_note_zh": (
+            None
+            if (row.raw_payload_sha256 or row.raw_payload_json)
+            else "该历史事件发生在原始报文落库之前（t45 前），未采集，不能用于原文复核。"
+        ),
         "received_at": (
             row.received_at.replace(tzinfo=timezone.utc).isoformat() if row.received_at is not None else None
         ),
@@ -418,6 +500,14 @@ def list_webhook_events(limit: int = 25, *, redact_private: bool = False) -> Dic
         nogo_cnt = db.query(TradingViewWebhookEvent).filter_by(verdict="NO_GO").count()
 
         items = [_serialize_event(r) for r in rows]
+        not_collected = (
+            db.query(TradingViewWebhookEvent)
+            .filter(
+                TradingViewWebhookEvent.raw_payload_sha256.is_(None),
+                TradingViewWebhookEvent.raw_payload_json.is_(None),
+            )
+            .count()
+        )
         if redact_private:
             for it in items:
                 it["execution_order_id"] = None
@@ -434,6 +524,10 @@ def list_webhook_events(limit: int = 25, *, redact_private: bool = False) -> Dic
                 "go_count": go_cnt,
                 "go_smaller_count": smaller_cnt,
                 "no_go_count": nogo_cnt,
+                "raw_capture_status_counts": {
+                    "COLLECTED": int(total) - int(not_collected),
+                    "NOT_COLLECTED_LEGACY": int(not_collected),
+                },
             },
             "items": items,
         }
@@ -503,6 +597,83 @@ def _reject_test_injection_fields(payload: Dict[str, Any], *, is_admin_simulatio
         "外部请求不允许携带测试注入字段：" + ", ".join(injected) + "（仅隔离测试环境可用）",
         code="TEST_FIELDS_FORBIDDEN",
     )
+
+
+def _bounded_raw_payload(payload: Dict[str, Any]) -> tuple[str, str]:
+    """Sanitize + bound the original TradingView body, keeping a full-body hash for audit."""
+    import hashlib as _hashlib
+
+    redacted = {
+        str(k): ("<redacted>" if str(k).lower() in {"webhook_secret", "secret", "token", "password"} else v)
+        for k, v in (payload or {}).items()
+    }
+    raw_json = json.dumps(redacted, ensure_ascii=False, default=str)
+    bounded = raw_json[:8000]
+    digest = _hashlib.sha256(raw_json.encode("utf-8", errors="ignore")).hexdigest()
+    return bounded, digest
+
+
+def _parse_bar_time(raw: Any) -> Optional[datetime]:
+    """Parse TradingView bar_time (epoch ms/s or ISO-8601) into UTC datetime."""
+    if raw in (None, "", "{{timenow}}", "{{time}}", "null", "None"):
+        return None
+    text = str(raw).strip().replace("Z", "+00:00")
+    try:
+        num = float(text)
+        if num > 1e11:
+            num /= 1000.0
+        return datetime.fromtimestamp(num, tz=timezone.utc)
+    except (TypeError, ValueError):
+        pass
+    try:
+        parsed = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _validate_bar_time(
+    raw: Any,
+    *,
+    interval: str,
+    now_utc: datetime,
+    is_admin_simulation: bool,
+) -> tuple[Optional[str], Optional[float]]:
+    """Reject external bar_time with future/too-old clock skew (admin simulations exempt)."""
+    parsed = _parse_bar_time(raw)
+    if parsed is None:
+        return None, None
+    skew_seconds = round((now_utc - parsed.astimezone(timezone.utc)).total_seconds(), 1)
+    if not is_admin_simulation:
+        if skew_seconds < -300:
+            raise WebhookPayloadError(
+                f"BAR_TIME_SKEW: bar_time 位于未来 {abs(int(skew_seconds))} 秒，拒绝该外部信号。",
+                code="BAR_TIME_SKEW",
+            )
+        max_age_minutes = int(_PRICE_MAX_AGE_MINUTES.get(str(interval or "").lower(), 1560))
+        if skew_seconds > max_age_minutes * 60:
+            raise WebhookPayloadError(
+                f"BAR_TIME_SKEW: bar_time 早于当前 {int(skew_seconds)} 秒，超过 {max_age_minutes} 分钟窗口，拒绝该外部信号。",
+                code="BAR_TIME_SKEW",
+            )
+    return parsed.astimezone(timezone.utc).isoformat(), skew_seconds
+
+
+def _validate_execution_order_ref(order_id: Optional[int]) -> tuple[Optional[int], str]:
+    """Return a real order id or (None, ORDER_NOT_FOUND) — never persist a dangling reference."""
+    if order_id is None:
+        return None, "NO_ORDER"
+    try:
+        from models.trading import ExecutionOrder
+
+        db = SessionLocal()
+        try:
+            exists = db.query(ExecutionOrder.id).filter(ExecutionOrder.id == int(order_id)).first()
+            return (int(order_id), "LINKED") if exists is not None else (None, "ORDER_NOT_FOUND")
+        finally:
+            db.close()
+    except Exception:
+        return None, "ORDER_LOOKUP_FAILED"
 
 
 def _parse_quote_ts(raw: Any) -> Optional[datetime]:
@@ -702,6 +873,10 @@ def _record_research_observation(
     blocking_reasons: List[str],
     brackets: Optional[Dict[str, float]] = None,
     ledger_entry_price: Optional[float] = None,
+    raw_payload_json: Optional[str] = None,
+    raw_payload_sha256: Optional[str] = None,
+    bar_time_utc: Optional[str] = None,
+    bar_time_skew_seconds: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Persist an evidence-incomplete alert as a research observation only.
 
@@ -758,6 +933,11 @@ def _record_research_observation(
         auto_executed=False,
         source_mode="LOCAL_SIMULATION" if is_admin_simulation else "EXTERNAL_WEBHOOK",
         ledger_entry_id=ledger_id,
+        execution_order_ref_status="NO_ORDER",
+        raw_payload_json=raw_payload_json,
+        raw_payload_sha256=raw_payload_sha256,
+        bar_time_utc=bar_time_utc,
+        bar_time_skew_seconds=bar_time_skew_seconds,
         blocking_reasons_json=json.dumps(blocking_reasons, ensure_ascii=False),
         trade_plan_json=json.dumps(trade_plan, ensure_ascii=False),
         note=(note or "")[:240],
@@ -858,6 +1038,14 @@ def ingest_tradingview_webhook(
         bar_bucket = f"sim-{uuid.uuid4().hex[:10]}"
     else:
         bar_bucket = f"{trigger_day}-{px:.4f}"
+
+    raw_payload_json, raw_payload_sha256 = _bounded_raw_payload(payload)
+    bar_time_utc, bar_time_skew_seconds = _validate_bar_time(
+        raw_bar_time,
+        interval=interval,
+        now_utc=now_utc,
+        is_admin_simulation=is_admin_simulation,
+    )
 
     dedupe_key = f"tv:{trigger_day}:{canonical}:{interval}:{sig_type}:{bar_bucket}"[:155]
 
@@ -990,6 +1178,10 @@ def ingest_tradingview_webhook(
             blocking_reasons=evidence_issues,
             brackets=_research_brackets(canonical, px, quote, evidence_issues),
             ledger_entry_price=_safe_float((quote or {}).get("price")) or px,
+            raw_payload_json=raw_payload_json,
+            raw_payload_sha256=raw_payload_sha256,
+            bar_time_utc=bar_time_utc,
+            bar_time_skew_seconds=bar_time_skew_seconds,
         )
 
     equity_native = float(equity_usd) * usd_to_native
@@ -1300,6 +1492,8 @@ def ingest_tradingview_webhook(
             except Exception as exc:
                 logger.debug("Optional PENDING_CONFIRM order draft skipped for %s: %s", canonical, exc)
 
+    execution_order_id, execution_order_ref_status = _validate_execution_order_ref(execution_order_id)
+
     event_row = TradingViewWebhookEvent(
         dedupe_key=dedupe_key,
         raw_symbol=raw_sym[:48],
@@ -1319,6 +1513,11 @@ def ingest_tradingview_webhook(
         source_mode="LOCAL_SIMULATION" if is_admin_simulation else "EXTERNAL_WEBHOOK",
         execution_order_id=execution_order_id,
         ledger_entry_id=ledger_id,
+        execution_order_ref_status=execution_order_ref_status,
+        raw_payload_json=raw_payload_json,
+        raw_payload_sha256=raw_payload_sha256,
+        bar_time_utc=bar_time_utc,
+        bar_time_skew_seconds=bar_time_skew_seconds,
         blocking_reasons_json=json.dumps(blocking_reasons, ensure_ascii=False),
         risk_guard_json=json.dumps(
             {

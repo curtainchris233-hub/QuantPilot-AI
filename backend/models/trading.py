@@ -182,6 +182,8 @@ class ExecutionFill(Base):
     fee_currency = Column(String(16), default="USD", nullable=True)
     filled_at = Column(DateTime, default=_utcnow, nullable=False)
     raw_json = Column(Text, nullable=True)
+    # S3-C1: explicit isolation marker. NULL = valid fill; non-NULL = orphan (never counted).
+    orphan_reason = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
 
 

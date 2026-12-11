@@ -83,7 +83,77 @@ def _fmt_money_md(val: Optional[float], ccy: str = "CNY", plus: bool = False) ->
 
 
 def _collect_portfolio_multi_fx() -> Dict[str, Any]:
-    """Compute exact zero-residual Asset Alpha + FX P&L across CNY, USD, and HKD."""
+    """Compute zero-residual Asset Alpha + FX P&L across CNY, USD, and HKD.
+
+    S3-C1: the deployment virtual ledger (10 deployments / 49 position rows / 129 fills)
+    is the primary portfolio book. Legacy SimulatedAccount/PortfolioHolding is only a
+    historical read-only fallback when no deployment exists.
+    """
+    from services.deployment_ledger import (
+        DEPLOYMENT_LEDGER_SOURCE,
+        LEGACY_SIMULATED_ACCOUNT_SOURCE,
+        get_fleet_ledger,
+        legacy_simulated_account_notice,
+    )
+
+    fleet = get_fleet_ledger()
+    if fleet.get("available"):
+        rates = dict(fleet.get("rates_per_usd") or {})
+        views: Dict[str, Dict[str, Any]] = {}
+        for target in SUPPORTED_DISPLAY_CURRENCIES:
+            fv = dict((fleet.get("views") or {}).get(target) or {})
+            top_positions: List[Dict[str, Any]] = []
+            for pos in fleet.get("positions") or []:
+                rate = cross_rate(pos["currency"], target, rates)
+                total_pnl = float(pos.get("unrealized_pnl") or 0.0) * rate
+                top_positions.append(
+                    {
+                        "symbol": pos["symbol"],
+                        "native_currency": pos.get("currency"),
+                        "market_value": round(float(pos.get("market_value") or 0.0) * rate, 2),
+                        "total_pnl": round(total_pnl, 2),
+                        "asset_alpha_pnl": round(total_pnl, 2),
+                        "fx_translation_pnl": 0.0,
+                    }
+                )
+            top_positions.sort(key=lambda r: abs(float(r["total_pnl"])), reverse=True)
+            views[target] = {
+                "currency": target,
+                "total_nav": fv.get("equity", 0.0),
+                "cash": fv.get("cash", 0.0),
+                "holdings_value": fv.get("holdings_value", 0.0),
+                "starting_cash": fv.get("initial_capital", 0.0),
+                "return_pct": fv.get("return_pct"),
+                "unrealized_total_pnl": fv.get("unrealized_pnl", 0.0),
+                "asset_alpha_pnl": fv.get("unrealized_pnl", 0.0),
+                "realized_pnl": fv.get("realized_pnl", 0.0),
+                "fees": fv.get("fees", 0.0),
+                "fx_translation_pnl": 0.0,
+                "holdings_count": int(fleet.get("positions_count") or 0),
+                "top_positions": top_positions[:5],
+                "account_available": True,
+                "ledger_source": DEPLOYMENT_LEDGER_SOURCE,
+            }
+        return {
+            "fx_quality": fleet.get("fx_quality"),
+            "rates_per_usd": rates,
+            "views": views,
+            "ledger_source": DEPLOYMENT_LEDGER_SOURCE,
+            "fleet": {
+                "deployments_count": int(fleet.get("deployments_count") or 0),
+                "position_rows_count": int(fleet.get("position_rows_count") or 0),
+                "non_zero_positions_count": int(fleet.get("non_zero_positions_count") or 0),
+                "distinct_symbols_count": int(fleet.get("distinct_symbols_count") or 0),
+                "filled_orders_count": int((fleet.get("orders") or {}).get("filled_total") or 0),
+                "realized_pnl": (fleet.get("orders") or {}).get("realized_pnl"),
+                "fees": (fleet.get("orders") or {}).get("fees"),
+                "base_currency": "CNY",
+                "realized_pnl_native": ((fleet.get("orders") or {}).get("native") or {}).get("realized_pnl"),
+                "fees_native": ((fleet.get("orders") or {}).get("native") or {}).get("fees"),
+            },
+            "legacy_simulated_account": legacy_simulated_account_notice(),
+        }
+
     ensure_trading_tables()
     ensure_default_account()
 
@@ -185,11 +255,133 @@ def _collect_portfolio_multi_fx() -> Dict[str, Any]:
         "fx_quality": fx_snap["fx_quality"],
         "rates_per_usd": spot_rates,
         "views": views,
+        "ledger_source": LEGACY_SIMULATED_ACCOUNT_SOURCE,
+        "fleet": None,
+        "legacy_simulated_account": legacy_simulated_account_notice(),
+    }
+
+
+def _collect_journal_7d_from_fleet(ref_dt: datetime, fleet: Dict[str, Any]) -> Dict[str, Any]:
+    """S3-C1: journal statistics from the deployment virtual fills ledger (engine_virtual_orders)."""
+    from models.engine_models import EngineDeployment, EngineVirtualOrder
+    from services.deployment_ledger import DEPLOYMENT_LEDGER_SOURCE, deployment_currency
+
+    rates = dict(fleet.get("rates_per_usd") or {})
+    cutoff = (ref_dt - timedelta(days=7)).strftime("%Y-%m-%d")
+    db = SessionLocal()
+    try:
+        deps = {int(d.id): d for d in db.query(EngineDeployment).all()}
+        filled = (
+            db.query(EngineVirtualOrder)
+            .filter(EngineVirtualOrder.status == "FILLED")
+            .order_by(EngineVirtualOrder.id.asc())
+            .all()
+        )
+        risk_rejected = (
+            db.query(EngineVirtualOrder)
+            .filter(EngineVirtualOrder.status == "REJECTED_RISK_GUARD")
+            .count()
+        )
+        cash_rejected = (
+            db.query(EngineVirtualOrder)
+            .filter(EngineVirtualOrder.status == "REJECTED_CASH")
+            .count()
+        )
+    finally:
+        db.close()
+
+    filled_buy = [o for o in filled if str(o.side or "").upper() == "BUY"]
+    sells = [o for o in filled if str(o.side or "").upper() == "SELL"]
+    sells_7d = [o for o in sells if str(o.filled_bar_date or o.signal_bar_date or "") >= cutoff]
+    native_realized_total = sum(float(o.realized_pnl or 0.0) for o in sells)
+    native_realized_7d = sum(float(o.realized_pnl or 0.0) for o in sells_7d)
+    def _order_ccy(order) -> str:
+        dep = deps.get(int(order.deployment_id))
+        return deployment_currency(dep) if dep is not None else "USD"
+
+    realized_total = sum(
+        float(o.realized_pnl or 0.0) * cross_rate(_order_ccy(o), "CNY", rates) for o in sells
+    )
+    realized_7d = sum(
+        float(o.realized_pnl or 0.0) * cross_rate(_order_ccy(o), "CNY", rates) for o in sells_7d
+    )
+    wins = [o for o in sells if float(o.realized_pnl or 0.0) > 0]
+    losses = [o for o in sells if float(o.realized_pnl or 0.0) < 0]
+    gross_win = sum(float(o.realized_pnl or 0.0) for o in wins)
+    gross_loss = abs(sum(float(o.realized_pnl or 0.0) for o in losses))
+    slippage_vals = [float(o.slippage_bps) for o in filled if o.slippage_bps is not None]
+
+    fx_views: Dict[str, Dict[str, float]] = {}
+    for target in SUPPORTED_DISPLAY_CURRENCIES:
+        realized_7d_base = 0.0
+        realized_total_base = 0.0
+        for order in sells_7d:
+            dep = deps.get(int(order.deployment_id))
+            ccy = deployment_currency(dep) if dep is not None else "USD"
+            realized_7d_base += float(order.realized_pnl or 0.0) * cross_rate(ccy, target, rates)
+        for order in sells:
+            dep = deps.get(int(order.deployment_id))
+            ccy = deployment_currency(dep) if dep is not None else "USD"
+            realized_total_base += float(order.realized_pnl or 0.0) * cross_rate(ccy, target, rates)
+        fx_views[target] = {
+            "realized_7d_pnl": round(realized_7d_base, 2),
+            "cumulative_realized_pnl": round(realized_total_base, 2),
+            "cumulative_alpha_pnl": round(realized_total_base, 2),
+            "cumulative_fx_pnl": 0.0,
+        }
+
+    def _trade(order):
+        if order is None:
+            return None
+        notional = float(order.notional or 0.0)
+        realized = float(order.realized_pnl or 0.0)
+        return {
+            "symbol": order.symbol,
+            "pnl_pct": round((realized / notional) * 100.0, 2) if notional > 1e-12 else None,
+            "realized_pnl_native": round(realized, 2),
+            "attribution": "VIRTUAL_LEDGER_REALIZED",
+        }
+
+    best = max(sells, key=lambda o: float(o.realized_pnl or 0.0)) if sells else None
+    worst = min(sells, key=lambda o: float(o.realized_pnl or 0.0)) if sells else None
+    return {
+        "closed_roundtrips_total": len(sells),
+        "closed_roundtrips_7d": len(sells_7d),
+        "win_rate_pct": round((len(wins) / len(sells)) * 100.0, 2) if sells else None,
+        "win_rate_sample_sufficient": len(sells) >= 10,
+        "min_win_rate_samples": 10,
+        "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 1e-12 else None,
+        "avg_slippage_bps": round(sum(slippage_vals) / len(slippage_vals), 2) if slippage_vals else None,
+        "veto_blocked_count": 0,
+        "risk_rejected_count": int(risk_rejected),
+        "cash_rejected_count": int(cash_rejected),
+        "best_trade": _trade(best),
+        "worst_trade": _trade(worst),
+        "fx_views": fx_views,
+        "filled_orders_total": len(filled),
+        "filled_buy_total": len(filled_buy),
+        "filled_sell_total": len(sells),
+        "base_currency": "CNY",
+        "realized_pnl_total": round(realized_total, 2),
+        "realized_pnl_7d": round(realized_7d, 2),
+        "realized_pnl_total_native": round(native_realized_total, 2),
+        "realized_pnl_7d_native": round(native_realized_7d, 2),
+        "ledger_source": DEPLOYMENT_LEDGER_SOURCE,
     }
 
 
 def _collect_journal_7d(ref_dt: datetime) -> Dict[str, Any]:
-    """Collect trailing 7D and cumulative FIFO closed-trade & slippage statistics."""
+    """Collect trailing 7D and cumulative FIFO closed-trade & slippage statistics.
+
+    S3-C1: deployment virtual fills are the primary book; legacy ExecutionOrder journal is a
+    historical read-only fallback when no deployment exists.
+    """
+    from services.deployment_ledger import LEGACY_SIMULATED_ACCOUNT_SOURCE, get_fleet_ledger
+
+    fleet = get_fleet_ledger()
+    if fleet.get("available"):
+        return _collect_journal_7d_from_fleet(ref_dt, fleet)
+
     from trading.journal import get_trade_journal
 
     cutoff_iso = (ref_dt - timedelta(days=7)).isoformat()
@@ -251,6 +443,7 @@ def _collect_journal_7d(ref_dt: datetime) -> Dict[str, Any]:
             else None
         ),
         "fx_views": multi_realized,
+        "ledger_source": LEGACY_SIMULATED_ACCOUNT_SOURCE,
     }
 
 
@@ -293,40 +486,71 @@ def _collect_shadow_mortality() -> Dict[str, Any]:
     separate ledgers.  Returning only the latter as ``running_count`` made the
     weekly report appear to contradict the daily fleet report.
     """
-    from engine.autopilot import get_shadow_autopilot_status
     from trading.shadow_engine import list_shadow_sessions
 
-    fleet: Dict[str, Any] = {
-        "status": "UNAVAILABLE",
-        "fleet_count": None,
-        "running_count": None,
-        "paused_count": None,
-        "total_equity_cny": None,
-        "total_return_pct": None,
-        "total_virtual_trades": None,
-        "worst_drawdown_pct": None,
-        "portfolio_max_drawdown_pct": None,
-        "latest_watermark_date": None,
-    }
-    try:
-        fleet_res = get_shadow_autopilot_status(
-            ensure_fleet=False,
-            include_email_status=False,
+    # S3-D P1: the fleet NAV must come from the same deployment_ledger FX snapshot as §1.
+    # The autopilot helper's fallback FX (USD_CNY=7.20/HKD=7.80) is never used for a
+    # user-visible account NAV; without deployments the fleet block is explicitly legacy.
+    from services.deployment_ledger import DEPLOYMENT_LEDGER_SOURCE, get_fleet_ledger
+
+    ledger = get_fleet_ledger()
+    if ledger.get("available"):
+        cny_view = dict((ledger.get("views") or {}).get("CNY") or {})
+        dep_rows = []
+        try:
+            from database import SessionLocal
+            from models.engine_models import EngineDeployment
+
+            db = SessionLocal()
+            try:
+                dep_rows = (
+                    db.query(EngineDeployment)
+                    .filter(EngineDeployment.is_archived.is_(False))
+                    .all()
+                )
+            finally:
+                db.close()
+        except Exception:
+            dep_rows = []
+        paused_count = sum(
+            1
+            for d in dep_rows
+            if str(d.status or "").upper() == "PAUSED"
+            or str(d.guardian_state or "").upper() == "PAUSED_BY_GUARDIAN"
         )
+        worst_dd = max((float(d.max_drawdown_pct or 0.0) for d in dep_rows), default=0.0)
+        latest_watermark = max((str(d.last_watermark_date or "") for d in dep_rows), default="") or None
         fleet = {
             "status": "AVAILABLE",
-            "fleet_count": int(fleet_res.get("fleet_count") or 0),
-            "running_count": int(fleet_res.get("running_count") or 0),
-            "paused_count": int(fleet_res.get("paused_count") or 0),
-            "total_equity_cny": fleet_res.get("total_equity_cny"),
-            "total_return_pct": fleet_res.get("total_return_pct"),
-            "total_virtual_trades": int(fleet_res.get("total_virtual_trades") or 0),
-            "worst_drawdown_pct": fleet_res.get("worst_drawdown_pct"),
-            "portfolio_max_drawdown_pct": fleet_res.get("portfolio_max_drawdown_pct"),
-            "latest_watermark_date": fleet_res.get("latest_watermark_date"),
+            "fleet_count": int(ledger.get("deployments_count") or 0),
+            "running_count": int(ledger.get("running_count") or 0),
+            "paused_count": int(paused_count),
+            "total_equity_cny": cny_view.get("equity"),
+            "total_return_pct": cny_view.get("return_pct"),
+            "total_virtual_trades": int((ledger.get("orders") or {}).get("filled_total") or 0),
+            "worst_drawdown_pct": round(worst_dd, 2),
+            "portfolio_max_drawdown_pct": round(worst_dd, 2),
+            "latest_watermark_date": latest_watermark,
+            "ledger_source": DEPLOYMENT_LEDGER_SOURCE,
+            "fx_quality": ledger.get("fx_quality"),
+            "fx_rates_per_usd": ledger.get("rates_per_usd"),
         }
-    except Exception as exc:
-        logger.warning("Weekly digest could not read autonomous shadow fleet: %s", exc)
+    else:
+        # Explicit legacy fallback: never show a NAV computed with the autopilot 7.20/7.80
+        # fallback rates; keep counts/trades for continuity but hide the money figure.
+        fleet = {
+            "status": "LEGACY_FALLBACK_UNAVAILABLE",
+            "fleet_count": None,
+            "running_count": None,
+            "paused_count": None,
+            "total_equity_cny": None,
+            "total_return_pct": None,
+            "total_virtual_trades": None,
+            "worst_drawdown_pct": None,
+            "portfolio_max_drawdown_pct": None,
+            "latest_watermark_date": None,
+            "ledger_source": "LEGACY_AUTOPILOT_FALLBACK_NO_NAV",
+        }
 
     res = list_shadow_sessions()
     sessions = list(res.get("sessions") or [])
@@ -504,6 +728,18 @@ def _render_digest_markdown(
             f"{_fmt_money_md(v['asset_alpha_pnl'], ccy, plus=True)} | {_fmt_money_md(v['fx_translation_pnl'], ccy, plus=True)} |"
         )
 
+    fleet_meta = portfolio_fx.get("fleet") or {}
+    if fleet_meta:
+        lines.extend(
+            [
+                "",
+                f"> **账本口径**：部署虚拟盘统一账本（{fleet_meta.get('deployments_count', 0)} 个部署 / "
+                f"{fleet_meta.get('position_rows_count', 0)} 条持仓记录 / "
+                f"{fleet_meta.get('filled_orders_count', 0)} 笔 FILLED 成交）；"
+                "legacy SimulatedAccount 仅历史只读，不参与本表净值。",
+            ]
+        )
+
     if not cny_v.get("account_available", True):
         lines.append("")
         lines.append(
@@ -535,6 +771,12 @@ def _render_digest_markdown(
             "",
             "## 2. FIFO 闭环交易与执行滑点体检",
             f"- **本周新增闭环配对**：`{journal_7d['closed_roundtrips_7d']}` 笔（累计闭环 `{journal_7d['closed_roundtrips_total']}` 笔）",
+            (
+                f"- **累计 FILLED 成交**：`{journal_7d.get('filled_orders_total')}` 笔（虚拟账本；买 "
+                f"`{journal_7d.get('filled_buy_total')}` / 卖 `{journal_7d.get('filled_sell_total')}`）"
+                if journal_7d.get("filled_orders_total") is not None
+                else "- **累计 FILLED 成交**：—（legacy 历史只读账本）"
+            ),
             f"- **近 7 日已实现净盈亏（CNY）**：`{_fmt_money_md(j_cny.get('realized_7d_pnl', 0.0), 'CNY', plus=True)}` · **累计已实现净盈亏**：`{_fmt_money_md(j_cny.get('cumulative_realized_pnl', 0.0), 'CNY', plus=True)}`",
             f"- **FIFO 胜率 / 盈亏比**：`{wr_txt}` / `{pf_txt}` · **实测平均滑点**：`{slip_txt}`",
             f"- **主动风控拦截统计**：AI 黑天鹅 Veto 拦截 `{journal_7d['veto_blocked_count']}` 次 · RiskGuard 硬限额拒单 `{journal_7d['risk_rejected_count']}` 次",
@@ -604,7 +846,9 @@ def _render_digest_markdown(
             f"- **舰队数据水位**：`{fleet.get('latest_watermark_date') or '—'}`；该口径对应每日报告中的自动多标的账本。"
         )
     else:
-        lines.append("- **自动多标的策略舰队**：状态暂不可读，不将缺失值记作 0。")
+        lines.append(
+            "- **自动多标的策略舰队**：旧 fallback 口径，非统一账本；未展示净值（不以 7.20/7.80 估算价冒充账户 NAV）。"
+        )
 
     lines.append(
         f"- **单标的影子会话归档（独立口径）**：运行 `{single_symbol.get('running_count', shadow.get('running_count', 0))}` 个 · "
@@ -809,6 +1053,9 @@ class WeeklyDigestGenerator:
             "week_end": row.week_end,
             "display_currency": display_currency,
             "fx_quality": pfx.get("fx_quality", "STATIC_FALLBACK"),
+            "ledger_source": pfx.get("ledger_source"),
+            "fleet": pfx.get("fleet"),
+            "legacy_simulated_account": pfx.get("legacy_simulated_account"),
             "active_portfolio": active_pf,
             "active_realized": active_j_fx,
             "multi_fx_views": out_views,
