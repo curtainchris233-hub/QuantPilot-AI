@@ -595,8 +595,14 @@ def submit_experiment_for_reverification(
     manifest: Mapping[str, Any],
     strategy_spec: Mapping[str, Any],
     client_claimed_metrics: Optional[Mapping[str, Any]] = None,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Validate 15-field ExperimentManifest, ignore client claims, and run independent cloud re-verification."""
+    """Validate 15-field ExperimentManifest, ignore client claims, and run independent cloud re-verification.
+
+    ``closed_bars_only`` defaults to True (same contract as every other backtest entry) and
+    the recompute bars go through ``backtest.closed_bars``; ``closed_bars_now_utc`` exists
+    only so tests can pin the market clock.
+    """
     from api.backtest import _resolve_benchmark_symbol, build_backtest_research_verdict
     from backtest.engine import BacktestEngine
     from backtest.execution_model import EXECUTION_MODEL_VERSION
@@ -674,22 +680,20 @@ def submit_experiment_for_reverification(
     trailing_stop = float(clean_spec["trailing_stop_pct"]) if clean_spec.get("trailing_stop_pct") else None
     partial_tp = float(clean_spec["partial_tp_pct"]) if clean_spec.get("partial_tp_pct") else None
     partial_tp_ratio = float(clean_spec.get("partial_tp_ratio") or 0.5)
-    closed_bars_only = bool(clean_spec.get("closed_bars_only", False))
+    closed_bars_only = bool(clean_spec.get("closed_bars_only", True))
     max_bar_volume_pct = float(clean_spec.get("max_bar_volume_pct") or 0.05)
 
     try:
-        bars = (
-            gateway.get_historical_bars(
-                symbol,
-                period=period,
-                interval=interval,
-                closed_only=closed_bars_only,
-            )
-            or []
-        )
+        bars = gateway.get_historical_bars(symbol, period=period, interval=interval) or []
     except Exception as exc:
         bars = []
         logger.warning("Cloud re-verification failed to fetch licensed bars for %s: %s", symbol, type(exc).__name__)
+    if closed_bars_only and bars:
+        from backtest.closed_bars import select_closed_bars
+
+        bars = select_closed_bars(
+            bars, symbol=symbol, interval=interval, now_utc=closed_bars_now_utc
+        )
 
     if not bars:
         parity_report = {
@@ -753,7 +757,7 @@ def submit_experiment_for_reverification(
         trailing_stop_pct=trailing_stop,
         partial_tp_pct=partial_tp,
         partial_tp_ratio=partial_tp_ratio,
-        closed_bars_only=closed_bars_only,
+        closed_bars_only=False,  # bars are already selected by `backtest.closed_bars` above
         max_bar_volume_pct=max_bar_volume_pct,
         n_trials=1,
     )

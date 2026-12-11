@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -32,20 +33,26 @@ def _is_crypto_symbol(symbol: str) -> bool:
     return normalize_market_code(symbol) == "CRYPTO"
 
 
-def _select_closed_bars(bars: List[Dict[str, Any]], closed_bars_only: bool) -> List[Dict[str, Any]]:
-    if not closed_bars_only or len(bars) <= 1:
+def _select_closed_bars(
+    bars: List[Dict[str, Any]],
+    closed_bars_only: bool,
+    *,
+    symbol: Optional[str] = None,
+    interval: str = "1d",
+    now_utc: Optional[datetime] = None,
+) -> List[Dict[str, Any]]:
+    """Delegate the closed-bar decision to the single helper (`backtest.closed_bars`).
+
+    The old fallback (`bars[:-1]` whenever no closure flag was present) deleted a
+    genuinely closed last bar after the session ended, while the async job path kept
+    it — the same payload returned 22.50 vs 24.45. Closedness is now always judged by
+    the exchange calendar (the gateway predicate), never by "drop the last row".
+    """
+    if not closed_bars_only or not bars:
         return list(bars)
-    if any(("closed" in b or "is_closed" in b) for b in bars):
-        return [
-            b
-            for b in bars
-            if bool(
-                b.get("closed")
-                if ("closed" in b and b["closed"] is not None)
-                else b.get("is_closed", True)
-            )
-        ]
-    return list(bars[:-1])
+    from backtest.closed_bars import select_closed_bars
+
+    return select_closed_bars(bars, symbol=symbol, interval=interval, now_utc=now_utc)
 
 
 _INTRADAY_LABEL_INTERVALS = frozenset({"60m", "30m", "15m", "1h", "4h", "240m"})
@@ -97,9 +104,16 @@ def prepare_backtest_frame(
     warmup_bars: Optional[List[Dict[str, Any]]] = None,
     interval: str = "1d",
     closed_bars_only: bool = False,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Pre-parse DataFrame, C-contiguous OHLCV NumPy arrays, and labels once for multi-param sweeps (E05)."""
-    eval_bars = _select_closed_bars(bars, closed_bars_only)
+    eval_bars = _select_closed_bars(
+        bars,
+        closed_bars_only,
+        symbol=symbol,
+        interval=interval,
+        now_utc=closed_bars_now_utc,
+    )
     mkt_code = normalize_market_code(symbol)
     iv_low = str(interval or "1d").strip().lower()
     if iv_low in ("4h", "240m"):
@@ -213,11 +227,18 @@ class BacktestEngine:
         _prepared_slice: Optional[Dict[str, Any]] = None,
         _prevalidated_gate: Optional[Any] = None,
         engine_mode: str = "accelerated",
+        closed_bars_now_utc: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         eval_bars = (
             _prepared_slice["eval_bars"]
             if _prepared_slice is not None
-            else _select_closed_bars(bars, closed_bars_only)
+            else _select_closed_bars(
+                bars,
+                closed_bars_only,
+                symbol=symbol,
+                interval=interval,
+                now_utc=closed_bars_now_utc,
+            )
         )
 
         # Phase 0/1：先过数据质量闸门再计算。脏数据（重复时间戳、乱序、非正价格、

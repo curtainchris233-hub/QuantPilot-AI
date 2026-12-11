@@ -475,8 +475,14 @@ def halt_all_running_bots(reason: str) -> int:
         db.close()
 
 
-def _fetch_closed_bars_df(symbol: str, interval: str, closed_bars_only: bool, force_refresh: bool) -> pd.DataFrame:
-    """Fetch OHLCV DataFrame for a symbol and trim trailing forming bar if closed_bars_only."""
+def _fetch_closed_bars_df(
+    symbol: str,
+    interval: str,
+    closed_bars_only: bool,
+    force_refresh: bool,
+    now_utc: Optional[datetime] = None,
+) -> pd.DataFrame:
+    """Fetch OHLCV DataFrame for a symbol and drop unclosed bars via the single closed-bar contract."""
     bars: List[Dict[str, Any]] = []
     if interval == "60m":
         try:
@@ -496,6 +502,11 @@ def _fetch_closed_bars_df(symbol: str, interval: str, closed_bars_only: bool, fo
     if not bars:
         return pd.DataFrame()
 
+    if closed_bars_only:
+        from backtest.closed_bars import select_closed_bars
+
+        bars = select_closed_bars(bars, symbol=symbol, interval=interval, now_utc=now_utc)
+
     rows = []
     for b in bars:
         lbl = str(b.get("label") or b.get("date") or b.get("time") or "")
@@ -512,21 +523,6 @@ def _fetch_closed_bars_df(symbol: str, interval: str, closed_bars_only: bool, fo
                 "volume": float(b.get("volume") or 0.0),
             }
         )
-    if closed_bars_only and bars and any("is_closed" in b for b in bars):
-        rows = [
-            {
-                "date": str(b.get("label") or b.get("date") or b.get("time") or ""),
-                "open": float(b.get("open") or float(b["close"])),
-                "high": float(b.get("high") or float(b["close"])),
-                "low": float(b.get("low") or float(b["close"])),
-                "close": float(b["close"]),
-                "volume": float(b.get("volume") or 0.0),
-            }
-            for b in bars
-            if float(b.get("close") or 0.0) > 0 and b.get("is_closed", True)
-        ]
-    elif closed_bars_only and len(rows) > 30:
-        rows = rows[:-1]
     df = pd.DataFrame(rows)
     from strategy_lab.indicators import normalize_market_code, periods_per_year_for
 

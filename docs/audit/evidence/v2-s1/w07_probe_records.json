@@ -1,0 +1,542 @@
+{
+ "doc": "docs/audit/19_V2.1_S1_baseline.md",
+ "purpose": "S1-A W07 取证：两条回测路径交给 BacktestEngine 的 K 线集合（原始记录，未加工）",
+ "captured_at_utc": "2026-12-11T01:59:30.147814+00:00",
+ "python": "3.12.13 (main, Mar  3 2026, 12:39:30) [Clang 17.0.0 (clang-1700.6.3.2)]",
+ "pytest_exitstatus": 1,
+ "closure_checks_total": 555,
+ "closure_checks_2026_12_07_to_11": [
+  {
+   "ts": 1796954359.693268,
+   "thread": "qp-local-job_1",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-07",
+   "market": "us_equity",
+   "closed": true
+  },
+  {
+   "ts": 1796954359.693297,
+   "thread": "qp-local-job_1",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-08",
+   "market": "us_equity",
+   "closed": true
+  },
+  {
+   "ts": 1796954359.6933272,
+   "thread": "qp-local-job_1",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-09",
+   "market": "us_equity",
+   "closed": true
+  },
+  {
+   "ts": 1796954359.693356,
+   "thread": "qp-local-job_1",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-10",
+   "market": "us_equity",
+   "closed": true
+  },
+  {
+   "ts": 1796954359.981139,
+   "thread": "qp-local-job_0",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-07",
+   "market": "us_equity",
+   "closed": true
+  },
+  {
+   "ts": 1796954359.981163,
+   "thread": "qp-local-job_0",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-08",
+   "market": "us_equity",
+   "closed": true
+  },
+  {
+   "ts": 1796954359.981187,
+   "thread": "qp-local-job_0",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-09",
+   "market": "us_equity",
+   "closed": true
+  },
+  {
+   "ts": 1796954359.981212,
+   "thread": "qp-local-job_0",
+   "kind": "gateway._is_bar_closed_for_market",
+   "date": "2026-12-10",
+   "market": "us_equity",
+   "closed": true
+  }
+ ],
+ "records": [
+  {
+   "ts": 1796954355.696548,
+   "thread": "MainThread",
+   "kind": "patched"
+  },
+  {
+   "ts": 1796954359.693389,
+   "thread": "qp-local-job_1",
+   "kind": "gateway.get_historical_bars",
+   "symbol": "NVDA",
+   "period": "1y",
+   "interval": "1d",
+   "closed_only": true,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 255,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954359.6934001,
+   "thread": "qp-local-job_1",
+   "kind": "jobs._load_bars_for_job",
+   "symbol": "NVDA",
+   "period": "1y",
+   "closed_bars_only": true,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 255,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954359.7386408,
+   "thread": "qp-local-job_1",
+   "kind": "gateway.get_historical_bars",
+   "symbol": "SPY",
+   "period": "1y",
+   "interval": "1d",
+   "closed_only": false,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   }
+  },
+  {
+   "ts": 1796954359.738652,
+   "thread": "qp-local-job_1",
+   "kind": "jobs._load_bars_for_job",
+   "symbol": "SPY",
+   "period": "1y",
+   "closed_bars_only": false,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   }
+  },
+  {
+   "ts": 1796954359.738996,
+   "thread": "qp-local-job_1",
+   "kind": "engine._select_closed_bars",
+   "closed_bars_only": true,
+   "in": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 255,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   },
+   "out": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 255,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954359.7407308,
+   "thread": "qp-local-job_1",
+   "kind": "engine._select_closed_bars",
+   "closed_bars_only": false,
+   "in": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 255,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   },
+   "out": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 255,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954359.7494268,
+   "thread": "qp-local-job_1",
+   "kind": "engine.run_backtest",
+   "symbol": "NVDA",
+   "strategy_id": "ma_trend_cross",
+   "closed_bars_only": true,
+   "n_trials": 1,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 255,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   },
+   "total_return_pct": 24.45,
+   "sharpe": 1.49,
+   "trade_count": 4,
+   "success": true
+  },
+  {
+   "ts": 1796954359.9812522,
+   "thread": "qp-local-job_0",
+   "kind": "gateway.get_historical_bars",
+   "symbol": "CANCELW07",
+   "period": "2y",
+   "interval": "1d",
+   "closed_only": true,
+   "bars": {
+    "n": 300,
+    "first": "2025-10-17",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 300,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954359.981277,
+   "thread": "qp-local-job_0",
+   "kind": "jobs._load_bars_for_job",
+   "symbol": "CANCELW07",
+   "period": "2y",
+   "closed_bars_only": null,
+   "bars": {
+    "n": 300,
+    "first": "2025-10-17",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 300,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954359.981375,
+   "thread": "qp-local-job_0",
+   "kind": "engine._select_closed_bars",
+   "closed_bars_only": false,
+   "in": {
+    "n": 210,
+    "first": "2025-10-17",
+    "last": "2026-08-06",
+    "tail3": [
+     "2026-08-04",
+     "2026-08-05",
+     "2026-08-06"
+    ],
+    "flag_count": 210,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   },
+   "out": {
+    "n": 210,
+    "first": "2025-10-17",
+    "last": "2026-08-06",
+    "tail3": [
+     "2026-08-04",
+     "2026-08-05",
+     "2026-08-06"
+    ],
+    "flag_count": 210,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954359.983604,
+   "thread": "qp-local-job_0",
+   "kind": "engine._select_closed_bars",
+   "closed_bars_only": false,
+   "in": {
+    "n": 90,
+    "first": "2026-08-07",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 90,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   },
+   "out": {
+    "n": 90,
+    "first": "2026-08-07",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 90,
+    "last_flags": {
+     "closed": true,
+     "is_closed": true
+    }
+   }
+  },
+  {
+   "ts": 1796954360.081683,
+   "thread": "AnyIO worker thread",
+   "kind": "gateway.get_historical_bars",
+   "symbol": "NVDA",
+   "period": "1y",
+   "interval": "1d",
+   "closed_only": false,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   }
+  },
+  {
+   "ts": 1796954360.082443,
+   "thread": "AnyIO worker thread",
+   "kind": "gateway.get_historical_bars",
+   "symbol": "SPY",
+   "period": "1y",
+   "interval": "1d",
+   "closed_only": false,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   }
+  },
+  {
+   "ts": 1796954360.083947,
+   "thread": "AnyIO worker thread",
+   "kind": "engine._select_closed_bars",
+   "closed_bars_only": true,
+   "in": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   },
+   "out": {
+    "n": 254,
+    "first": "2025-12-19",
+    "last": "2026-12-09",
+    "tail3": [
+     "2026-12-07",
+     "2026-12-08",
+     "2026-12-09"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   }
+  },
+  {
+   "ts": 1796954360.0856829,
+   "thread": "AnyIO worker thread",
+   "kind": "engine._select_closed_bars",
+   "closed_bars_only": false,
+   "in": {
+    "n": 254,
+    "first": "2025-12-19",
+    "last": "2026-12-09",
+    "tail3": [
+     "2026-12-07",
+     "2026-12-08",
+     "2026-12-09"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   },
+   "out": {
+    "n": 254,
+    "first": "2025-12-19",
+    "last": "2026-12-09",
+    "tail3": [
+     "2026-12-07",
+     "2026-12-08",
+     "2026-12-09"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   }
+  },
+  {
+   "ts": 1796954360.097748,
+   "thread": "AnyIO worker thread",
+   "kind": "engine.run_backtest",
+   "symbol": "NVDA",
+   "strategy_id": "ma_trend_cross",
+   "closed_bars_only": true,
+   "n_trials": 2,
+   "bars": {
+    "n": 255,
+    "first": "2025-12-19",
+    "last": "2026-12-10",
+    "tail3": [
+     "2026-12-08",
+     "2026-12-09",
+     "2026-12-10"
+    ],
+    "flag_count": 0,
+    "last_flags": {
+     "closed": null,
+     "is_closed": null
+    }
+   },
+   "total_return_pct": 22.5,
+   "sharpe": 1.38,
+   "trade_count": 4,
+   "success": true
+  }
+ ]
+}

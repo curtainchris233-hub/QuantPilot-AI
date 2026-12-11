@@ -1,0 +1,171 @@
+{
+ "doc": "docs/audit/20_V2.1_S1_release_preflight.md §2.4.2",
+ "purpose": "Cloudflare 迁移后 main CI success run 的部署步骤核对（S1-E-F8 证据订正）",
+ "captured_at_utc": "2026-12-11T03:32:35.595777+00:00",
+ "method": "gh run list --workflow=ci.yml --branch=main --limit=100 取最近 100 个 run；筛 conclusion=success；按 createdAt 切分 2026-12-06；逐个 gh api repos/<repo>/actions/runs/<id>/jobs 读 Deploy 作业与部署步骤结论",
+ "listed_runs": 100,
+ "success_runs_in_list": 43,
+ "success_runs_before_2026-12-06_vercel_era": 27,
+ "success_runs_since_2026-12-06_cloudflare_era": 16,
+ "deploy_step_skipped": 14,
+ "deploy_job_skipped_without_steps": 2,
+ "real_deployments": 0,
+ "runs": [
+  {
+   "run": 48206048756,
+   "date": "2026-12-09",
+   "sha": "71de09d",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 48198952076,
+   "date": "2026-12-09",
+   "sha": "b84c4b6",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47992463777,
+   "date": "2026-12-08",
+   "sha": "00aa641",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47867597754,
+   "date": "2026-12-07",
+   "sha": "3fdc440",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47863613919,
+   "date": "2026-12-07",
+   "sha": "dd110e2",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "skipped",
+   "deploy_steps": []
+  },
+  {
+   "run": 47798288480,
+   "date": "2026-12-07",
+   "sha": "d4c0b33",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47776156361,
+   "date": "2026-12-07",
+   "sha": "d93e5fb",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "skipped",
+   "deploy_steps": []
+  },
+  {
+   "run": 47764156664,
+   "date": "2026-12-07",
+   "sha": "aec865e",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47673949471,
+   "date": "2026-12-06",
+   "sha": "f70d1a2",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47672730183,
+   "date": "2026-12-06",
+   "sha": "23828d8",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47671201840,
+   "date": "2026-12-06",
+   "sha": "e5bba52",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47668839343,
+   "date": "2026-12-06",
+   "sha": "0869332",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47661971046,
+   "date": "2026-12-06",
+   "sha": "1770a36",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47661788420,
+   "date": "2026-12-06",
+   "sha": "c2e7651",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47659656111,
+   "date": "2026-12-06",
+   "sha": "37d1331",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build static assets and deploy Edge Gateway Worker to Cloudflare=skipped"
+   ]
+  },
+  {
+   "run": 47602751903,
+   "date": "2026-12-06",
+   "sha": "90664d7",
+   "deploy_job": "Deploy web edge to Cloudflare Workers",
+   "deploy_job_conclusion": "success",
+   "deploy_steps": [
+    "Deploy web edge to Cloudflare Workers::Build OpenNext bundle and deploy to Cloudflare Workers=skipped"
+   ]
+  }
+ ]
+}

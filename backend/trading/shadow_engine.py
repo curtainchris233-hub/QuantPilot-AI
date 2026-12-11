@@ -461,6 +461,7 @@ def step_shadow_session(
     *,
     bars_override: Optional[List[Dict[str, Any]]] = None,
     force_refresh: bool = False,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Evaluate the latest closed bar for a running ShadowSession, execute virtual fills, and check mortality."""
     ensure_shadow_tables()
@@ -504,11 +505,14 @@ def step_shadow_session(
                 "session": _serialize_session(sess, trades, include_trades=True),
             }
 
-        # Exclude latest unclosed bar when `closed_bars_only=True` (防盘中假突破闪烁)
-        if sess.closed_bars_only and raw_bars and any("is_closed" in b for b in raw_bars):
-            eval_bars = [b for b in raw_bars if b.get("is_closed", True)]
-        elif sess.closed_bars_only and len(raw_bars) > 35:
-            eval_bars = raw_bars[:-1]
+        # Exclude unclosed bars through the single contract (`backtest.closed_bars`);
+        # NEXT_OPEN semantics below are unchanged.
+        if sess.closed_bars_only and raw_bars:
+            from backtest.closed_bars import select_closed_bars
+
+            eval_bars = select_closed_bars(
+                raw_bars, symbol=sess.symbol, interval=sess.interval, now_utc=closed_bars_now_utc
+            )
         else:
             eval_bars = raw_bars
         # ------------------------------------------------------------------

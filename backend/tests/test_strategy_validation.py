@@ -110,7 +110,11 @@ def test_confluence_strategy_cooldown_trailing_partial_tp_and_var_cvar_crypto():
         closed_bars_only=True,
     )
     assert res["success"] is True
-    assert res["period"]["bars"] == 179  # closed_bars_only excluded latest unclosed bar
+    # S1-B: bars are dated 2025-01-02..2025-06-30 (all sessions closed), so the single
+    # closed-bar contract keeps all 180. The previous 179 encoded the old "no flag ->
+    # drop the last row" fallback, which deleted a genuinely closed bar; the unclosed-bar
+    # contract is covered explicitly in tests/test_s1_closed_bar_parity.py.
+    assert res["period"]["bars"] == 180
     m = res["metrics"]
     assert m["periods_per_year"] == 365  # 7x24 crypto annualization
     assert m["var_95_1d_pct"] is not None and m["var_95_1d_pct"] >= 0.0

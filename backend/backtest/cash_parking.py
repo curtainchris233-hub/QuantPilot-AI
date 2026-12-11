@@ -145,6 +145,20 @@ def run_cash_parking_backtest(
     """Execute zero-lookahead Core-Satellite SMA200 Cash-Parking simulation (`single` or `rotation`)."""
     if initial_capital <= 0:
         raise ValueError("initial_capital must be > 0")
+    from backtest.closed_bars import select_closed_bars
+
+    # One closed-bar contract for both modes (`backtest.closed_bars`). Rotation used to
+    # ignore the flag entirely; satellite and parking series are now selected the same way
+    # as /api/backtest/run and /api/jobs.
+    if closed_bars_only:
+        bars = select_closed_bars(list(bars or []), symbol=symbol)
+        satellite_bars_map = {
+            sym: select_closed_bars(list(series or []), symbol=str(sym))
+            for sym, series in (satellite_bars_map or {}).items()
+        }
+        parking_bars = select_closed_bars(list(parking_bars or []), symbol=parking_symbol)
+        closed_bars_only = False  # already selected above; avoid a second filter pass
+
     rf_annual = max(-5.0, min(float(risk_free_annual_pct or 0.0), 15.0))
     p_df, eff_sma_win = _prepare_causal_parking_lookup(parking_bars or [], sma_window=sma_window)
     parking_available = not p_df.empty

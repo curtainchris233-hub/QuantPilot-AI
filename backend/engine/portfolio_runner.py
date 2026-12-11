@@ -315,7 +315,15 @@ def _resolve_and_prepare_data(
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     strategy_scope: Optional[Tuple[Optional[str], Optional[int]]] = None,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Tuple[Any, str, Any, Dict[str, Any]]:
+    """Fetch/prepare portfolio bars under the single closed-bar contract.
+
+    ``closed_bars_only`` (payload, default True) is forwarded to
+    ``prepare_portfolio_data``; ``closed_bars_now_utc`` exists only so tests can pin the
+    market clock. All four portfolio routes share this function.
+    """
+    closed_bars_only = bool(payload.get("closed_bars_only", True))
     period = str(payload.get("period") or "2y").strip().lower()
     if period not in ("6mo", "1y", "2y", "3y", "5y", "10y"):
         period = "2y"
@@ -388,6 +396,8 @@ def _resolve_and_prepare_data(
         benchmark_symbol=benchmark_symbol,
         benchmark_bars=bench_bars,
         min_bars_per_symbol=int(payload.get("min_bars_per_symbol") or 30),
+        closed_bars_only=closed_bars_only,
+        closed_bars_now_utc=closed_bars_now_utc,
     )
     missing_bars = [s for s in target_syms if s not in bars_map]
     coverage = {
@@ -407,6 +417,7 @@ def execute_portfolio_backtest_request(
     max_symbols_cap: int = 35,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Resolve inputs, fetch data, and execute a multi-symbol portfolio backtest with 2x cost stress comparison."""
     runtime_health = ensure_backtest_runtime()
@@ -442,6 +453,7 @@ def execute_portfolio_backtest_request(
         progress_cb=progress_cb,
         cancel_check=cancel_check,
         strategy_scope=(strat.get("scope_mode"), strat.get("scope_limit")),
+        closed_bars_now_utc=closed_bars_now_utc,
     )
     if progress_cb is not None:
         progress_cb(1, 3, "SIMULATING_PORTFOLIO")
@@ -654,6 +666,7 @@ def execute_evolution_request(
     max_trials_cap: int = 48,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Resolve inputs, fetch data, and run three-stage IS/OOS/Blind Holdout parameter evolution."""
     from engine.factors.analyzer import compute_dataset_fingerprint
@@ -668,6 +681,7 @@ def execute_evolution_request(
         progress_cb=progress_cb,
         cancel_check=cancel_check,
         strategy_scope=(strat.get("scope_mode"), strat.get("scope_limit")),
+        closed_bars_now_utc=closed_bars_now_utc,
     )
     requested_trials = int(payload.get("max_trials") or 16)
     effective_trials = min(requested_trials, max_trials_cap)

@@ -269,8 +269,13 @@ def run_2d_param_heatmap(
     engine_mode: str = "accelerated",
     cancel_check: Optional[Callable[[], bool]] = None,
     on_cell_complete: Optional[Callable[[int, int], None]] = None,
+    closed_bars_only: bool = True,
 ) -> Dict[str, Any]:
-    """Sweep a bounded 2D parameter grid strictly on IS bars for blind selection, then audit on warmed-up OOS."""
+    """Sweep a bounded 2D parameter grid strictly on IS bars for blind selection, then audit on warmed-up OOS.
+
+    ``closed_bars_only`` keeps the grid on the same closed-bar set as the other backtest
+    entries (`backtest.closed_bars`); raw provider bars are resolved by the exchange calendar.
+    """
     preset = DEFAULT_STRATEGY_GRIDS.get(strategy_id, DEFAULT_STRATEGY_GRIDS["ma_trend_cross"])
     xp = (x_param or preset["x_param"]).strip()
     yp = (y_param or preset["y_param"]).strip()
@@ -315,7 +320,9 @@ def run_2d_param_heatmap(
         available = get_available_strategies()
         strat_meta = available.get(strategy_id)
         if strat_meta is not None:
-            is_prep = prepare_backtest_frame(symbol, is_bars, interval="1d", closed_bars_only=False)
+            is_prep = prepare_backtest_frame(
+                symbol, is_bars, interval="1d", closed_bars_only=closed_bars_only
+            )
             is_gate = BacktestGate.validate(
                 symbol,
                 is_prep["eval_bars"],
@@ -331,7 +338,7 @@ def run_2d_param_heatmap(
                     oos_bars,
                     warmup_bars=oos_warmup,
                     interval="1d",
-                    closed_bars_only=False,
+                    closed_bars_only=closed_bars_only,
                 )
                 oos_gate = BacktestGate.validate(
                     symbol,
@@ -411,6 +418,7 @@ def run_2d_param_heatmap(
                 _prepared_slice=is_prep,
                 _prevalidated_gate=is_gate,
                 engine_mode=engine_mode,
+                closed_bars_only=closed_bars_only,
                 **exec_kw,
             )
             if not res.get("success") or not res.get("metrics"):
@@ -439,6 +447,7 @@ def run_2d_param_heatmap(
                     _prepared_slice=oos_prep,
                     _prevalidated_gate=oos_gate,
                     engine_mode=engine_mode,
+                    closed_bars_only=closed_bars_only,
                     **exec_kw,
                 )
                 if oos_res.get("success") and oos_res.get("metrics"):

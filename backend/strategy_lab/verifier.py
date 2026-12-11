@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -212,8 +213,13 @@ def run_12_stage_validation(
     benchmark_symbol: Optional[str] = None,
     strategy_cls_override: Optional[type[BaseStrategy]] = None,
     allow_holdout_retest: bool = False,
+    closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Execute the complete non-bypassable 12-Stage Credible Strategy Validation Pipeline."""
+    """Execute the complete non-bypassable 12-Stage Credible Strategy Validation Pipeline.
+
+    ``closed_bars_now_utc`` only exists so tests can pin the market clock; the closed-bar
+    set itself always comes from the single contract in ``backtest.closed_bars``.
+    """
     ensure_strategy_tables()
     ident = resolve_symbol_identity(symbol)
     canon_sym = ident["canonical"]
@@ -248,18 +254,13 @@ def run_12_stage_validation(
         thresholds["min_oos_trades_60m"] if tf == "60m" else thresholds["min_oos_trades_1d"]
     )
 
-    # Select closed bars only
+    # Select closed bars only — single contract (`backtest.closed_bars`), no drop-last fallback.
+    from backtest.closed_bars import select_closed_bars
+
     raw_list = [dict(b) for b in (bars or ()) if isinstance(b, dict)]
-    if raw_list and any(("closed" in b or "is_closed" in b) for b in raw_list):
-        closed_bars = [
-            b
-            for b in raw_list
-            if bool(b.get("closed") if ("closed" in b and b["closed"] is not None) else b.get("is_closed", True))
-        ]
-    elif len(raw_list) > 30:
-        closed_bars = raw_list[:-1]
-    else:
-        closed_bars = raw_list
+    closed_bars = select_closed_bars(
+        raw_list, symbol=canon_sym, interval=tf, now_utc=closed_bars_now_utc
+    )
 
     stages: List[Dict[str, Any]] = []
     failure_reasons: List[str] = []
