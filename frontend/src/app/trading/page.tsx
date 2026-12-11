@@ -353,7 +353,7 @@ function TradingHubInner() {
             </Link>
             <Link
               href="/strategy"
-              className="pressable rounded-pill border border-accent/35 bg-accentSoft px-2.5 py-0.5 font-medium text-accent hover:underline"
+              className="pressable rounded-pill border border-accent/35 bg-accentSoft px-2.5 py-0.5 font-medium text-accentStrong hover:underline"
             >
               策略实验室 →
             </Link>

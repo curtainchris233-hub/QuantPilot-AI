@@ -365,7 +365,9 @@ export default function HomeWorkbenchPage() {
               )}
             >
               <div className="min-w-0">
-                <div className="truncate text-micro font-medium text-muted">{item.title}</div>
+                <div className={clsx("truncate text-micro font-medium", active ? "text-ink" : "text-muted")}>
+                  {item.title}
+                </div>
                 <div className="num mt-1 truncate text-[18px] sm:text-[22px] font-bold leading-6 sm:leading-7 tracking-tight text-ink">
                   {item.quote?.price != null ? fmtNumber(item.quote.price, 2) : "—"}
                 </div>
@@ -387,7 +389,7 @@ export default function HomeWorkbenchPage() {
                     .join("｜")}
                 >
                   <span className="truncate">{status ? marketStatusPhrase(status) : "状态未知"}</span>
-                  {status?.sourceLabel ? <span className="shrink-0 text-muted/80">· {status.sourceLabel}</span> : null}
+                  {status?.sourceLabel ? <span className="shrink-0 text-mutedSoft">· {status.sourceLabel}</span> : null}
                 </div>
               </div>
               <div className="hidden w-[84px] shrink-0 sm:block" title="近 30 日走势">

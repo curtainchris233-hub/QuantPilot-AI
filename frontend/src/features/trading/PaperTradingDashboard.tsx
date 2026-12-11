@@ -245,12 +245,12 @@ export function PaperTradingDashboard({
 
 function LockBanner({ lock }: { lock: ReturnType<typeof resolveLiveLock> }): ReactNode {
   const tone = lock.killSwitchActive
-    ? "border-negative/35 bg-negativeSoft/70 text-negative"
+    ? "border-negative/35 bg-negativeSoft text-negative"
     : lock.liveLocked === false
-      ? "border-negative/35 bg-negativeSoft/70 text-negative"
+      ? "border-negative/35 bg-negativeSoft text-negative"
       : lock.liveLocked === null
         ? "border-caution/35 bg-cautionSoft text-caution"
-        : "border-accent/30 bg-accentSoft text-inkSoft";
+        : "border-accent/30 bg-accentSoft text-ink";
 
   const headline = lock.killSwitchActive
     ? "Kill-Switch 急停锁定中"

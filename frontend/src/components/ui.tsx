@@ -276,7 +276,7 @@ export function Badge({
   title?: string;
 }) {
   const tones: Record<string, string> = {
-    neutral: "bg-track text-inkSoft border-line",
+    neutral: "bg-panelAlt text-inkSoft border-line",
     positive: "bg-positiveSoft text-positive border-positive/20",
     negative: "bg-negativeSoft text-negative border-negative/20",
     caution: "bg-cautionSoft text-caution border-caution/20",
@@ -854,7 +854,7 @@ const PILL_TONES: Record<PillTone, string> = {
   negative: "bg-negativeSoft text-negative",
   caution: "bg-cautionSoft text-caution",
   accent: "bg-accentSoft text-accentStrong",
-  neutral: "bg-track text-inkSoft",
+  neutral: "bg-panelAlt text-inkSoft",
 };
 
 export function Pill({

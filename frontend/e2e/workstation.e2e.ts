@@ -3113,7 +3113,14 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
 
   test("enforces per-request nonce CSP without unsafe-inline in script-src and passes WCAG 2.2 AA axe-core audit with 0 critical/serious violations", async ({
     page,
-  }) => {
+  }, testInfo) => {
+    // 全矩阵（7 页 × 浅/深 × 1366/390 = 28 次扫描）需要远超默认 45s；本用例自行切换视口，
+    // 因此不再在 mobile 项目里重复跑一遍。
+    test.setTimeout(300_000);
+    test.skip(
+      testInfo.project.name === "mobile-390x844",
+      "全矩阵已在本用例内覆盖 390×844 视口，无需在移动项目重复执行",
+    );
     const cspErrors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error" && /Content Security Policy|CSP/i.test(msg.text())) {
@@ -3132,35 +3139,79 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     expect(cspHeader2).toMatch(/script-src[^;]*'nonce-[A-Za-z0-9+/=]+'/);
     expect(cspHeader2).not.toEqual(cspHeader);
 
-    // Run automated WCAG 2.2 AA axe-core scan across representative core routes
-    const auditRoutes = ["/", "/screener", "/signals", "/predictions", "/login"];
-    for (const routePath of auditRoutes) {
-      await page.goto(routePath, { waitUntil: "domcontentloaded" });
-      await expect(page.locator("h1").first()).toBeVisible();
-      // 入场动画（例如淡入）会让元素在采样瞬间处于半透明，
-      // axe 会把「底色与文字混合后的颜色」当成真实颜色，从而误报对比度不足。
-      // 这里只关掉动画与过渡，让元素停在最终状态；不去改 opacity 等真实样式。
-      await page.addStyleTag({
-        content: "*,*::before,*::after{animation:none !important;transition:none !important}",
-      });
-      await page.waitForTimeout(300);
-      const results = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-        .analyze();
-      const blocking = results.violations.filter(
-        (v) => v.impact === "critical" || v.impact === "serious",
-      );
-      expect(
-        blocking.map((v) => ({
-          route: routePath,
+    // ── 全矩阵 WCAG 2.2 AA 扫描 ────────────────────────────────────────────
+    // 回归背景（t35 验收发现的漏检）：旧门禁只扫 5 条路由、只有浅色、只用一个默认视口，
+    // 因此「Pill/Badge 中性态 bg-track + text-inkSoft（深色 4.41:1）」「选中市场卡标题
+    // bg-accentSoft + text-muted（深色 3.93:1）」「来源标签 text-muted/80（深色 4.27:1）」
+    // 三处对比度不足都没有被拦住。现在改为 7 页 × 浅/深 × 1366/390 全矩阵，
+    // 并且只在「数据/骨架已渲染稳定」之后采样，避免把加载态当成最终配色。
+    const AUDIT_ROUTES = ["/", "/screener", "/stock/NVDA", "/strategy", "/signals", "/trading", "/settings"];
+    const AUDIT_VIEWPORTS = [
+      { id: "1366x768", width: 1366, height: 768 },
+      { id: "390x844", width: 390, height: 844 },
+    ] as const;
+    const AUDIT_THEMES = ["light", "dark"] as const;
+
+    const blockingOf = (violations: Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"]) =>
+      violations
+        .filter((v) => v.impact === "critical" || v.impact === "serious")
+        .map((v) => ({
           id: v.id,
           impact: v.impact,
           help: v.help,
-          nodes: v.nodes.slice(0, 3).map((n) => n.html.slice(0, 140)),
-        })),
-        `WCAG 2.2 AA critical/serious violations on ${routePath}`,
-      ).toEqual([]);
+          nodes: v.nodes.slice(0, 3).map((n) => n.html.slice(0, 160)),
+        }));
+
+    const auditFailures: Array<{ route: string; theme: string; viewport: string; violations: unknown }> = [];
+
+    // 主题必须落盘后再整页装载（应用只读 localStorage，不跟随系统）
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+
+    for (const theme of AUDIT_THEMES) {
+      await page.evaluate((t) => {
+        try {
+          window.localStorage.setItem("qp.theme", t);
+        } catch {
+          /* storage disabled */
+        }
+      }, theme);
+
+      for (const viewport of AUDIT_VIEWPORTS) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+
+        for (const routePath of AUDIT_ROUTES) {
+          await page.goto(routePath, { waitUntil: "domcontentloaded" });
+          // 等骨架与数据渲染稳定：一级标题可见 + 网络静默 + 无 aria-busy 元素
+          await expect(page.locator('[data-design-shell="main"] h1').first()).toBeVisible();
+          await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+          await expect(page.locator('[data-design-shell="main"] [aria-busy="true"]')).toHaveCount(0, {
+            timeout: 8_000,
+          }).catch(() => undefined);
+          // 主题确实生效（否则整轮扫描会重复测同一个主题）
+          expect(
+            await page.evaluate(() => document.documentElement.classList.contains("dark")),
+            `主题未生效：${theme} / ${routePath}`,
+          ).toBe(theme === "dark");
+
+          // 入场动画会让元素在采样瞬间处于半透明，axe 会把混合色当真实颜色误报；
+          // 这里只停掉动画与过渡，不改 opacity 等真实样式。
+          await page.addStyleTag({
+            content: "*,*::before,*::after{animation:none !important;transition:none !important}",
+          });
+          await page.waitForTimeout(250);
+
+          const results = await new AxeBuilder({ page })
+            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+            .analyze();
+          const blocking = blockingOf(results.violations);
+          if (blocking.length > 0) {
+            auditFailures.push({ route: routePath, theme, viewport: viewport.id, violations: blocking });
+          }
+        }
+      }
     }
+
+    expect(auditFailures, "WCAG 2.2 AA critical/serious violations（7 页 × 浅/深 × 1366/390）").toEqual([]);
 
     expect(cspErrors).toEqual([]);
   });

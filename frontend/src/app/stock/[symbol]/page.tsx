@@ -313,7 +313,12 @@ function StockResearchInner() {
               </div>
               <Card data-design-region="信号历史">
                 <CardHeader title="信号历史" />
-                <div className="overflow-x-auto px-4 pb-3">
+                <div
+                  role="region"
+                  aria-label={`${activeSymbol} 历史信号表（可横向滚动）`}
+                  tabIndex={0}
+                  className="overflow-x-auto px-4 pb-3"
+                >
                   {(detail.signals.data?.items || []).length === 0 ? (
                     <p className="py-4 text-center text-micro text-muted">
                       {activeSymbol} 暂无已记录的历史策略信号。

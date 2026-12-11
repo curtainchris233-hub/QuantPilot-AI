@@ -535,6 +535,52 @@ describe("去除装饰 — 卡片标题渐变竖条", () => {
   });
 });
 
+describe("对比度回归 — 底色与文字必须成对达标（t49 修复轮）", () => {
+  /**
+   * 真实事故（t35 验收发现，axe 全矩阵后被 t49 修复）：
+   * - `Pill`/`Badge` 中性态曾经是 `bg-track text-inkSoft`，深色下 #A1A1A6 on #3A3A3C = **4.41:1**，差 0.09 不过 AA；
+   * - 选中市场卡标题曾经是 `bg-accentSoft text-muted`，深色 #98989D on #1F3C5C = **3.93:1**；
+   * - 来源标签曾经 `text-muted/80`，浅色 3.99 / 深色 4.27。
+   * 这三处都靠「肉眼看着像灰字」逃过了旧的 5 路由浅色 axe 门禁，所以这里用源码守卫钉死。
+   */
+  it("track 底色不得承载文本：bg-track 只能做容器底（进度槽/开关关/内嵌块）", () => {
+    const TEXT_CLASS = /text-(?:ink|inkSoft|muted|mutedSoft|body|label|micro|nano|lead|h[123]|metric)\b/;
+    const offenders: string[] = [];
+    for (const file of [...componentFiles, ...featureFiles, ...walk(path.resolve(ROOT, "src/app")).filter((f) => f.endsWith(".tsx"))]) {
+      const source = readFileSync(file, "utf8");
+      for (const line of source.split("\n")) {
+        if (!/bg-track/.test(line)) continue;
+        if (TEXT_CLASS.test(line)) offenders.push(`${relative(file)}: ${line.trim().slice(0, 90)}`);
+      }
+    }
+    expect(
+      offenders,
+      `bg-track 上不允许出现文字色类（深色 inkSoft on track 只有 4.41:1）：\n${offenders.join("\n")}`,
+    ).toEqual([]);
+  });
+
+  it("中性徽标/胶囊用 bg-panelAlt + text-inkSoft（浅 9.61 / 深 5.42）", () => {
+    const ui = readFileSync(path.resolve(ROOT, "src/components/ui.tsx"), "utf8");
+    expect(ui).not.toMatch(/neutral:\s*"bg-track/);
+    expect(ui.match(/neutral:\s*"bg-panelAlt text-inkSoft/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  });
+
+  it("选中市场卡标题用 text-ink（深色 10.37），来源标签不得用 /80 透明度", () => {
+    const home = readFileSync(path.resolve(ROOT, "src/app/page.tsx"), "utf8");
+    expect(home).toMatch(/active \? "text-ink" : "text-muted"/);
+    expect(home).not.toMatch(/text-muted\/(?:80|75|70)/);
+    expect(home).toContain("text-mutedSoft");
+  });
+
+  it("manifest 与 global-error 使用已批准令牌色，不是旧冰川色", () => {
+    const manifest = readFileSync(path.resolve(ROOT, "src/app/manifest.ts"), "utf8");
+    expect(manifest).toContain('background_color: "#F5F5F7"');
+    expect(manifest).toContain('theme_color: "#0071E3"');
+    expect(manifest.toLowerCase()).not.toContain("#eaf3fc");
+    expect(manifest.toLowerCase()).not.toContain("#165ec4");
+  });
+});
+
 describe("旧值残留 — 旧品牌蓝 / 旧底色 / 旧暗面 ink / 退役青绿", () => {
   const LEGACY = [
     "#315cf5",

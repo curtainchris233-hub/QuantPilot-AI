@@ -244,7 +244,7 @@ function HoldingsPanel({
 
 function tradeSideMeta(side: string): { label: string; className: string } {
   if (side === "BUY") return { label: "买入", className: "bg-accentSoft text-accentStrong" };
-  if (side === "SELL") return { label: "卖出", className: "bg-[#E7F0FA] text-inkSoft dark:bg-[#172C48]" };
+  if (side === "SELL") return { label: "卖出", className: "bg-panelAlt text-inkSoft" };
   return { label: side, className: "bg-panelAlt text-muted" };
 }
 
