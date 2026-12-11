@@ -31,6 +31,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from data_gateway.series_admission import evaluate_series_admission
 from data_gateway.symbols import resolve_bar_instrument_meta
 from models.market_manifest import ParquetSnapshotManifest
 
@@ -843,7 +844,12 @@ class LocalMarketStore:
                     .all()
                 )
                 latest_manifest = next((m for m in reversed(existing_manifests) if m.is_latest), None)
-                next_ver_num = len(existing_manifests) + 1
+                _ver_nums = [
+                    int(m.dataset_version[1:].split("-", 1)[0])
+                    for m in existing_manifests
+                    if re.match(r"^v\d+-", str(m.dataset_version or ""))
+                ]
+                next_ver_num = (max(_ver_nums) + 1) if _ver_nums else 1
 
                 final_rows = list(incoming_rows)
                 historical_revision_detected = False
@@ -889,11 +895,38 @@ class LocalMarketStore:
 
                 snap_sha = compute_bars_snapshot_sha256(final_rows)
 
+                # S2-C admission: invalid series are still persisted (history is never deleted)
+                # but lose formal-signal eligibility and are reported with explicit reasons.
+                admission = evaluate_series_admission(
+                    final_rows,
+                    symbol=meta["canonical"],
+                    interval=norm_iv,
+                    source_id=source_id,
+                    adjustment=norm_adj,
+                    fetched_at=eff_fetched,
+                )
+                if admission.status == "QUARANTINED":
+                    formal_ok = False
+                    quality = "UNAVAILABLE"
+                elif not admission.allow_formal_signals:
+                    formal_ok = False
+                if admission.status != "OK":
+                    logger.warning(
+                        "Series admission %s for %s %s (%s): %s",
+                        admission.status,
+                        meta["canonical"],
+                        norm_iv,
+                        source_id,
+                        ", ".join(admission.reason_codes),
+                    )
+
                 # Idempotent no-op if latest manifest already matches exact content digest & files exist
                 if latest_manifest is not None and latest_manifest.snapshot_sha256 == snap_sha:
                     rel_files = json.loads(latest_manifest.partition_files_json or "[]")
                     if rel_files and all((root / rf).is_file() for rf in rel_files):
-                        return self._manifest_to_meta_dict(latest_manifest)
+                        meta_out = self._manifest_to_meta_dict(latest_manifest)
+                        meta_out["admission"] = admission.to_dict()
+                        return meta_out
 
                 dataset_version = f"v{next_ver_num}-{snap_sha[:12]}"
                 for r in final_rows:
@@ -928,6 +961,7 @@ class LocalMarketStore:
                                 prev_year_hashes[yr_key] = compute_bars_snapshot_sha256(yr_existing)
 
                 partition_relpaths: List[str] = []
+                written_paths: List[Path] = []
                 for yr in sorted(rows_by_year.keys()):
                     yr_rows = rows_by_year[yr]
                     rel_path = (part_dir_rel / f"year={yr}.parquet").as_posix()
@@ -935,6 +969,7 @@ class LocalMarketStore:
                     yr_sha = compute_bars_snapshot_sha256(yr_rows)
                     if prev_year_hashes.get(yr) != yr_sha or not full_path.is_file():
                         self._atomic_write_parquet(full_path, yr_rows)
+                        written_paths.append(full_path)
                     partition_relpaths.append(rel_path)
 
                 if mode == "replace" and latest_manifest is not None:
@@ -952,6 +987,7 @@ class LocalMarketStore:
                 snapshot_id = f"{safe_inst}__{norm_iv}__{safe_src}__{safe_adj}__{dataset_version}"
                 imm_relpath = f"_snapshots/{snapshot_id}.parquet"
                 self._atomic_write_parquet(root / imm_relpath, final_rows)
+                written_paths.append(root / imm_relpath)
 
                 for m_prev in existing_manifests:
                     if m_prev.is_latest:
@@ -985,9 +1021,18 @@ class LocalMarketStore:
                 db.add(manifest_rec)
                 db.commit()
                 db.refresh(manifest_rec)
-                return self._manifest_to_meta_dict(manifest_rec)
+                meta_out = self._manifest_to_meta_dict(manifest_rec)
+                meta_out["admission"] = admission.to_dict()
+                return meta_out
             except Exception:
                 db.rollback()
+                # Only remove files written by THIS failed attempt; never touch prior history.
+                for pth in locals().get("written_paths", []):
+                    try:
+                        if pth.is_file():
+                            pth.unlink()
+                    except OSError:  # pragma: no cover - best effort cleanup
+                        pass
                 raise
             finally:
                 db.close()
@@ -1087,6 +1132,63 @@ class LocalMarketStore:
         finally:
             db.close()
 
+    @staticmethod
+    def _dataset_version_num(version: Any) -> Optional[int]:
+        match = re.match(r"^v(\d+)-", str(version or ""))
+        return int(match.group(1)) if match else None
+
+    def _manifest_live_consistency(self, root: Path, m_dict: Dict[str, Any]) -> Dict[str, Any]:
+        """Compare the live partition's dataset_version with the manifest row (S2-C).
+
+        A live partition whose version is missing from the manifest, or whose version number
+        went backwards, is treated as untrusted: the caller falls back to the immutable
+        archive of the manifest (read-only) instead of serving the diverged live file.
+        """
+        rel_list = list(m_dict.get("partition_files") or [])
+        files = [root / rel for rel in rel_list if (root / rel).is_file()]
+        manifest_version = str(m_dict.get("dataset_version") or "")
+        immutable_rel = m_dict.get("immutable_snapshot_relpath")
+        archive_available = bool(immutable_rel and (root / immutable_rel).is_file())
+        if not files:
+            return {
+                "status": "PARTITION_MISSING",
+                "code": "PARTITION_FILES_MISSING",
+                "live_version": None,
+                "manifest_version": manifest_version,
+                "archive_available": archive_available,
+            }
+        try:
+            rows = self._duckdb_select(files, columns=["dataset_version"])
+        except Exception:  # pragma: no cover - unreadable partition is treated as missing
+            rows = []
+        live_versions = sorted({str(r.get("dataset_version") or "") for r in rows if r.get("dataset_version")})
+        live_version = live_versions[0] if live_versions else ""
+        if live_version == manifest_version:
+            return {
+                "status": "OK",
+                "code": None,
+                "live_version": live_version,
+                "manifest_version": manifest_version,
+                "archive_available": archive_available,
+            }
+        live_num = self._dataset_version_num(live_version)
+        manifest_num = self._dataset_version_num(manifest_version)
+        if not live_version:
+            code = "MANIFEST_RECORD_MISSING"
+        elif live_num is None:
+            code = "MANIFEST_RECORD_MISSING"
+        elif manifest_num is not None and live_num < manifest_num:
+            code = "VERSION_REGRESSION"
+        else:
+            code = "LIVE_PARTITION_MISMATCH"
+        return {
+            "status": "MISMATCH",
+            "code": code,
+            "live_version": live_version,
+            "manifest_version": manifest_version,
+            "archive_available": archive_available,
+        }
+
     def query_snapshot(
         self,
         symbol: str,
@@ -1121,12 +1223,50 @@ class LocalMarketStore:
         if m_dict is None:
             return None
 
+        root = self.resolve_parquet_root()
+        consistency: Dict[str, Any] = {
+            "status": "OK",
+            "code": None,
+            "live_version": m_dict.get("dataset_version"),
+            "manifest_version": m_dict.get("dataset_version"),
+            "archive_available": bool(
+                m_dict.get("immutable_snapshot_relpath")
+                and (root / m_dict["immutable_snapshot_relpath"]).is_file()
+            ),
+        }
+        frozen_read = bool(dataset_version or snapshot_id or not m_dict.get("is_latest"))
+        if not frozen_read:
+            consistency = self._manifest_live_consistency(root, m_dict)
+            if consistency["status"] != "OK" and not consistency.get("archive_available"):
+                return {
+                    **{k: m_dict.get(k) for k in (
+                        "instrument_id", "market", "symbol", "venue", "quote_currency", "asset_type",
+                        "interval", "source_id", "adjustment", "exchange_timezone", "dataset_version",
+                        "snapshot_sha256", "fetched_at_utc",
+                    )},
+                    "row_count": 0,
+                    "bar_start_utc": None,
+                    "bar_end_utc": None,
+                    "available_at_utc": m_dict.get("available_at_utc"),
+                    "quality": "UNAVAILABLE",
+                    "allow_formal_signals": False,
+                    "cache_hit": True,
+                    "bars": [],
+                    "available": False,
+                    "unavailable_reason": consistency.get("code") or "MANIFEST_INCONSISTENT",
+                    "manifest_consistency": consistency,
+                }
+
         if start_clean and end_clean and start_clean[:10] > end_clean[:10]:
             bars: List[Dict[str, Any]] = []
         else:
-            root = self.resolve_parquet_root()
             use_immutable = bool(
-                (not m_dict["is_latest"] or dataset_version or snapshot_id)
+                (
+                    not m_dict["is_latest"]
+                    or dataset_version
+                    or snapshot_id
+                    or (consistency["status"] != "OK" and consistency.get("archive_available"))
+                )
                 and m_dict.get("immutable_snapshot_relpath")
                 and (root / m_dict["immutable_snapshot_relpath"]).is_file()
             )
@@ -1169,6 +1309,38 @@ class LocalMarketStore:
                 if "dataset_version" in b:
                     b["dataset_version"] = m_dict["dataset_version"]
 
+        sliced_range = bool(start_clean or end_clean or cutoff_clean)
+        if sliced_range:
+            # A date-range slice is a query window, not a dataset: admission is judged on the
+            # full snapshot at write/read time, so an empty/partial slice must stay readable.
+            admission = {
+                "status": "SKIPPED",
+                "reason_codes": ["RANGE_SLICE"],
+                "details_zh": ["按日期区间切片返回，准入在完整快照上判定。"],
+                "allow_formal_signals": bool(m_dict.get("allow_formal_signals")),
+                "bar_count": len(bars),
+                "first_bar": str(bars[0].get("date"))[:19] if bars else None,
+                "last_bar": str(bars[-1].get("date"))[:19] if bars else None,
+                "excluded_bars": [],
+                "excluded_bar_count": 0,
+            }
+            quality = str(m_dict.get("quality") or "")
+            allow_formal = bool(m_dict.get("allow_formal_signals"))
+        else:
+            verdict = evaluate_series_admission(
+                bars,
+                symbol=m_dict.get("symbol") or symbol,
+                interval=m_dict.get("interval") or interval,
+                source_id=m_dict.get("source_id"),
+                adjustment=m_dict.get("adjustment"),
+                fetched_at=m_dict.get("fetched_at_utc"),
+            )
+            admission = verdict.to_dict()
+            quality = str(m_dict.get("quality") or "")
+            if verdict.status == "QUARANTINED":
+                quality = "UNAVAILABLE"
+            allow_formal = bool(m_dict.get("allow_formal_signals")) and verdict.allow_formal_signals
+        served_from_archive = consistency["status"] != "OK" and consistency.get("archive_available")
         return {
             "instrument_id": m_dict["instrument_id"],
             "market": m_dict["market"],
@@ -1187,10 +1359,14 @@ class LocalMarketStore:
             "bar_end_utc": bars[-1]["bar_end_utc"] if bars else None,
             "available_at_utc": bars[-1]["available_at_utc"] if bars else m_dict["available_at_utc"],
             "fetched_at_utc": m_dict["fetched_at_utc"],
-            "quality": m_dict["quality"],
-            "allow_formal_signals": m_dict["allow_formal_signals"],
+            "quality": quality,
+            "allow_formal_signals": allow_formal,
             "cache_hit": True,
             "bars": bars,
+            "available": True,
+            "admission": admission,
+            "manifest_consistency": consistency,
+            "served_from_archive": bool(served_from_archive),
         }
 
     def import_dataset_bytes(

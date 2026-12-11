@@ -240,6 +240,16 @@ class BacktestEngine:
                 now_utc=closed_bars_now_utc,
             )
         )
+        if benchmark_bars and closed_bars_only:
+            # S2-C: benchmark must follow the same closed-bar contract as the strategy series,
+            # otherwise "超额收益/相对强弱" mixes a forming benchmark bar into a closed eval.
+            benchmark_bars = _select_closed_bars(
+                benchmark_bars,
+                True,
+                symbol=benchmark_symbol or symbol,
+                interval=interval,
+                now_utc=closed_bars_now_utc,
+            )
 
         # Phase 0/1：先过数据质量闸门再计算。脏数据（重复时间戳、乱序、非正价格、
         # 未收盘 bar 混入）会让回测结果整体失真，必须 fail-closed 而不是"算完再说"。

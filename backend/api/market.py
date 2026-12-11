@@ -4,6 +4,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from config import settings
+from data_gateway.closed_bars import annotate_closed_flags, freshness_for_bars, select_closed_bars
 from data_gateway.gateway import gateway
 from data_gateway.faults import describe_provider_health
 from data_gateway.quality import QualityStatus
@@ -156,6 +157,7 @@ def get_batch_quotes(symbols: Optional[str] = Query(None, description="Comma-sep
 )
 def get_bars(
     symbol: str,
+    response: Response,
     period: str = Query("1y", description="5d, 1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y"),
     interval: str = Query("1d", description="1d, 1m, 5m, 15m, 30m, 1h, 60m, 4h, 240m, 1wk, 1mo"),
 ):
@@ -211,6 +213,17 @@ def get_bars(
                 "message": f"Historical bars unavailable for {symbol}",
             },
         )
+    # S2-C: 保持裸 6 字段数组兼容（前端与既有契约），用响应头披露覆盖/新鲜度/
+    # 最后一根是否收盘；逐根 closed 标记在 /api/market/snapshots（18 字段 BarIdentity）里返回。
+    annotated = annotate_closed_flags(bars, symbol=symbol, interval=norm_iv)
+    fresh = freshness_for_bars(annotated, symbol=symbol, interval=norm_iv)
+    response.headers["X-Bar-Count"] = str(len(annotated))
+    response.headers["X-Bar-First"] = str(annotated[0].get("date") or "")[:19]
+    response.headers["X-Bar-Last"] = str(annotated[-1].get("date") or "")[:19]
+    response.headers["X-Bar-Last-Closed"] = "true" if bool(annotated[-1].get("closed")) else "false"
+    response.headers["X-Bar-Is-Stale"] = "true" if fresh.get("is_stale") else "false"
+    response.headers["X-Bar-Expected-Latest"] = str(fresh.get("expected_latest") or "")[:19]
+    response.headers["X-Bar-Calendar-Mode"] = str(fresh.get("calendar_mode") or "")
     return bars
 
 
@@ -496,9 +509,11 @@ def get_sector_heatmap(
                 )
             else:
                 bars, bar_prov = (gateway.get_historical_bars(sym, period=bar_period, interval="1d") or [], {})
+            # S2-C: 涨跌幅只能用已收盘日线，形成中的当日 bar 不参与（也不用实时价顶替）。
+            closed_bars = select_closed_bars(list(bars or []), symbol=sym, interval="1d")
             valid_bars = [
                 b
-                for b in (bars or [])
+                for b in closed_bars
                 if isinstance(b, dict) and isinstance(b.get("close"), (int, float)) and float(b["close"]) > 0
             ]
             if len(valid_bars) >= 2:
@@ -909,6 +924,26 @@ def get_market_snapshot(
             status_code=404,
             code="SNAPSHOT_UNAVAILABLE",
             detail=f"Market snapshot unavailable for {symbol}",
+        )
+    # S2-C：manifest/live 不一致且无归档可回退 -> 明确不可用；非法序列 -> 隔离并给出原因。
+    consistency = snap.get("manifest_consistency") or {}
+    admission = snap.get("admission") or {}
+    if snap.get("available") is False:
+        raise QuantPilotHttpError(
+            status_code=422,
+            code="SNAPSHOT_MANIFEST_INCONSISTENT",
+            detail=str(
+                snap.get("unavailable_reason")
+                or consistency.get("code")
+                or "MANIFEST_INCONSISTENT"
+            ),
+        )
+    if str(admission.get("status") or "") == "QUARANTINED":
+        reasons = ", ".join(str(c) for c in (admission.get("reason_codes") or [])) or "ADMISSION_REJECTED"
+        raise QuantPilotHttpError(
+            status_code=422,
+            code="SERIES_QUARANTINED",
+            detail=reasons,
         )
     return snap
 

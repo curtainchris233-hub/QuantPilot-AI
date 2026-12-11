@@ -590,6 +590,9 @@ def _evaluate_hedge_candidates(
                 from data_gateway.gateway import gateway
 
                 bars = gateway.get_historical_bars(csym, period="6mo", interval="1d") or []
+                from data_gateway.closed_bars import select_closed_bars
+
+                bars = select_closed_bars(bars, symbol=csym, interval="1d")
             except Exception:
                 bars = []
 

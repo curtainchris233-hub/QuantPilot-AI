@@ -430,6 +430,10 @@ def evaluate_trade_veto(
                 logger.debug("Veto crash bars fetch skipped for %s: %s", canonical, exc)
                 use_bars = None
         if use_bars:
+            from data_gateway.closed_bars import select_closed_bars
+
+            use_bars = select_closed_bars(use_bars, symbol=canonical, interval="1d")
+        if use_bars:
             crash_snap = evaluate_crash_halt(canonical, use_bars, live_price=entry_price)
 
     cal_snap: Optional[Dict[str, Any]] = macro_calendar
