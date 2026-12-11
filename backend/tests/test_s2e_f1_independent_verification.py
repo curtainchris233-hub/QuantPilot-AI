@@ -60,7 +60,9 @@ def _local_lake_available() -> bool:
     return bool(manifests) and bool(bars)
 
 
-pytestmark = pytest.mark.skipif(
+# S2 CI 门收窄（docs/audit/35）：只给真正依赖本机数据湖的用例打 per-test skip；
+# 合成反例/守卫不依赖数据湖，干净 CI 继续运行（t38 G1）。
+_requires_local_lake = pytest.mark.skipif(
     not _local_lake_available(),
     reason="需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4",
 )
@@ -217,6 +219,7 @@ def _rewrite_live_version(store: LocalMarketStore, interval: str, new_version: s
 # ---------------------------------------------------------------------------
 # 1) 真实数据：refresh 后读取 live / formal 矩阵
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_refreshed_1h_series_serve_live_and_record_formal_status(real_env):
     store = real_env["store"]
     served_live = 0
@@ -245,6 +248,7 @@ def test_refreshed_1h_series_serve_live_and_record_formal_status(real_env):
         assert snap["allow_formal_signals"] is False, symbol
 
 
+@_requires_local_lake
 def test_nvda_1h_still_serves_archive_and_bad_live_not_used(real_env):
     store = real_env["store"]
     snap = store.query_snapshot("NVDA", interval="1h", adjustment="raw")
@@ -264,6 +268,7 @@ def test_nvda_1h_still_serves_archive_and_bad_live_not_used(real_env):
     assert {str(r["dataset_version"]) for r in live_rows} == {consistency["live_version"]}
 
 
+@_requires_local_lake
 def test_history_not_deleted_and_orphans_reported(real_env):
     store = real_env["store"]
     rows = _manifest_rows(store)
@@ -409,6 +414,7 @@ def test_write_selfcheck_fails_on_divergent_live(isolated_store, monkeypatch):
 # ---------------------------------------------------------------------------
 # 6) 真实 v1 写入来源：应用代码统一，但共享 parquet 根仍出现无 manifest 的 v1 归档
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_v1_writer_is_not_application_code_but_offpath_artifact_exists(real_env):
     store = real_env["store"]
     # 应用写路径唯一：只有 local_market_store.py 写入 parquet，且版本号取 max+1
@@ -438,6 +444,7 @@ def test_v1_writer_is_not_application_code_but_offpath_artifact_exists(real_env)
 # ---------------------------------------------------------------------------
 # 7) 接口层：BTC 正式可用、NVDA 仍归档披露
 # ---------------------------------------------------------------------------
+@_requires_local_lake
 def test_api_refreshed_btc_formal_and_nvda_archive(real_env, monkeypatch):
     import api.market as market_api
     from data_gateway.gateway import gateway
