@@ -42,6 +42,43 @@ from storage.manifest_reconcile import reconcile_snapshots
 
 
 # ---------------------------------------------------------------------------
+# 环境门（S2-F 合并时补）：这些用例断言的是「本机数据湖的真实状态」
+# （parquet_snapshot_manifests / historical_bars / r2_local parquet）。
+# CI 的干净 checkout 没有数据湖，无湖时显式 skip 并给出原因，不用伪造数据换绿色；
+# 有湖时下面的断言仍然严格。见 docs/audit/28 §4。
+# ---------------------------------------------------------------------------
+_DB_PATH = BACKEND_DIR / "data" / "quantpilot.db"
+_PARQUET_ROOT = BACKEND_DIR / "data" / "r2_local" / "market_parquet"
+
+
+def _local_lake_available() -> bool:
+    import os
+    import sqlite3
+
+    # 仅用于验证这道门本身：模拟“无湖的 CI”，确认会 skip 而不是伪造通过。
+    if os.environ.get("QUANTPILOT_TEST_SIMULATE_NO_LAKE") == "1":
+        return False
+    if not _DB_PATH.is_file() or not _PARQUET_ROOT.is_dir():
+        return False
+    try:
+        con = sqlite3.connect(str(_DB_PATH))
+        try:
+            manifests = con.execute("select count(*) from parquet_snapshot_manifests").fetchone()[0]
+            bars = con.execute("select count(*) from historical_bars").fetchone()[0]
+        finally:
+            con.close()
+    except Exception:
+        return False
+    return bool(manifests) and bool(bars)
+
+
+pytestmark = pytest.mark.skipif(
+    not _local_lake_available(),
+    reason="需要本机数据湖（parquet_snapshot_manifests + historical_bars + r2_local parquet）；CI 无湖时跳过，见 docs/audit/28 §4",
+)
+
+
+# ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
 def _business_days(end: date, count: int) -> List[date]:
