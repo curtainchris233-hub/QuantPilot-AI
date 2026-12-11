@@ -795,7 +795,10 @@ def evaluate_symbol_trade_laws(payload: Dict[str, Any]) -> Dict[str, Any]:
             except Exception as exc:
                 logger.debug("Trade laws bars fetch failed for %s: %s", canonical, exc)
                 bars = []
-        metrics = compute_market_metrics_from_bars(bars or [], symbol=canonical)
+        from data_gateway.closed_bars import select_closed_bars
+
+        bars = select_closed_bars(bars or [], symbol=canonical, interval="1d")
+        metrics = compute_market_metrics_from_bars(bars, symbol=canonical)
 
     # 3. Load Brier calibration report (symbol-specific if >= min_resolved, else global ledger)
     calibration = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else None

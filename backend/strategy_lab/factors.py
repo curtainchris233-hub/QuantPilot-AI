@@ -24,6 +24,7 @@ import polars as pl
 from scipy import stats as sp_stats
 
 from backtest.metrics import _hac_newey_west_tstat
+from data_gateway.closed_bars import select_closed_bars
 from strategy_lab.indicators import causal_atr, normalize_market_code, periods_per_year_for
 
 # =============================================================================
@@ -562,15 +563,12 @@ def evaluate_factor_ic_suite(
     factor_ids: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Evaluate all causal factors on `symbol` using executable `NEXT_OPEN` forward returns."""
-    clean_bars = [dict(b) for b in bars if isinstance(b, Mapping)]
-    if any(("closed" in b or "is_closed" in b) for b in clean_bars):
-        clean_bars = [
-            b
-            for b in clean_bars
-            if bool(b.get("closed") if ("closed" in b and b["closed"] is not None) else b.get("is_closed", True))
-        ]
-    elif len(clean_bars) > 40:
-        clean_bars = clean_bars[:-1]
+    # S2-C: 统一走闭合 K 线契约（不再有“无标记就丢最后一根”的旧兜底）。
+    clean_bars = select_closed_bars(
+        [dict(b) for b in bars if isinstance(b, Mapping)],
+        symbol=symbol,
+        interval="1d",
+    )
 
     mkt = normalize_market_code(symbol)
     ppy = periods_per_year_for(mkt, "1d")

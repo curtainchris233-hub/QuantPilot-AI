@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from data_gateway.closed_bars import select_closed_bars
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import resolve_symbol_identity
@@ -67,6 +68,9 @@ def build_multi_timeframe_resonance(
         bars, prov = gateway.get_trend_bars(canonical, interval=iv, force_refresh=force_refresh)
         if cutoff_date_str and iv in ("1d", "1wk", "1mo"):
             bars = _slice_bars_up_to_date(bars, cutoff_date_str)
+        if iv in ("1d", "1wk", "1mo"):
+            # S2-C: 日/周/月线只用已收盘 K 线；盘中形成中的日线不参与缠论结构。
+            bars = select_closed_bars(bars, symbol=canonical, interval=iv)
         return analyze_chanlun(bars, config=cfg), prov
 
     # In historical replay mode (`cutoff_date_str` set), 60m cannot reliably cover multi-year history,

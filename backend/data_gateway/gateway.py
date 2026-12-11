@@ -2990,6 +2990,47 @@ class MarketDataGateway:
             currency=ident["currency"],
         )
 
+    @staticmethod
+    def _enrich_snapshot_contract(
+        snap: Optional[Dict[str, Any]],
+        canonical: str,
+        interval: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Attach admission + calendar freshness to a snapshot response (S2-C).
+
+        Never mutates data: it only reports whether the series is stale or quarantined and
+        whether it may feed formal signals. The HTTP layer decides how to surface it.
+        """
+        if not snap:
+            return snap
+        from data_gateway.closed_bars import freshness_for_bars
+        from data_gateway.series_admission import evaluate_series_admission
+
+        bars = list(snap.get("bars") or [])
+        if not snap.get("admission"):
+            snap["admission"] = evaluate_series_admission(
+                bars,
+                symbol=canonical,
+                interval=snap.get("interval") or interval,
+                source_id=snap.get("source_id"),
+                adjustment=snap.get("adjustment"),
+                fetched_at=snap.get("fetched_at_utc"),
+            ).to_dict()
+        freshness = freshness_for_bars(bars, symbol=canonical, interval=snap.get("interval") or interval)
+        snap.setdefault("available", True)
+        snap["freshness"] = freshness
+        snap["is_stale"] = bool(freshness.get("is_stale"))
+        snap["expected_latest"] = freshness.get("expected_latest")
+        snap["actual_latest"] = freshness.get("actual_latest")
+        if str(freshness.get("interval") or "") == "1d":
+            snap["lag_sessions"] = freshness.get("missed_bars")
+        if str(snap["admission"].get("status")) == "QUARANTINED":
+            snap["quality"] = "UNAVAILABLE"
+            snap["allow_formal_signals"] = False
+        elif not snap["admission"].get("allow_formal_signals", True):
+            snap["allow_formal_signals"] = False
+        return snap
+
     def get_or_fetch_market_snapshot(
         self,
         symbol: str,
@@ -3031,17 +3072,21 @@ class MarketDataGateway:
 
         # Frozen version / explicit USER_IMPORTED lookup never triggers live provider overwrite
         if source_id == "USER_IMPORTED" or dataset_version or snapshot_id:
-            return local_market_store.query_snapshot(
+            return self._enrich_snapshot_contract(
+                local_market_store.query_snapshot(
+                    canonical,
+                    interval=norm_iv,
+                    adjustment=norm_adj,
+                    source_id=source_id,
+                    dataset_version=dataset_version,
+                    snapshot_id=snapshot_id,
+                    quote_currency=quote_currency,
+                    start=start,
+                    end=end,
+                    include_user_imported=True,
+                ),
                 canonical,
-                interval=norm_iv,
-                adjustment=norm_adj,
-                source_id=source_id,
-                dataset_version=dataset_version,
-                snapshot_id=snapshot_id,
-                quote_currency=quote_currency,
-                start=start,
-                end=end,
-                include_user_imported=True,
+                norm_iv,
             )
 
         if not refresh:
@@ -3055,9 +3100,9 @@ class MarketDataGateway:
                 end=end,
                 include_user_imported=False,
             )
-            if warm is not None:
+            if warm is not None and warm.get("available") is not False:
                 warm["cache_hit"] = True
-                return warm
+                return self._enrich_snapshot_contract(warm, canonical, norm_iv)
 
         # Cold or refresh=True -> fetch from live providers
         fetched_bars: List[Dict[str, Any]] = []
@@ -3207,18 +3252,22 @@ class MarketDataGateway:
             )
             if fresh_snap is not None:
                 fresh_snap["cache_hit"] = False
-                return fresh_snap
+                return self._enrich_snapshot_contract(fresh_snap, canonical, norm_iv)
 
         # Upstream failed during refresh or offline -> preserve prior snapshot & original fetched_at_utc!
-        fallback = local_market_store.query_snapshot(
+        fallback = self._enrich_snapshot_contract(
+            local_market_store.query_snapshot(
+                canonical,
+                interval=norm_iv,
+                adjustment=norm_adj,
+                source_id=source_id,
+                quote_currency=quote_currency,
+                start=start,
+                end=end,
+                include_user_imported=False,
+            ),
             canonical,
-            interval=norm_iv,
-            adjustment=norm_adj,
-            source_id=source_id,
-            quote_currency=quote_currency,
-            start=start,
-            end=end,
-            include_user_imported=False,
+            norm_iv,
         )
         if fallback is not None:
             fallback["cache_hit"] = True

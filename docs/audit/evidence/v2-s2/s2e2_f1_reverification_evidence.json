@@ -1,0 +1,241 @@
+{
+  "generated_at_utc": "2026-12-11T10:01:47.849292+00:00",
+  "file_sha256": {
+    "backend/storage/local_market_store.py": "d8b4ba7eaad7a5a211d38cfa33fa8ecda638e2e1e4d30e9fbe612cf14084d08a",
+    "backend/storage/manifest_reconcile.py": "bdf6954dc039bf7fd12ee83c01f3197f4d92af584c13bc95dc4993ced74b5ab9",
+    "backend/data_gateway/series_admission.py": "786e846a069d25851eabf6b7d95144a0c6fe024f623aabe45a88e6d4aa87beac",
+    "backend/data_gateway/closed_bars.py": "9132cddf7c6e16dd33c2718a9d5fb406d89c989be198463bff24fb92d6f3279b",
+    "backend/tests/test_s2c_data_admission.py": "0f2c18bce9fc67f412634499035e2c3ac0f2600333a7cd395f8bf37b7723a994",
+    "backend/tests/test_s2d_independent_verification.py": "45c7ff6c2717613aa2cd9318aa1527f1e37e27469b3d97981e5dee7c75f32666",
+    "backend/tests/test_s2e_f1_independent_verification.py": "e9c4aa656a3e470366eed2ef50aa40d5062884a510aa59224bb1ba0bd3cc1cd3",
+    "backend/tests/test_s2e2_f1_reverification.py": "2a83ac93521471d1f2665ede7ed9c68fec331f9faa1ef884d3db804b4879c6bf",
+    "docs/audit/26_V2.1_S2_data_fix.md": "93f5407dd7b508172298bcee3948cf0117feb897c179a7fdf7b816ba478e2f2f"
+  },
+  "db_sha256": "8ce475eab6335aa61a1cabbb3271705320579277fd91dc2b3e78d89fec8272e0",
+  "refreshed_1h": {
+    "SPY": {
+      "rows": 469,
+      "manifest_rows": 469,
+      "dataset_version": "v10-b9b7b25da920",
+      "manifest_version": "v10-b9b7b25da920",
+      "served_from_archive": false,
+      "consistency": "OK",
+      "code": null,
+      "live_versions": [
+        "v10-b9b7b25da920"
+      ],
+      "admission": "WARN",
+      "reason_codes": [
+        "ZERO_VOLUME_BAR",
+        "POST_CLOSE_BAR",
+        "FLAT_PRICE_BAR"
+      ],
+      "allow_formal_signals": false,
+      "quality": "DELAYED"
+    },
+    "0700.HK": {
+      "rows": 457,
+      "manifest_rows": 457,
+      "dataset_version": "v21-040ad8e657ef",
+      "manifest_version": "v21-040ad8e657ef",
+      "served_from_archive": false,
+      "consistency": "OK",
+      "code": null,
+      "live_versions": [
+        "v21-040ad8e657ef"
+      ],
+      "admission": "WARN",
+      "reason_codes": [
+        "ZERO_VOLUME_BAR",
+        "SPANS_LUNCH",
+        "LUNCH_BAR"
+      ],
+      "allow_formal_signals": false,
+      "quality": "DELAYED"
+    },
+    "600519.SH": {
+      "rows": 337,
+      "manifest_rows": 337,
+      "dataset_version": "v19-bc21b3fa5435",
+      "manifest_version": "v19-bc21b3fa5435",
+      "served_from_archive": false,
+      "consistency": "OK",
+      "code": null,
+      "live_versions": [
+        "v19-bc21b3fa5435"
+      ],
+      "admission": "WARN",
+      "reason_codes": [
+        "LUNCH_BAR",
+        "FLAT_PRICE_BAR",
+        "ZERO_VOLUME_BAR",
+        "POST_CLOSE_BAR"
+      ],
+      "allow_formal_signals": false,
+      "quality": "DELAYED"
+    },
+    "BTC-USDT": {
+      "rows": 366,
+      "manifest_rows": 366,
+      "dataset_version": "v17-74a1bc3a3fe9",
+      "manifest_version": "v17-74a1bc3a3fe9",
+      "served_from_archive": false,
+      "consistency": "OK",
+      "code": null,
+      "live_versions": [
+        "v17-74a1bc3a3fe9"
+      ],
+      "admission": "OK",
+      "reason_codes": [],
+      "allow_formal_signals": true,
+      "quality": "REALTIME"
+    },
+    "NVDA": {
+      "rows": 454,
+      "manifest_rows": 454,
+      "dataset_version": "v9-8aac8da7afa4",
+      "manifest_version": "v9-8aac8da7afa4",
+      "served_from_archive": true,
+      "consistency": "MISMATCH",
+      "code": "VERSION_REGRESSION",
+      "live_versions": [
+        "v1-23c367ff31cd"
+      ],
+      "admission": "WARN",
+      "reason_codes": [
+        "ZERO_VOLUME_BAR",
+        "POST_CLOSE_BAR",
+        "FLAT_PRICE_BAR"
+      ],
+      "allow_formal_signals": false,
+      "quality": "DELAYED"
+    }
+  },
+  "nvda": {
+    "served_rows": 454,
+    "served_from_archive": true,
+    "code": "VERSION_REGRESSION",
+    "live_version": "v1-23c367ff31cd",
+    "live_rows": 21,
+    "live_fetched_at": [
+      "2026-12-11T09:16:21.986824+00:00"
+    ],
+    "live_version_in_manifest": false,
+    "allow_formal_signals": false
+  },
+  "history": {
+    "manifest_count_all": 253,
+    "manifest_rows_5_targets_1h": 76,
+    "missing_archive_files": [],
+    "version_counts_1h": {
+      "NVDA": 9,
+      "SPY": 10,
+      "0700.HK": 21,
+      "600519.SH": 19,
+      "BTC-USDT": 17
+    },
+    "new_isolated_registrations": [
+      {
+        "symbol": "ETH-USDT",
+        "interval": "1h",
+        "dataset_version": "v1-dfa659905b95",
+        "quality": "UNAVAILABLE",
+        "allow_formal_signals": false
+      },
+      {
+        "symbol": "ETH-USDT",
+        "interval": "4h",
+        "dataset_version": "v1-0da7b876d3e3",
+        "quality": "UNAVAILABLE",
+        "allow_formal_signals": false
+      },
+      {
+        "symbol": "SOL-USDT",
+        "interval": "1h",
+        "dataset_version": "v1-482973aa26a0",
+        "quality": "UNAVAILABLE",
+        "allow_formal_signals": false
+      },
+      {
+        "symbol": "SOL-USDT",
+        "interval": "4h",
+        "dataset_version": "v1-6c89bb59001a",
+        "quality": "UNAVAILABLE",
+        "allow_formal_signals": false
+      }
+    ]
+  },
+  "reconcile": {
+    "snapshots": 37,
+    "needs_quarantine_count": 0,
+    "orphan_live_partition_count": 20,
+    "legacy_v1_live_orphan_count": 20,
+    "v1_archive_count": 31,
+    "v1_archive_newest": "2026-12-11T09:16:22.006903+00:00",
+    "non_ok_with_formal": []
+  },
+  "registration": {
+    "planned_count": 0,
+    "registered_count": 0,
+    "skipped_reasons": [
+      "MANIFEST_EXISTS"
+    ],
+    "shared_root_apply_blocked": true,
+    "shared_root_detected": true,
+    "assert_isolated_raises_on_shared": true
+  },
+  "counterexamples": {
+    "alias_same_content": {
+      "manifest_version": "v2-84ff60112f72",
+      "served_from_archive": false,
+      "consistency": "ALIASED_CONTENT_HASH",
+      "code": "CONTENT_HASH_ALIAS",
+      "rows": 60,
+      "allow_formal_signals": true
+    },
+    "consecutive_side_writes": {
+      "first": {
+        "archive": true,
+        "version": "v2-84ff60112f72",
+        "code": "VERSION_REGRESSION"
+      },
+      "second": {
+        "archive": true,
+        "version": "v2-84ff60112f72",
+        "code": "VERSION_REGRESSION"
+      },
+      "manifest_version": "v2-84ff60112f72"
+    },
+    "overwrite_rollback": {
+      "raised": "RuntimeError:forced verify failure",
+      "bytes_restored": true,
+      "backup_files_left": 0
+    },
+    "orphan_registration": {
+      "planned": 1,
+      "registered": 1,
+      "manifest": [
+        {
+          "symbol": "TESTORPH",
+          "interval": "1h",
+          "quality": "UNAVAILABLE",
+          "allow_formal_signals": false
+        }
+      ]
+    }
+  },
+  "api": {
+    "BTC-USDT": {
+      "formal": true,
+      "archive": false,
+      "consistency": "OK",
+      "rows": 366
+    },
+    "NVDA": {
+      "formal": false,
+      "archive": true,
+      "code": "VERSION_REGRESSION",
+      "rows": 454
+    }
+  }
+}

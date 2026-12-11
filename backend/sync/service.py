@@ -739,6 +739,11 @@ def submit_experiment_for_reverification(
             )
         except Exception:
             benchmark_bars = []
+        if closed_bars_only and benchmark_bars:
+            # S2-C: benchmark must use the same closed-bar contract as the strategy series.
+            from data_gateway.closed_bars import select_closed_bars
+
+            benchmark_bars = select_closed_bars(benchmark_bars, symbol=benchmark_symbol, interval="1d")
 
     res = BacktestEngine.run_backtest(
         symbol=symbol,
