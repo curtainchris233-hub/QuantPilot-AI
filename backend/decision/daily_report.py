@@ -620,13 +620,33 @@ def _collect_holding_risks(
     evaluated_items: Dict[str, Dict[str, Any]],
     now_utc: datetime,
 ) -> Tuple[List[Dict[str, Any]], str]:
-    """Cross-reference real holdings with L1 risk exits and unrealized drawdown."""
-    from intelligence.workbench_service import _load_holding_map
+    """Cross-reference real holdings with L1 risk exits and unrealized drawdown.
+
+    S3-C1: the deployment virtual ledger (engine_virtual_positions) is the primary book;
+    legacy PortfolioHolding is only a historical read-only fallback when no deployment exists.
+    """
+    from services.deployment_ledger import get_fleet_positions
 
     now_bjt = _fmt_bjt(now_utc)
-    holdings = _load_holding_map() or {}
+    fleet_positions = get_fleet_positions()
+    if fleet_positions:
+        holdings = {
+            item["symbol"]: {
+                "quantity": item["quantity"],
+                "avg_cost": item["avg_entry_price"],
+                "last_price": item.get("last_price"),
+                "currency": item.get("currency"),
+            }
+            for item in fleet_positions
+        }
+        ledger_scope = "部署舰队统一账本"
+    else:
+        from intelligence.workbench_service import _load_holding_map
+
+        holdings = _load_holding_map() or {}
+        ledger_scope = "legacy 历史只读账本"
     if not holdings:
-        return [], "当前账户暂无记录在册的持仓。"
+        return [], "当前组合账本暂无记录在册的持仓（部署舰队与 legacy 均为空）。"
 
     risks_out: List[Dict[str, Any]] = []
     for sym, h in holdings.items():
@@ -636,6 +656,11 @@ def _collect_holding_risks(
         price = item.get("price") if item else None
         source = (item.get("quote_source") if item else None) or "portfolio_holdings"
         as_of = (item.get("price_as_of_bjt") if item else None) or now_bjt
+        if price is None:
+            last_price = _safe_float(h.get("last_price"))
+            if last_price is not None and last_price > 0:
+                price = last_price
+                source = ledger_scope
         if price is None:
             try:
                 q = gateway.get_quote(sym) or {}
@@ -665,7 +690,7 @@ def _collect_holding_risks(
                     "unrealized_pnl_pct": pnl_pct,
                     "summary_zh": "；".join(reasons),
                     "provenance": _make_provenance(
-                        source=f"portfolio_holdings + {source}",
+                        source=f"{ledger_scope} + {source}",
                         as_of=as_of,
                         basis=f"持仓成本 {avg_cost:.2f}、最新价 {price:.2f}" if price else "持仓行情缺失",
                         risks="若继续放任亏损扩大或忽视 L1 风险信号，可能突破组合回撤上限",
@@ -675,8 +700,8 @@ def _collect_holding_risks(
             )
 
     if not risks_out:
-        return [], f"已核查 {len(holdings)} 只在册持仓，未触发 L1 风险退出或 5% 浮亏警戒线。"
-    return risks_out, f"共 {len(holdings)} 只在册持仓，其中 {len(risks_out)} 只触发风险提示。"
+        return [], f"已核查 {len(holdings)} 只在册持仓（{ledger_scope}），未触发 L1 风险退出或 5% 浮亏警戒线。"
+    return risks_out, f"共 {len(holdings)} 只在册持仓（{ledger_scope}），其中 {len(risks_out)} 只触发风险提示。"
 
 
 def _collect_event_calendar(
@@ -1055,6 +1080,34 @@ def _collect_strategy_status(now_utc: datetime) -> Dict[str, Any]:
     except Exception:
         pass
 
+    # S3-C1: unified deployment virtual ledger summary (single simulated book).
+    try:
+        from services.deployment_ledger import get_fleet_ledger
+
+        fleet = get_fleet_ledger()
+        if fleet.get("available"):
+            usd_view = (fleet.get("views") or {}).get("USD") or {}
+            cny_view = (fleet.get("views") or {}).get("CNY") or {}
+            v5_deployments_info["ledger_source"] = fleet.get("source")
+            v5_deployments_info["fleet"] = {
+                "deployments_count": int(fleet.get("deployments_count") or 0),
+                "position_rows_count": int(fleet.get("position_rows_count") or 0),
+                "non_zero_positions_count": int(fleet.get("non_zero_positions_count") or 0),
+                "distinct_symbols_count": int(fleet.get("distinct_symbols_count") or 0),
+                "filled_orders_count": int((fleet.get("orders") or {}).get("filled_total") or 0),
+                "total_equity_usd": usd_view.get("equity"),
+                "total_equity_cny": cny_view.get("equity"),
+                "cash_usd": usd_view.get("cash"),
+                "holdings_value_usd": usd_view.get("holdings_value"),
+                "realized_pnl": (fleet.get("orders") or {}).get("realized_pnl"),
+                "realized_pnl_base_currency": "CNY",
+                "realized_pnl_native": ((fleet.get("orders") or {}).get("native") or {}).get("realized_pnl"),
+            }
+            v5_deployments_info["legacy_simulated_account"] = fleet.get("legacy_simulated_account")
+            sources.append("deployment_virtual_ledger")
+    except Exception:
+        pass
+
     return {
         "shadow": shadow_info,
         "bots": bots_info,
@@ -1127,6 +1180,15 @@ def build_plain_intelligence_digest(report: Dict[str, Any]) -> Dict[str, Any]:
         + ("（当前暂无合格正式机会，宁缺毋滥）" if formal_cnt == 0 else "")
         + f"；仅供参考的市场与研究观察：{obs_cnt} 条（两者严格分账，观察提醒不是买卖指令）。"
     )
+    fleet_meta = v5_led.get("fleet") or {}
+    if fleet_meta:
+        verified_vs_obs += (
+            f" 当前模拟账本：部署虚拟盘统一账本（{fleet_meta.get('deployments_count', 0)} 个部署 / "
+            f"{fleet_meta.get('position_rows_count', 0)} 条持仓记录 / "
+            f"{fleet_meta.get('filled_orders_count', 0)} 笔 FILLED 成交；"
+            f"总净值 ${float(fleet_meta.get('total_equity_usd') or 0.0):,.2f}）；"
+            "legacy SimulatedAccount 仅历史只读。"
+        )
     obs_section_items = [verified_vs_obs] + v5_items
 
     # 5. Risks & upcoming events
@@ -1391,23 +1453,33 @@ def generate_daily_report(
             cal_modes.add(ms["calendar_mode"])
     calendar_mode = CALENDAR_MODE_FALLBACK if CALENDAR_MODE_FALLBACK in cal_modes else "exchange_calendars"
 
-    # 3. Account equity for TradePlan sizing
+    # 3. Account equity for TradePlan sizing (S3-C1: deployment fleet first; legacy read-only fallback)
     equity: Optional[float] = None
     try:
-        from models.trade import PortfolioHolding, SimulatedAccount
+        from services.deployment_ledger import get_fleet_ledger
 
-        db = SessionLocal()
-        try:
-            acct = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
-            if acct is not None:
-                eq = float(acct.cash or 0.0)
-                for h in db.query(PortfolioHolding).all():
-                    eq += float(h.quantity or 0.0) * float(h.current_price or h.avg_cost or 0.0)
-                equity = eq if eq > 0 else None
-        finally:
-            db.close()
+        fleet_ledger = get_fleet_ledger()
+        if fleet_ledger.get("available"):
+            usd_equity = float(((fleet_ledger.get("views") or {}).get("USD") or {}).get("equity") or 0.0)
+            equity = usd_equity if usd_equity > 0 else None
     except Exception:
         equity = None
+    if equity is None:
+        try:
+            from models.trade import PortfolioHolding, SimulatedAccount
+
+            db = SessionLocal()
+            try:
+                acct = db.query(SimulatedAccount).order_by(SimulatedAccount.id.asc()).first()
+                if acct is not None:
+                    eq = float(acct.cash or 0.0)
+                    for h in db.query(PortfolioHolding).all():
+                        eq += float(h.quantity or 0.0) * float(h.current_price or h.avg_cost or 0.0)
+                    equity = eq if eq > 0 else None
+            finally:
+                db.close()
+        except Exception:
+            equity = None
 
     # 4. Evaluate universe
     target_universe = _build_universe(universe, enabled_markets)

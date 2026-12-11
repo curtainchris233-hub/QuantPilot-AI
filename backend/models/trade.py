@@ -4,11 +4,13 @@ from database import Base
 
 
 class SimulatedAccount(Base):
-    """Single-row simulated brokerage account.
+    """DEPRECATED / READ-ONLY (S3-C1): legacy single-row simulated brokerage account.
 
-    Cash is a persisted ledger value, never derived from a hard-coded number
-    at read time. Every confirmed order writes the resulting cash back here
-    inside the same transaction.
+    The current simulated portfolio is the deployment virtual ledger
+    (`engine_deployments/engine_virtual_positions/engine_virtual_orders`,
+    aggregated by `services.deployment_ledger`). This table is kept as historical
+    read-only data for old journals/reports; report generators must not treat it as
+    the primary account and must not write to it. Do not delete historical rows.
     """
 
     __tablename__ = "simulated_account"
@@ -45,6 +47,12 @@ class SimulatedOrder(Base):
 
 
 class PortfolioHolding(Base):
+    """DEPRECATED / READ-ONLY (S3-C1): legacy holding rows for the legacy SimulatedAccount.
+
+    Current reports read `engine_virtual_positions` via `services.deployment_ledger`;
+    this table is historical only and must not be used as the live portfolio book.
+    """
+
     __tablename__ = "portfolio_holdings"
 
     id = Column(Integer, primary_key=True, autoincrement=True)

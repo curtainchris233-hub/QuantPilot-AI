@@ -590,9 +590,26 @@ def run_daemon(poll_interval_seconds: float = 1.0, force_lease: bool = False) ->
         start_scheduler()
         logger.info("QuantPilot worker daemon running (lease owner=%s)...", lease["owner_id"])
         last_renew = time.monotonic()
+        last_signal_expiry_day = None
         try:
             while running:
                 time.sleep(poll_interval_seconds)
+                # S3-C2: daily signal-expiry task (idempotent; writes background_job_runs).
+                today_utc = datetime.now(timezone.utc).date()
+                if last_signal_expiry_day != today_utc:
+                    try:
+                        from jobs.signal_expiry import run_daily_signal_expiry
+
+                        expiry = run_daily_signal_expiry(record_run=True)
+                        logger.info(
+                            "Daily signal expiry: scanned=%s expired=%s remaining=%s",
+                            expiry.get("scanned"),
+                            expiry.get("expired"),
+                            expiry.get("remaining_active"),
+                        )
+                    except Exception:
+                        logger.exception("Daily signal expiry failed; retry next daemon day")
+                    last_signal_expiry_day = today_utc
                 if time.monotonic() - last_renew >= 20.0:
                     if not renew_worker_lease("worker:daemon", lease["owner_id"], ttl_seconds=90):
                         logger.warning("Worker daemon lease lost; shutting down scheduler cleanly.")

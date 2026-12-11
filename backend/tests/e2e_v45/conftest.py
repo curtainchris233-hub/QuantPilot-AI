@@ -256,8 +256,14 @@ def generate_intraday_bars(
     tz_name: str = "America/New_York",
     interval: str = "60m",
     max_bars: int = 360,
+    now_utc: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
-    """Expand daily bars into deterministic intraday 1h or 4h bars with Unix timestamps."""
+    """Expand daily bars into deterministic intraday 1h or 4h bars with Unix timestamps.
+
+    Only bars whose **end** is at/before ``now_utc`` are emitted. This mirrors the real
+    closed-bar contract: a 4h bar whose start has passed but whose end is still in the
+    future must never be fed into the S2 admission gate (it closes before bar_end).
+    """
     if not daily_bars:
         return []
     tz = ZoneInfo(tz_name)
@@ -275,7 +281,8 @@ def generate_intraday_bars(
     days_needed = max(20, (max_bars // max(1, len(slot_hours))) + 4)
     src_days = daily_bars[-days_needed:]
     out: List[Dict[str, Any]] = []
-    now_utc_ts = int(datetime.now(timezone.utc).timestamp()) - 7200
+    now_ts = int((now_utc or datetime.now(timezone.utc)).timestamp())
+    bar_seconds = 4 * 3600 if is_4h else 3600
 
     for d_idx, b in enumerate(src_days):
         y, m, d = (int(x) for x in str(b["date"])[:10].split("-"))
@@ -288,7 +295,7 @@ def generate_intraday_bars(
         for s_idx, hr in enumerate(slot_hours):
             local_dt = datetime(y, m, d, hr, slot_minute, 0, tzinfo=tz)
             ts = int(local_dt.astimezone(timezone.utc).timestamp())
-            if ts > now_utc_ts:
+            if ts + bar_seconds > now_ts:
                 continue
             if day_o == day_h == day_l == day_c:
                 o = h = l = c = round(max(0.01, day_c), 4)

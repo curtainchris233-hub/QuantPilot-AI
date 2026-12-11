@@ -3016,6 +3016,35 @@ class MarketDataGateway:
                 adjustment=snap.get("adjustment"),
                 fetched_at=snap.get("fetched_at_utc"),
             ).to_dict()
+        # S3-E B1: admission drops exactly one forming tail bar (WARN). Keep the marker and
+        # never expose that bar as closed history; the rest of the series stays readable.
+        if (
+            snap["admission"].get("partial_last_bar_dropped")
+            and not snap.get("partial_last_bar_trimmed")
+            and len(bars) > 1
+        ):
+            dropped = bars[-1]
+            bars = bars[:-1]
+            snap["bars"] = bars
+            snap["partial_last_bar_dropped"] = True
+            snap["partial_last_bar_trimmed"] = True
+            snap["partial_last_bar_trimmed_bar"] = {
+                "date": dropped.get("date"),
+                "bar_end_utc": dropped.get("bar_end_utc"),
+            }
+            snap["partial_last_bar_note_zh"] = (
+                "最后一根 bar 的 bar_end 晚于抓取时间（未完成），已丢弃该单根并保留其余已收盘序列。"
+            )
+        # Keep API metadata in lockstep with the trimmed bars, and make repeated
+        # enrichment idempotent (never delete a second historical bar).
+        if snap.get("partial_last_bar_trimmed"):
+            last = bars[-1] if bars else {}
+            last_end = last.get("bar_end_utc") or last.get("available_at_utc") or last.get("date")
+            snap["row_count"] = len(bars)
+            snap["bar_count"] = len(bars)
+            snap["bar_end_utc"] = last_end
+            snap["data_as_of"] = last.get("available_at_utc") or last_end
+            snap["data_as_of_utc"] = snap["data_as_of"]
         freshness = freshness_for_bars(bars, symbol=canonical, interval=snap.get("interval") or interval)
         snap.setdefault("available", True)
         snap["freshness"] = freshness

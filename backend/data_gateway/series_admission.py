@@ -64,6 +64,7 @@ class AdmissionVerdict:
     first_bar: Optional[str] = None
     last_bar: Optional[str] = None
     excluded_bars: List[Dict[str, Any]] = field(default_factory=list)
+    partial_last_bar_dropped: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -76,6 +77,7 @@ class AdmissionVerdict:
             "last_bar": self.last_bar,
             "excluded_bars": list(self.excluded_bars[:50]),
             "excluded_bar_count": len(self.excluded_bars),
+            "partial_last_bar_dropped": bool(self.partial_last_bar_dropped),
         }
 
 
@@ -123,6 +125,49 @@ def evaluate_series_admission(
         first_bar=str(raw[0].get("date") or raw[0].get("bar_start_utc") or "")[:19] if raw else None,
         last_bar=str(raw[-1].get("date") or raw[-1].get("bar_start_utc") or "")[:19] if raw else None,
     )
+    # 0) Forming tail bar: providers may label the currently-forming bar as closed.
+    #    Drop exactly one forming last bar (WARN, keep closed history); >1 or a non-tail
+    #    forming bar is a real contract violation and is quarantined.
+    if raw:
+        fetch_clock = (
+            _parse_ts(fetched_at)
+            or _parse_ts(raw[-1].get("fetched_at_utc"))
+            or datetime.now(timezone.utc)
+        )
+        forming = [
+            idx
+            for idx, bar in enumerate(raw)
+            if (end := _parse_ts(bar.get("bar_end_utc"))) is not None and fetch_clock < end
+        ]
+        if forming:
+            if len(forming) == 1 and forming[0] == len(raw) - 1:
+                dropped = raw.pop()
+                verdict.partial_last_bar_dropped = True
+                verdict.reason_codes.append("PARTIAL_LAST_BAR_DROPPED")
+                verdict.excluded_bars.append(
+                    {
+                        "code": "PARTIAL_LAST_BAR_DROPPED",
+                        "bar": dropped,
+                        "reason_zh": "最后一根 bar 的 bar_end 晚于抓取时间（仍在形成），已从可服务序列剔除。",
+                    }
+                )
+                verdict.details_zh.append(
+                    "最后一根 bar 尚未结束（bar_end 晚于 fetched_at），已剔除该形成中 bar；"
+                    "其余已收盘历史仍可展示，但本序列不供正式信号使用。"
+                )
+                verdict.bar_count = len(raw)
+                verdict.first_bar = (
+                    str(raw[0].get("date") or raw[0].get("bar_start_utc") or "")[:19] if raw else None
+                )
+                verdict.last_bar = (
+                    str(raw[-1].get("date") or raw[-1].get("bar_start_utc") or "")[:19] if raw else None
+                )
+            else:
+                verdict.reason_codes.append("INTERVAL_MISMATCH")
+                verdict.details_zh.append(
+                    f"检测到 {len(forming)} 根 bar_end 晚于抓取时间的 bar（形成中/未来），"
+                    "超过单根末尾可容忍范围，按周期/时间契约错误隔离整条序列。"
+                )
     if not raw:
         verdict.status = "QUARANTINED"
         verdict.allow_formal_signals = False

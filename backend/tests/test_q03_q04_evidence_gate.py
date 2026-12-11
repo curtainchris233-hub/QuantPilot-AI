@@ -144,7 +144,7 @@ def _payload(secret: str, *, symbol: str = "NASDAQ:NVDA", price: float = 135.8, 
         "price": price,
         "stop_loss": round(price - 6.0, 2),
         "target_1": round(price + 15.0, 2),
-        "bar_time": 1764201600000,
+        "bar_time": int((datetime.now(timezone.utc).timestamp() - 3600) * 1000),
     }
     payload.update(extra)
     return payload
