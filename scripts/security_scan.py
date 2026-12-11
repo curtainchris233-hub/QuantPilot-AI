@@ -6,6 +6,8 @@ Scans all git-tracked files (`git ls-files`) for:
   1. Real API keys (`sk-...`, `ghp_...`, `re_...`, `xoxb-...`).
   2. Real Discord / PushPlus webhook URLs containing non-placeholder IDs/tokens.
   3. Hardcoded personal local OS paths (personal drive letters and user home directories).
+  4. Git-tracked symlinks (mode 120000) whose target is an absolute path (starts with "/",
+     a Windows drive letter, or a UNC path) — these would leak personal machine paths.
 
 It also runs the AST-based data-egress boundary check so production modules
 cannot add a new direct third-party network call outside reviewed provider
@@ -171,6 +173,62 @@ def get_tracked_files(repo_root: Path) -> List[Path]:
     return paths
 
 
+def scan_absolute_symlinks(repo_root: Path) -> List[dict]:
+    """Return git-tracked symlinks (mode 120000) pointing at absolute targets.
+
+    A symlink stored in git is a blob whose content is the target path. Absolute targets
+    (e.g. ``/Users/me/...`` or ``C:\\Users\\...``) leak developer-local paths into the
+    repository, including things like ``frontend/node_modules``.
+    """
+    proc = subprocess.run(
+        ["git", "-c", "core.quotePath=false", "ls-files", "-s", "-z"],
+        cwd=repo_root,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git ls-files -s failed: {err}")
+
+    entries: List[Tuple[str, str]] = []
+    for raw in proc.stdout.split(b"\x00"):
+        if not raw:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        meta, _, rel_path = text.partition("\t")
+        fields = meta.split()
+        if len(fields) < 2 or fields[0] != "120000":
+            continue
+        entries.append((rel_path, fields[1]))
+
+    findings: List[dict] = []
+    for rel_path, blob_sha in entries:
+        blob = subprocess.run(
+            ["git", "cat-file", "-p", blob_sha],
+            cwd=repo_root,
+            capture_output=True,
+            check=False,
+        )
+        if blob.returncode != 0:
+            findings.append(
+                {
+                    "path": rel_path,
+                    "target": "<unreadable blob>",
+                    "reason": "SYMLINK_BLOB_UNREADABLE",
+                }
+            )
+            continue
+        target = blob.stdout.decode("utf-8", errors="replace").split("\n", 1)[0]
+        is_absolute = (
+            target.startswith("/")
+            or target.startswith("\\")
+            or bool(re.match(r"^[A-Za-z]:[\\/]", target))
+        )
+        if is_absolute:
+            findings.append({"path": rel_path, "target": target, "reason": "ABSOLUTE_SYMLINK_TARGET"})
+    return findings
+
+
 def is_binary_file(path: Path) -> bool:
     """Check initial bytes for NUL to avoid scanning binary assets."""
     try:
@@ -218,24 +276,42 @@ def run_data_egress_check() -> int:
     return int(proc.returncode)
 
 
-def main() -> int:
+def main(repo_root: Path = REPO_ROOT, *, run_egress: bool = True) -> int:
     try:
-        files = get_tracked_files(REPO_ROOT)
+        files = get_tracked_files(repo_root)
+        symlink_findings = scan_absolute_symlinks(repo_root)
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
     findings: List[Tuple[str, int, str, str]] = []
     for file_path in files:
-        findings.extend(scan_file(file_path, REPO_ROOT))
+        findings.extend(scan_file(file_path, repo_root))
 
-    if findings:
-        print(f"Security scan FAILED with {len(findings)} finding(s):", file=sys.stderr)
+    if findings or symlink_findings:
+        print(
+            f"Security scan FAILED with {len(findings) + len(symlink_findings)} finding(s):",
+            file=sys.stderr,
+        )
         for rel, line_no, rule_name, preview in findings:
             print(f"{rel}:{line_no}: [{rule_name}] {preview}", file=sys.stderr)
+        for item in symlink_findings:
+            print(
+                f"{item['path']}: [{item['reason']}] symlink -> {item['target']}",
+                file=sys.stderr,
+            )
+        if symlink_findings:
+            print(
+                "修复绝对路径软链（保留本地链接/文件，仅从 git 索引移除）：\n"
+                + "\n".join(f"  git rm --cached {item['path']}" for item in symlink_findings)
+                + "\n然后提交；本地文件不会被删除。",
+                file=sys.stderr,
+            )
         return 1
 
     print(f"Security scan passed: checked {len(files)} tracked file(s), 0 issues found.")
+    if not run_egress:
+        return 0
     egress_status = run_data_egress_check()
     if egress_status != 0:
         print("Security scan FAILED: data-egress boundary check did not pass.", file=sys.stderr)
