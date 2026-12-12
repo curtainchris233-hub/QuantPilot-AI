@@ -83,6 +83,13 @@ _requires_local_lake = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+# S2-F 复核补丁：这两个反例依赖“最后一根 bar 还没收盘”。原先用 datetime.now()，
+# 周末（now.date() 回退到周五）或工作日 21:00Z 之后，周五的 16:00 NY 早已收盘，
+# 反例会假红。这里固定成"周三 12:00Z（美东 07:00，当天 21:00Z 收盘前）"的确定时钟，
+# 断言与产品准入逻辑都不改；真实时钟的行为由其它固定 now_utc 的用例覆盖。
+_FORMING_TAIL_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+
+
 def _business_days(end: date, count: int) -> List[date]:
     days: List[date] = []
     cur = end
@@ -495,7 +502,7 @@ def test_s2d_counterexample_daily_as_4h_blocked():
 # 5) 反例 B：未来 bar 标 closed=True（当前交易日尚未收盘）
 # ---------------------------------------------------------------------------
 def test_s2d_counterexample_future_closed_bar_blocked():
-    now = datetime.now(timezone.utc)
+    now = _FORMING_TAIL_NOW
     days = _business_days(now.date(), 60)
     bars = _daily_bars(days)
     bars[-1]["closed"] = True  # 当前交易日（尚未收盘）被标为已收盘
@@ -623,7 +630,7 @@ def test_s2d_write_path_quarantines_bad_series(isolated_store):
     assert snap["allow_formal_signals"] is False
 
     # B) 未来/未收盘 bar 标 closed=True：写入即隔离
-    now = datetime.now(timezone.utc)
+    now = _FORMING_TAIL_NOW
     days = _business_days(now.date(), 40)
     future = _daily_bars(days)
     future[-1]["closed"] = True
