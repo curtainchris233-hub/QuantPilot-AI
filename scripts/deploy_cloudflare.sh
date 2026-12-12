@@ -105,7 +105,7 @@ writeFileSync(
 );
 JS
 unset RAILWAY_GATEWAY_SECRET
-npx --yes --package=wrangler@latest wrangler deploy \
+npm exec --yes --package=wrangler@latest -- wrangler deploy \
   --secrets-file "$STAGE_DIR/worker-secrets.json" \
   --var "BUILD_SHA:${NEXT_PUBLIC_BUILD_SHA}"
 EXPECTED_SHORT_SHA="${NEXT_PUBLIC_BUILD_SHA:0:7}"
@@ -114,7 +114,7 @@ BACKEND_HEALTH_URL="${BACKEND_HEALTH_URL:-https://quantpilot-backend-production.
 rollback_and_fail() {
   local reason="$1"
   echo "[deploy_cloudflare] Smoke probe failed (${reason})! Rolling back Worker deployment..." >&2
-  npx --yes wrangler@latest rollback --yes || true
+  npm exec --yes --package=wrangler@latest -- wrangler rollback --yes || true
   exit 1
 }
 

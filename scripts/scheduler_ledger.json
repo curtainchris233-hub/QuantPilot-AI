@@ -2,13 +2,13 @@
   "purpose": "W3 单一调度台账：每个真实存在的计划任务都要登记角色。新增未登记的 cron 会让 CI 失败。",
   "intended_single_source": "cloudflare-cron",
   "effective_source": "github-actions-cron-daily-pipeline",
-  "known_gap": "Cloudflare Cron 已声明但依赖 Worker 的 BACKEND_URL/INTERNAL_SERVICE_SECRET，线上未验证生效；实际刷新数据的是 GitHub Actions，且实测漏跑过一次（2026-12-08T23:30Z）。",
+  "known_gap": "新 Cloudflare Worker 暂不安装计划任务，避免在共用的 Railway 后端上重叠触发。由 GitHub Actions 继续刷新公开快照。",
   "entries": [
     {
       "id": "cloudflare-cron",
       "location": "frontend/wrangler.jsonc",
-      "expressions": ["0 0 * * *", "5 2,7,9,14,18,21 * * 1-5", "10 */4 * * *"],
-      "role": "INTENDED_PRIMARY",
+      "expressions": [],
+      "role": "INACTIVE",
       "evidence": "Worker scheduled() 会 POST /api/internal/cron/tick；缺配置时抛 CRON_BACKEND_UNCONFIGURED"
     },
     {

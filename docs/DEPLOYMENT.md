@@ -7,7 +7,7 @@ QuantPilot AI 现已运行在全云端架构，脱离本地常驻依赖与 Verce
 1. **边缘与静态站点（Cloudflare Workers + Static Assets + KV）**：
    - 公开站 [quantpilot-web.curtainchris233.workers.dev](https://quantpilot-web.curtainchris233.workers.dev/) 使用预渲染页面和由 GitHub Actions 刷新的脱敏快照。公开回测由 Railway 执行。
    - 私人工作台从同一域名的 [管理入口](https://quantpilot-web.curtainchris233.workers.dev/admin) 登录。Cloudflare Access 验证邮箱后，Worker 校验登录凭证，再将已获准的管理请求转发到 Railway。
-   - 既有云端计划继续使用原有调度来源。新 Worker 发布时不安装第二组计划，以免同时触发同一后端任务。
+   - 公开行情快照继续由 GitHub Actions 定时刷新。新 Worker 发布时不安装第二组计划，以免同时触发同一后端任务。
 2. **后端量化引擎（Railway 常驻容器 + GHCR 镜像）**：
    - 镜像由 `.github/workflows/backend-image.yml` 自动构建并推送至 `ghcr.io/curtainchris233-hub/quantpilot-backend:<sha>`。
    - 生产环境变量强制锁定 `RUNTIME_MODE=cloud`、`ENABLE_SCHEDULER=false`（禁止进程内重复调度）、`TRADING_LIVE_ENABLED=false`（锁定禁止实盘）及 `INTERNAL_SERVICE_SECRET`（未携带网关密钥直接访问返回 `401 GATEWAY_REQUIRED`）。

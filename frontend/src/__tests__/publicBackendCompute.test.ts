@@ -51,7 +51,7 @@ describe("W2 public compute routing", () => {
     expect(config.vars?.OPEN_WEB_MODE).toBe("true");
     expect(config.vars?.PUBLIC_LIVE_READ_PROXY).toBe("true");
     expect(config.vars?.PUBLIC_RATE_LIMIT_ENABLED).toBe("true");
-    expect(config.vars?.CANONICAL_PUBLIC_ORIGIN).toBe("https://qp.16150587.xyz");
+    expect(config.vars?.CANONICAL_PUBLIC_ORIGIN).toBe("https://quantpilot-web.curtainchris233.workers.dev");
     expect(config.assets?.run_worker_first).toEqual(
       expect.arrayContaining(["/", "/api/*", "/admin*", "/strategy*", "/settings*"]),
     );
