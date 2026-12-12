@@ -1,0 +1,142 @@
+{
+  "generated_at": "2026-12-12T01:19:05.083242+00:00",
+  "factor_catalog_count": 20,
+  "research_modules": [
+    "research/service.py",
+    "research/roles.py",
+    "api/research.py",
+    "trading/ai_veto.py",
+    "schemas/research.py"
+  ],
+  "factor_modules": [
+    "engine/factors/catalog.py",
+    "engine/factors/analyzer.py",
+    "api/engine.py"
+  ],
+  "validation_modules": [
+    "backtest/validator.py",
+    "backtest/robustness.py",
+    "backtest/engine.py",
+    "backtest/metrics.py",
+    "backtest/gate.py",
+    "strategy_lab/verifier.py",
+    "strategy_lab/registry.py",
+    "strategy_lab/family_arena.py"
+  ],
+  "independent_scripts": [
+    "scripts/verify_backtest_independent.py",
+    "scripts/verify_factor_causality.py",
+    "scripts/verify_ledger_independent.py"
+  ],
+  "shadow_benchmark_manifest": {
+    "version": "v7.1-empirical",
+    "generated_at": "2026-12-03T08:26:44.291769+00:00",
+    "strategy_count": 10,
+    "pass": 7,
+    "warn": 3,
+    "reject": 0,
+    "data_source": "Real historical daily OHLCV (QuantPilot DataGateway 2y persisted market store)",
+    "windows": {
+      "is": [
+        "2025-05-15",
+        "2026-02-24"
+      ],
+      "oos": [
+        "2026-02-25",
+        "2026-08-12"
+      ],
+      "holdout": [
+        "2026-08-13",
+        "2026-12-02"
+      ],
+      "full": [
+        "2025-05-15",
+        "2026-12-02"
+      ]
+    }
+  },
+  "shadow_strategies": [
+    {
+      "id": "autopilot_us_core_trend_v1",
+      "name": "美股机构买盘吸收与高效趋势（五维主力）",
+      "verdict": "PASS",
+      "summary": "实证准入通过（PASS）：OOS 收益 +12.61%（夏普 1.85），盲测区 +0.41%（夏普 0.17），2× 成本下 +10.00%，参数高原稳健比 75%。"
+    },
+    {
+      "id": "autopilot_us_vol_squeeze_v1",
+      "name": "美股波动压缩与流动性扩张凸性突破",
+      "verdict": "PASS",
+      "summary": "实证准入通过（PASS）：OOS 收益 +19.49%（夏普 2.44），盲测区 -2.86%（夏普 -0.56），2× 成本下 +29.92%，参数高原稳健比 100%。"
+    },
+    {
+      "id": "autopilot_us_pullback_reversion_v1",
+      "name": "美股跨行业长牛缩量回踩与资金承接",
+      "verdict": "PASS",
+      "summary": "实证准入通过（PASS）：OOS 收益 +5.02%（夏普 1.09），盲测区 -2.51%（夏普 -0.53），2× 成本下 +2.97%，参数高原稳健比 75%。"
+    },
+    {
+      "id": "autopilot_us_etf_dual_mom_v1",
+      "name": "美股跨资产市场状态与股债金双动量",
+      "verdict": "WARN",
+      "summary": "实证观察评级（WARN，仅入虚拟影子盘验证，不粉饰为 PASS）：OOS +4.35%（夏普 0.92），盲测区 -12.26%，2× 成本 +4.48%，高原比 75%。 提示：盲测保留区（Holdout）回落（收益 -12.26%，夏普 -4.10）。"
+    },
+    {
+      "id": "autopilot_us_pead_drift_v1",
+      "name": "美股催化定价不足与放量吸收漂移（PEAD）",
+      "verdict": "PASS",
+      "summary": "实证准入通过（PASS）：OOS 收益 +7.53%（夏普 1.19），盲测区 -3.85%（夏普 -0.93），2× 成本下 +28.09%，参数高原稳健比 100%。"
+    },
+    {
+      "id": "autopilot_us_chanlun_resonance_v1",
+      "name": "美股多周期中枢筹码沉淀与结构共振",
+      "verdict": "PASS",
+      "summary": "实证准入通过（PASS）：OOS 收益 +8.07%（夏普 1.37），盲测区 -2.89%（夏普 -1.03），2× 成本下 +16.32%，参数高原稳健比 100%。"
+    },
+    {
+      "id": "autopilot_crypto_trend_7x24_v1",
+      "name": "主流加密现货路径效率与右尾凸性趋势（7×24）",
+      "verdict": "PASS",
+      "summary": "实证准入通过（PASS）：OOS 收益 +35.14%（夏普 2.60），盲测区 -3.51%（夏普 -2.39），2× 成本下 +22.45%，参数高原稳健比 100%。"
+    },
+    {
+      "id": "autopilot_crypto_liquidity_flow_v1",
+      "name": "加密现货订单流吸收与冲击成本护盾（0× 现货）",
+      "verdict": "WARN",
+      "summary": "实证观察评级（WARN，仅入虚拟影子盘验证，不粉饰为 PASS）：OOS +7.62%（夏普 0.79），盲测区 -0.97%，2× 成本 -4.49%，高原比 100%。 提示：2× 成本压力下收益由 -0.42% 降至 -4.49%，抗摩擦能力偏弱。 盲测保留区（Holdout）回落（收益 -0.97%，夏普 -1.07）。"
+    },
+    {
+      "id": "autopilot_hk_tech_core_v1",
+      "name": "港股核心龙头流动性改善与趋势双核",
+      "verdict": "WARN",
+      "summary": "实证观察评级（WARN，仅入虚拟影子盘验证，不粉饰为 PASS）：OOS -0.01%（夏普 0.04），盲测区 -1.09%，2× 成本 -12.02%，高原比 50%。 提示：2× 成本压力下收益由 -8.43% 降至 -12.02%，抗摩擦能力偏弱。 样本外（OOS）表现偏弱（收益 -0.01%，夏普 0.04）。"
+    },
+    {
+      "id": "autopilot_cn_bluechip_shield_v1",
+      "name": "A 股核心蓝筹资金吸收与稳健趋势",
+      "verdict": "PASS",
+      "summary": "实证准入通过（PASS）：OOS 收益 +5.81%（夏普 1.11），盲测区 -2.38%（夏普 -1.54），2× 成本下 +11.50%，参数高原稳健比 100%。"
+    }
+  ],
+  "forward_db": {
+    "deployments": 10,
+    "running": 10,
+    "created_min": "2026-12-07 00:29:32.761814",
+    "created_max": "2026-12-07 00:29:32.772197",
+    "watermark_min": "2026-12-08",
+    "watermark_max": "2026-12-09",
+    "virtual_orders": 135,
+    "filled_orders": 129,
+    "position_rows": 49,
+    "strategy_versions": 17,
+    "versions_by_state": {
+      "RESEARCH": 15,
+      "RETIRED": 1,
+      "VALIDATED": 1
+    },
+    "shadow_sessions": 0,
+    "shadow_trades": 0,
+    "deployment_versions": {
+      "1-10_lifecycle": "RESEARCH"
+    }
+  }
+}

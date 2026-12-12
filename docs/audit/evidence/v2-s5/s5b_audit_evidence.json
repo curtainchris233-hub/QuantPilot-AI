@@ -1,0 +1,399 @@
+{
+  "generated_at_utc": "2026-12-12T01:24:30.131462+00:00",
+  "db_sha256": "44e8d9bf54af4c519de1f07069f7cbfe56c103886db8009e390f24b1caea3674",
+  "research": {
+    "generation_mode": "deterministic_evidence_brief",
+    "llm_status": "not_configured",
+    "facts_count": 6,
+    "inferences_count": 3,
+    "falsification_count": 3,
+    "facts_with_refs": 6,
+    "inferences_with_refs": 3,
+    "fact_types": [
+      "fact"
+    ],
+    "inference_types": [
+      "inference"
+    ],
+    "roles": [
+      {
+        "role": "fundamentals",
+        "label_zh": "基本面与财务质量",
+        "stance": "BULLISH",
+        "stance_label_zh": "偏多",
+        "score": 1.0,
+        "confidence": "HIGH",
+        "points": [
+          "毛利率 74.9%",
+          "ROE 117.4%",
+          "营收同比 103.2%"
+        ],
+        "missing": [],
+        "evidence_refs": [
+          "E2",
+          "E3"
+        ],
+        "note_zh": null
+      },
+      {
+        "role": "valuation",
+        "label_zh": "估值与成长预期",
+        "stance": "BULLISH",
+        "stance_label_zh": "偏多",
+        "score": 1.0,
+        "confidence": "HIGH",
+        "points": [
+          "PE(TTM) 13.7x",
+          "PEG 0.13",
+          "估值消化状态 ATTRACTIVE"
+        ],
+        "missing": [],
+        "evidence_refs": [
+          "E3"
+        ],
+        "note_zh": null
+      },
+      {
+        "role": "trend",
+        "label_zh": "趋势与价格结构",
+        "stance": "BEARISH",
+        "stance_label_zh": "偏空",
+        "score": 0.0,
+        "confidence": "HIGH",
+        "points": [
+          "现价 127.53 vs MA20 147.48 / MA60 193.09",
+          "60日收益 -41.2%"
+        ],
+        "missing": [],
+        "evidence_refs": [
+          "E1"
+        ],
+        "note_zh": null
+      },
+      {
+        "role": "volume",
+        "label_zh": "成交量与资金行为",
+        "stance": "BEARISH",
+        "stance_label_zh": "偏空",
+        "score": 0.25,
+        "confidence": "HIGH",
+        "points": [
+          "量比(5/20) 0.79",
+          "20日涨跌 -27.6%"
+        ],
+        "missing": [],
+        "evidence_refs": [
+          "E1"
+        ],
+        "note_zh": null
+      },
+      {
+        "role": "events",
+        "label_zh": "事件与新闻信息",
+        "stance": "NEUTRAL",
+        "stance_label_zh": "中性",
+        "score": null,
+        "confidence": "LOW",
+        "points": [],
+        "missing": [
+          "下次财报日期",
+          "新闻/公告"
+        ],
+        "evidence_refs": [
+          "E5"
+        ],
+        "note_zh": "未取得财报日期与新闻数据，本角色不给出方向。"
+      },
+      {
+        "role": "volatility",
+        "label_zh": "波动率与风险敞口",
+        "stance": "BEARISH",
+        "stance_label_zh": "偏空",
+        "score": 0.07,
+        "confidence": "HIGH",
+        "points": [
+          "风险评分 71.5/100",
+          "60日年化波动 84.9%",
+          "VIX 23.2"
+        ],
+        "missing": [],
+        "evidence_refs": [
+          "E5"
+        ],
+        "note_zh": null
+      }
+    ],
+    "conflicts": [
+      {
+        "role_a": "fundamentals",
+        "role_a_label_zh": "基本面与财务质量",
+        "role_b": "trend",
+        "role_b_label_zh": "趋势与价格结构",
+        "summary_zh": "基本面与财务质量判偏多，趋势与价格结构判偏空：两者方向相反，按更保守的一方处理，不强制统一。"
+      },
+      {
+        "role_a": "fundamentals",
+        "role_a_label_zh": "基本面与财务质量",
+        "role_b": "volume",
+        "role_b_label_zh": "成交量与资金行为",
+        "summary_zh": "基本面与财务质量判偏多，成交量与资金行为判偏空：两者方向相反，按更保守的一方处理，不强制统一。"
+      },
+      {
+        "role_a": "fundamentals",
+        "role_a_label_zh": "基本面与财务质量",
+        "role_b": "volatility",
+        "role_b_label_zh": "波动率与风险敞口",
+        "summary_zh": "基本面与财务质量判偏多，波动率与风险敞口判偏空：两者方向相反，按更保守的一方处理，不强制统一。"
+      }
+    ],
+    "signal_consistency": {
+      "research_stance": "NEUTRAL",
+      "research_stance_label_zh": "中性",
+      "status": "NO_FORMAL_SIGNAL",
+      "status_label_zh": "无策略信号",
+      "formal": false,
+      "formal_signal": null,
+      "explanation_zh": "策略账本当前没有该标的的信号可对照；本结论仅为研究观察。"
+    },
+    "falsification_sample": [
+      "价格风控证伪：日线收盘价跌破 20 日支撑位 124.30 USD 或默认止损参考位 120.52 USD。",
+      "基本面证伪：后续季报导致投资价值评分跌破 75 分或营收/毛利率持续恶化。",
+      "风险越界证伪：波动率、最大回撤或 VIX 飙升导致风险评分达到或超过 L1 警戒线 75 分。"
+    ],
+    "ai_interpretation_null": true,
+    "stress_test": {
+      "verdict": "LOW_VULNERABILITY",
+      "vulnerability_score": 24,
+      "devils_count": 4,
+      "devils_with_refs": 0,
+      "pre_mortem_count": 3,
+      "llm_status": "not_configured",
+      "devils_sample": [
+        {
+          "category": "数据覆盖盲区",
+          "severity": "MEDIUM",
+          "challenge": "共有 1 项关键指标数据暂缺（如 财报事件风险（未获取到未来财报日期，按中性 50 分处理）），基于不完整信息做重仓决策存在未知尾险。",
+          "evidence_refs": []
+        },
+        {
+          "category": "逻辑证伪红线",
+          "severity": "MEDIUM",
+          "challenge": "若出现以下证伪情景，当前看多逻辑将直接失效：价格风控证伪：日线收盘价跌破 20 日支撑位 124.30 USD 或默认止损参考位 120.52 USD。",
+          "evidence_refs": []
+        },
+        {
+          "category": "逻辑证伪红线",
+          "severity": "MEDIUM",
+          "challenge": "若出现以下证伪情景，当前看多逻辑将直接失效：基本面证伪：后续季报导致投资价值评分跌破 75 分或营收/毛利率持续恶化。",
+          "evidence_refs": []
+        }
+      ]
+    }
+  },
+  "factor": {
+    "symbols": [
+      "AAPL",
+      "MSFT",
+      "GOOGL",
+      "AMZN",
+      "META",
+      "SPY",
+      "QQQ",
+      "AVGO"
+    ],
+    "sample": "local 1h bars collapsed to daily-last (engine semantics), ~67 days",
+    "factors": {
+      "tsmom": {
+        "factor_id": "alpha_tsmom_vol_scaled",
+        "symbols": [
+          "AAPL",
+          "MSFT",
+          "GOOGL",
+          "AMZN",
+          "META",
+          "SPY",
+          "QQQ",
+          "AVGO"
+        ],
+        "daily_last_bars_per_symbol": [
+          67,
+          67,
+          67,
+          67,
+          67,
+          67,
+          67,
+          67
+        ],
+        "independent_cs_days": 41,
+        "independent_mean_rank_ic": 0.1266,
+        "independent_icir": 2.498,
+        "independent_positive_ic_pct": 65.9,
+        "independent_top_mean_fwd_pct": -0.886,
+        "independent_bottom_mean_fwd_pct": -1.66,
+        "independent_spread_pct": 0.774,
+        "engine": {
+          "factor_id": "alpha_tsmom_vol_scaled",
+          "name_zh": "波动率缩放时序动量 (TSMOM)",
+          "category": "MOMENTUM",
+          "cs_days": 41,
+          "mean_cs_rank_ic": 0.1266,
+          "cs_icir": 2.498,
+          "positive_ic_days_pct": 65.9
+        },
+        "match": {
+          "cs_days": true,
+          "rank_ic": true,
+          "icir": true
+        }
+      },
+      "a012": {
+        "factor_id": "alpha_012_vol_sign_reversal",
+        "symbols": [
+          "AAPL",
+          "MSFT",
+          "GOOGL",
+          "AMZN",
+          "META",
+          "SPY",
+          "QQQ",
+          "AVGO"
+        ],
+        "daily_last_bars_per_symbol": [
+          67,
+          67,
+          67,
+          67,
+          67,
+          67,
+          67,
+          67
+        ],
+        "independent_cs_days": 60,
+        "independent_mean_rank_ic": 0.075,
+        "independent_icir": 1.259,
+        "independent_positive_ic_pct": 60.0,
+        "independent_top_mean_fwd_pct": -0.213,
+        "independent_bottom_mean_fwd_pct": -1.077,
+        "independent_spread_pct": 0.864,
+        "engine": {
+          "factor_id": "alpha_012_vol_sign_reversal",
+          "name_zh": "Alpha#012 放量恐慌反转补偿",
+          "category": "REVERSAL",
+          "cs_days": 60,
+          "mean_cs_rank_ic": 0.075,
+          "cs_icir": 1.259,
+          "positive_ic_days_pct": 60.0
+        },
+        "match": {
+          "cs_days": true,
+          "rank_ic": true,
+          "icir": true
+        }
+      }
+    },
+    "causality_audit": {
+      "passed": true,
+      "reason_zh": "全部 2 个因子通过 3 处随机截断时点前视不变性校验（误差 ≤ 1e-09）。"
+    },
+    "survivorship_note": "panel symbols are current large caps, not PIT index constituents; IC is survivor-biased",
+    "short_cost_note": "long-short quantile spread deducts turnover cost but no borrow/short financing",
+    "multiple_testing_note": "12 factors evaluated without family-wise correction; RankIC/ICIR are raw"
+  },
+  "candidate": {
+    "version_id": 14,
+    "version_tag": "rsi_reversion@v2-80fb5b17276b",
+    "params": {
+      "overbought": 66,
+      "oversold": 34,
+      "rsi_period": 8
+    },
+    "lifecycle_state": "VALIDATED",
+    "version_created_at": "2026-12-07 07:40:27.910815",
+    "validation_id": 1,
+    "validation_created_at": "2026-12-07 07:40:28.271794",
+    "validation_status": "VALIDATED",
+    "stored_oos": {
+      "holdout_bars": 190,
+      "holdout_eval_count": 1,
+      "holdout_contaminated": false,
+      "oos_return_pct": 110.78,
+      "oos_sharpe": 6.36,
+      "oos_max_dd_pct": 2.28,
+      "oos_trades": 12
+    },
+    "stored_stage6": {
+      "verdict": "ROBUST_SURFACE",
+      "plateau_ratio_pct": 100.0,
+      "counts": {
+        "ROBUST_PLATEAU": 25,
+        "ACCEPTABLE": 0,
+        "ISOLATED_SPIKE": 0,
+        "UNPROFITABLE": 0,
+        "INVALID_PAIR": 0
+      },
+      "grid_trials_logged": 25
+    },
+    "stored_stage8": {
+      "1x": {
+        "return_pct": 110.78,
+        "sharpe": 6.36,
+        "cost_drag_pct": 2.43,
+        "fee_drag_pct": 2.43
+      },
+      "2x": {
+        "return_pct": 107.33,
+        "sharpe": 6.16,
+        "cost_drag_pct": 4.81,
+        "fee_drag_pct": 4.81
+      },
+      "3x": {
+        "return_pct": 104.0,
+        "sharpe": 5.97,
+        "cost_drag_pct": 7.16,
+        "fee_drag_pct": 7.16
+      }
+    },
+    "independent_data": "Yahoo SPY 5y 1d, last 760 bars; split 570/190; next-open; $1 + 5bps",
+    "independent": {
+      "wilder_no_stops": {
+        "holdout_bars": 190,
+        "return_pct": 0.08,
+        "trades": 5,
+        "final_equity": 100075.29,
+        "stop_take": false
+      },
+      "wilder_stops": {
+        "holdout_bars": 190,
+        "return_pct": -6.12,
+        "trades": 6,
+        "final_equity": 93880.74,
+        "stop_take": true
+      },
+      "sma_no_stops": {
+        "holdout_bars": 190,
+        "return_pct": 3.24,
+        "trades": 14,
+        "final_equity": 103243.59,
+        "stop_take": false
+      },
+      "sma_stops": {
+        "holdout_bars": 190,
+        "return_pct": -2.73,
+        "trades": 16,
+        "final_equity": 97266.34,
+        "stop_take": true
+      }
+    }
+  },
+  "admission": {
+    "verdict": "WARN",
+    "formal_eligible": false,
+    "evidence_complete": false,
+    "evidence_issue": "EVIDENCE_RUN_REQUIRED",
+    "summary_zh": "服务端证据无法验收：证据不足：未提供服务端回测/进化运行 ID，只能冻结为研究草稿。 该版本只能作为研究观察。",
+    "ui_label": "前10阶已验真",
+    "copy_note": "研究候选/禁实盘文案存在于部分页面；VALIDATED 标签为“前10阶已验真”"
+  },
+  "notes": {}
+}

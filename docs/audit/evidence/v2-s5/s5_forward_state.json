@@ -1,0 +1,144 @@
+{
+  "as_of": "2026-12-12T01:xx+08:00",
+  "deployments": [
+    10,
+    10
+  ],
+  "deployment_created_min_max": [
+    "2026-12-07 00:29:32.761814",
+    "2026-12-07 00:29:32.772197"
+  ],
+  "deployment_last_watermark": [
+    {
+      "id": 1,
+      "last_watermark_date": "2026-12-08"
+    },
+    {
+      "id": 2,
+      "last_watermark_date": "2026-12-08"
+    },
+    {
+      "id": 3,
+      "last_watermark_date": "2026-12-08"
+    },
+    {
+      "id": 4,
+      "last_watermark_date": "2026-12-08"
+    },
+    {
+      "id": 5,
+      "last_watermark_date": "2026-12-08"
+    },
+    {
+      "id": 6,
+      "last_watermark_date": "2026-12-08"
+    },
+    {
+      "id": 7,
+      "last_watermark_date": "2026-12-09"
+    },
+    {
+      "id": 8,
+      "last_watermark_date": "2026-12-09"
+    },
+    {
+      "id": 9,
+      "last_watermark_date": "2026-12-09"
+    },
+    {
+      "id": 10,
+      "last_watermark_date": "2026-12-09"
+    }
+  ],
+  "virtual_orders_total": [
+    135
+  ],
+  "filled_orders": [
+    129
+  ],
+  "filled_date_range": [
+    "2026-11-16",
+    "2026-12-08"
+  ],
+  "filled_by_month": [
+    {
+      "m": "2026-11",
+      "c": 80
+    },
+    {
+      "m": "2026-12",
+      "c": 49
+    }
+  ],
+  "valuations_date_range": [
+    "2026-11-13",
+    "2026-12-09",
+    172
+  ],
+  "position_rows": [
+    49
+  ],
+  "strategy_versions_by_state": [
+    {
+      "lifecycle_state": "RESEARCH",
+      "c": 15
+    },
+    {
+      "lifecycle_state": "RETIRED",
+      "c": 1
+    },
+    {
+      "lifecycle_state": "VALIDATED",
+      "c": 1
+    }
+  ],
+  "deployment_version_ids": [
+    {
+      "id": 1,
+      "version_id": 1
+    },
+    {
+      "id": 2,
+      "version_id": 2
+    },
+    {
+      "id": 3,
+      "version_id": 3
+    },
+    {
+      "id": 4,
+      "version_id": 4
+    },
+    {
+      "id": 5,
+      "version_id": 5
+    },
+    {
+      "id": 6,
+      "version_id": 6
+    },
+    {
+      "id": 7,
+      "version_id": 7
+    },
+    {
+      "id": 8,
+      "version_id": 8
+    },
+    {
+      "id": 9,
+      "version_id": 9
+    },
+    {
+      "id": 10,
+      "version_id": 10
+    }
+  ],
+  "shadow_sessions": [
+    0
+  ],
+  "shadow_trades": [
+    0
+  ],
+  "interpretation": "deployments created 2026-12-07 but virtual fills/valuations start 2026-11-13..11-16 -> initial deployment runner backfilled historical bars; genuine forward window is only ~2-3 days (12-07..12-09), far below Stage 11's 14 days/10 closed trades."
+}

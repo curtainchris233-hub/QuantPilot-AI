@@ -1,0 +1,59 @@
+S5 baseline — read-only verification evidence (2026-12-12 Asia/Shanghai)
+Repo: <repo-root>
+Backend venv: backend/.venv/bin/python
+
+1) AI research evidence tests
+$ cd backend && .venv/bin/python -m pytest tests/test_research.py tests/test_research_roles.py tests/test_research_signal_consistency.py
+  -> passed (included in the 43-passed batch below)
+
+2) Factor / strategy / validation tests (batch)
+$ cd backend && .venv/bin/python -m pytest \
+    tests/test_research.py tests/test_research_roles.py tests/test_research_signal_consistency.py \
+    tests/test_v52_factor_lab_and_c01_c18_contracts.py \
+    tests/test_v42_factors_and_strategy_families.py \
+    tests/test_v41_credible_strategy_validation.py \
+    tests/test_strategy_validation.py
+  -> 43 passed, 2 warnings in 80.33s
+
+3) Multi-timeframe trend tests
+$ cd backend && .venv/bin/python -m pytest tests/test_trend_workbench.py tests/test_v2_w1_timeframes.py
+  -> 9 passed, 1 warning in 3.82s
+
+4) Forward / shadow parity tests
+$ cd backend && .venv/bin/python -m pytest tests/test_v71_strategy_matrix_and_shadow_parity.py tests/test_v60_ai_copilot_and_shadow_arena.py
+  -> 13 passed, 1 warning in 13.42s
+
+5) Independent backtest recomputation
+$ cd backend && .venv/bin/python ../scripts/verify_backtest_independent.py
+  -> PASS: 成交时点 NEXT_OPEN / 账本恒等式 / 期末现金+持仓=净值 / 绩效独立复算 / 两倍成本
+  -> "独立复算全部通过。" exit 0
+  (NOT wired into GitHub Actions; manual command only)
+
+6) Factor causality (prefix-truncation leakage)
+$ cd backend && .venv/bin/python ../scripts/verify_factor_causality.py NVDA 0700.HK 600519.SH BTC-USDT
+  -> [PASS] 审计器自检：注入的未来函数被识别
+  -> NVDA / 0700.HK / 600519.SH / BTC-USDT：各 12 因子，前视泄漏 0 处，4 处随机截断 PASS
+  -> 结论：PASS（4/4 只通过） exit 0
+
+7) Shadow fleet empirical benchmark manifest (historical, NOT forward)
+File: backend/engine/shadow_fleet_benchmarks.json
+- version v7.1-empirical, generated_at 2026-12-03
+- data_source: Real historical daily OHLCV (2y persisted market store)
+- strategy_count=10, PASS=7, WARN=3, REJECT=0
+- windows: IS 2025-05-15..2026-02-24 / OOS 2026-02-25..2026-08-12 /
+  holdout 2026-08-13..2026-12-02 / full 2025-05-15..2026-12-02
+- 3 WARN: us_etf_dual_mom (holdout -12.26%), crypto_liquidity_flow (2x cost negative),
+  hk_tech_core (2x cost -12.02%, plateau 50%)
+
+8) Real forward-paper state (read-only SQLite, data/quantpilot.db)
+- deployments: 10, all RUNNING / VIRTUAL_PAPER; created 2026-12-07; last watermark 2026-12-08..12-09
+- virtual orders 135 (129 FILLED); position rows 49
+- strategy_versions: 17; states: 15 RESEARCH, 1 VALIDATED (id14 rsi_reversion), 1 RETIRED
+- shadow_sessions: 0; shadow_trades: 0
+- deployments link to version ids 1..10, all those versions are RESEARCH
+=> no StrategyVersion has passed Stage 11 (>=14 days & >=10 closed trades);
+   forward window is only ~5 calendar days, not 14.
+
+8) 12-stage gate definition (source)
+strategy_lab/verifier.py header: 12 stages, Stage 11 = >=14 days & >=10 closed trades
+strategy_lab/registry.py DEFAULT_FROZEN_THRESHOLDS: min_shadow_days=14, min_shadow_trades=10
