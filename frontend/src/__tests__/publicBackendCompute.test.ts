@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
-import { handleFetch } from "../../cloudflare-edge-worker.mjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { handleFetch, resetPublicRateLimitBuckets } from "../../cloudflare-edge-worker.mjs";
 
 const baseEnv = () => ({
   SNAPSHOTS_KV: { get: async () => null },
@@ -9,33 +9,55 @@ const baseEnv = () => ({
 
 describe("W2 public compute routing", () => {
   const publicComputePaths = [
+    "intelligence/analyze-event",
     "screener/scan",
     "backtest/run",
     "backtest/walk-forward",
     "backtest/batch-validate",
+    "backtest/cash-parking",
     "backtest/param-heatmap",
     "backtest/monte-carlo",
+    "strategy-lab/factors/evaluate",
+    "scoring/custom-evaluate",
+    "engine/compile",
+    "engine/dsl/evaluate",
+    "engine/indicators/preview",
     "engine/backtest/portfolio",
     "engine/portfolio/backtest",
+    "engine/portfolio/validate-matrix",
     "engine/copilot/synthesize",
     "engine/patterns/scan",
     "engine/signals/scan",
     "engine/signals/backtest",
+    "engine/signals/optimize",
+    "engine/evolution/run",
     "engine/factors/evaluate",
     "trading/portfolio/diagnostics",
     "trading/onchain/pretrade-check",
   ] as const;
 
-  it("declares the production Worker compute route as backend-required", () => {
+  afterEach(() => {
+    resetPublicRateLimitBuckets();
+  });
+
+  it("declares the production Worker compute route as backend-required and open-web ready", () => {
     const config = JSON.parse(readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8")) as {
       vars?: Record<string, string>;
+      assets?: { run_worker_first?: string[] };
     };
     expect(config.vars?.BACKEND_URL).toBe("https://quantpilot-backend-production.up.railway.app");
     expect(config.vars?.PUBLIC_BACKEND_COMPUTE).toBe("true");
     expect(config.vars?.COMPUTE_REQUIRE_BACKEND).toBe("true");
+    expect(config.vars?.OPEN_WEB_MODE).toBe("true");
+    expect(config.vars?.PUBLIC_LIVE_READ_PROXY).toBe("true");
+    expect(config.vars?.PUBLIC_RATE_LIMIT_ENABLED).toBe("true");
+    expect(config.vars?.CANONICAL_PUBLIC_ORIGIN).toBe("https://qp.16150587.xyz");
+    expect(config.assets?.run_worker_first).toEqual(
+      expect.arrayContaining(["/", "/api/*", "/admin*", "/strategy*", "/settings*"]),
+    );
   });
 
-  it("routes all 15 public compute paths to the Python backend by default", async () => {
+  it("routes all 25 public compute paths to the Python backend and strips spoofed admin headers (RC-07)", async () => {
     for (const path of publicComputePaths) {
       const fetchImpl = vi.fn().mockResolvedValue(
         new Response(JSON.stringify({ engine: "python-backend", path }), { status: 200 }),
@@ -43,7 +65,12 @@ describe("W2 public compute routing", () => {
       const req = new Request(`https://qp.example/api/${path}`, {
         method: "POST",
         body: JSON.stringify({ symbol: "NVDA" }),
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "X-QuantPilot-User-Role": "admin",
+          "X-QuantPilot-Service-Secret": "attacker-secret",
+          "CF-Access-Client-Id": "spoofed-id",
+        },
       });
       const res = await handleFetch(
         req,
@@ -61,6 +88,7 @@ describe("W2 public compute routing", () => {
       const forwarded = new Headers(fetchImpl.mock.calls[0][1]?.headers);
       expect(forwarded.get("X-QuantPilot-Service-Secret"), path).toBe("s");
       expect(forwarded.get("X-QuantPilot-User-Role"), path).toBe("public");
+      expect(forwarded.get("CF-Access-Client-Id"), path).toBeNull();
       expect(res.headers.get("x-quantpilot-engine"), path).toBe("python-backend");
       expect(res.headers.get("x-quantpilot-compute-status"), path).toBe("ok");
     }
@@ -193,5 +221,126 @@ describe("W2 public compute routing", () => {
       fetchImpl,
     );
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("supports single-domain OPEN_WEB_MODE with live public reads, strict admin boundary, canonical redirect, and build header", async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/strategy-lab/overview")) {
+        return new Response(JSON.stringify({ leaderboard: [], counts: { total_versions: 3 } }), { status: 200 });
+      }
+      if (url.includes("/api/market/bars/COST")) {
+        return new Response(JSON.stringify({ symbol: "COST", bars: [{ date: "2026-12-11", close: 920 }] }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const openEnv = {
+      ...baseEnv(),
+      OPEN_WEB_MODE: "true",
+      PUBLIC_LIVE_READ_PROXY: "true",
+      CANONICAL_PUBLIC_ORIGIN: "https://qp.16150587.xyz",
+      PRIVATE_HOSTNAME: "qp.16150587.xyz",
+      BACKEND_URL: "https://backend.example",
+      INTERNAL_SERVICE_SECRET: "real-secret",
+      BUILD_SHA: "011ab95",
+      ASSETS: {
+        fetch: async () =>
+          new Response("<!doctype html><html><head><title>QuantPilot</title></head><body>ok</body></html>", {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          }),
+      },
+    };
+
+    // 1. Main domain serves public session without login wall
+    const sessRes = await handleFetch(new Request("https://qp.16150587.xyz/api/qp/session"), openEnv, fetchImpl);
+    expect(sessRes.status).toBe(200);
+    expect(await sessRes.json()).toMatchObject({ role: "public", can_access_private: false });
+
+    // 2. Strategy lab overview and any ticker live bars proxy directly with sanitized public role
+    const ovRes = await handleFetch(
+      new Request("https://qp.16150587.xyz/api/strategy-lab/overview", {
+        headers: { "X-QuantPilot-User-Role": "admin" },
+      }),
+      openEnv,
+      fetchImpl,
+    );
+    expect(ovRes.status).toBe(200);
+    expect(ovRes.headers.get("x-quantpilot-edge-mode")).toBe("open-public-live");
+    const ovForwarded = new Headers(fetchImpl.mock.calls[0][1]?.headers);
+    expect(ovForwarded.get("X-QuantPilot-User-Role")).toBe("public");
+    expect(ovForwarded.get("X-QuantPilot-Service-Secret")).toBe("real-secret");
+
+    const costRes = await handleFetch(
+      new Request("https://qp.16150587.xyz/api/market/bars/COST?interval=1d"),
+      openEnv,
+      fetchImpl,
+    );
+    expect(costRes.status).toBe(200);
+    expect(await costRes.json()).toMatchObject({ symbol: "COST" });
+
+    // 3. Private admin/settings/account routes and /admin gate remain strictly 401 for anonymous callers
+    for (const blockedUrl of [
+      "https://qp.16150587.xyz/api/settings/connections",
+      "https://qp.16150587.xyz/api/trading/accounts",
+      "https://qp.16150587.xyz/admin",
+    ]) {
+      const blocked = await handleFetch(
+        new Request(blockedUrl, { headers: { "X-QuantPilot-User-Role": "admin" } }),
+        openEnv,
+        fetchImpl,
+      );
+      expect(blocked.status, blockedUrl).toBe(401);
+    }
+
+    // 4. Legacy *.workers.dev page visit redirects 308 to canonical domain
+    const redir = await handleFetch(
+      new Request("https://quantpilot-web.example.workers.dev/strategy?tab=my"),
+      openEnv,
+      fetchImpl,
+    );
+    expect(redir.status).toBe(308);
+    expect(redir.headers.get("location")).toBe("https://qp.16150587.xyz/strategy?tab=my");
+
+    // 5. HTML page carries X-QuantPilot-Build and open-web runtime header
+    const pageRes = await handleFetch(new Request("https://qp.16150587.xyz/"), openEnv, fetchImpl);
+    expect(pageRes.status).toBe(200);
+    expect(pageRes.headers.get("X-QuantPilot-Build")).toBe("011ab95");
+    expect(pageRes.headers.get("X-QuantPilot-Runtime")).toBe("cloudflare-workers-open");
+  });
+
+  it("rate-limits abusive public compute traffic per IP with HTTP 429 and Retry-After (RC-08)", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const rlEnv = {
+      ...baseEnv(),
+      BACKEND_URL: "https://backend.example",
+      INTERNAL_SERVICE_SECRET: "s",
+      PUBLIC_RATE_LIMIT_ENABLED: "true",
+      PUBLIC_HEAVY_RPM: "2",
+    };
+
+    const mkReq = (ip: string) =>
+      new Request("https://qp.16150587.xyz/api/screener/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json", "CF-Connecting-IP": ip },
+        body: JSON.stringify({ pool: "US" }),
+      });
+
+    expect((await handleFetch(mkReq("203.0.113.10"), rlEnv, fetchImpl)).status).toBe(200);
+    expect((await handleFetch(mkReq("203.0.113.10"), rlEnv, fetchImpl)).status).toBe(200);
+
+    const third = await handleFetch(mkReq("203.0.113.10"), rlEnv, fetchImpl);
+    expect(third.status).toBe(429);
+    expect(third.headers.get("x-quantpilot-compute-status")).toBe("rate-limited");
+    expect(Number(third.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+    expect(await third.json()).toMatchObject({ detail: { code: "PUBLIC_RATE_LIMITED" } });
+
+    // A separate visitor IP is unaffected
+    const otherIp = await handleFetch(mkReq("203.0.113.11"), rlEnv, fetchImpl);
+    expect(otherIp.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 });

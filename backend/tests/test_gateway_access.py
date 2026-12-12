@@ -28,11 +28,16 @@ def test_hosted_gateway_keeps_owner_data_and_writes_private(monkeypatch):
     assert client.get("/api/workbench/pulse", headers=owner).json() == {"public_only": False}
     assert client.get("/api/workbench/pulse?scope=PRIVATE_OWNER", headers=trusted).status_code == 403
 
-    for path in (
-        "overview", "versions", "validations", "validations/1", "experiments", "rd/overview"
-    ):
+    # Owner-private trial ledger & autonomous R&D discovery stay strictly admin-only.
+    for path in ("experiments", "rd/overview"):
         assert client.get(f"/api/strategy-lab/{path}", headers=trusted).status_code == 403
-    assert client.get("/api/strategy-lab/families", headers=trusted).status_code == 200
+    assert client.post("/api/strategy-lab/versions", headers=trusted, json={}).status_code == 403
+    assert client.post("/api/strategy-lab/verify", headers=trusted, json={}).status_code == 403
+
+    # Open-web public Strategy Center read-only catalog & validation evidence.
+    for path in ("overview", "versions", "validations", "families"):
+        assert client.get(f"/api/strategy-lab/{path}", headers=trusted).status_code == 200
+    assert client.get("/api/strategy-lab/validations/1", headers=trusted).status_code in (200, 404)
 
     monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "")
     assert client.get("/api/backtest/strategies").status_code == 401

@@ -7,12 +7,41 @@
   "vars": {
     "BACKEND_URL": "https://quantpilot-backend-production.up.railway.app",
     "PUBLIC_BACKEND_COMPUTE": "true",
-    "COMPUTE_REQUIRE_BACKEND": "true"
+    "COMPUTE_REQUIRE_BACKEND": "true",
+    "NEXT_PUBLIC_RUNTIME_MODE": "cloud",
+    "RUNTIME_MODE": "cloud",
+    "OPEN_WEB_MODE": "true",
+    "PUBLIC_LIVE_READ_PROXY": "true",
+    "PUBLIC_RATE_LIMIT_ENABLED": "true",
+    "CANONICAL_PUBLIC_ORIGIN": "https://qp.16150587.xyz",
+    "PRIVATE_HOSTNAME": "qp.16150587.xyz",
+    "CF_ACCESS_TEAM_DOMAIN": "achris233.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "667331918245795e51dac0dc74add5e69e39b36bb3fb1869184f6d5662fa7b5f"
   },
+  "kv_namespaces": [
+    {
+      "binding": "SNAPSHOTS_KV",
+      "id": "ffe2f1ac2b7d4fb9a0b67156c10bb568"
+    }
+  ],
+  "keep_vars": true,
   "assets": {
     "directory": "cf-assets",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/stock/*", "/research*", "/trend*", "/predictions*"],
+    "run_worker_first": [
+      "/",
+      "/api/*",
+      "/admin*",
+      "/screener*",
+      "/stock/*",
+      "/strategy*",
+      "/signals*",
+      "/trading*",
+      "/settings*",
+      "/research*",
+      "/trend*",
+      "/predictions*"
+    ],
     "html_handling": "auto-trailing-slash"
   },
   "triggers": {

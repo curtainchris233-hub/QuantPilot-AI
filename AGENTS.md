@@ -4,7 +4,7 @@
 
 - 编写和更新 README 时遵循 [README 编写规范](docs/README_GUIDELINES.md)。核对功能入口、运行方式、数据来源、权限和验证证据，随重要功能变更同步更新说明。
 - 策略状态和界面截图以当前可核实的结果为准。记录实际验证的平台与环境。截图使用公开页面或独立示例环境，保护账户、订单和凭据。
-- 使用 [云端部署指南](docs/DEPLOYMENT.md)、[架构与路线图](docs/ROADMAP.md)、[统一策略与信号开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md) 和 [开发档案](docs/V45_HANDOFF_PROGRESS.md) 维护详细说明。
+- 使用 [云端部署指南](docs/DEPLOYMENT.md)、[架构与路线图](docs/ROADMAP.md)、[下一阶段完善计划](docs/NEXT_IMPROVEMENT_PLAN.md)、[统一策略与信号开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md) 和 [开发档案](docs/V45_HANDOFF_PROGRESS.md) 维护详细说明。
 
 ## 开发规则
 
@@ -39,11 +39,11 @@ backend/.venv/bin/python scripts/check_openapi_sync.py
 网页改动的浏览器检查入口为 `frontend/e2e/`，GitHub 自动检查配置在 `.github/workflows/ci.yml`。
 布局合同与视觉回归基线的运行方式、失败信息读法和基线更新批准条件见 [自动化校验说明](docs/design/approved/自动化校验说明.md)。
 
-## 已批准设计基准（全站改版）
+## 已批准设计基准（以 apple-design-skill 为唯一准绳）
 
-- 视觉与布局的唯一基准是 `docs/design/approved/`：`reference/` 九张原图、`布局合同.md`、`pages.json`。开始某页改动前先读该页原图与合同条目，不得只凭描述再设计。
-- UI 改动必须保留既有功能、真实数据、权限、路由与关键操作；禁止演示数据、空壳控件与无效按钮。
-- 布局变化前先核对 `pages.json` 的必需区域（required_regions）与同类页面，复用统一布局与公共组件；未经批准不得改变整体视觉方向或核心页面结构。
-- 每页完成前须实际运行并在 1536×864、1366×768、1024×768、390×844 视口截图，与对应原图并排核对，覆盖深浅主题；把经批准的实际实现截图作为视觉回归基线，原图永不替换。
+- 后续所有界面设计与页面改版的**唯一视觉与交互准绳**是 [apple-design-skill](https://github.com/naplesblue/apple-design-skill)（`apple-liquid-glass`，涵盖其 `SKILL.md`、`design-system.md`、`tokens.css`、`components.md`、`patterns.md`、`icons.md`、`motion.md`、`review.md`、`checklist.md` 与 `reference.html`）。核心硬约束：冷灰白地面 `#f5f5f7`、统一纯白表面 `#ffffff` + `rgba(0,0,0,0.07)` 细线（禁止碎片化小卡片与彩色左边框）、`backdrop-filter` 玻璃仅用于滚动后粘性顶栏/弹层/彩色 CTA 三处、正文灰度层级配单一强调蓝 `#0071e3`（保留量化涨跌与图表 AA 语义色）、系统字体栈（SF Pro / PingFang SC）、大标题负字距、数字 `tabular-nums`、触控目标 `>=44px` 与 `motion.md` / `icons.md` 规范。
+- 唯一颜色与令牌真源为 `frontend/src/styles/globals.css`（引用 `var(--...)`，逐步清理退役 `--glacier-*` 别名，禁止在组件内硬编码偏离体系的色值/圆角/单层硬阴影）。
+- UI 改动必须保留既有功能、真实数据、权限边界、路由与关键操作；禁止演示数据、空壳控件与无效按钮。
+- 既有自动化布局合同与视觉基线位于 `docs/design/approved/`（`布局合同.md`、`pages.json`、`reference_v2/`）。按 `apple-design-skill` 推进新改版时，须先在 1536×864、1366×768、1024×768、390×844 四视口覆盖深浅主题实机截图，通过 `checklist.md` 自检并与 `reference.html` 对照，经明确审批后再同步更新视觉回归基线。
 - 逐页验收记录写入 `docs/design/approved/实施记录.md`；未通过项不得标记完成。
 - 布局与视觉回归检查纳入合并前检查（见 `frontend/e2e/`），不得为让错误通过而随手更新基线。

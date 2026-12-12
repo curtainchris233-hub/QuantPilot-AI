@@ -506,6 +506,54 @@ def test_cron_tick_signal_expiry_is_idempotent_per_slot(closure_env, monkeypatch
     assert b3["business_key"] == _key(slot_b) and b3["business_key"] != b1["business_key"]
 
 
+def test_signal_expiry_workflow_authenticates_in_cloud_and_accepts_replay(closure_env, monkeypatch, tmp_path):
+    """用工作流实际发出的请求走云端鉴权；首次运行和同班次重跑都必须成功。"""
+    import io
+    import runpy
+    import textwrap
+    import urllib.request
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+
+    from config import settings
+    from main import app
+
+    path = Path(__file__).resolve().parents[2] / ".github/workflows/cron-daily-pipeline.yml"
+    step = path.read_text(encoding="utf-8").split("Daily signal expiry (Cloud/GHA task)", 1)[1]
+    script = tmp_path / "expiry.py"
+    script.write_text(textwrap.dedent(step.split("python3 -u - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]), encoding="utf-8")
+    monkeypatch.setenv("RUNTIME_MODE", "cloud")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "test-expiry-service")
+    monkeypatch.setenv("INTERNAL_SERVICE_SECRET", settings.INTERNAL_SERVICE_SECRET)
+    monkeypatch.setenv("BACKEND_URL", "https://testserver")
+    monkeypatch.setenv("SLOT_ISO", "2026-12-11T23:30")
+    client = TestClient(app)
+    replies = []
+
+    def dispatch(req, timeout):
+        assert req.full_url == "https://testserver/api/internal/cron/tick"
+        headers = dict(req.header_items())
+        assert client.post(req.selector, content=req.data, headers={
+            k: v for k, v in headers.items() if k.lower() != "x-quantpilot-user-role"
+        }).status_code == 403
+        response = client.request(req.method, req.selector, content=req.data, headers=headers)
+        assert response.status_code == 200, f"检查过期任务的服务凭据和管理员身份：{response.text}"
+        replies.append(response.json())
+        stream = io.BytesIO(response.content)
+        stream.status = response.status_code
+        return stream
+
+    monkeypatch.setattr(urllib.request, "urlopen", dispatch)
+    runpy.run_path(str(script))
+    with pytest.raises(SystemExit) as replay:
+        runpy.run_path(str(script))
+    assert replay.value.code == 0
+    assert [r["deduplicated"] for r in replies] == [False, True]
+    assert replies[0]["job_run_id"] == replies[1]["job_run_id"]
+
+
 def test_signal_expiry_registered_in_worker_and_github_actions():
     from pathlib import Path
 

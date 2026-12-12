@@ -276,6 +276,7 @@ jobs:
               headers={
                   "Content-Type": "application/json",
                   "X-QuantPilot-Service-Secret": secret,
+                  "X-QuantPilot-User-Role": "admin",
               },
           )
           try:
@@ -284,9 +285,11 @@ jobs:
                   status = resp.status
           except urllib.error.HTTPError as exc:
               raise SystemExit(f"ERROR: signal_expiry HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')}")
-          print(f"signal_expiry HTTP {status} deduplicated={body.get('deduplicated')}: {json.dumps(body, ensure_ascii=False)}")
-          if status != 200 or not body.get("ok"):
-              raise SystemExit(f"ERROR: signal_expiry did not succeed: HTTP {status} {body}")
+          if status != 200 or not body.get("ok") or body.get("mode") != "signal_expiry" or body.get("status") != "SUCCESS":
+              raise SystemExit(f"ERROR: signal_expiry did not succeed: HTTP {status}, job={body.get('job_run_id')}")
+          if body.get("deduplicated") is True:
+              print(f"signal_expiry already completed: job={body['job_run_id']}")
+              raise SystemExit(0)
           summary = body.get("summary") or {}
           stages = summary.get("stages") or []
           stage = stages[0] if stages else {}
@@ -296,8 +299,9 @@ jobs:
                   "ERROR: backend did not run signal_expiry "
                   f"(got stage={stage.get('stage')!r}); deploy a backend that supports it first"
               )
-          if int(stage.get("expired") or 0) < 0:
+          if stage.get("status") != "OK" or not 0 <= int(stage["expired"]) <= int(stage["scanned"]):
               raise SystemExit("ERROR: invalid expiry coverage")
+          print(f"signal_expiry completed: job={body['job_run_id']} scanned={stage['scanned']} expired={stage['expired']}")
           PY
 
       - name: Checkout repository (Direct Neon Fallback)

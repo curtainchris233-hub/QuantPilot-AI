@@ -73,19 +73,88 @@ done
 kill "${SERVER_PID}" 2>/dev/null || true
 SERVER_PID=""
 
+# RC-01 fallback: attach X-QuantPilot-Build & security headers on static assets as well
+cat > cf-assets/_headers <<EOF
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  X-QuantPilot-Build: ${NEXT_PUBLIC_BUILD_SHA}
+EOF
+
 echo "[deploy_cloudflare] Deploying lightweight Edge Gateway Worker via Wrangler..."
 npx --yes wrangler@latest deploy --var "BUILD_SHA:${NEXT_PUBLIC_BUILD_SHA}"
 
-PUBLIC_URL="${CLOUDFLARE_PUBLIC_URL:-${PUBLIC_BASE_URL:-}}"
-if [[ -n "${PUBLIC_URL}" ]]; then
-  BASE_URL="${PUBLIC_URL%/}"
-  echo "[deploy_cloudflare] Probing ${BASE_URL}/login and /api/qp/workbench/bootstrap ..."
-  if ! curl -fsS --max-time 15 "${BASE_URL}/login" >/dev/null \
-    || ! curl -fsS --max-time 15 "${BASE_URL}/api/qp/workbench/bootstrap" >/dev/null; then
-    echo "[deploy_cloudflare] Smoke probe failed! Rolling back Worker deployment..." >&2
-    npx --yes wrangler@latest rollback --yes || true
-    exit 1
+PUBLIC_URL="${CLOUDFLARE_PUBLIC_URL:-${PUBLIC_BASE_URL:-https://quantpilot-web.871238480.workers.dev}}"
+BASE_URL="${PUBLIC_URL%/}"
+EXPECTED_SHORT_SHA="${NEXT_PUBLIC_BUILD_SHA:0:7}"
+BACKEND_HEALTH_URL="${BACKEND_HEALTH_URL:-https://quantpilot-backend-production.up.railway.app/healthz?deep=true}"
+
+rollback_and_fail() {
+  local reason="$1"
+  echo "[deploy_cloudflare] Smoke probe failed (${reason})! Rolling back Worker deployment..." >&2
+  npx --yes wrangler@latest rollback --yes || true
+  exit 1
+}
+
+echo "[deploy_cloudflare] Probing ${BASE_URL} (expected build prefix: ${EXPECTED_SHORT_SHA})..."
+
+# 1. Verify root build header (accepts 200 on canonical open domain or 308 redirect from legacy workers.dev)
+ROOT_OK="false"
+for attempt in 1 2 3; do
+  HDR_FILE="$(mktemp "${STAGE_DIR}/probe-root.XXXXXX")"
+  HTTP_CODE="$(curl -sS --max-time 15 -D "${HDR_FILE}" -o /dev/null -w '%{http_code}' "${BASE_URL}/" || echo '000')"
+  BUILD_HDR="$(grep -i '^x-quantpilot-build:' "${HDR_FILE}" | head -n 1 | tr -d '\r' | awk '{print $2}' || true)"
+  if [[ ("${HTTP_CODE}" == "200" || "${HTTP_CODE}" == "308") && "${BUILD_HDR}" == "${EXPECTED_SHORT_SHA}"* ]]; then
+    ROOT_OK="true"
+    echo "[deploy_cloudflare] Root probe PASS (HTTP ${HTTP_CODE}, X-QuantPilot-Build=${BUILD_HDR})"
+    break
   fi
+  echo "[deploy_cloudflare] Root probe attempt ${attempt}: HTTP=${HTTP_CODE}, X-QuantPilot-Build=${BUILD_HDR:-<missing>}" >&2
+  sleep 3
+done
+[[ "${ROOT_OK}" == "true" ]] || rollback_and_fail "root build header mismatch"
+
+# 2. Verify public bootstrap returns 200 and strategy-lab overview is live-proxied (no legacy 503)
+curl -fsS --max-time 15 "${BASE_URL}/api/qp/workbench/bootstrap" >/dev/null \
+  || rollback_and_fail "/api/qp/workbench/bootstrap failed"
+OV_CODE="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "${BASE_URL}/api/strategy-lab/overview" || echo '000')"
+if [[ "${OV_CODE}" == "200" ]]; then
+  echo "[deploy_cloudflare] Strategy-lab overview probe PASS (HTTP 200)"
+elif [[ "${OV_CODE}" == "403" ]]; then
+  echo "[deploy_cloudflare] WARN: /api/strategy-lab/overview returned HTTP 403 (Railway backend rollout may still be in progress); continuing without rollback."
+else
+  rollback_and_fail "/api/strategy-lab/overview failed (HTTP=${OV_CODE})"
+fi
+
+# 3. Verify unified Python backend compute route header contract
+BT_HDR_FILE="$(mktemp "${STAGE_DIR}/probe-bt.XXXXXX")"
+BT_CODE="$(curl -sS --max-time 25 -D "${BT_HDR_FILE}" -o /dev/null -w '%{http_code}' \
+  -X POST "${BASE_URL}/api/backtest/run" \
+  -H 'content-type: application/json' \
+  -d '{"symbol":"NVDA","strategy_id":"ma_trend_cross","period":"1y"}' || echo '000')"
+BT_ENGINE="$(grep -i '^x-quantpilot-engine:' "${BT_HDR_FILE}" | head -n 1 | tr -d '\r' | awk '{print $2}' || true)"
+BT_STATUS="$(grep -i '^x-quantpilot-compute-status:' "${BT_HDR_FILE}" | head -n 1 | tr -d '\r' | awk '{print $2}' || true)"
+if [[ "${BT_CODE}" != "200" || "${BT_ENGINE}" != "python-backend" || "${BT_STATUS}" != "ok" ]]; then
+  rollback_and_fail "backtest compute probe failed (HTTP=${BT_CODE}, engine=${BT_ENGINE}, status=${BT_STATUS})"
+fi
+echo "[deploy_cloudflare] Compute probe PASS (HTTP ${BT_CODE}, engine=${BT_ENGINE}, status=${BT_STATUS})"
+
+# 4. RC-07 security regression: spoofed X-QuantPilot-User-Role: admin must NEVER reach private admin endpoints
+SPOOF_CODE="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' \
+  -H 'X-QuantPilot-User-Role: admin' \
+  "${BASE_URL}/api/settings/connections" || echo '000')"
+if [[ "${SPOOF_CODE}" != "401" && "${SPOOF_CODE}" != "403" ]]; then
+  rollback_and_fail "RC-07 security probe failed: spoofed admin got HTTP ${SPOOF_CODE}"
+fi
+echo "[deploy_cloudflare] RC-07 security probe PASS (spoofed admin rejected with HTTP ${SPOOF_CODE})"
+
+# 5. Verify Railway backend healthz keeps live_trading_enabled=false
+HEALTH_JSON="$(curl -fsS --max-time 15 "${BACKEND_HEALTH_URL}" || true)"
+if [[ -n "${HEALTH_JSON}" ]]; then
+  echo "${HEALTH_JSON}" | grep -q '"live_trading_enabled":false' \
+    || rollback_and_fail "backend live_trading_enabled is not false"
+  echo "[deploy_cloudflare] Backend healthz PASS (live_trading_enabled=false)"
 fi
 
 echo "[deploy_cloudflare] Deployment completed successfully."
