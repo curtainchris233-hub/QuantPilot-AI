@@ -22,6 +22,8 @@ jobs:
           python-version: "3.12"
       - name: Scan tracked files for secrets and local paths
         run: python scripts/security_scan.py
+      - name: Test production release checks
+        run: python scripts/test_verify_release.py
       - name: Scan UI TSX files for prohibited internal jargon
         run: python scripts/check_ui_copy.py
       - name: Enforce ruff noqa budget ratchet
@@ -182,8 +184,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  deploy-cloudflare:
-    name: Deploy web edge to Cloudflare Workers
+  backend-image:
     needs: [security-scan, backend, postgres-integrity, frontend]
     if: >-
       github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
@@ -191,56 +192,79 @@ jobs:
       (github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' &&
       inputs.update_visual_baselines != true))
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
     permissions:
       contents: read
+      packages: write
+    uses: ./.github/workflows/publish-backend-image.yml
+
+  deploy-cloudflare:
+    name: Release Railway and Cloudflare, verify production
+    needs: backend-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 215
+    permissions:
+      contents: read
+      packages: write
     concurrency:
       group: quantpilot-cloudflare-production
-      cancel-in-progress: false
+      queue: max
     steps:
-      - name: Check Cloudflare publishing credentials
-        id: cf_credentials
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Check release credentials before changing production
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
         run: |
-          # Q09: a skipped release must never look like a completed one. If main cannot be
-          # published, this job fails loudly instead of reporting green.
-          if [[ -n "$CLOUDFLARE_API_TOKEN" && -n "$CLOUDFLARE_ACCOUNT_ID" ]]; then
-            echo 'configured=true' >> "$GITHUB_OUTPUT"
-            {
-              echo '### 发布状态：已配置凭据'
-              echo ''
-              echo 'Cloudflare 凭据存在，本次将真实部署 Worker 与静态资源。'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'configured=false' >> "$GITHUB_OUTPUT"
-            {
-              echo '### 发布状态：未发布（NOT DEPLOYED）'
-              echo ''
-              echo '代码检查通过，但 **没有任何内容发布到线上**：'
-              echo '缺少仓库机密 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。'
-              echo ''
-              echo '这不是成功发布。请配置两个机密后重新运行，或由负责人手动执行 `scripts/deploy_cloudflare.sh`。'
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo '::error::NOT DEPLOYED — 检查通过但没有发布：缺少 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID。'
-            exit 1
-          fi
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: steps.cf_credentials.outputs.configured == 'true'
+          for key in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID INTERNAL_SERVICE_SECRET; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::NOT DEPLOYED — missing $key"
+              exit 1
+            fi
+          done
+
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
-          persist-credentials: false
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote the tested image digest to Railway's production tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.backend-image.outputs.digest }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/quantpilot-backend
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || {
+            echo "::error::NOT DEPLOYED — main has moved"
+            exit 1
+          }
+          docker buildx imagetools create --tag "$IMAGE:production" "$IMAGE@$DIGEST"
+          echo "Backend candidate $GITHUB_SHA ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for Railway to run this commit with a healthy database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/verify_release.py "$GITHUB_SHA" --check-main --wait 10800
+
       - uses: actions/setup-node@v4
-        if: steps.cf_credentials.outputs.configured == 'true'
         with:
           node-version: "22"
-      - name: Build static assets and deploy Edge Gateway Worker to Cloudflare
-        if: steps.cf_credentials.outputs.configured == 'true'
+      - name: Publish web and verify real production requests
         env:
+          GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_PUBLIC_URL: ${{ vars.CLOUDFLARE_PUBLIC_URL }}
           INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
           PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}
-        run: bash scripts/deploy_cloudflare.sh
+        run: |
+          bash scripts/deploy_cloudflare.sh
+          echo "Verified Railway, PostgreSQL, Cloudflare, Access and NVDA backtest at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        run: echo "Release incomplete. Check the failed step and both live versions before retrying." >> "$GITHUB_STEP_SUMMARY"
