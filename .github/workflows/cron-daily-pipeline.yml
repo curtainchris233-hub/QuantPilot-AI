@@ -32,7 +32,7 @@ jobs:
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL || 'https://quantpilot-backend-production.up.railway.app' }}
           INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
-          SNAPSHOT_ENDPOINT: https://quantpilot-web.871238480.workers.dev/api/internal/snapshots
+          SNAPSHOT_ENDPOINT: https://quantpilot-web.curtainchris233.workers.dev/api/internal/snapshots
           SKIP_DAILY_REPORT: ${{ inputs.skip_daily_report == true && 'true' || 'false' }}
         run: |
           python3 -u - <<'PY'
@@ -328,7 +328,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
-          SNAPSHOT_ENDPOINT: https://quantpilot-web.871238480.workers.dev/api/internal/snapshots
+          SNAPSHOT_ENDPOINT: https://quantpilot-web.curtainchris233.workers.dev/api/internal/snapshots
           SKIP_DAILY_REPORT: ${{ inputs.skip_daily_report == true && 'true' || 'false' }}
           RUNTIME_MODE: cloud
           QUANTPILOT_DATA_ENV: local_research

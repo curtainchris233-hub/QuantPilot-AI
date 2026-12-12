@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://quantpilot-web.871238480.workers.dev";
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://quantpilot-web.curtainchris233.workers.dev";
 
 export async function generateMetadata({
   params,

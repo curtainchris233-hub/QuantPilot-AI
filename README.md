@@ -5,7 +5,7 @@
 <h1 align="center">QuantPilot AI</h1>
 
 <p align="center">
-  <a href="https://quantpilot-web.871238480.workers.dev/">在线体验（公开站）</a> ·
+  <a href="https://quantpilot-web.curtainchris233.workers.dev/">在线体验（公开站）</a> ·
   <a href="#能力现状">能力现状</a> ·
   <a href="#核心功能">核心功能</a> ·
   <a href="#验证与质量">验证与质量</a> ·
@@ -114,7 +114,7 @@ QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场
 
 ### 网页体验
 
-打开在线公开站即可免登录体验跨市场看盘、选股雷达、个股研究（含 1h/4h 加密真实闭合 K 线与 10 年历史回测）以及浏览器本地 BYOK 沙箱；私有模拟账户、服务密钥配置与云端定时任务由 Cloudflare Access 私人工作台与管理员权限保护。[打开公开工作台](https://quantpilot-web.871238480.workers.dev/) · [打开策略中心](https://quantpilot-web.871238480.workers.dev/strategy)
+打开在线公开站即可免登录体验跨市场看盘、选股雷达、个股研究（含 1h/4h 加密真实闭合 K 线与 10 年历史回测）以及浏览器本地 BYOK 沙箱。私人工作台使用 Cloudflare Access 邮件验证码，登录后可管理私有模拟账户和服务密钥。[打开私人工作台](https://quantpilot-web.curtainchris233.workers.dev/admin) · [打开公开工作台](https://quantpilot-web.curtainchris233.workers.dev/) · [打开策略中心](https://quantpilot-web.curtainchris233.workers.dev/strategy)
 
 ### 从源码启动（推荐：方案 A 本地主力工作站）
 

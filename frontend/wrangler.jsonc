@@ -1,9 +1,13 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "quantpilot-web",
+  "workers_dev": true,
+  "preview_urls": false,
   "main": "cloudflare-edge-worker.mjs",
   "compatibility_date": "2025-12-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "vars": {
     "BACKEND_URL": "https://quantpilot-backend-production.up.railway.app",
     "PUBLIC_BACKEND_COMPUTE": "true",
@@ -13,15 +17,14 @@
     "OPEN_WEB_MODE": "true",
     "PUBLIC_LIVE_READ_PROXY": "true",
     "PUBLIC_RATE_LIMIT_ENABLED": "true",
-    "CANONICAL_PUBLIC_ORIGIN": "https://qp.16150587.xyz",
-    "PRIVATE_HOSTNAME": "qp.16150587.xyz",
-    "CF_ACCESS_TEAM_DOMAIN": "achris233.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "667331918245795e51dac0dc74add5e69e39b36bb3fb1869184f6d5662fa7b5f"
+    "CANONICAL_PUBLIC_ORIGIN": "https://quantpilot-web.curtainchris233.workers.dev",
+    "CF_ACCESS_TEAM_DOMAIN": "quantpilot-curtainchris233.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "5dc1c5e79bc992b94dfc5178c0405e266aa2cad5c4f10736ef020af9508ec5fc"
   },
   "kv_namespaces": [
     {
       "binding": "SNAPSHOTS_KV",
-      "id": "ffe2f1ac2b7d4fb9a0b67156c10bb568"
+      "id": "2c80cffe8bd042b19b80430bbc4f661f"
     }
   ],
   "keep_vars": true,
@@ -45,11 +48,7 @@
     "html_handling": "auto-trailing-slash"
   },
   "triggers": {
-    "crons": [
-      "0 0 * * *",
-      "5 2,7,9,14,18,21 * * 1-5",
-      "10 */4 * * *"
-    ]
+    "crons": []
   },
   "observability": {
     "enabled": true

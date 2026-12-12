@@ -13,6 +13,18 @@ if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
   exit 1
 fi
 
+if [[ -z "${INTERNAL_SERVICE_SECRET:-}" ]]; then
+  echo "[deploy_cloudflare] Missing INTERNAL_SERVICE_SECRET for the Railway gateway." >&2
+  exit 1
+fi
+
+RAILWAY_GATEWAY_SECRET="$INTERNAL_SERVICE_SECRET"
+unset INTERNAL_SERVICE_SECRET
+
+PUBLIC_URL="${CLOUDFLARE_PUBLIC_URL:-${PUBLIC_BASE_URL:-https://quantpilot-web.curtainchris233.workers.dev}}"
+BASE_URL="${PUBLIC_URL%/}"
+export NEXT_PUBLIC_SITE_URL="${BASE_URL}"
+
 STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/qp-cf-stage.XXXXXX")"
 SERVER_PID=""
 cleanup() {
@@ -49,7 +61,7 @@ cp -R .next/static/* cf-assets/_next/static/
 cp -R public/* cf-assets/
 
 NEXT_PUBLIC_RUNTIME_MODE=cloud RUNTIME_MODE=cloud PORT=3099 HOSTNAME=127.0.0.1 \
-  npx next start -H 127.0.0.1 -p 3099 >/tmp/qp-cf-prerender.log 2>&1 &
+  ./node_modules/.bin/next start -H 127.0.0.1 -p 3099 >/tmp/qp-cf-prerender.log 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 30); do
@@ -83,10 +95,19 @@ cat > cf-assets/_headers <<EOF
 EOF
 
 echo "[deploy_cloudflare] Deploying lightweight Edge Gateway Worker via Wrangler..."
-npx --yes wrangler@latest deploy --var "BUILD_SHA:${NEXT_PUBLIC_BUILD_SHA}"
+INTERNAL_SERVICE_SECRET="$RAILWAY_GATEWAY_SECRET" node --input-type=module - "$STAGE_DIR/worker-secrets.json" <<'JS'
+import { writeFileSync } from "node:fs";
 
-PUBLIC_URL="${CLOUDFLARE_PUBLIC_URL:-${PUBLIC_BASE_URL:-https://quantpilot-web.871238480.workers.dev}}"
-BASE_URL="${PUBLIC_URL%/}"
+writeFileSync(
+  process.argv[2],
+  JSON.stringify({ INTERNAL_SERVICE_SECRET: process.env.INTERNAL_SERVICE_SECRET }),
+  { mode: 0o600 },
+);
+JS
+unset RAILWAY_GATEWAY_SECRET
+npx --yes --package=wrangler@latest wrangler deploy \
+  --secrets-file "$STAGE_DIR/worker-secrets.json" \
+  --var "BUILD_SHA:${NEXT_PUBLIC_BUILD_SHA}"
 EXPECTED_SHORT_SHA="${NEXT_PUBLIC_BUILD_SHA:0:7}"
 BACKEND_HEALTH_URL="${BACKEND_HEALTH_URL:-https://quantpilot-backend-production.up.railway.app/healthz?deep=true}"
 

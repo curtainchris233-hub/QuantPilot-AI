@@ -5,9 +5,9 @@
 QuantPilot AI 现已运行在全云端架构，脱离本地常驻依赖与 Vercel 配额限制：
 
 1. **边缘与静态站点（Cloudflare Workers + Static Assets + KV）**：
-   - 公开只读站：`https://quantpilot-web.871238480.workers.dev`（`quantpilot-web` Worker + 静态预渲染资源 + `SNAPSHOTS_KV` 脱敏快照，支持 10 年复权日线公开回测与加密 1h/4h 真实闭合 K 线；所有私有接口统一返回 `401 AUTH_REQUIRED`）。
-   - 私人工作台：`https://qp.16150587.xyz`（由 Cloudflare Access Zero Trust JWT 保护，验签通过后携 `X-QuantPilot-Service-Secret` 与 `X-QuantPilot-User-Role: admin` 转发至后端）。
-   - 唯一云端定时源（Cloudflare Cron Triggers）：`0 0 * * *`（每日早报）、`5 2,7,9,14,18,21 * * 1-5`（多市场交易时段巡检）、`10 */4 * * *`（4 小时加密巡检），统一调用后端 `POST /api/internal/cron/tick` 并基于 `background_job_runs` 做幂等防重。
+   - 公开站 [quantpilot-web.curtainchris233.workers.dev](https://quantpilot-web.curtainchris233.workers.dev/) 使用预渲染页面和由 GitHub Actions 刷新的脱敏快照。公开回测由 Railway 执行。
+   - 私人工作台从同一域名的 [管理入口](https://quantpilot-web.curtainchris233.workers.dev/admin) 登录。Cloudflare Access 验证邮箱后，Worker 校验登录凭证，再将已获准的管理请求转发到 Railway。
+   - 既有云端计划继续使用原有调度来源。新 Worker 发布时不安装第二组计划，以免同时触发同一后端任务。
 2. **后端量化引擎（Railway 常驻容器 + GHCR 镜像）**：
    - 镜像由 `.github/workflows/backend-image.yml` 自动构建并推送至 `ghcr.io/curtainchris233-hub/quantpilot-backend:<sha>`。
    - 生产环境变量强制锁定 `RUNTIME_MODE=cloud`、`ENABLE_SCHEDULER=false`（禁止进程内重复调度）、`TRADING_LIVE_ENABLED=false`（锁定禁止实盘）及 `INTERNAL_SERVICE_SECRET`（未携带网关密钥直接访问返回 `401 GATEWAY_REQUIRED`）。
@@ -26,7 +26,7 @@ QuantPilot AI 现已运行在全云端架构，脱离本地常驻依赖与 Verce
 
 ### 发布真实性（Q09）
 
-- 主分支推送若缺少 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`，`deploy-cloudflare` 作业会**失败**并在 Job Summary 写明「未发布（NOT DEPLOYED）」。检查通过不再等同于上线。
+- 主分支需要 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` 和供 Railway 网关使用的 `INTERNAL_SERVICE_SECRET`。若缺少 Cloudflare 凭据，`deploy-cloudflare` 作业会**失败**并在 Job Summary 写明「未发布（NOT DEPLOYED）」。检查通过不再等同于上线。
 - 合并前新增 `postgres-integrity` 作业：用 PostgreSQL 17 服务容器执行额度并发与事务测试，SQLite 结果不能替它。部署作业依赖该作业通过。
 
 ## 历史参考：独立空库与本地工作站部署

@@ -22,6 +22,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Fetch the public snapshot
-        run: curl -fsS --max-time 25 https://quantpilot-web.871238480.workers.dev/api/market/overview -o /tmp/overview.json
+        run: curl -fsS --max-time 25 https://quantpilot-web.curtainchris233.workers.dev/api/market/overview -o /tmp/overview.json
       - name: Fail if the public snapshot is stale
         run: python scripts/check_snapshot_freshness.py --input-json /tmp/overview.json --max-age-hours 36

@@ -13,7 +13,7 @@
 # 后端需要网关密钥；本地没有该密钥时脚本会如实报 NOT_COMPARABLE，不伪造通过。
 set -uo pipefail
 
-EDGE_URL="${EDGE_URL:-https://quantpilot-web.871238480.workers.dev/api/backtest/run}"
+EDGE_URL="${EDGE_URL:-https://quantpilot-web.curtainchris233.workers.dev/api/backtest/run}"
 BACKEND_URL="${BACKEND_URL:-https://quantpilot-backend-production.up.railway.app/api/backtest/run}"
 BODY="${BODY:-{\"symbol\":\"NVDA\",\"strategy_id\":\"tsmom_vol_target\",\"period\":\"1y\"}}"
 TOL="${TOL:-0.01}"
