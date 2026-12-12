@@ -1,5 +1,17 @@
 # QuantPilot AI — Architecture & Evolution Roadmap (`v4.6.0` Market Intelligence & Human-First UX · built on `v4.5.0`)
 
+> **当前线上架构** 请以[部署指南](DEPLOYMENT.md)为准。Cloudflare 提供网页与访问控制，Railway 运行研究和回测，Neon 保存数据。下方 Vercel、Supabase 和旧调度图是历史设计。
+
+## 下一步架构取舍
+
+[九项产品对标、工程整改和页面验收台账](PRODUCT_REBUILD.md)
+
+- 参考 [Shopify 的模块化实践](https://shopify.engineering/deconstructing-monolith-designing-software-maximizes-developer-productivity)，保持一个后端，明确行情、指标、策略、撮合、账户的依赖方向。新增策略只调用现有指标和撮合模块，避免多套结果。
+- 参考 [Google SRE 发布实践](https://sre.google/workbook/canarying-releases/)，先用线上真实请求验证每次发布。后续增加独立预发布环境，对比新旧版错误率、耗时与固定样本的回测结果，再考虑小流量试发布。
+- 记录查询延迟与回测等待时间。当证据表明长任务影响日常访问，再将长回测和批量训练迁往独立任务队列，继续共用同一套计算模块。
+
+## 历史架构与演进记录
+
 > **Document Status**: Architecture Blueprint, Benchmark Matrix & Market Intelligence Delivery Roadmap
 > **Baseline Reference**: **QuantPilot AI v4.6.0** (`v4.5.0` Desktop Local Research Workstation & Cloud Quant Service merged at `62774cf` + `v4.6.0` Market Intelligence, Plain-Language UX & 708-Stock Multi-Group Watchlist `PR #41–#43`)
 > **Verified Snapshot**: **13** frontend pages · **4** Next.js server/gateway routes · **22** backend packages · **194** OpenAPI 3.1 operations / **199** schemas (`0` drift) · **708** built-in multi-market watchlist symbols across **19** thematic groups · **269+** `v4.5.0` opaque-box E2E tests (`A01–A48`) + **`v4.6.0`** Market Intelligence verification suite (`A49–A78`) · **33** UI screenshots

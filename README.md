@@ -35,7 +35,7 @@ QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场
 | 统一个股研究与 10 年历史回测 | 已实现 | `/stock/[symbol]` 严格按真实 URL 路由解析标的（消除静态壳串标），支持 1h/4h/日/周/月 真实周期（无真实分钟/小时闭合数据时明确返回 `422 INTERVAL_UNAVAILABLE`，绝不以日线冒充），支持最高 **10 年（`10y`）** 复权日线浏览与策略/组合/因子回测；已平仓交易不足 10 笔时强制隐藏统计胜率并标明样本不足；5 年概率预测未通过样本外门槛时隐藏方向概率与点位外推。 |
 | 统一策略、扫描、标记与提醒 | 已实现 | 同一注册信号的条件、生效参数和闭合 K 线口径同时用于全池扫描、图表历史标记、历史回测与条件提醒；已保存的 DSL 条件规则可直接创建每日提醒，再次扫描同一闭合 K 线不重复记一条触发。股票池范围（限定前 N 只 / 全量）随规则声明并冻结到提醒，超出入口能力上限时明确拒绝而不是静默少算；提醒创建后只读冻结的规则版本，编辑策略不会让旧提醒漂移，需显式升级才切换。提醒账本显示最近成功、失败原因、连续失败次数与下次计划时间，图表按订阅、标的与日期范围查询真实触发。 |
 | K 线关键价位（PO3 结构位） | 已实现 | 个股 K 线自动标注前一交易日高低、开盘首小时区间、20 日区间、等高/等低，以及“扫过又收回”的流动性事实；加密另给纽约午夜开盘与亚洲区间。只做结构标注，不判定 accumulation/manipulation/distribution 阶段，不参与评分与仓位。 |
-| 全云端架构（Cloudflare + Railway + Neon） | 已实现；本轮路由尚未发布 | 公开站部署于 Cloudflare Workers + Static Assets + KV（零隐私泄露边界，未授权私有接口统一返回 `401`），私人工作台由 Cloudflare Access Zero Trust 保护；后端 FastAPI 常驻 Railway（`ENABLE_SCHEDULER=false`、`TRADING_LIVE_ENABLED=false`），由 Cloudflare Cron Triggers 统一幂等触发（`background_job_runs` 防重）；历史行情与运行账本持久化于 Neon PostgreSQL 17。仓库配置已把公开计算路由指向 Python 后端，并拒绝“要求后端却关闭后端路由”的矛盾配置；后端不可达时返回 `503`，不会悄悄换用另一套边缘规则。网页「服务连接与密钥」支持服务端加密保险箱（只写不回显）与浏览器 BYOK 本地模式，并内置免费额度守卫。 |
+| 全云端架构（Cloudflare + Railway + Neon） | 已部署 | Cloudflare 提供网页与公开快照，私人工作台由 Cloudflare Access 保护。实时研究和回测交给 Railway 上的 Python 服务，数据库使用 Neon PostgreSQL。GitHub Actions 定时刷新公开数据。|
 | 模拟交易（自动影子盘）与信号中心 | 已实现 | 内置跨市场自动影子盘策略、18 条风控铁律与全局急停（Kill-Switch），按已闭合日线次日开盘价与真实市场费用自动记账；同一配置重复提交会复用原会话并保留原前向证据，用户明确要求时才另建一条。信号中心统一呈现今日机会、早晚报、异动扫描、条件提醒运行状态与历史胜率账本。管理员配置已验证域名的 Resend 发信渠道后可启用早报与告警邮件推送（未配置时仅站内生成）。 |
 | 数据准入与行情可信度 | 已实现 | 对已收盘/形成中 K 线、日线冒充 4h、未来 bar 标 closed、盘后/午休桶等异常做写入/快照/读取三层准入：非法序列隔离并标注原因，形成中末根只剔除不服务；NVDA 1h 版本回退时回退到 manifest 归档；1d 新鲜度按交易所日历判定；接口披露覆盖、复权与质量，不再用实时报价掩盖历史缺口。 |
 | 模拟账本、报表与风控口径 | 已实现 | 日报、周报与组合摘要统一读部署虚拟账本（10 个部署 / 49 条持仓 / 129 笔 FILLED 的独立复算 0 FAIL），legacy 模拟账户降为只读；同一篇周报只保留一个舰队净值；25 笔无法归属的成交显式隔离为 `ORDER_MISSING`，不再计入有效成交；部署虚拟盘下单经过 RiskGuard（权益/行情不可信、集中度、回撤、A 股手数/T+1、加密最小名义）；过期信号由每日任务转为 EXPIRED。 |
@@ -101,7 +101,7 @@ QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场
 
 ## 验证与质量
 
-- 2026-12-12 main：最近一次 CI 的安全、后端、PostgreSQL 与前端四项检查通过；部署作业明确输出 `NOT DEPLOYED`（缺 Cloudflare 凭据）。本地 S3 全量后端 **1775 passed / 3 skipped / 0 failed**；S4 `test:design 34/34`、`test:visual 15/15`，独立 axe 28 扫（7 页×浅深×1366/390）**0 critical/serious**；S1/S2 的独立复算与数据准入回归已在 main。测试数量随环境与时间变化，以当次 CI 日志为准。
+- [最近的测试与发布记录](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml)。查看主分支对应的发布作业，确认网页、后端、数据库和实际回测均通过验证。拉取请求只做检查。
 - CI 每次推送执行安全与密钥扫描、后端 pytest、前端类型检查/单测/构建/Playwright 布局合同与视觉回归；当前状态见 [CI 流水线](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml)。
 - 2026-12-09 的隔离环境验收覆盖七个一级页面主视图，并在 `1536×864`、`1366×768`、`1024×768`、`390×844` 与深浅主题下形成 56 张实际截图；主操作可完成，无非预期整页横向溢出。`/strategy`、`/stock/NVDA`、信号 Hub 与指定影子盘深链作为四个重点流程单独验证。局部长文本会按设计规则省略，仍需结合页面合同阅读。选股雷达已把大股票池改为后台任务：重复实测 721 只分别耗时 374.46 秒和 413.96 秒，成功评估 720/721 与 719/721，缺失行情逐只披露，页面不再因同步超时返回 502；首次 20 秒级等待只是早期冷缓存观察，预热后的 21 只扫描现为首次约 0.693 秒、后续约 0.006–0.008 秒。启动预热耗时随环境变化，后台执行且不阻塞服务启动；完整 721 只仍需继续优化。
 - 影子盘使用隔离数据库完成真实创建、同配置复用、强制新建和会话深链定位；公开计算路由覆盖 15 条后端代理路径，并验证正常、上游错误、不可达、未配置与矛盾配置五种结果。
@@ -146,18 +146,18 @@ npm ci
 npm run dev -- --hostname 127.0.0.1
 ```
 
-打开 [本地工作台](http://127.0.0.1:3000/) 即可体验全功能本地研究与 SPY 回测。Cloudflare Workers + Named Tunnel + R2 快照降级部署、定时任务鉴权（`CRON_SECRET`）与邮件外发配置详见 [云端部署指南](docs/DEPLOYMENT.md) 与 [重构实施方案](docs/REFACTOR_CLOUDFLARE_LOCAL_DATA_PLAN.md)。
+打开 [本地工作台](http://127.0.0.1:3000/) 即可体验本地研究与 SPY 回测。线上服务与本地环境相互独立，详见[云端部署指南](docs/DEPLOYMENT.md)。
 
 ## 数据与配置
 
 - 行情、公告和财务数据来自不同提供方。本地研究模式可通过 `QUANTPILOT_DATA_PROFILE=toolkits_v2` 启用基于 `global-stock-data`（`v2.3.0`）与 `a-stock-data`（`v3.10.5`）的完整一/二期免费多源能力：覆盖美/港/A 股多源行情与真实成交额/换手率、科创板 `688/689` 股数口径修正、通达信盘后包单日缓存、新浪正股/ETF 精确复权因子、腾讯 A 股当日逐笔成交对账、A 股涨跌停四池情绪/龙虎榜/可转债/国内期货与黄金现货/沪深互动问答、CBOE VIX 期限结构与延迟期权链、FINRA Reg SHO 每日空头成交量、SEC Form 4（含 `10b5-1`）与 13F 持仓、台股 TWSE/TPEx 官方 OpenAPI、BLS 宏观与日历、BIS/ECB 全球利率、EIA 能源库存，以及巨潮公告、财联社电报与华尔街见闻快讯。研究和回测前请核对页面里的时间、来源和延迟标记；部分第三方站点接口仅限个人本地研究环境启用，公网多用户生产直连保持默认隔离。
 - 邮件提醒支持服务端环境变量配置（`RESEND_API_KEY`、`ALERT_EMAIL_TO` 或 SMTP），也可由管理员在设置页加密保存至数据库（前端只写不回显明文密钥）。[配置示例](.env.example)
 - 浅色/深色外观、红涨绿跌与绿涨红跌配色习惯、毛玻璃/高对比清晰度、默认折算币种（默认 `CNY ¥`）以及金额隐私遮罩（`⌘/Ctrl+Shift+H`）均可在「系统设置」中免登录实时切换并保存在当前浏览器。
-- 本地适合全量行情研究、回放、回测与本机影子盘验证；云端支持将前端托管至 Cloudflare Workers（保留 Supabase PostgreSQL 管理员认证与配置），本机在线时经 Cloudflare Named Tunnel 实时穿透、本机休眠时自动回退至 Cloudflare R2 脱敏快照。[云端部署指南](docs/DEPLOYMENT.md)
+- 本地适合行情研究、回放、回测与本机影子盘验证。云端管理入口需要通过邮箱验证，线上服务可独立运行。
 
 ## 技术架构
 
-网页由 Next.js 和 React 提供，研究、统一策略与信号引擎、自动影子盘调度及回测由 Python 和 FastAPI 处理。本地主力工作站使用 `~/.quantpilot` 下的 SQLite WAL 与 `float64` Parquet/DuckDB 保存行情与回测数据；云端边缘层支持通过 Cloudflare Workers (`@opennextjs/cloudflare` + Static Assets) + Named Tunnel + R2 脱敏快照运行，并保留既有 Supabase PostgreSQL（`quantpilot_web`）承载管理员会话与配置（原 Vercel 部署工作流已降级为仅手动触发），GitHub Actions 负责持续集成与发布；支持通过 Docker Compose 常驻运行后端引擎。生产公开计算使用 `COMPUTE_REQUIRE_BACKEND=true`：配置缺失、矛盾或后端不可达时直接失败关闭；旧边缘引擎仍保留在仓库中供显式演示和回滚，但不再作为生产计算的隐式兜底。Electron 封装桌面外壳。[前端](frontend/) · [后端](backend/) · [桌面端](desktop/) · [架构图](docs/ROADMAP.md) · [Cloudflare + 本地重构方案](docs/REFACTOR_CLOUDFLARE_LOCAL_DATA_PLAN.md)
+Next.js 和 React 构建网页，Cloudflare Workers 分发页面并管理访问权限。FastAPI 处理实时查询、策略、信号和回测，Neon PostgreSQL 保存云端数据。公开计算服务不可用时会报告错误。本地工作站使用 SQLite、Parquet 和 DuckDB。GitHub Actions 负责测试、发布和定时刷新公开快照。[前端](frontend/) · [后端](backend/) · [桌面端](desktop/) · [架构图与发布流程](docs/DEPLOYMENT.md)
 
 ## 开发与贡献
 
