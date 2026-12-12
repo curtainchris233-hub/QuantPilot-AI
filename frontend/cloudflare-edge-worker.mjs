@@ -90,22 +90,267 @@ const SHOWCASE_KEYS = {
 const ALLOWED_SNAPSHOT_KEYS = new Set([...Object.values(SNAPSHOT_MAP), ...Object.values(SHOWCASE_KEYS)]);
 
 const PUBLIC_STATELESS_POST_PATHS = new Set([
+  "intelligence/analyze-event",
   "screener/scan",
   "backtest/run",
+  "backtest/walk-forward",
+  "backtest/batch-validate",
+  "backtest/cash-parking",
+  "backtest/param-heatmap",
+  "backtest/monte-carlo",
+  "strategy-lab/factors/evaluate",
+  "scoring/custom-evaluate",
+  "engine/compile",
+  "engine/dsl/evaluate",
+  "engine/indicators/preview",
+  "engine/backtest/portfolio",
+  "engine/portfolio/backtest",
+  "engine/portfolio/validate-matrix",
+  "engine/copilot/synthesize",
+  "engine/patterns/scan",
+  "engine/signals/scan",
+  "engine/signals/backtest",
+  "engine/signals/optimize",
+  "engine/evolution/run",
+  "engine/factors/evaluate",
+  "trading/portfolio/diagnostics",
+  "trading/onchain/pretrade-check",
+]);
+
+const PUBLIC_HEAVY_COMPUTE_PATHS = new Set([
+  "screener/scan",
   "backtest/walk-forward",
   "backtest/batch-validate",
   "backtest/param-heatmap",
   "backtest/monte-carlo",
   "engine/backtest/portfolio",
   "engine/portfolio/backtest",
+  "engine/portfolio/validate-matrix",
   "engine/copilot/synthesize",
-  "engine/patterns/scan",
-  "engine/signals/scan",
-  "engine/signals/backtest",
-  "engine/factors/evaluate",
-  "trading/portfolio/diagnostics",
-  "trading/onchain/pretrade-check",
+  "engine/signals/optimize",
+  "engine/evolution/run",
 ]);
+
+const PUBLIC_LIVE_READ_EXACT = new Set([
+  "workbench/bootstrap",
+  "workbench/pulse",
+  "search",
+  "securities/search",
+  "securities/coverage",
+  "intelligence/news",
+  "intelligence/data-catalog",
+  "intelligence/themes",
+  "intelligence/rotation",
+  "intelligence/anomalies",
+  "intelligence/industry-kpis",
+  "intelligence/candidate-factors",
+  "intelligence/brief/latest",
+  "reports/daily/latest",
+  "market/overview",
+  "market/quotes",
+  "market/status",
+  "market/macro",
+  "market/providers/catalog",
+  "market/sectors",
+  "market/regime",
+  "market/temperature",
+  "market/macro-calendar",
+  "market/fx-rates",
+  "predictions/radar",
+  "predictions/ablation",
+  "signals/calibration",
+  "signals/webhook/events",
+  "signals/weekly-digest",
+  "signals/formal",
+  "trading/portfolio/diagnostics",
+  "trading/onchain/assets",
+  "trading/shadow/sessions",
+  "backtest/strategies",
+  "backtest/runtime-health",
+  "strategy-lab/overview",
+  "strategy-lab/versions",
+  "strategy-lab/validations",
+  "strategy-lab/experiments",
+  "strategy-lab/factors",
+  "strategy-lab/families",
+  "strategy-lab/rd/sandbox-spec",
+  "screener/universe",
+  "engine/library",
+  "engine/universes",
+  "engine/dsl/spec",
+  "engine/patterns",
+  "engine/signals/catalog",
+  "engine/factors/catalog",
+  "engine/factors/studies",
+  "engine/research/trials",
+  "engine/sources",
+  "engine/versions",
+  "engine/deployments",
+  "engine/deployments/deviation-audit",
+  "engine/formal-signals",
+  "engine/subscriptions",
+  "engine/autopilot/status",
+  "engine/autopilot/arena",
+  "engine/autopilot/email-vault",
+  "engine/autopilot/daily-brief",
+  "engine/autopilot/monitor-feed",
+  "engine/portfolio/templates",
+  "engine/shadow-arena/audit-log",
+  "engine/copilot/presets",
+  "engine/quant-analysis/radar",
+  "engine/changes/daily-diff",
+]);
+
+const PUBLIC_LIVE_READ_PREFIXES = [
+  "intelligence/company-events/",
+  "intelligence/short-otc/",
+  "market/quote/",
+  "market/bars/",
+  "market/snapshots/",
+  "market/fundamentals/",
+  "market/sr-anchors/",
+  "market/po3-levels/",
+  "market/options/",
+  "market/guards/",
+  "market/data-quality/",
+  "predictions/",
+  "scoring/evaluate/",
+  "scoring/history/",
+  "research/",
+  "trend/analyze/",
+  "trend/",
+  "orderflow/",
+  "engine/library/",
+  "engine/versions/",
+  "engine/deployments/",
+  "engine/quant-analysis/",
+  "trading/shadow/sessions/",
+  "strategy-lab/validations/",
+];
+
+const publicRateLimitBuckets = new Map();
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_KEYS = 2000;
+
+export function resetPublicRateLimitBuckets() {
+  publicRateLimitBuckets.clear();
+}
+
+function getClientIpKey(request) {
+  const cfIp = (request.headers.get("CF-Connecting-IP") || "").trim();
+  if (cfIp) return cfIp;
+  const xff = (request.headers.get("X-Forwarded-For") || "").split(",")[0].trim();
+  return xff || "anonymous";
+}
+
+function parsePositiveInt(raw, fallback) {
+  const n = Number.parseInt(String(raw ?? ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function checkPublicRateLimit(request, env, pathStr, method) {
+  if (env.PUBLIC_RATE_LIMIT_ENABLED !== "true") {
+    return { allowed: true, limit: 0, remaining: 0, retryAfterSeconds: 0 };
+  }
+  const clean = pathStr.replace(/^\/+|\/+$/g, "").toLowerCase();
+  const isPost = method === "POST";
+  const tier = isPost
+    ? (PUBLIC_HEAVY_COMPUTE_PATHS.has(clean) ? "heavy" : "compute")
+    : "read";
+  const limit =
+    tier === "heavy"
+      ? parsePositiveInt(env.PUBLIC_HEAVY_RPM, 10)
+      : tier === "compute"
+        ? parsePositiveInt(env.PUBLIC_COMPUTE_RPM, 30)
+        : parsePositiveInt(env.PUBLIC_READ_RPM, 60);
+
+  const now = Date.now();
+  const key = `${tier}:${getClientIpKey(request)}`;
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  let timestamps = publicRateLimitBuckets.get(key) || [];
+  timestamps = timestamps.filter((ts) => ts > cutoff);
+  if (timestamps.length >= limit) {
+    const oldest = timestamps[0] || now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    publicRateLimitBuckets.set(key, timestamps);
+    return { allowed: false, limit, remaining: 0, retryAfterSeconds, tier };
+  }
+  timestamps.push(now);
+  publicRateLimitBuckets.set(key, timestamps);
+  if (publicRateLimitBuckets.size > RATE_LIMIT_MAX_KEYS) {
+    for (const [k, list] of publicRateLimitBuckets.entries()) {
+      if (!list.length || list[list.length - 1] <= cutoff) {
+        publicRateLimitBuckets.delete(k);
+      }
+      if (publicRateLimitBuckets.size <= RATE_LIMIT_MAX_KEYS * 0.75) break;
+    }
+  }
+  return {
+    allowed: true,
+    limit,
+    remaining: Math.max(0, limit - timestamps.length),
+    retryAfterSeconds: 0,
+    tier,
+  };
+}
+
+function rateLimitExceededResponse(rl) {
+  return jsonResp(
+    {
+      detail: {
+        code: "PUBLIC_RATE_LIMITED",
+        message: "公开请求过于频繁，请稍后重试。",
+        retry_after_seconds: rl.retryAfterSeconds,
+        limit_per_minute: rl.limit,
+        tier: rl.tier,
+      },
+    },
+    429,
+    {
+      "cache-control": "no-store",
+      "Retry-After": String(rl.retryAfterSeconds),
+      "X-RateLimit-Limit": String(rl.limit),
+      "X-RateLimit-Remaining": "0",
+      "x-quantpilot-compute-status": "rate-limited",
+    },
+  );
+}
+
+function isPublicLiveReadPath(pathStr) {
+  const clean = pathStr.replace(/^\/+|\/+$/g, "").toLowerCase();
+  if (!clean || isPrivatePath(clean)) return false;
+  if (PUBLIC_LIVE_READ_EXACT.has(clean)) return true;
+  return PUBLIC_LIVE_READ_PREFIXES.some((prefix) => clean.startsWith(prefix));
+}
+
+function buildSanitizedBackendHeaders(request, env, role, extra = {}) {
+  const fwd = new Headers();
+  for (const [k, v] of request.headers.entries()) {
+    const lower = k.toLowerCase();
+    // RC-07: unconditionally strip ALL client-supplied internal identity / Access headers
+    if (
+      lower === "host" ||
+      lower === "content-length" ||
+      lower.startsWith("x-quantpilot-") ||
+      lower.startsWith("cf-access-")
+    ) {
+      continue;
+    }
+    fwd.set(k, v);
+  }
+  if (env.INTERNAL_SERVICE_SECRET) {
+    fwd.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
+  }
+  fwd.set("X-QuantPilot-User-Role", role === "admin" ? "admin" : "public");
+  if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
+    fwd.set("CF-Access-Client-Id", String(env.CF_ACCESS_CLIENT_ID));
+    fwd.set("CF-Access-Client-Secret", String(env.CF_ACCESS_CLIENT_SECRET));
+  }
+  for (const [k, v] of Object.entries(extra)) {
+    if (v !== undefined && v !== null) fwd.set(k, String(v));
+  }
+  return fwd;
+}
 
 const PRIVATE_PREFIXES = [
   "trading/",
@@ -133,7 +378,9 @@ function isPrivatePath(pathStr) {
   if (
     clean === "trading/portfolio/diagnostics" ||
     clean === "trading/onchain/assets" ||
-    clean === "trading/onchain/pretrade-check"
+    clean === "trading/onchain/pretrade-check" ||
+    clean === "trading/shadow/sessions" ||
+    clean.startsWith("trading/shadow/sessions/")
   ) {
     return false;
   }
@@ -2231,14 +2478,14 @@ async function handlePublicShowcaseRoute(request, env, url, pathStr, method, fet
   return null;
 }
 
-async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fetch) {
-  const auth = await verifyCfAccessJwt(request, env, fetchImpl);
+async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fetch, verifiedAuth = null) {
+  const auth = verifiedAuth || (await verifyCfAccessJwt(request, env, fetchImpl));
   if (!auth.valid) {
     return jsonResp(
       {
         detail: {
           code: "AUTH_REQUIRED",
-          message: "私人工作台需要通过 Cloudflare Access 身份验证。",
+          message: "该管理操作需要通过 Cloudflare Access 站长身份验证。",
           reason: auth.reason,
         },
       },
@@ -2254,19 +2501,9 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
   const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
   if (!isLoopbackUrl(backendUrl)) {
     const target = `${backendUrl}/api/${pathStr}${url.search}`;
-    const fwdHeaders = new Headers({
+    const fwdHeaders = buildSanitizedBackendHeaders(request, env, "admin", {
       accept: isSse ? "text/event-stream" : (request.headers.get("accept") || "application/json"),
-      "X-QuantPilot-User-Role": "admin",
     });
-    const ct = request.headers.get("content-type");
-    if (ct) fwdHeaders.set("content-type", ct);
-    if (env.INTERNAL_SERVICE_SECRET) {
-      fwdHeaders.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
-    }
-    if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
-      fwdHeaders.set("CF-Access-Client-Id", String(env.CF_ACCESS_CLIENT_ID));
-      fwdHeaders.set("CF-Access-Client-Secret", String(env.CF_ACCESS_CLIENT_SECRET));
-    }
     const bodyBuf = method !== "GET" && method !== "HEAD" ? await request.arrayBuffer() : undefined;
     const maxAttempts = (method === "GET" || method === "HEAD") && !isSse ? 2 : 1;
     const timeoutMs = isSse ? 28_000 : 25_000;
@@ -2282,7 +2519,7 @@ async function handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl = fet
         if (!EDGE_FALLBACK_STATUSES.has(upstream.status)) {
           const respHeaders = new Headers(upstream.headers);
           respHeaders.set("cache-control", "no-store");
-          respHeaders.set("x-quantpilot-edge-mode", "private-owner-live");
+          respHeaders.set("x-quantpilot-edge-mode", env.OPEN_WEB_MODE === "true" ? "open-owner-live" : "private-owner-live");
           return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
         }
       } catch {}
@@ -2366,6 +2603,10 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
     env.PUBLIC_BACKEND_COMPUTE !== "false" &&
     PUBLIC_STATELESS_POST_PATHS.has(pathStr.toLowerCase())
   ) {
+    const rl = checkPublicRateLimit(request, env, pathStr, method);
+    if (!rl.allowed) {
+      return rateLimitExceededResponse(rl);
+    }
     const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
     if (!backendUrl || isLoopbackUrl(backendUrl)) {
       if (env.COMPUTE_REQUIRE_BACKEND === "true") {
@@ -2387,12 +2628,7 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
         );
       }
     } else {
-      const headers = new Headers(request.headers);
-      headers.delete("host");
-      if (env.INTERNAL_SERVICE_SECRET) {
-        headers.set("X-QuantPilot-Service-Secret", String(env.INTERNAL_SERVICE_SECRET));
-      }
-      if (!headers.has("X-QuantPilot-User-Role")) headers.set("X-QuantPilot-User-Role", "public");
+      const headers = buildSanitizedBackendHeaders(request, env, "public");
       try {
         const upstream = await fetchImpl(`${backendUrl}/api/${pathStr}${url.search}`, {
           method,
@@ -2404,6 +2640,10 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
         respHeaders.set("x-quantpilot-engine", "python-backend");
         respHeaders.set("cache-control", "no-store");
         respHeaders.set("x-quantpilot-compute-status", upstream.ok ? "ok" : "upstream-error");
+        if (rl.limit > 0) {
+          respHeaders.set("X-RateLimit-Limit", String(rl.limit));
+          respHeaders.set("X-RateLimit-Remaining", String(rl.remaining));
+        }
         return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
       } catch (error) {
         return jsonResp(
@@ -2426,6 +2666,62 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
     }
   }
 
+  // Open-Web L1/L2 Public Live Read Proxy:
+  // Hot homepage snapshots (SNAPSHOT_MAP) check KV first unless ?live=1; all other
+  // public read routes proxy live to Railway with sanitized public role & short cache.
+  if (
+    (method === "GET" || method === "HEAD") &&
+    env.PUBLIC_LIVE_READ_PROXY === "true" &&
+    isPublicLiveReadPath(pathStr)
+  ) {
+    const backendUrl = typeof env.BACKEND_URL === "string" ? env.BACKEND_URL.trim().replace(/\/+$/, "") : "";
+    const snapKey = resolveSnapshotKey(pathStr, url.searchParams);
+    const forceLive = url.searchParams.get("live") === "1";
+    if (snapKey && !forceLive && env.SNAPSHOTS_KV && typeof env.SNAPSHOTS_KV.get === "function") {
+      try {
+        const kvSnap = await env.SNAPSHOTS_KV.get(snapKey, { type: "json" });
+        if (kvSnap && typeof kvSnap === "object" && !Array.isArray(kvSnap)) {
+          return jsonResp(tagStaleSnapshot({ ...kvSnap }), 200, {
+            "cache-control": "public, max-age=30, s-maxage=60",
+            "x-quantpilot-edge-mode": "open-public-kv",
+            "x-quantpilot-edge-fallback": "edge-kv-snapshot",
+            "x-quantpilot-data-stale": "true",
+          });
+        }
+      } catch {}
+    }
+    if (backendUrl && !isLoopbackUrl(backendUrl)) {
+      const rl = checkPublicRateLimit(request, env, pathStr, method);
+      if (!rl.allowed) {
+        return rateLimitExceededResponse(rl);
+      }
+      const headers = buildSanitizedBackendHeaders(request, env, "public", {
+        accept: request.headers.get("accept") || "application/json",
+      });
+      try {
+        const upstream = await fetchImpl(`${backendUrl}/api/${pathStr}${url.search}`, {
+          method,
+          headers,
+          signal: AbortSignal.timeout(18_000),
+        });
+        if (!EDGE_FALLBACK_STATUSES.has(upstream.status)) {
+          const respHeaders = new Headers(upstream.headers);
+          respHeaders.set("x-quantpilot-engine", "python-backend");
+          respHeaders.set("x-quantpilot-edge-mode", "open-public-live");
+          respHeaders.set(
+            "cache-control",
+            upstream.ok ? "public, max-age=30, s-maxage=120" : "no-store",
+          );
+          if (rl.limit > 0) {
+            respHeaders.set("X-RateLimit-Limit", String(rl.limit));
+            respHeaders.set("X-RateLimit-Remaining", String(rl.remaining));
+          }
+          return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+        }
+      } catch {}
+    }
+  }
+
   // Backend-less edge execution is allowed only for an explicit local/demo
   // configuration. Production sets COMPUTE_REQUIRE_BACKEND=true above.
   const showcaseResp = await handlePublicShowcaseRoute(request, env, url, pathStr, method, fetchImpl);
@@ -2437,9 +2733,60 @@ async function handlePublicApi(request, env, url, pathStr, fetchImpl = fetch) {
 export async function handleFetch(request, env, fetchImpl = fetch) {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
+  const isOpenWeb = env.OPEN_WEB_MODE === "true";
   const isPrivateHost =
+    !isOpenWeb &&
     Boolean(env.PRIVATE_HOSTNAME) &&
     url.hostname.toLowerCase() === String(env.PRIVATE_HOSTNAME).trim().toLowerCase();
+
+  // Optional canonical domain redirect for non-API page visits from legacy *.workers.dev host
+  if (
+    isOpenWeb &&
+    env.CANONICAL_PUBLIC_ORIGIN &&
+    !url.pathname.startsWith("/api/") &&
+    url.hostname.toLowerCase().endsWith(".workers.dev")
+  ) {
+    try {
+      const canonical = new URL(String(env.CANONICAL_PUBLIC_ORIGIN).trim());
+      if (canonical.protocol === "https:" && canonical.hostname.toLowerCase() !== url.hostname.toLowerCase()) {
+        const dest = new URL(`${url.pathname}${url.search}`, canonical.origin);
+        const redirHeaders = {
+          location: dest.toString(),
+          "X-QuantPilot-Version": APP_VERSION,
+          "X-QuantPilot-Runtime": "cloudflare-workers-open-redirect",
+        };
+        if (env.BUILD_SHA) redirHeaders["X-QuantPilot-Build"] = env.BUILD_SHA;
+        return new Response(null, { status: 308, headers: redirHeaders });
+      }
+    } catch {}
+  }
+
+  // Owner Admin gate path on unified open-web domain (Cloudflare Access protects /admin*)
+  if (isOpenWeb && (url.pathname === "/admin" || url.pathname === "/admin/" || url.pathname.startsWith("/admin/"))) {
+    const auth = await verifyCfAccessJwt(request, env, fetchImpl);
+    if (!auth.valid) {
+      return jsonResp(
+        {
+          detail: {
+            code: "AUTH_REQUIRED",
+            message: "站长管理入口需要通过 Cloudflare Access 身份验证。",
+            reason: auth.reason,
+          },
+        },
+        401,
+        { "cache-control": "no-store" },
+      );
+    }
+    const dest = new URL("/settings?admin=1", url.origin);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: dest.toString(),
+        "cache-control": "no-store",
+        "X-QuantPilot-Runtime": "cloudflare-workers-open-admin",
+      },
+    });
+  }
 
   // Context-preserving 308 redirects for consolidated legacy research/trend URLs (B01 / E03)
   if (url.pathname === "/research" || url.pathname === "/research/") {
@@ -2509,17 +2856,20 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
   }
 
   if (url.pathname === "/api/auth/get-session") {
-    if (isPrivateHost) {
-      const auth = await verifyCfAccessJwt(request, env, fetchImpl);
-      if (auth.valid) {
-        return jsonResp(
-          {
-            session: { id: "cf-access", active: true },
-            user: { email: auth.email || "owner@quantpilot.local", role: "admin", name: "Owner" },
-          },
-          200,
-          { "cache-control": "no-store" },
-        );
+    if (isPrivateHost || isOpenWeb) {
+      const hasToken = Boolean(extractCfAccessToken(request));
+      if (hasToken) {
+        const auth = await verifyCfAccessJwt(request, env, fetchImpl);
+        if (auth.valid) {
+          return jsonResp(
+            {
+              session: { id: "cf-access", active: true },
+              user: { email: auth.email || "owner@quantpilot.local", role: "admin", name: "Owner" },
+            },
+            200,
+            { "cache-control": "no-store" },
+          );
+        }
       }
     }
     return jsonResp({ session: null, user: null }, 200, { "cache-control": "no-store" });
@@ -2542,6 +2892,15 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
       return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     }
     const pathStr = url.pathname.replace(/^\/api\/(?:qp\/)?/, "").replace(/\/+$/, "");
+    if (isOpenWeb) {
+      if (extractCfAccessToken(request)) {
+        const auth = await verifyCfAccessJwt(request, env, fetchImpl);
+        if (auth.valid) {
+          return handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl, auth);
+        }
+      }
+      return handlePublicApi(request, env, url, pathStr, fetchImpl);
+    }
     if (isPrivateHost) {
       return handlePrivateOwnerApi(request, env, url, pathStr, fetchImpl);
     }
@@ -2569,7 +2928,14 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     hdrs.set("X-Content-Type-Options", "nosniff");
     hdrs.set("Referrer-Policy", "strict-origin-when-cross-origin");
     hdrs.set("X-Frame-Options", "DENY");
-    hdrs.set("X-QuantPilot-Runtime", isPrivateHost ? "cloudflare-workers-private" : "cloudflare-workers-public");
+    hdrs.set(
+      "X-QuantPilot-Runtime",
+      isOpenWeb
+        ? "cloudflare-workers-open"
+        : isPrivateHost
+          ? "cloudflare-workers-private"
+          : "cloudflare-workers-public",
+    );
     hdrs.set("X-QuantPilot-Version", APP_VERSION);
     if (env.BUILD_SHA) hdrs.set("X-QuantPilot-Build", env.BUILD_SHA);
     if (rewrittenStockSymbol && rewrittenStockSymbol !== "NVDA") {

@@ -3,10 +3,12 @@ from typing import Dict, Optional
 from fastapi import Header, HTTPException, Request
 from config import get_effective_runtime_mode, settings
 from security.local_auth import QuantPilotHttpError, enforce_local_research_access
+from security.public_rate_limit import enforce_public_compute_rate_limit
 
 
 # Routes not listed here require an administrator, including new routes.
 PUBLIC_READ_ROUTES = {
+    "/api/workbench/bootstrap",
     "/api/workbench/pulse",
     "/api/search",
     "/api/securities/search",
@@ -55,6 +57,11 @@ PUBLIC_READ_ROUTES = {
     "/api/trading/portfolio/diagnostics",
     "/api/backtest/strategies",
     "/api/backtest/runtime-health",
+    "/api/strategy-lab/overview",
+    "/api/strategy-lab/versions",
+    "/api/strategy-lab/validations",
+    "/api/strategy-lab/validations/{report_id}",
+    "/api/strategy-lab/experiments",
     "/api/strategy-lab/factors",
     "/api/strategy-lab/families",
     "/api/strategy-lab/rd/sandbox-spec",
@@ -113,6 +120,7 @@ PUBLIC_COMPUTE_ROUTES = {
     "/api/engine/signals/backtest",
     "/api/engine/signals/optimize",
     "/api/engine/backtest/portfolio",
+    "/api/engine/portfolio/backtest",
     "/api/engine/portfolio/validate-matrix",
     "/api/engine/evolution/run",
     "/api/engine/factors/evaluate",
@@ -207,6 +215,8 @@ def require_gateway_access(request: Request) -> None:
     public_shadow_patch = request.method == "PATCH" and route in PUBLIC_SHADOW_PATCH_ROUTES
     webhook_hmac = request.method == "POST" and route in WEBHOOK_HMAC_ROUTES
     if not private_scope and (public_read or public_compute or public_shadow_patch or webhook_hmac):
+        if public_compute:
+            enforce_public_compute_rate_limit(request, route, runtime_mode)
         return
     raise HTTPException(
         status_code=403,
