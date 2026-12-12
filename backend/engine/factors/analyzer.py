@@ -328,13 +328,15 @@ def _build_factor_and_forward_matrices(
         open_df.loc[df.index, sym] = df["open"].to_numpy(dtype=np.float64)
         close_df.loc[df.index, sym] = df["close"].to_numpy(dtype=np.float64)
 
-    # Forward executable return for signal at close[t]: buy at open[t+1], mark at close[t+h] (strictly causal!)
+    # Slice before shifting. A label whose entry or exit is outside the
+    # research window must not borrow prices from the holdout period.
+    open_df = open_df.loc[eval_dates]
+    close_df = close_df.loc[eval_dates]
     next_open = open_df.shift(-1).replace(0.0, np.nan)
     fwd_ret_by_h: Dict[int, pd.DataFrame] = {}
     for h in horizons:
         target_close = close_df.shift(-int(h))
-        fwd_full = (target_close / next_open) - 1.0
-        fwd_ret_by_h[int(h)] = fwd_full.loc[eval_dates]
+        fwd_ret_by_h[int(h)] = (target_close / next_open) - 1.0
 
     factor_mats: Dict[str, pd.DataFrame] = {}
     for fid in factor_ids:
@@ -358,7 +360,7 @@ def _build_factor_and_forward_matrices(
             mat = pd.DataFrame(arr, index=eval_dates, columns=symbols, dtype=np.float64)
         factor_mats[fid] = mat
 
-    return eval_dates, symbols, factor_mats, fwd_ret_by_h, open_df.loc[eval_dates], close_df.loc[eval_dates]
+    return eval_dates, symbols, factor_mats, fwd_ret_by_h, open_df, close_df
 
 
 def _simulate_quantile_portfolios(
@@ -592,24 +594,20 @@ def evaluate_factors_cross_section(
     p_horizon = int(primary_horizon or 5)
     horizon_list = sorted({max(1, int(h)) for h in (list(horizons) + [p_horizon])})
 
-    eval_dates, symbols, factor_mats, fwd_ret_by_h, _open_sub, _close_sub = _build_factor_and_forward_matrices(
+    eval_dates, symbols, factor_mats, fwd_ret_by_h, open_sub, close_sub = _build_factor_and_forward_matrices(
         prepared,
         valid_fids,
         horizon_list,
         start_date=start_date,
         end_date=end_date,
     )
+    if not eval_dates:
+        raise ValueError("研究区间没有可用的交易日。")
     n_syms = len(symbols)
     eff_min_cs = max(3, min(int(min_cross_section or 4), n_syms))
 
-    # Full-range open/close DataFrames for accurate NEXT_OPEN quantile simulation
-    open_full = pd.DataFrame(index=prepared.all_dates, columns=symbols, dtype=np.float64)
-    close_full = pd.DataFrame(index=prepared.all_dates, columns=symbols, dtype=np.float64)
     one_way_bps_list: List[float] = []
     for sym in symbols:
-        df = prepared.ohlcv_by_symbol[sym]
-        open_full.loc[df.index, sym] = df["open"].to_numpy(dtype=np.float64)
-        close_full.loc[df.index, sym] = df["close"].to_numpy(dtype=np.float64)
         spec = resolve_market_execution_spec(sym)
         one_way_rate = (
             spec.commission_rate
@@ -751,8 +749,8 @@ def evaluate_factors_cross_section(
 
         q_bt = _simulate_quantile_portfolios(
             f_mat,
-            open_full,
-            close_full,
+            open_sub,
+            close_sub,
             eval_dates,
             symbols,
             direction=direction,
