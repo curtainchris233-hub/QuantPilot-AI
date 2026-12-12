@@ -61,7 +61,6 @@ PUBLIC_READ_ROUTES = {
     "/api/strategy-lab/versions",
     "/api/strategy-lab/validations",
     "/api/strategy-lab/validations/{report_id}",
-    "/api/strategy-lab/experiments",
     "/api/strategy-lab/factors",
     "/api/strategy-lab/families",
     "/api/strategy-lab/rd/sandbox-spec",

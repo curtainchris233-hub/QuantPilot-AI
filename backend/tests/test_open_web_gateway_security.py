@@ -22,9 +22,9 @@ def test_open_web_public_route_tables_include_strategy_lab_and_portfolio_backtes
         "/api/strategy-lab/versions",
         "/api/strategy-lab/validations",
         "/api/strategy-lab/validations/{report_id}",
-        "/api/strategy-lab/experiments",
     ):
         assert path in PUBLIC_READ_ROUTES
+    assert "/api/strategy-lab/experiments" not in PUBLIC_READ_ROUTES
     assert "/api/engine/portfolio/backtest" in PUBLIC_COMPUTE_ROUTES
 
 
@@ -48,6 +48,7 @@ def test_cloud_public_can_read_strategy_lab_overview_but_cannot_mutate_or_read_a
 
         # Admin-only endpoints remain strictly forbidden for public role
         assert client.get("/api/settings/connections", headers=pub_headers).status_code == 403
+        assert client.get("/api/strategy-lab/experiments", headers=pub_headers).status_code == 403
         assert (
             client.post("/api/strategy-lab/versions/1/approve-live", json={}, headers=pub_headers).status_code
             == 403

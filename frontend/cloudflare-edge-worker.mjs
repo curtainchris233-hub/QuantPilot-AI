@@ -170,7 +170,6 @@ const PUBLIC_LIVE_READ_EXACT = new Set([
   "strategy-lab/overview",
   "strategy-lab/versions",
   "strategy-lab/validations",
-  "strategy-lab/experiments",
   "strategy-lab/factors",
   "strategy-lab/families",
   "strategy-lab/rd/sandbox-spec",
