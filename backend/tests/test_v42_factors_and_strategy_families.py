@@ -168,6 +168,10 @@ def test_factor_ic_suite_and_cross_sectional_panel_evaluation():
     assert tsmom_row["icir"] is not None
     assert tsmom_row["hac_t_stat"] is not None
     assert tsmom_row["top_bottom_net_ann_pct"] is not None
+    assert res["research_only"] and "借券" in "".join(res["disclosures_zh"])
+    applicable = sum(r["applicable_to_market"] for r in res["factors"])
+    assert tsmom_row["spread_p_bonferroni"] == min(1.0, tsmom_row["p_value"] * applicable)
+    assert by_id["alpha_crypto_funding_flow"]["spread_p_bonferroni"] is None
 
     # Cross-sectional panel RankIC across 4 symbols
     panel_map = {
@@ -179,6 +183,7 @@ def test_factor_ic_suite_and_cross_sectional_panel_evaluation():
     cs_res = evaluate_cross_sectional_panel_factors(panel_map, horizon=5)
     assert cs_res["success"] is True
     assert cs_res["symbols_count"] == 4
+    assert cs_res["research_only"] and "幸存者偏差" in "".join(cs_res["disclosures_zh"])
     assert len(cs_res["factors"]) == 12
 
 
@@ -275,7 +280,6 @@ def test_stage1_market_applicability_guard_and_8_family_arena_api(monkeypatch):
         symbol="600519.SH",
         bars=eq_bars[:300],
         strategy_id="crypto_funding_liquidity",
-        allow_holdout_retest=True,
     )
     assert rep_mismatch["overall_status"] == "REJECTED"
     assert "STAGE_1_MARKET_NOT_APPLICABLE" in rep_mismatch["failure_reasons"]
@@ -285,7 +289,6 @@ def test_stage1_market_applicability_guard_and_8_family_arena_api(monkeypatch):
         symbol="BTC-USDT",
         bars=crypto_bars[:300],
         strategy_id="pead_earnings_drift",
-        allow_holdout_retest=True,
     )
     assert rep_pead_crypto["overall_status"] == "REJECTED"
     assert "STAGE_1_MARKET_NOT_APPLICABLE" in rep_pead_crypto["failure_reasons"]
@@ -295,7 +298,6 @@ def test_stage1_market_applicability_guard_and_8_family_arena_api(monkeypatch):
         symbol="QQQ",
         bars=eq_bars[:260],
         crypto_bars=None,
-        allow_holdout_retest=True,
     )
     assert arena_single_mkt["families_total"] == 8
     assert arena_single_mkt["not_applicable_count"] == 1

@@ -1180,7 +1180,7 @@ def run_monitor_cycle(
                         from models.strategy_registry import StrategyVersion
                         from services.signal_ledger import record_signal_event
                         from strategy_lab.indicators import periods_per_year_for
-                        from strategy_lab.registry import FORMAL_SIGNAL_STATES
+                        from strategy_lab.registry import FORMAL_SIGNAL_STATES, validated_version
 
                         ensure_strategy_tables()
                         db_sv = SessionLocal()
@@ -1190,9 +1190,11 @@ def run_monitor_cycle(
                                 .filter(
                                     StrategyVersion.lifecycle_state.in_(list(FORMAL_SIGNAL_STATES)),
                                     StrategyVersion.target_symbol == canon,
+                                    StrategyVersion.timeframe == "1d",
                                 )
                                 .all()
                             )
+                            verified_vers = [v for v in verified_vers if validated_version(v)]
                         finally:
                             db_sv.close()
 
@@ -1283,7 +1285,7 @@ def run_monitor_cycle(
                                             "trigger_price": price,
                                             "currency": ccy,
                                             "trigger_basis": (
-                                                f"已通过 10+ 阶验真策略版本 {ver_row.version_tag}（状态 {ver_row.lifecycle_state}）"
+                                                f"历史检验通过的策略版本 {ver_row.version_tag}（状态 {ver_row.lifecycle_state}）"
                                                 f"在闭合 K 线 {df_v.iloc[-1]['date']} 输出信号 {last_sig:+d}"
                                             ),
                                             "entry_low": round(price * 0.996, 4) if last_sig > 0 else None,
@@ -1299,7 +1301,7 @@ def run_monitor_cycle(
                                             "data_delay_seconds": delay_s,
                                             "historical_stats": exp_m,
                                             "risk_note": (
-                                                f"已验真策略（{ver_row.lifecycle_state}），次日开盘或盘口限价执行，严守止损与单笔风险预算。"
+                                                f"历史检验通过（{ver_row.lifecycle_state}），次日开盘或盘口限价执行，严守止损与单笔风险预算。"
                                             ),
                                             "market_event_ts": q_ts,
                                             "confirmed_ts": _utc_now(),

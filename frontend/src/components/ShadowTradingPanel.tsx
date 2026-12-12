@@ -768,7 +768,7 @@ export default function ShadowTradingPanel({
                   />
                 </label>
                 <span className="text-nano text-muted">
-                  注：此处手动新建会话归属「研究探索沙盒」；实盘准入考核须由策略中心已验真版本发起。
+                  手动创建的模拟交易仅供研究。要参加前向考核，请从策略中心选择通过历史检验的版本。
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -845,8 +845,7 @@ export default function ShadowTradingPanel({
                       ? "bg-caution"
                       : "bg-gradient-to-r from-[#26C9BF] to-[#2486EC]";
                 const sessionTrades = tradesBySession[s.id];
-                const isFormalTrack =
-                  s.track === "FORMAL_VALIDATION" || Boolean(s.strategy_version_id);
+                const isFormalTrack = s.track === "FORMAL_VALIDATION";
                 const trackLabel =
                   s.track_label_zh ||
                   (isFormalTrack ? "正式准入考核" : "研究探索沙盒");

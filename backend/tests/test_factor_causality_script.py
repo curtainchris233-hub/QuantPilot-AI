@@ -60,3 +60,26 @@ def test_leaks_are_flagged(monkeypatch):
     assert outcome["ok"] is False
     assert outcome["leaks"] == 1
     assert outcome["detail"]
+
+
+def test_factor_audit_checks_real_implementations_and_detects_future_leak(monkeypatch):
+    """Exercise both paths of the independent checker offline in every CI run."""
+    from datetime import date, timedelta
+
+    bars = _bars(300)
+    for i, bar in enumerate(bars):
+        bar.update(date=(date(2023, 1, 1) + timedelta(days=i)).isoformat(),
+                   close=10 + (i % 11) / 20, volume=100 + (i % 13))
+    monkeypatch.setattr(script.gateway, "get_historical_bars", lambda *a, **kw: bars)
+    assert script.main(["verify_factor_causality.py", "NVDA"]) == 0
+    assert script.check_symbol("NVDA")["checked"] == len(script.FACTOR_CATALOG)
+
+
+def test_backtest_independent_recomputation():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [sys.executable, str(_REPO_ROOT / "scripts" / "verify_backtest_independent.py")],
+        cwd=_REPO_ROOT / "backend", check=True, timeout=120,
+    )

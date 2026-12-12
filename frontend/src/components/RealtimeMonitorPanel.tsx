@@ -519,7 +519,7 @@ export function RealtimeMonitorPanel() {
                           <Pill tone={dirMeta.tone}>{dirMeta.text}</Pill>
                           <Pill tone={stMeta.tone}>{stMeta.text}</Pill>
                           {ev.signal_tier === "FORMAL" ? (
-                            <Pill tone="positive">正式已验真策略信号</Pill>
+                            <Pill tone="positive">正式策略信号</Pill>
                           ) : ev.signal_tier === "PROTECTIVE_RISK" ? (
                             <Pill tone="negative">风控防守信号</Pill>
                           ) : (

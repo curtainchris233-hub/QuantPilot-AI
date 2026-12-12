@@ -74,10 +74,11 @@ def api_list_strategy_versions(
         q = db.query(StrategyVersion)
         if strategy_id:
             q = q.filter(StrategyVersion.strategy_id == strategy_id.strip())
-        if lifecycle_state:
-            q = q.filter(StrategyVersion.lifecycle_state == lifecycle_state.strip().upper())
         rows = q.order_by(StrategyVersion.updated_at.desc(), StrategyVersion.id.desc()).all()
-        return {"count": len(rows), "items": [serialize_strategy_version(r) for r in rows]}
+        items = [serialize_strategy_version(r) for r in rows]
+        if lifecycle_state:
+            items = [item for item in items if item["lifecycle_state"] == lifecycle_state.strip().upper()]
+        return {"count": len(items), "items": items}
     finally:
         db.close()
 
@@ -415,7 +416,6 @@ def api_run_8_family_arena(payload: Dict[str, Any] = Body(...)):
         equity_fallback_bars=eq_bars,
         interval="1d",
         initial_capital=float(payload.get("initial_capital") or 100000.0),
-        allow_holdout_retest=bool(payload.get("allow_holdout_retest", True)),
     )
 
 

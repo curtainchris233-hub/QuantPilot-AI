@@ -27,7 +27,7 @@ import httpx
 from config import resolve_llm_config
 from data_gateway.gateway import gateway
 from data_gateway.symbols import resolve_symbol_identity
-from research.service import _EVIDENCE_REF_RE, generate_research_brief, sanitize_llm_error
+from research.service import checked_evidence_refs, generate_research_brief, sanitize_llm_error
 
 logger = logging.getLogger(__name__)
 
@@ -779,7 +779,9 @@ def _call_llm_adversarial_debate(
         if not content:
             return None, "error_fallback", "LLM 返回空内容"
 
-        cited = [m for m in _EVIDENCE_REF_RE.findall(content) if m in valid_set]
+        cited = checked_evidence_refs(content, valid_set)
+        if not cited:
+            return None, "error_fallback", "反方解读缺少有效证据引用，已保留规则分析。"
         return (
             {
                 "type": "ai_adversarial_debate",
@@ -800,6 +802,12 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
     brief = generate_research_brief(symbol, force_refresh=force_refresh)
     canonical = brief["canonical_symbol"]
     evidences = list(brief.get("evidences") or [])
+    available = {e["id"] for e in evidences}
+
+    def financial_ref(key: str, value: float) -> List[str]:
+        # The stress test may have fetched a newer snapshot than the brief.
+        return [e["id"] for e in evidences if (e.get("observations") or {}).get(key) == value]
+
     dims = list(brief.get("ten_dimensions") or [])
     unavailable = list(brief.get("unavailable_metrics") or [])
 
@@ -843,7 +851,7 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
                 "category": "估值压缩",
                 "severity": "HIGH",
                 "challenge": f"当前静态市盈率 PE(TTM) 达 {pe:.1f}x，市场已隐含极高增长预期；一旦增速小幅放缓，将面临杀估值与杀盈利的戴维斯双杀。",
-                "evidence_refs": [e["id"] for e in evidences if e.get("category") in ("估值与增速", "valuation")][:2],
+                "evidence_refs": financial_ref("pe_ttm", pe),
             }
         )
     elif isinstance(peg, (int, float)) and peg > 2.2:
@@ -853,7 +861,7 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
                 "category": "估值消化",
                 "severity": "MEDIUM",
                 "challenge": f"PEG 估值比达 {peg:.2f}，当前价格对未来盈利兑现的容错空间偏窄。",
-                "evidence_refs": [e["id"] for e in evidences if e.get("category") in ("估值与增速", "valuation")][:2],
+                "evidence_refs": financial_ref("peg_ratio", peg),
             }
         )
 
@@ -866,7 +874,7 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
                 "category": "现金流造血",
                 "severity": "HIGH",
                 "challenge": "自由现金流（FCF）为负，扩张高度依赖外部融资或账面现金消耗，在紧缩周期抗冲击能力脆弱。",
-                "evidence_refs": [e["id"] for e in evidences if "现金" in str(e.get("fact")) or "FCF" in str(e.get("fact"))][:2],
+                "evidence_refs": financial_ref("free_cash_flow", fcf),
             }
         )
     if isinstance(d2e, (int, float)) and d2e > 150:
@@ -876,7 +884,7 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
                 "category": "资产负债杠杆",
                 "severity": "MEDIUM",
                 "challenge": f"负债权益比达 {d2e:.1f}%，高利率环境下再融资成本与财务费用压力不容忽视。",
-                "evidence_refs": [e["id"] for e in evidences if "负债" in str(e.get("fact"))][:2],
+                "evidence_refs": financial_ref("debt_to_equity", d2e),
             }
         )
 
@@ -912,8 +920,8 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
             {
                 "category": "逻辑证伪红线",
                 "severity": "MEDIUM",
-                "challenge": f"若出现以下证伪情景，当前看多逻辑将直接失效：{fals}",
-                "evidence_refs": [],
+                "challenge": f"若出现以下情形，需要重新评估原有判断。{fals}",
+                "evidence_refs": checked_evidence_refs(fals, available),
             }
         )
 
@@ -927,7 +935,7 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
             ),
             "early_warning_trigger": "单季营收同比增速连续两季减速、或财报后放量跌破周线中枢下沿（ZD）。",
             "falsification_threshold": "财报后 5 日内无法收复跳空缺口，或 20 日均线拐头向下且成交量放大。",
-            "probability_tier": "高概率主风险" if (isinstance(pe, (int, float)) and pe > 30) else "常规关注",
+            "probability_tier": "估值风险" if (isinstance(pe, (int, float)) and pe > 30) else "常规关注",
         },
         {
             "title": "情景二 · 宏观流动性与行业贝塔共振杀跌",
@@ -937,7 +945,7 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
             ),
             "early_warning_trigger": "VIX 恐慌指数突破 25 或基准指数（SPY/HSI/BTC）日线级别走出三卖（3S）结构。",
             "falsification_threshold": "组合总回撤触及 RiskGuard 设定红线（默认 -10%）或单笔跌破结构止损位。",
-            "probability_tier": "中高概率",
+            "probability_tier": "市场风险",
         },
         {
             "title": "情景三 · 突发监管/竞争格局或事件黑天鹅",
@@ -950,6 +958,13 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
             "probability_tier": "高危已触发" if veto_snap["decision"] != "ALLOW" else "尾部黑天鹅",
         },
     ]
+
+    for item in devils_advocate:
+        if not item["evidence_refs"]:
+            item["evidence_note"] = "规则推断，缺少可核对的直接引用。"
+    for scenario in pre_mortem_scenarios:
+        scenario["evidence_refs"] = []
+        scenario["evidence_note"] = "假设情景，未估算发生概率。"
 
     vuln_score = max(10, min(98, int(vuln_score)))
     if vuln_score >= 68:

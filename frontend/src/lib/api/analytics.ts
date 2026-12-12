@@ -2435,12 +2435,13 @@ export type ValidationStageItem = {
 };
 
 export type SixStageSummaryGroup = {
-  group_num: number;
-  key: string;
+  gate_index: number;
+  code: string;
   name_zh: string;
-  stage_nums: number[];
-  status: "PASS" | "FAIL" | "WARN" | "PENDING" | string;
-  summary_zh: string;
+  sub_stage_indices: number[];
+  status: string;
+  passed_sub_count: number;
+  total_sub_count: number;
 };
 
 export type StrategyValidationReport = {
@@ -2529,6 +2530,7 @@ export type StrategyLeaderboardRow = {
     | "PAUSED_DRIFT"
     | "RETIRED"
     | string;
+  validation_stale: boolean;
   can_emit_formal_signal: boolean;
   can_trade_live: boolean;
   target_symbol: string | null;
@@ -2718,6 +2720,7 @@ export interface CausalFactorEvalItem {
   icir: number | null;
   hac_t_stat: number | null;
   p_value: number | null;
+  spread_p_bonferroni: number | null;
   top_bottom_net_ann_pct: number | null;
   turnover_autocorr: number | null;
   verdict: "EFFECTIVE" | "WEAK" | "INVERTED" | "NOISE" | "NOT_APPLICABLE" | "INSUFFICIENT_SAMPLE";
@@ -2730,6 +2733,7 @@ export interface CausalFactorEvalResponse {
   bars_evaluated?: number;
   horizon_bars?: number;
   cost_bps?: number;
+  disclosures_zh?: string[];
   effective_count?: number;
   reason?: string;
   causality_audit?: {

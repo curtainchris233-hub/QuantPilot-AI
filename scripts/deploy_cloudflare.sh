@@ -74,7 +74,7 @@ kill "${SERVER_PID}" 2>/dev/null || true
 SERVER_PID=""
 
 echo "[deploy_cloudflare] Deploying lightweight Edge Gateway Worker via Wrangler..."
-npx --yes wrangler@latest deploy
+npx --yes wrangler@latest deploy --var "BUILD_SHA:${NEXT_PUBLIC_BUILD_SHA}"
 
 PUBLIC_URL="${CLOUDFLARE_PUBLIC_URL:-${PUBLIC_BASE_URL:-}}"
 if [[ -n "${PUBLIC_URL}" ]]; then

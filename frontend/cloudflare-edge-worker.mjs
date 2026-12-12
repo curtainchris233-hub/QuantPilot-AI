@@ -2571,6 +2571,7 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
     hdrs.set("X-Frame-Options", "DENY");
     hdrs.set("X-QuantPilot-Runtime", isPrivateHost ? "cloudflare-workers-private" : "cloudflare-workers-public");
     hdrs.set("X-QuantPilot-Version", APP_VERSION);
+    if (env.BUILD_SHA) hdrs.set("X-QuantPilot-Build", env.BUILD_SHA);
     if (rewrittenStockSymbol && rewrittenStockSymbol !== "NVDA") {
       // QPR-001 / PA-03: rewrite only the static <title> tag (never touch <link rel="canonical"> or RSC script payloads!)
       const safeSym = escapeHtmlText(rewrittenStockSymbol);

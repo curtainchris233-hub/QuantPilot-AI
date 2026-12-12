@@ -10,7 +10,12 @@ import os
 import threading
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.orm import object_session
 
 import database
 from backtest.strategies import BaseStrategy, get_available_strategies
@@ -25,6 +30,7 @@ from models.strategy_registry import (
     StrategyValidationReport,
     StrategyVersion,
 )
+from services.market_calendar import MARKET_TZ, _session_bounds_utc
 from strategy_lab.indicators import normalize_market_code
 
 logger = logging.getLogger(__name__)
@@ -73,13 +79,24 @@ def _canonical_json(obj: Any) -> str:
     return json.dumps(obj or {}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+@lru_cache(maxsize=1)
+def _validation_dependencies() -> str:
+    """A strategy also changes when shared indicators, fills or validation rules change."""
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for source in (
+        "quant_core/indicators.py", "strategy_lab/indicators.py", "data_gateway/closed_bars.py",
+        "backtest/strategies.py", "backtest/engine.py", "backtest/execution_model.py",
+        "backtest/metrics.py", "backtest/robustness.py", "backtest/validator.py", "strategy_lab/verifier.py",
+    ):
+        digest.update((root / source).read_text(encoding="utf-8").encode("utf-8"))
+    return digest.hexdigest()
+
+
+@lru_cache(maxsize=None)
 def compute_strategy_code_hash(strat_cls: type[BaseStrategy]) -> str:
-    """Compute SHA-256 hash of strategy class source code so any logic edit creates a new version."""
-    try:
-        src = inspect.getsource(strat_cls)
-    except (OSError, TypeError):
-        src = f"{strat_cls.__module__}.{strat_cls.__qualname__}"
-    return hashlib.sha256(src.encode("utf-8")).hexdigest()
+    src = inspect.getsource(strat_cls)
+    return hashlib.sha256((_validation_dependencies() + src).encode("utf-8")).hexdigest()
 
 
 def compute_params_hash(params: Optional[Dict[str, Any]], timeframe: str = "1d") -> str:
@@ -87,7 +104,68 @@ def compute_params_hash(params: Optional[Dict[str, Any]], timeframe: str = "1d")
     return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
 
-def serialize_strategy_version(row: StrategyVersion) -> Dict[str, Any]:
+STALE_REASON = "这份历史报告与当前规则或参数不匹配，或缺少验证依据。请按当前规则重新验证。"
+
+
+def validation_inputs(report: StrategyValidationReport) -> Dict[str, Any]:
+    stages = _parse_json(report.stages_json, [])
+    if not isinstance(stages, list) or not stages or not isinstance(stages[0], dict):
+        return {}
+    metrics = stages[0].get("metrics")
+    inputs = metrics.get("validation_inputs") if isinstance(metrics, dict) else None
+    return inputs if isinstance(inputs, dict) else {}
+
+
+def current_validation(ver: StrategyVersion, report: Optional[StrategyValidationReport] = None):
+    """Only the version's own latest, reproducible run may supply current metrics."""
+    if ver is None or not ver.latest_validation_id:
+        return None
+    if report is None:
+        db = object_session(ver)
+        report = db.get(StrategyValidationReport, ver.latest_validation_id) if db is not None else None
+    if not report or report.id != ver.latest_validation_id or report.strategy_version_id != ver.id:
+        return None
+    inputs = validation_inputs(report)
+    meta = get_available_strategies().get(ver.strategy_id)
+    params = _parse_json(ver.params_json, None)
+    thresholds = _parse_json(ver.frozen_thresholds_json, None)
+    if not meta or not isinstance(params, dict) or not thresholds or not ver.thresholds_frozen:
+        return None
+    if not (
+        report.strategy_id == ver.strategy_id and report.symbol == ver.target_symbol
+        and report.timeframe == ver.timeframe and report.market == ver.target_market
+        and _parse_json(report.frozen_thresholds_json, None) == thresholds
+        and inputs.get("code_hash") == ver.code_hash == compute_strategy_code_hash(meta["class"])
+        and inputs.get("params_hash") == ver.params_hash == compute_params_hash(params, ver.timeframe)
+        and inputs.get("symbol") == report.symbol
+        and isinstance(inputs.get("bars_sha256"), str) and len(inputs["bars_sha256"]) == 64
+        and isinstance(inputs.get("execution"), dict)
+        and {"stop_loss_pct", "take_profit_pct", "cooldown_bars", "initial_capital",
+             "commission_per_trade", "slippage_pct"} <= inputs["execution"].keys()
+    ):
+        return None
+    return report
+
+
+def validated_version(ver: StrategyVersion, report: Optional[StrategyValidationReport] = None) -> bool:
+    return ver.lifecycle_state in FORMAL_SIGNAL_STATES and _passed_history(current_validation(ver, report))
+
+
+def _passed_history(current: Optional[StrategyValidationReport]) -> bool:
+    if not current or not current.core_10_passed or current.overall_status not in FORMAL_SIGNAL_STATES:
+        return False
+    stages = _parse_json(current.stages_json, [])
+    return isinstance(stages, list) and len(stages) == 12 and all(
+        isinstance(st, dict) and st.get("stage_num") == idx and st.get("status") == "PASS"
+        for idx, st in enumerate(stages[:10], 1)
+    )
+
+
+def serialize_strategy_version(row: StrategyVersion, report: Optional[StrategyValidationReport] = None) -> Dict[str, Any]:
+    current = current_validation(row, report)
+    valid = row.lifecycle_state in FORMAL_SIGNAL_STATES and _passed_history(current)
+    stale = bool(row.latest_validation_id and not current) or (row.lifecycle_state in FORMAL_SIGNAL_STATES and not valid)
+    state = "RESEARCH" if stale and row.lifecycle_state in FORMAL_SIGNAL_STATES else row.lifecycle_state
     return {
         "id": row.id,
         "strategy_id": row.strategy_id,
@@ -107,12 +185,13 @@ def serialize_strategy_version(row: StrategyVersion) -> Dict[str, Any]:
         "invalidation_conditions": row.invalidation_conditions,
         "frozen_thresholds": _parse_json(row.frozen_thresholds_json, DEFAULT_FROZEN_THRESHOLDS),
         "thresholds_frozen": bool(row.thresholds_frozen),
-        "lifecycle_state": row.lifecycle_state,
-        "can_emit_formal_signal": row.lifecycle_state in FORMAL_SIGNAL_STATES,
-        "can_trade_live": row.lifecycle_state == "APPROVED_LIVE",
+        "lifecycle_state": state,
+        "validation_stale": stale,
+        "can_emit_formal_signal": valid,
+        "can_trade_live": state == "APPROVED_LIVE" and valid,
         "target_symbol": row.target_symbol,
         "target_market": row.target_market,
-        "expected_metrics": _parse_json(row.expected_metrics_json, None),
+        "expected_metrics": _parse_json(row.expected_metrics_json, None) if valid else None,
         "latest_validation_id": row.latest_validation_id,
         "linked_shadow_session_id": row.linked_shadow_session_id,
         "holdout_eval_count": int(row.holdout_eval_count or 0),
@@ -126,7 +205,16 @@ def serialize_strategy_version(row: StrategyVersion) -> Dict[str, Any]:
 
 
 def serialize_experiment(row: StrategyExperiment) -> Dict[str, Any]:
-    return {
+    summary = _parse_json(row.summary_json, None)
+    stale = False
+    if row.experiment_type == "FULL_12_STAGE" and row.status == "PASS":
+        db = object_session(row)
+        ver = db.get(StrategyVersion, row.strategy_version_id) if db and row.strategy_version_id else None
+        report = current_validation(ver) if ver else None
+        stale = not report or not _passed_history(report) or not isinstance(summary, dict) or (
+            summary.get("validation_inputs") != validation_inputs(report)
+        )
+    result = {
         "id": row.id,
         "experiment_uid": row.experiment_uid,
         "strategy_id": row.strategy_id,
@@ -148,14 +236,19 @@ def serialize_experiment(row: StrategyExperiment) -> Dict[str, Any]:
         "trade_count": int(row.trade_count or 0),
         "status": row.status,
         "failure_reasons": _parse_json(row.failure_reasons_json, []),
-        "summary": _parse_json(row.summary_json, None),
+        "summary": summary,
         "created_at": _iso_utc(row.created_at),
     }
+    if stale:
+        result.update(status="STALE", failure_reasons=[STALE_REASON], summary=None, net_return_pct=None,
+                      oos_return_pct=None, sharpe_ratio=None, oos_sharpe_ratio=None, dsr_pct=None,
+                      pbo=None, max_drawdown_pct=None)
+    return result
 
 
 def build_6_stage_promotion_summary(stages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Map the 12 granular audit checks into 6 zero-duplication user-facing promotion gates (P1-04)."""
-    by_idx = {int(st.get("index") or 0): st for st in (stages or []) if isinstance(st, dict)}
+    by_idx = {int(st.get("stage_num") or 0): st for st in (stages or []) if isinstance(st, dict)}
     groups = [
         (1, "DATA_AND_NO_LOOKAHEAD", "数据质量与防未来函数", (1, 2)),
         (2, "REALISTIC_OOS_EDGE", "真实规则回测与独立样本外", (3, 4)),
@@ -168,9 +261,7 @@ def build_6_stage_promotion_summary(stages: Sequence[Dict[str, Any]]) -> List[Di
     for g_idx, code, name_zh, sub_nums in groups:
         subs = [by_idx[n] for n in sub_nums if n in by_idx]
         statuses = [str(s.get("status") or "PENDING").upper() for s in subs]
-        if not statuses:
-            g_status = "PENDING"
-        elif all(st == "PASS" for st in statuses):
+        if len(statuses) == len(sub_nums) and all(st == "PASS" for st in statuses):
             g_status = "PASS"
         elif "FAIL" in statuses:
             g_status = "FAIL"
@@ -191,7 +282,10 @@ def build_6_stage_promotion_summary(stages: Sequence[Dict[str, Any]]) -> List[Di
 
 
 def serialize_validation_report(row: StrategyValidationReport) -> Dict[str, Any]:
-    stages = _parse_json(row.stages_json, [])
+    db = object_session(row)
+    ver = db.get(StrategyVersion, row.strategy_version_id) if db is not None else None
+    current = current_validation(ver, row) is not None and (not row.core_10_passed or _passed_history(row))
+    stages = _parse_json(row.stages_json, []) if current else []
     rec = str(row.recommendation or "CONTINUE_RESEARCH").upper()
     if rec in ("APPROVED_LIVE", "READY_FOR_HUMAN_APPROVAL", "PROMOTE_TO_SHADOW"):
         verdict_code = "READY_FOR_NEXT_STAGE_SIM"
@@ -199,7 +293,7 @@ def serialize_validation_report(row: StrategyValidationReport) -> Dict[str, Any]
         verdict_code = "ELIMINATED_OR_BELOW_THRESHOLD"
     else:
         verdict_code = "CONTINUE_RESEARCH"
-    return {
+    result = {
         "id": row.id,
         "strategy_version_id": row.strategy_version_id,
         "strategy_id": row.strategy_id,
@@ -226,6 +320,17 @@ def serialize_validation_report(row: StrategyValidationReport) -> Dict[str, Any]
         "recommendation_zh": row.recommendation_zh,
         "created_at": _iso_utc(row.created_at),
     }
+
+
+    if not current:
+        result.update(
+            overall_status="STALE", core_10_passed=False, passed_stages_count=0,
+            recommendation="CONTINUE_RESEARCH", recommendation_zh=STALE_REASON,
+            research_verdict_code="CONTINUE_RESEARCH", six_stage_summary=[],
+            net_return_pct=None, oos_return_pct=None, oos_sharpe=None, dsr_pct=None, pbo=None,
+            stress_2x_return_pct=None, regime_summary=None, bootstrap_summary=None,
+        )
+    return result
 
 
 def serialize_drift_event(row: StrategyDriftEvent) -> Dict[str, Any]:
@@ -282,12 +387,14 @@ def get_or_create_strategy_version(
 
     db = SessionLocal()
     try:
-        existing = (
-            db.query(StrategyVersion)
-            .filter_by(strategy_id=strategy_id, code_hash=code_h, params_hash=params_h, timeframe=tf)
-            .order_by(StrategyVersion.id.desc())
-            .first()
+        candidates = db.query(StrategyVersion).filter_by(
+            strategy_id=strategy_id, code_hash=code_h, params_hash=params_h, timeframe=tf
         )
+        if canon_sym:
+            candidates = candidates.filter(
+                (StrategyVersion.target_symbol == canon_sym) | StrategyVersion.target_symbol.is_(None)
+            )
+        existing = candidates.order_by(StrategyVersion.id.desc()).first()
         if existing is not None:
             # Never mutate frozen_thresholds once created/evaluated!
             if canon_sym and not existing.target_symbol:
@@ -547,11 +654,15 @@ def promote_version_to_shadow(
         ver = db.query(StrategyVersion).filter_by(id=version_id).first()
         if ver is None:
             raise LookupError("策略版本不存在。")
-        if ver.lifecycle_state not in ("VALIDATED", "SHADOW_RUNNING", "SHADOW_PASSED"):
-            raise ValueError(
-                f"当前策略版本状态为 {ver.lifecycle_state}，未通过前 10 阶可信历史验证，禁止直接进入准入影子盘。"
-            )
-        target_sym = (symbol or ver.target_symbol or "NVDA").strip().upper()
+        report = current_validation(ver)
+        if not validated_version(ver, report) or ver.lifecycle_state == "APPROVED_LIVE":
+            raise ValueError("未通过当前规则的历史验证，禁止进入准入影子盘。")
+        target_sym = resolve_symbol_identity(symbol or ver.target_symbol)["canonical"]
+        if target_sym != report.symbol or ver.timeframe not in ("1d", "60m"):
+            raise ValueError("标的或周期与验证报告不匹配，请重新验证。")
+        execution = validation_inputs(report)["execution"]
+        if execution["stop_loss_pct"] is None or execution["take_profit_pct"] is None:
+            raise ValueError("模拟考核需要明确的止损与止盈设置，请按相同条件重新验证。")
         params = _parse_json(ver.params_json, {})
         exp = _parse_json(ver.expected_metrics_json, {}) or {}
         thresh = _parse_json(ver.frozen_thresholds_json, DEFAULT_FROZEN_THRESHOLDS)
@@ -565,7 +676,10 @@ def promote_version_to_shadow(
             "strategy_id": ver.strategy_id,
             "strategy_version_id": ver.id,
             "strategy_params": params,
-            "interval": ver.timeframe if ver.timeframe in ("1d", "60m") else "1d",
+            "interval": ver.timeframe,
+            "stop_loss_pct": execution["stop_loss_pct"],
+            "take_profit_pct": execution["take_profit_pct"],
+            "cooldown_bars": execution["cooldown_bars"],
             "initial_capital": initial_capital,
             "max_allowed_dd_pct": max_allowed_dd_pct,
             "min_graduation_trades": int(thresh.get("min_shadow_trades") or 10),
@@ -587,10 +701,68 @@ def promote_version_to_shadow(
                 ver.target_market = normalize_market_code(shadow["symbol"], shadow.get("market"))
             db.commit()
             db.refresh(ver)
-            return {"version": serialize_strategy_version(ver), "shadow_session": shadow}
+            from trading.shadow_engine import get_shadow_session_detail
+
+            return {"version": serialize_strategy_version(ver), "shadow_session": get_shadow_session_detail(shadow["id"])}
         raise LookupError("策略版本不存在。")
     finally:
         db.close()
+
+
+def is_forward_session(ver: StrategyVersion, session: ShadowSession) -> bool:
+    if session.id != ver.linked_shadow_session_id or session.strategy_version_id != ver.id:
+        return False
+    report = current_validation(ver)
+    if not validated_version(ver, report):
+        return False
+    execution = validation_inputs(report)["execution"]
+    return (
+        not session.is_archived and session.closed_bars_only
+        and session.created_at >= report.created_at
+        and session.strategy_id == ver.strategy_id and session.symbol == report.symbol
+        and session.interval == report.timeframe
+        and _parse_json(session.strategy_params_json, None) == _parse_json(ver.params_json, None)
+        and session.stop_loss_pct == execution["stop_loss_pct"]
+        and session.take_profit_pct == execution["take_profit_pct"]
+        and session.cooldown_bars == execution["cooldown_bars"]
+    )
+
+
+def forward_fill_time(session: ShadowSession, label: str) -> Optional[datetime]:
+    """Compare the market's execution time with session creation in UTC, not the import time."""
+    market = normalize_market_code(session.symbol, session.market)
+    try:
+        stamp = datetime.fromisoformat(label)
+        if session.interval == "1d" and market != "CRYPTO":
+            stamp = _session_bounds_utc(market, stamp.date())[0]
+            if stamp is None:
+                return None
+        elif session.interval == "60m" and len(label) <= 10:
+            return None
+        elif stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=ZoneInfo(MARKET_TZ[market]))
+        return stamp.astimezone(timezone.utc).replace(tzinfo=None)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _forward_round_trips(sess: ShadowSession, trades: Sequence[ShadowTrade], now: datetime) -> int:
+    opened = False
+    closed = 0
+    previous = None
+    for trade in sorted(trades, key=lambda t: t.id):
+        stamp = forward_fill_time(sess, trade.bar_label)
+        if (trade.symbol != sess.symbol or stamp is None or stamp < sess.created_at
+                or stamp > min(trade.created_at, now) or (previous and stamp <= previous)):
+            # A mixed account's equity cannot prove the return of the forward subset.
+            return 0
+        previous = stamp
+        if trade.action == "BUY":
+            opened = True
+        elif trade.action in ("SELL_EXIT", "SELL_STOP") and trade.pnl is not None and opened:
+            opened = False
+            closed += 1
+    return closed
 
 
 def inspect_shadow_gate_for_version(
@@ -598,7 +770,6 @@ def inspect_shadow_gate_for_version(
     db,
     *,
     sessions_by_id: Optional[Dict[int, ShadowSession]] = None,
-    latest_session_by_ver: Optional[Dict[int, ShadowSession]] = None,
     trades_by_session: Optional[Dict[int, List[ShadowTrade]]] = None,
 ) -> Dict[str, Any]:
     """Evaluate Stage 11 Shadow Verification gate for a StrategyVersion."""
@@ -609,22 +780,10 @@ def inspect_shadow_gate_for_version(
     min_trades = int(thresh.get("min_shadow_trades") or 10)
 
     sess: Optional[ShadowSession] = None
-    if sessions_by_id is not None and latest_session_by_ver is not None:
-        if ver.linked_shadow_session_id:
-            sess = sessions_by_id.get(int(ver.linked_shadow_session_id))
-        if sess is None:
-            sess = latest_session_by_ver.get(int(ver.id))
-    else:
-        if ver.linked_shadow_session_id:
-            sess = db.query(ShadowSession).filter_by(id=ver.linked_shadow_session_id).first()
-        if sess is None:
-            sess = (
-                db.query(ShadowSession)
-                .filter(ShadowSession.strategy_version_id == ver.id)
-                .order_by(ShadowSession.id.desc())
-                .first()
-            )
-    if sess is None:
+    if ver.linked_shadow_session_id:
+        sess = (sessions_by_id.get(int(ver.linked_shadow_session_id)) if sessions_by_id is not None
+                else db.get(ShadowSession, ver.linked_shadow_session_id))
+    if sess is None or not is_forward_session(ver, sess):
         return {
             "passed": False,
             "status": "PENDING",
@@ -640,8 +799,8 @@ def inspect_shadow_gate_for_version(
         if trades_by_session is not None
         else db.query(ShadowTrade).filter_by(session_id=sess.id).all()
     )
-    closed = [t for t in trades if t.pnl is not None]
     now = _utc_naive_now()
+    closed_count = _forward_round_trips(sess, trades, now)
     elapsed_days = max(0.0, (now - sess.created_at).total_seconds() / 86400.0) if sess.created_at else 0.0
     ret_pct = round(
         ((float(sess.current_equity) - float(sess.initial_capital)) / max(float(sess.initial_capital), 1e-9)) * 100.0,
@@ -655,23 +814,23 @@ def inspect_shadow_gate_for_version(
             "session_id": sess.id,
             "reason_zh": f"影子盘会话 #{sess.id} 已触发淘汰回撤红线（MaxDD {sess.max_drawdown_pct:.2f}%），严禁进入实盘。",
             "elapsed_days": round(elapsed_days, 1),
-            "closed_trades": len(closed),
+            "closed_trades": closed_count,
             "total_return_pct": ret_pct,
             "min_days": min_days,
             "min_trades": min_trades,
         }
 
-    if elapsed_days < min_days or len(closed) < min_trades:
+    if elapsed_days < min_days or closed_count < min_trades:
         return {
             "passed": False,
             "status": "PENDING",
             "session_id": sess.id,
             "reason_zh": (
                 f"影子盘 #{sess.id} 观察积累中：已运行 {elapsed_days:.1f}/{min_days} 天、"
-                f"闭环成交 {len(closed)}/{min_trades} 笔（当前净收益 {ret_pct:+.2f}%）。"
+                f"闭环成交 {closed_count}/{min_trades} 笔（当前净收益 {ret_pct:+.2f}%）。"
             ),
             "elapsed_days": round(elapsed_days, 1),
-            "closed_trades": len(closed),
+            "closed_trades": closed_count,
             "total_return_pct": ret_pct,
             "min_days": min_days,
             "min_trades": min_trades,
@@ -684,7 +843,7 @@ def inspect_shadow_gate_for_version(
             "session_id": sess.id,
             "reason_zh": f"影子盘 #{sess.id} 虽满期但净收益为负（{ret_pct:+.2f}%），未达实盘准入正期望要求。",
             "elapsed_days": round(elapsed_days, 1),
-            "closed_trades": len(closed),
+            "closed_trades": closed_count,
             "total_return_pct": ret_pct,
             "min_days": min_days,
             "min_trades": min_trades,
@@ -694,9 +853,9 @@ def inspect_shadow_gate_for_version(
         "passed": True,
         "status": "PASS",
         "session_id": sess.id,
-        "reason_zh": f"影子盘 #{sess.id} 通过前向验真：运行 {elapsed_days:.1f} 天、闭环 {len(closed)} 笔、净收益 {ret_pct:+.2f}%。",
+        "reason_zh": f"影子盘 #{sess.id} 通过前向验真：运行 {elapsed_days:.1f} 天、闭环 {closed_count} 笔、净收益 {ret_pct:+.2f}%。",
         "elapsed_days": round(elapsed_days, 1),
-        "closed_trades": len(closed),
+        "closed_trades": closed_count,
         "total_return_pct": ret_pct,
         "min_days": min_days,
         "min_trades": min_trades,
@@ -732,7 +891,7 @@ def approve_strategy_version_for_live(
             .order_by(StrategyValidationReport.id.desc())
             .first()
         )
-        if latest_val is None or not latest_val.core_10_passed or latest_val.overall_status in ("REJECTED", "HOLDOUT_CONTAMINATED"):
+        if not validated_version(ver, latest_val):
             raise ValueError("策略未通过第 1–10 阶可信历史与统计验真流水线，禁止人工越权放行实盘。")
 
         shadow_gate = inspect_shadow_gate_for_version(ver, db)
@@ -843,7 +1002,7 @@ def create_strategy_approval(payload: Dict[str, Any]) -> Dict[str, Any]:
         ver = db.query(StrategyVersion).filter_by(id=ver_id).first()
         if ver is None:
             raise LookupError("策略版本不存在。")
-        if ver.lifecycle_state != "APPROVED_LIVE":
+        if ver.lifecycle_state != "APPROVED_LIVE" or not validated_version(ver):
             raise ValueError(
                 f"策略版本 {ver.version_tag} 当前状态为 {ver.lifecycle_state}（尚未通过 12 阶全链路准入 APPROVED_LIVE），"
                 "禁止签发分策略实盘资金授权！"
@@ -1018,7 +1177,7 @@ def verify_strategy_live_approval(
             .order_by(StrategyVersion.id.desc())
             .first()
         )
-    if ver is None or ver.lifecycle_state != "APPROVED_LIVE":
+    if ver is None or ver.lifecycle_state != "APPROVED_LIVE" or not validated_version(ver):
         cur_state = ver.lifecycle_state if ver is not None else "UNVALIDATED"
         raise ValueError(
             f"实盘准入拦截：策略 {strategy_id or strategy_version_id} 当前状态为 {cur_state}（未完成 12 阶验真与人工签署 APPROVED_LIVE），"
@@ -1130,22 +1289,21 @@ def evaluate_strategy_drift_and_health(*, dispatch_notifications: bool = True) -
             .all()
         )
         for ver in versions:
+            if not validated_version(ver):
+                continue
             exp = _parse_json(ver.expected_metrics_json, {}) or {}
             thresh = _parse_json(ver.frozen_thresholds_json, DEFAULT_FROZEN_THRESHOLDS)
             max_ret_drift = float(thresh.get("max_return_drift_pct") or 12.0)
             max_dd_excess = float(thresh.get("max_dd_excess_pct") or 5.0)
 
-            exp_ret = float(exp.get("oos_return_pct") or 0.0)
-            exp_dd = float(exp.get("oos_max_dd_pct") or 10.0)
+            if exp.get("oos_return_pct") is None or exp.get("oos_max_dd_pct") is None:
+                continue
+            exp_ret = float(exp["oos_return_pct"])
+            exp_dd = float(exp["oos_max_dd_pct"])
 
-            sessions = db.query(ShadowSession).filter(ShadowSession.strategy_version_id == ver.id).all()
-            if not sessions and ver.linked_shadow_session_id:
-                s_one = db.query(ShadowSession).filter_by(id=ver.linked_shadow_session_id).first()
-                if s_one:
-                    sessions = [s_one]
-
+            sessions = db.query(ShadowSession).filter_by(id=ver.linked_shadow_session_id).all()
             for sess in sessions:
-                if getattr(sess, "is_archived", False):
+                if not is_forward_session(ver, sess):
                     continue
                 trades = db.query(ShadowTrade).filter_by(session_id=sess.id).all()
                 closed = [t for t in trades if t.pnl is not None]
@@ -1304,17 +1462,10 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
             versions = db.query(StrategyVersion).order_by(StrategyVersion.updated_at.desc(), StrategyVersion.id.desc()).all()
         all_validations = db.query(StrategyValidationReport).order_by(StrategyValidationReport.id.asc()).all()
         validations = {r.id: r for r in all_validations}
-        latest_val_by_ver: Dict[int, StrategyValidationReport] = {}
-        for r in all_validations:
-            latest_val_by_ver[r.strategy_version_id] = r
 
         # Bulk-load shadow sessions & trades once instead of 2-3 N+1 queries per StrategyVersion
         all_sessions = db.query(ShadowSession).order_by(ShadowSession.id.asc()).all()
         sessions_by_id: Dict[int, ShadowSession] = {int(s.id): s for s in all_sessions}
-        latest_session_by_ver: Dict[int, ShadowSession] = {}
-        for s in all_sessions:
-            if s.strategy_version_id is not None:
-                latest_session_by_ver[int(s.strategy_version_id)] = s
         trades_by_session: Dict[int, List[ShadowTrade]] = {}
         if all_sessions:
             sess_ids = list(sessions_by_id.keys())
@@ -1348,13 +1499,14 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
         retire_recommended: List[Dict[str, Any]] = []
 
         for ver in versions:
-            v_dict = serialize_strategy_version(ver)
-            val = validations.get(ver.latest_validation_id) if ver.latest_validation_id else latest_val_by_ver.get(ver.id)
+            val = validations.get(ver.latest_validation_id)
+            v_dict = serialize_strategy_version(ver, val)
+            if v_dict["validation_stale"]:
+                val = None
             shadow_gate = inspect_shadow_gate_for_version(
                 ver,
                 db,
                 sessions_by_id=sessions_by_id,
-                latest_session_by_ver=latest_session_by_ver,
                 trades_by_session=trades_by_session,
             )
             drift = drift_by_ver.get(ver.id)
@@ -1422,7 +1574,7 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
                     or shadow_gate["reason_zh"]
                 )
                 retire_recommended.append({**entry, "triage_bucket": "RETIRE_RECOMMENDED", "triage_reason_zh": reason_zh})
-            elif ver.lifecycle_state in FORMAL_SIGNAL_STATES:
+            elif v_dict["can_emit_formal_signal"]:
                 verified_active.append(
                     {
                         **entry,
@@ -1438,7 +1590,7 @@ def build_strategy_leaderboard_and_triage() -> Dict[str, Any]:
                 reason_zh = (
                     val.recommendation_zh
                     if val and val.recommendation_zh
-                    else "尚未执行完整 12 阶可信验真流水线，当前仅标记为研究候选，禁止产生正式实盘信号。"
+                    else STALE_REASON if v_dict["validation_stale"] else "尚未完成历史验证，仅供研究观察。"
                 )
                 continue_research.append({**entry, "triage_bucket": "CONTINUE_RESEARCH", "triage_reason_zh": reason_zh})
 

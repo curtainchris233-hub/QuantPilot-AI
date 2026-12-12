@@ -41,7 +41,7 @@ from database import (
 from main import app
 from models.bot import BotRunLog, TradingBot
 from models.onchain import OnchainAsset
-from models.strategy_registry import StrategyApproval, StrategyVersion
+from models.strategy_registry import StrategyApproval, StrategyValidationReport, StrategyVersion
 from models.trade import PortfolioHolding, SimulatedOrder
 from models.trading import AccountSnapshot, BrokerAccount, ExecutionOrder, RiskPolicy, StrategyPosition
 from onchain.dex_risk import evaluate_dex_spot_pretrade_risk
@@ -136,6 +136,24 @@ def _promote_version_to_approved_live(version_id: int) -> None:
     try:
         ver = db.query(StrategyVersion).filter_by(id=version_id).first()
         assert ver is not None
+        # A status string alone cannot qualify the fixture for the account-scope tests.
+        stages = [{"stage_num": i, "status": "PASS", "metrics": {}} for i in range(1, 13)]
+        stages[0]["metrics"]["validation_inputs"] = {
+            "code_hash": ver.code_hash, "params_hash": ver.params_hash, "symbol": ver.target_symbol,
+            "bars_sha256": "a" * 64, "execution": {
+                "initial_capital": 100000, "commission_per_trade": 1, "slippage_pct": 0.0005,
+                "stop_loss_pct": 0.06, "take_profit_pct": 0.15, "cooldown_bars": 0,
+            },
+        }
+        report = StrategyValidationReport(
+            strategy_version_id=ver.id, strategy_id=ver.strategy_id, symbol=ver.target_symbol,
+            timeframe=ver.timeframe, market=ver.target_market, stages_json=json.dumps(stages),
+            frozen_thresholds_json=ver.frozen_thresholds_json, core_10_passed=True,
+            overall_status="APPROVED_LIVE", passed_stages_count=12,
+        )
+        db.add(report)
+        db.flush()
+        ver.latest_validation_id = report.id
         ver.lifecycle_state = "APPROVED_LIVE"
         ver.approved_by = "chief_risk_officer"
         ver.approval_note = "12阶验证与30天影子交易全部达标"
@@ -145,7 +163,11 @@ def _promote_version_to_approved_live(version_id: int) -> None:
         db.close()
 
 
-def test_m4_per_strategy_live_approval_blocks_unapproved_and_enforces_scope_and_revocation():
+def test_m4_per_strategy_live_approval_blocks_unapproved_and_enforces_scope_and_revocation(monkeypatch):
+    # Keep the approval and capital checks independent of connectivity and the market clock.
+    monkeypatch.setattr("trading.execution_service.gateway.get_quote", lambda symbol, **kw: {
+        "symbol": symbol, "price": 120.0 if symbol == "NVDA" else 200.0, "quality_status": "REALTIME",
+    })
     ver = get_or_create_strategy_version(
         "ma_trend_cross",
         params={"fast": 10, "slow": 30},

@@ -962,10 +962,12 @@ export type ResearchStressTestResponse = {
     severity: "CRITICAL" | "HIGH" | "MEDIUM" | string;
     challenge: string;
     evidence_refs: string[];
+    evidence_note?: string;
   }[];
   pre_mortem_scenarios: {
     title: string;
     failure_path: string;
+    evidence_note?: string;
     early_warning_trigger: string;
     falsification_threshold: string;
     probability_tier: string;

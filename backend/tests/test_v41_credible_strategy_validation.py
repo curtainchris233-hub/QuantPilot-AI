@@ -311,34 +311,45 @@ def test_12_stage_pipeline_holdout_contamination_shadow_and_live_admission_gates
     with pytest.raises(ValueError, match="禁止手动越权"):
         update_shadow_session_status(shadow_id, "GRADUATED")
 
-    # Simulate 15 days elapsed + 11 profitable closed shadow trades -> Stage 12 Human Sign-Off succeeds!
-    db = SessionLocal()
-    try:
-        sess = db.query(ShadowSession).filter_by(id=shadow_id).first()
+    # Use completed sessions after validation. Historical replays and partial sells are not round trips.
+    from strategy_lab.registry import inspect_shadow_gate_for_version
+
+    assert prom["shadow_session"]["track"] == "FORMAL_VALIDATION"
+    assert prom["shadow_session"]["stop_loss_pct"] == 0.08
+    with pytest.raises(ValueError, match="标的或周期"):
+        promote_version_to_shadow(ver_id, symbol="SPY")
+    with SessionLocal() as db:
+        sess = db.get(ShadowSession, shadow_id)
+        ver = db.get(StrategyVersion, ver_id)
         assert sess is not None
-        sess.created_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=16)
+        db.get(StrategyValidationReport, rep1["id"]).created_at = datetime(2025, 1, 1)
+        sess.created_at = datetime(2025, 1, 2)
         sess.current_equity = 106_500.0
         sess.peak_equity = 107_000.0
-        for k in range(11):
-            db.add(
-                ShadowTrade(
-                    session_id=sess.id,
-                    symbol="QQQ",
-                    action="SELL_EXIT",
-                    bar_label=f"2026-10-{10 + k:02d}",
-                    price=420.0,
-                    quantity=10.0,
-                    fee=1.0,
-                    notional=4200.0,
-                    pnl=590.0,
-                    pnl_pct=2.8,
-                    equity_after=100_000.0 + (k + 1) * 590.0,
-                    reason="Test shadow closed win",
-                )
-            )
+        # Fixed calendar, including the weekends and holidays in the elapsed period.
+        dates = pd.bdate_range("2025-02-03", "2025-03-07").difference(pd.to_datetime(["2025-02-17"]))
+        for k, day in enumerate(dates[:22]):
+            db.add(ShadowTrade(
+                session_id=sess.id, symbol="QQQ", action="SELL_EXIT" if k % 2 else "BUY",
+                bar_label=day.date().isoformat(), price=420.0, quantity=10.0, fee=1.0,
+                notional=4200.0, pnl=590.0 if k % 2 else None, pnl_pct=2.8 if k % 2 else None,
+                equity_after=100_000.0 + (k + 1) // 2 * 590.0, created_at=day.to_pydatetime() + timedelta(hours=22),
+            ))
         db.commit()
-    finally:
-        db.close()
+        assert inspect_shadow_gate_for_version(ver, db)["closed_trades"] == 11
+        first = db.query(ShadowTrade).filter_by(session_id=sess.id).order_by(ShadowTrade.id).first()
+        first.bar_label = "2024-12-31"
+        db.flush()
+        assert not inspect_shadow_gate_for_version(ver, db)["passed"]
+        db.rollback()
+        for sell in db.query(ShadowTrade).filter_by(session_id=sess.id, action="SELL_EXIT").all():
+            sell.action = "SELL_PARTIAL"
+        db.flush()
+        assert inspect_shadow_gate_for_version(ver, db)["closed_trades"] == 0
+        db.rollback()
+        ver.linked_shadow_session_id = None
+        assert not inspect_shadow_gate_for_version(ver, db)["passed"]
+        db.rollback()
 
     approved = approve_strategy_version_for_live(ver_id, approved_by="ChrisAdmin", approval_note="12阶全通准入")
     assert approved["lifecycle_state"] == "APPROVED_LIVE"
@@ -435,28 +446,16 @@ def test_live_bot_gate_append_only_archive_drift_autopause_and_signal_tier_separ
     set_kill_switch(active=False)
 
     # 4) Strategy Drift Auto-Pause + Shadow Obituary Preservation on soft delete
-    drift_ver = get_or_create_strategy_version("breakout_momentum", params={"breakout_period": 18, "exit_period": 9})
-    db = SessionLocal()
-    try:
-        v_row = db.query(StrategyVersion).filter_by(id=drift_ver["id"]).first()
-        v_row.lifecycle_state = "VALIDATED"
-        v_row.expected_metrics_json = json.dumps({"oos_return_pct": 14.0, "oos_max_dd_pct": 6.0})
-        db.commit()
-    finally:
-        db.close()
-
-    sh = create_shadow_session(
-        {
-            "symbol": "MSFT",
-            "strategy_id": "breakout_momentum",
-            "strategy_version_id": drift_ver["id"],
-            "max_allowed_dd_pct": 15.0,
-        }
-    )
+    drift_ver = run_12_stage_validation(
+        symbol="MSFT", bars=_make_cyclical_trend_bars(), strategy_id="rsi_reversion",
+        strategy_params={"rsi_period": 8, "oversold": 34, "overbought": 66},
+        stop_loss_pct=0.08, take_profit_pct=0.20,
+    )["version"]
+    sh = promote_version_to_shadow(drift_ver["id"], symbol="MSFT", max_allowed_dd_pct=15.0)["shadow_session"]
     bound_bot = create_trading_bot(
         {
             "name": "Drift-Bound Paper Bot",
-            "strategy_id": "breakout_momentum",
+            "strategy_id": "rsi_reversion",
             "strategy_version_id": drift_ver["id"],
             "symbols": ["MSFT"],
             "status": "RUNNING",
@@ -466,7 +465,7 @@ def test_live_bot_gate_append_only_archive_drift_autopause_and_signal_tier_separ
     try:
         s_row = db.query(ShadowSession).filter_by(id=sh["id"]).first()
         s_row.current_equity = 86_000.0
-        s_row.max_drawdown_pct = 14.0  # > expected 6% + 5% excess -> CRITICAL_AUTO_PAUSED!
+        s_row.max_drawdown_pct = 14.0  # Above the historical drawdown plus the permitted excess.
         db.commit()
     finally:
         db.close()
@@ -542,6 +541,12 @@ def test_strategy_lab_fastapi_endpoints_and_daily_report_6part_governance(monkey
     v_rep = r_ver.json()
     assert len(v_rep["stages"]) == 12
     assert v_rep["overall_status"] == "VALIDATED"
+    assert [g["status"] for g in v_rep["six_stage_summary"]] == ["PASS"] * 4 + ["PENDING"] * 2
+    assert v_rep["six_stage_summary"][0]["sub_stage_indices"] == [1, 2]
+    inputs = v_rep["stages"][0]["metrics"]["validation_inputs"]
+    assert inputs["code_hash"] == v_rep["version"]["code_hash"]
+    assert inputs["params_hash"] == v_rep["version"]["params_hash"]
+    assert len(inputs["bars_sha256"]) == 64
 
     # Verify Daily Research Report & HTML Email render all 6 required Strategy Governance items
     monkeypatch.setattr(
@@ -570,3 +575,50 @@ def test_strategy_lab_fastapi_endpoints_and_daily_report_6part_governance(monkey
         "策略继续研究 vs 淘汰建议",
     ):
         assert token in html, f"Missing {token!r} in Daily Report HTML email"
+
+def test_stale_evidence_is_excluded_everywhere_without_rewriting_history(monkeypatch):
+    from strategy_lab import registry
+    client = TestClient(app)
+    rep = run_12_stage_validation(
+        symbol="SPY", bars=_make_cyclical_trend_bars(), strategy_id="rsi_reversion",
+        strategy_params={"rsi_period": 8, "oversold": 34, "overbought": 66},
+        stop_loss_pct=0.08, take_profit_pct=0.20,
+    )
+    vid = rep["strategy_version_id"]
+    assert rep["version"]["can_emit_formal_signal"]
+    with SessionLocal() as db:
+        v = db.get(StrategyVersion, vid)
+        report = db.get(StrategyValidationReport, rep["id"])
+        with monkeypatch.context() as mp:
+            mp.setattr(registry, "compute_strategy_code_hash", lambda _: "new-rules")
+            assert not registry.validated_version(v)
+        v.params_json = '{"rsi_period": 7}'
+        assert not registry.validated_version(v)
+        db.rollback()
+        v.target_symbol = 'QQQ'
+        assert not registry.validated_version(v)
+        db.rollback()
+        stages = json.loads(report.stages_json)
+        stages[0]["metrics"].pop("validation_inputs")
+        report.stages_json = json.dumps(stages)
+        db.commit()
+    ov = client.get("/api/strategy-lab/overview").json()
+    entry = next(row for row in ov["leaderboard"] if row["id"] == vid)
+    assert entry["validation_stale"] and entry["lifecycle_state"] == "RESEARCH"
+    assert not entry["can_emit_formal_signal"] and not entry["can_trade_live"]
+    assert entry["expected_metrics"] is None and entry["validation_summary"] is None
+    assert not ov["triage"]["verified_active"]
+    assert not client.get("/api/strategy-lab/versions?lifecycle_state=VALIDATED").json()["items"]
+    for result in (client.get(f"/api/strategy-lab/validations/{rep['id']}").json(),
+                   client.get("/api/strategy-lab/validations").json()["items"][0]):
+        assert result["overall_status"] == "STALE" and not result["core_10_passed"]
+        assert not result["stages"] and result["oos_return_pct"] is None
+    with pytest.raises(ValueError, match="历史验证"):
+        promote_version_to_shadow(vid)
+    with pytest.raises(ValueError, match="禁止人工"):
+        approve_strategy_version_for_live(vid, approved_by="review")
+    with SessionLocal() as db:
+        assert db.get(StrategyValidationReport, rep["id"]).oos_return_pct == rep["oos_return_pct"]
+        assert db.get(StrategyVersion, vid).lifecycle_state == "VALIDATED"
+    other = get_or_create_strategy_version("rsi_reversion", params=rep["version"]["params"], target_symbol="QQQ")
+    assert other["id"] != vid and not other["can_emit_formal_signal"]

@@ -69,7 +69,7 @@ const DEFAULT_CORE_FACTORS = ["ret_20d", "volatility_20d", "cmf_20"] as const;
 const BUCKET_COLORS = ["#64748B", "#0EA5E9", "#8B5CF6", "#F59E0B", "#10B981"];
 
 const DEFAULT_METHODOLOGY_TIP =
-  "所有 20 个因子均与策略回测引擎同源，前向收益严格按次日开盘价起算并扣除真实交易成本，缺失值如实留空。同时输出方向对齐 Rank-IC、IC-IR、5 分位净值曲线、2 倍成本压力存活检验与因子间秩相关性热力图。";
+  "按次日开盘价比较各组表现。高低组差值未计入借券费、融资和召回风险。";
 
 const SELECT_CLS =
   "w-full min-w-[120px] rounded-control border border-lineStrong bg-panelSolid px-2.5 py-1.5 text-micro text-ink outline-none transition-colors focus:border-accent";
@@ -408,7 +408,7 @@ export function FactorResearchLabPanel({
                   <InfoTip text={methodologyTip} />
                 </span>
               }
-              description="检验 Rank-IC、IC-IR、五分位净值曲线、2 倍成本存活及因子相关性热力图。"
+              description="按当前股票池回看历史，可能遗漏退市和被剔除的股票。多因子相关性仅供探索。"
               aside={
                 <Button
                   variant="primary"
@@ -665,7 +665,7 @@ export function FactorResearchLabPanel({
                         <Th align="right">{evalRes.primary_horizon} 日 Rank-IC</Th>
                         <Th align="right">IC-IR / t 统计</Th>
                         <Th align="right">IC 胜率</Th>
-                        <Th align="right">多空分位差</Th>
+                        <Th align="right">高低组差值</Th>
                         <Th align="right">2x 成本净收益</Th>
                         <Th>评估结论</Th>
                       </tr>

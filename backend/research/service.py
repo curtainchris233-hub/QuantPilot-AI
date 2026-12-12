@@ -100,6 +100,11 @@ def _fmt_mcap(val: Any, currency: str) -> str:
     return f"{v:,.0f} {currency}"
 
 
+def checked_evidence_refs(content: str, available: set[str]) -> List[str]:
+    cited = list(dict.fromkeys(_EVIDENCE_REF_RE.findall(content)))
+    return cited if set(cited) <= available else []
+
+
 def _call_llm_synthesis(
     llm_cfg: Dict[str, Any],
     canonical: str,
@@ -117,6 +122,8 @@ def _call_llm_synthesis(
     timeout = float(llm_cfg.get("timeout_seconds") or 15.0)
 
     valid_ids = [e["id"] for e in evidences]
+    if not valid_ids:
+        return None, "error_fallback", "没有可引用的研究证据。"
     valid_set = set(valid_ids)
     prompt_facts = "\n".join(
         f"[{e['id']}] ({e['category']}) {e['fact']} (Source: {e['source']}, AsOf: {e['as_of']})"
@@ -205,9 +212,9 @@ def _call_llm_synthesis(
                 return None, "error_fallback", "LLM returned empty content"
             content = content.strip()
 
-        cited = [m for m in _EVIDENCE_REF_RE.findall(content) if m in valid_set]
-        # Preserve deduplicated order; if model omitted explicit tags, anchor to all provided evidences
-        dedup_refs = list(dict.fromkeys(cited)) if cited else list(valid_ids)
+        dedup_refs = checked_evidence_refs(content, valid_set)
+        if not dedup_refs:
+            return None, "error_fallback", "解读缺少有效引用或引用了不存在的证据，已保留原始研究材料。"
 
         return (
             {
@@ -623,6 +630,8 @@ def _build_research_brief(
     rsk_bd = (score_res.get("breakdown") or {}).get("risk") or {}
     dq = score_res.get("data_quality") or {}
 
+    fin_ccy = str(fund.get("financial_currency") or currency)
+
     # 2. Deterministic Evidence Chain [E1]..[E6] (AI-8)
     vix_level = dq.get("vix_level")
     vix_str = _fmt_num(vix_level, digits=2) if dq.get("vix_available") else "不可用"
@@ -639,6 +648,7 @@ def _build_research_brief(
                 f"{canonical} 最新价格 {price:.2f} {currency}（涨跌幅 {_fmt_num(quote.get('change_percent'), '%')}），"
                 f"20日涨跌幅 {_fmt_pct(indicators.get('return_20d'), signed=True)}，"
                 f"MA20={_fmt_num(indicators.get('ma20'))}，MA60={_fmt_num(indicators.get('ma60'))}，"
+                f"20日支撑位 {_fmt_num(indicators.get('support_20d'))}，"
                 f"RSI14={_fmt_num(indicators.get('rsi_14'), digits=1)}，"
                 f"归一化MACD柱={_fmt_pct(indicators.get('macd_hist_pct'), signed=True)}"
             ),
@@ -648,10 +658,12 @@ def _build_research_brief(
         {
             "id": "E2",
             "category": "Profitability & Cash Flow",
+            "observations": {"free_cash_flow": _finite(fund.get("free_cash_flow"))},
             "fact": (
                 f"毛利率 {_fmt_pct(fund.get('gross_margin'))}，"
                 f"营业利润率 {_fmt_pct(fund.get('operating_margin'))}，"
                 f"ROE {_fmt_pct(fund.get('roe'))}，"
+                f"自由现金流 {_fmt_num(fund.get('free_cash_flow'))} {fin_ccy}，"
                 f"自由现金流/营收 {_fmt_pct(fund.get('fcf_to_revenue'))}"
             ),
             "source": fund_src,
@@ -660,6 +672,7 @@ def _build_research_brief(
         {
             "id": "E3",
             "category": "Growth, Valuation & Digestion",
+            "observations": {"pe_ttm": _finite(resolved_pe_ttm), "peg_ratio": _finite(fund.get("peg_ratio"))},
             "fact": (
                 f"营收同比 {_fmt_pct(fund.get('revenue_growth_yoy'), signed=True)}，"
                 f"利润同比 {_fmt_pct(fund.get('earnings_growth_yoy'), signed=True)}，"
@@ -674,6 +687,7 @@ def _build_research_brief(
         {
             "id": "E4",
             "category": "Financial Health & Profile",
+            "observations": {"debt_to_equity": _finite(fund.get("debt_to_equity"))},
             "fact": (
                 f"行业 {fund.get('sector') or '未披露'} / {fund.get('industry') or '未披露'}，"
                 f"市值 {_fmt_mcap(resolved_market_cap, currency)}，"
@@ -725,6 +739,13 @@ def _build_research_brief(
         ),
         f"基本面证伪：后续季报导致投资价值评分跌破 {l2_min_inv:.0f} 分或营收/毛利率持续恶化。",
         f"风险越界证伪：波动率、最大回撤或 VIX 飙升导致风险评分达到或超过 L1 警戒线 {l1_max_risk:.0f} 分。",
+    ]
+
+    # The threshold is a rule; the references identify only the observations behind it.
+    falsification_conditions = [
+        f"{condition} {refs}" for condition, refs in zip(
+            falsification_conditions, ("[E1]", "[E2][E3][E6]", "[E5][E6]"), strict=True
+        )
     ]
 
     votes_summary = "；".join(
@@ -836,8 +857,8 @@ def _build_research_brief(
             "index": 10,
             "title": "核心投资逻辑证伪信号",
             "type": "falsification",
-            "content": " ".join(falsification_conditions) + " [E1][E5][E6]",
-            "evidence_refs": ["E1", "E5", "E6"],
+            "content": " ".join(falsification_conditions),
+            "evidence_refs": checked_evidence_refs(" ".join(falsification_conditions), {e["id"] for e in evidences}),
         },
     ]
 
@@ -905,7 +926,6 @@ def _build_research_brief(
     )
 
     is_crypto = market == "crypto" or fund.get("asset_class") == "crypto"
-    fin_ccy = str(fund.get("financial_currency") or currency)
     ret_20d = _finite(indicators.get("return_20d"))
     rs_60d = _finite(indicators.get("relative_strength_60d"))
     vol_60d = _finite(indicators.get("annual_volatility_60d"))

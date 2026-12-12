@@ -82,7 +82,7 @@ type Props = {
 
 const LIFECYCLE_META: Record<string, { label: string; tone: PillTone }> = {
   RESEARCH: { label: "研究候选 (禁实盘)", tone: "neutral" },
-  VALIDATED: { label: "前10阶已验真", tone: "accent" },
+  VALIDATED: { label: "历史检验通过", tone: "accent" },
   SHADOW_RUNNING: { label: "影子盘前向验证中", tone: "caution" },
   SHADOW_PASSED: { label: "影子盘达标待审", tone: "positive" },
   APPROVED_LIVE: { label: "已准入实盘", tone: "positive" },
@@ -105,7 +105,7 @@ const STAGE_LABEL: Record<string, string> = {
 };
 
 const TRIAGE_META: Record<string, { label: string; tone: PillTone }> = {
-  VERIFIED_ACTIVE: { label: "继续使用/跟踪", tone: "positive" },
+  VERIFIED_ACTIVE: { label: "跟踪观察", tone: "positive" },
   CONTINUE_RESEARCH: { label: "继续研究隔离", tone: "caution" },
   RETIRE_RECOMMENDED: { label: "建议淘汰/停用", tone: "negative" },
 };
@@ -290,7 +290,7 @@ export function StrategyResearchCenterPanel({
         tone: res.success ? "success" : "warn",
         title: `${cleanSym} 因果因子 IC / RankIC 检验完成`,
         description: res.success
-          ? `共发现 ${res.effective_count || 0} 个显著有效因子 · ${res.causality_audit?.reason_zh || ""}`
+          ? `初筛通过 ${res.effective_count ?? 0} 个因子 · ${res.causality_audit?.reason_zh || ""}`
           : res.reason || "样本不足",
       });
     } catch (e) {
@@ -360,7 +360,7 @@ export function StrategyResearchCenterPanel({
       await loadAll();
       toast({
         tone: report.core_10_passed ? "success" : "warn",
-        title: `12 阶可信验真完成 · ${report.overall_status}`,
+        title: report.core_10_passed ? "历史检验通过" : "未通过历史检验",
         description: report.recommendation_zh || `通过 ${report.passed_stages_count}/12 阶`,
       });
     } catch (e) {
@@ -537,11 +537,11 @@ export function StrategyResearchCenterPanel({
           title={
             <span className="flex flex-wrap items-center gap-2">
               <span>策略严选与防过拟合验证中心</span>
-              <Badge tone="accent">次日开盘价真实撮合</Badge>
+              <Badge tone="accent">次日开盘价模拟成交</Badge>
               <Pill tone="neutral">防过拟合硬门槛</Pill>
             </span>
           }
-          description="完整覆盖「1. 提出思路 → 2. 扣费回测 → 3. 未来行情模拟检验 → 4. 压力测试 → 5. 零资金影子盘 → 6. 授权与熔断」六步筛选，过滤只在历史里碰巧好看的策略。"
+          description="历史检验通过后仍需模拟交易考核。规则或参数变动后，旧结果仅供研究，不再用于正式提醒。"
           aside={
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -627,9 +627,9 @@ export function StrategyResearchCenterPanel({
         {counts ? (
           <div className="grid grid-cols-2 gap-px border-t border-line bg-line lg:grid-cols-5 [&>div]:bg-panel">
             <Metric
-              label="已验真策略 / 实盘准入"
+              label="历史通过 / 已审批"
               value={`${counts.verified_active} / ${counts.approved_live}`}
-              hint="仅已验真版本可发正式信号"
+              hint="历史通过不保证盈利"
             />
             <Metric
               label="继续研究候选池"
@@ -639,7 +639,7 @@ export function StrategyResearchCenterPanel({
             <Metric
               label="建议淘汰 / 已冻结"
               value={String(counts.retire_recommended)}
-              hint="过拟合、泄漏或回撤阵亡"
+              hint="过拟合、数据泄漏或回撤超限"
             />
             <Metric
               label="累计试验搜索次数 N"
@@ -685,7 +685,7 @@ export function StrategyResearchCenterPanel({
             {(
               [
                 ["ALL", "全部版本"],
-                ["VERIFIED_ACTIVE", "继续使用"],
+                ["VERIFIED_ACTIVE", "跟踪观察"],
                 ["CONTINUE_RESEARCH", "继续研究"],
                 ["RETIRE_RECOMMENDED", "建议淘汰"],
               ] as const
@@ -756,7 +756,7 @@ export function StrategyResearchCenterPanel({
                               </div>
                               <div className="num text-nano text-muted">
                                 {row.version_tag}
-                                {vs?.symbol ? ` · 验真标的 ${vs.symbol}` : ""}
+                                {vs?.symbol ? ` · 验证标的 ${vs.symbol}` : ""}
                                 {row.holdout_eval_count > 1 ? " · 保留集重复调用警告" : ""}
                               </div>
                               <div className="line-clamp-1 max-w-[280px] text-nano text-inkSoft" title={row.economic_rationale}>
@@ -765,7 +765,9 @@ export function StrategyResearchCenterPanel({
                             </div>
                           </Td>
                           <Td>
-                            <Pill tone={lc.tone}>{lc.label}</Pill>
+                            <Pill tone={row.validation_stale && row.lifecycle_state === "RESEARCH" ? "caution" : lc.tone}>
+                              {row.validation_stale && row.lifecycle_state === "RESEARCH" ? "需重新验证" : lc.label}
+                            </Pill>
                           </Td>
                           <Td>
                             <Pill tone={trMeta.tone}>{trMeta.label}</Pill>
@@ -774,7 +776,7 @@ export function StrategyResearchCenterPanel({
                             {vs ? fmtNumber(row.credibility_score, 1) : "—"}
                           </Td>
                           <Td className="num text-right font-semibold">
-                            {vs?.oos_sharpe != null ? fmtNumber(vs.oos_sharpe, 2) : "未验真"}
+                            {vs?.oos_sharpe != null ? fmtNumber(vs.oos_sharpe, 2) : "暂无结果"}
                           </Td>
                           <Td className="num text-right text-micro">
                             {vs ? (
@@ -818,7 +820,7 @@ export function StrategyResearchCenterPanel({
                                   查看报告
                                 </Button>
                               ) : null}
-                              {canAccessPrivate && row.lifecycle_state === "VALIDATED" ? (
+                              {canAccessPrivate && row.can_emit_formal_signal && row.lifecycle_state === "VALIDATED" ? (
                                 <Button
                                   size="sm"
                                   variant="secondary"
@@ -829,7 +831,7 @@ export function StrategyResearchCenterPanel({
                                   晋级影子盘
                                 </Button>
                               ) : null}
-                              {canAccessPrivate && row.lifecycle_state === "SHADOW_PASSED" ? (
+                              {canAccessPrivate && row.can_emit_formal_signal && (row.lifecycle_state === "SHADOW_PASSED" || (row.lifecycle_state === "SHADOW_RUNNING" && row.shadow_gate.passed)) ? (
                                 signingVersionId === row.id ? (
                                   <div className="flex items-center gap-1">
                                     <input
@@ -927,6 +929,8 @@ export function StrategyResearchCenterPanel({
                 </Button>
               }
             />
+          ) : activeReport.overall_status === "STALE" ? (
+            <Notice tone="warn" title="历史报告需重新验证">{activeReport.recommendation_zh}</Notice>
           ) : (
             <div className="space-y-3 p-4">
               <Notice
@@ -936,7 +940,7 @@ export function StrategyResearchCenterPanel({
                     ? "warn"
                     : "success"
                 }
-                title={`总评状态：${activeReport.overall_status}（底层通过 ${activeReport.passed_stages_count}/12 阶 · 累计多重检验次数 N=${activeReport.cumulative_trials_used}）`}
+                title={`${activeReport.symbol} · ${activeReport.core_10_passed ? "历史检验通过" : "未通过历史检验"}（通过 ${activeReport.passed_stages_count}/12 项）`}
               >
                 {activeReport.recommendation_zh}
               </Notice>
@@ -945,25 +949,25 @@ export function StrategyResearchCenterPanel({
               {activeReport.six_stage_summary && activeReport.six_stage_summary.length > 0 ? (
                 <div>
                   <div className="mb-1.5 text-micro font-semibold text-ink">
-                    六阶可信晋级主路线（点击下方可展开全部 12 项底层统计审计明细）
+                    分组检验结果
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {activeReport.six_stage_summary.map((grp) => {
                       const gTone = STAGE_TONE[grp.status] || "neutral";
                       return (
                         <div
-                          key={grp.group_num}
+                          key={grp.gate_index}
                           className="rounded-subcard border border-line bg-panelAlt/50 p-3"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-label font-semibold text-ink">
-                              第 {grp.group_num} 阶 · {grp.name_zh}
+                              第 {grp.gate_index} 阶 · {grp.name_zh}
                             </span>
                             <Pill tone={gTone}>{STAGE_LABEL[grp.status] || grp.status}</Pill>
                           </div>
-                          <p className="mt-1 text-micro leading-relaxed text-inkSoft">{grp.summary_zh}</p>
+                          <p className="mt-1 text-micro leading-relaxed text-inkSoft">通过 {grp.passed_sub_count}/{grp.total_sub_count} 项</p>
                           <div className="num mt-1 text-nano text-muted">
-                            对应底层阶段 S{grp.stage_nums.join(" / S")}
+                            对应检验 S{grp.sub_stage_indices.join(" / S")}
                           </div>
                         </div>
                       );
@@ -1201,7 +1205,7 @@ export function StrategyResearchCenterPanel({
                             </Td>
                             <Td>
                               {item.core_10_passed ? (
-                                <span className="text-nano text-up">前 10 阶全部达标，待影子盘考核</span>
+                                <span className="text-nano text-up">历史检验通过，待模拟考核</span>
                               ) : item.failed_stages.length > 0 ? (
                                 <div className="max-w-[260px] text-nano text-inkSoft">
                                   未过阶段:{" "}
@@ -1269,11 +1273,11 @@ export function StrategyResearchCenterPanel({
               icon={<FlaskConical className="h-4 w-4 text-accent" aria-hidden />}
               title={
                 <span className="flex flex-wrap items-center gap-2">
-                  <span>无尘因果因子库 (Alpha101 + Qlib PIT 算子) · NEXT_OPEN IC 审计</span>
+                  <span>单股因子探索</span>
                   <Badge tone="positive">前缀截断 0 泄漏</Badge>
                 </span>
               }
-              description="全部因子仅使用 t 及历史已闭合 K 线与时点数据；前向收益严格按 open[t+1] → open[t+1+H] 可成交口径计算 IC、RankIC、ICIR、Newey-West HAC t 统计量及扣费多空分层超额。"
+              description="比较因子与后续价格变化的关系。初筛结果仅供研究，不代表策略有效。"
               aside={
                 <Button
                   size="sm"
@@ -1290,7 +1294,7 @@ export function StrategyResearchCenterPanel({
             {!factorEval ? (
               <EmptyBlock
                 title="尚未运行当前标的因果因子 IC / RankIC 审计"
-                description="点击上方「运行 12 因子 IC 审计」，自动检验全部 12 个无尘因果因子的预测区分度、换手磨损与前缀截断零泄漏证明。"
+                description="使用已收盘行情，检查预测区分度、换手成本和未来数据泄漏。"
                 action={
                   <Button
                     size="sm"
@@ -1314,9 +1318,10 @@ export function StrategyResearchCenterPanel({
                 {factorEval.causality_audit ? (
                   <Notice
                     tone={factorEval.causality_audit.passed ? "success" : "danger"}
-                    title={`因果不变性证明 (${factorEval.symbol} · ${factorEval.market}) · 显著有效因子 ${factorEval.effective_count ?? 0}/${factorEval.factors.length}`}
+                    title={`未来数据检查 (${factorEval.symbol} · ${factorEval.market}) · 初筛通过 ${factorEval.effective_count ?? 0}/${factorEval.factors.length}`}
                   >
-                    {factorEval.causality_audit.reason_zh}（前向窗口 H={factorEval.horizon_bars ?? 5} 根 NEXT_OPEN · 单边成本 {factorEval.cost_bps ?? 10} bps）
+                    {factorEval.causality_audit.reason_zh}（观察 {factorEval.horizon_bars} 根，单边成本 {factorEval.cost_bps} 个基点）
+                    {factorEval.disclosures_zh?.join(" ")}
                   </Notice>
                 ) : null}
 
@@ -1327,7 +1332,7 @@ export function StrategyResearchCenterPanel({
                         <Th>类别</Th>
                         <Th className="text-right">RankIC / IC</Th>
                         <Th className="text-right">ICIR / HAC t</Th>
-                        <Th className="text-right">多空扣费年化</Th>
+                        <Th className="text-right">多空差值年化 / 校正后 p 值</Th>
                         <Th className="text-right">换手自相关</Th>
                         <Th>检验结论</Th>
                       </tr>
@@ -1362,13 +1367,17 @@ export function StrategyResearchCenterPanel({
                               {f.hac_t_stat != null ? fmtNumber(f.hac_t_stat, 2) : "—"}
                             </Td>
                             <Td className="num text-right text-micro">
-                              {f.top_bottom_net_ann_pct != null ? fmtPct(f.top_bottom_net_ann_pct) : "—"}
+                              {f.top_bottom_net_ann_pct != null ? fmtPct(f.top_bottom_net_ann_pct) : "—"} /{" "}
+                              {f.spread_p_bonferroni != null ? fmtNumber(f.spread_p_bonferroni, 4) : "—"}
                             </Td>
                             <Td className="num text-right text-micro">
                               {f.turnover_autocorr != null ? fmtNumber(f.turnover_autocorr, 2) : "—"}
                             </Td>
                             <Td>
-                              <Pill tone={vTone}>{f.verdict}</Pill>
+                              <Pill tone={vTone}>{{
+                                EFFECTIVE: "初筛通过", WEAK: "相关性弱", INVERTED: "反向相关",
+                                NOISE: "区分度不足", NOT_APPLICABLE: "不适用", INSUFFICIENT_SAMPLE: "样本不足",
+                              }[f.verdict]}</Pill>
                             </Td>
                           </tr>
                         );
@@ -1655,7 +1664,7 @@ export function StrategyResearchCenterPanel({
                         </Td>
                         <Td>
                           <div className="flex flex-wrap items-center gap-1">
-                            <Pill tone={stTone}>{ex.status}</Pill>
+                            <Pill tone={stTone}>{ex.status === "STALE" ? "需重新验证" : ex.status}</Pill>
                             {ex.failure_reasons?.length ? (
                               <span className="text-nano text-muted">
                                 {ex.failure_reasons.slice(0, 2).join(", ")}

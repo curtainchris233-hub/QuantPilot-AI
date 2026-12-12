@@ -432,7 +432,7 @@ def test_t12_t13_t14_backtest_applicability_gate_self_benchmark_visitor_trial_is
 
     # 4. 6-stage summary cleanly aggregates 12-stage checklist
     dummy_stages = [
-        {"index": i, "key": f"s{i}", "status": "PASS" if i <= 10 else "PENDING", "detail": "ok"}
+        {"stage_num": i, "key": f"s{i}", "status": "PASS" if i <= 10 else "PENDING", "detail": "ok"}
         for i in range(1, 13)
     ]
     six = build_6_stage_promotion_summary(dummy_stages)

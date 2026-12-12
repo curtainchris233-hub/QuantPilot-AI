@@ -17,6 +17,7 @@ Enforces institutional quantitative verification across all 12 required stages:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from datetime import datetime
@@ -212,7 +213,6 @@ def run_12_stage_validation(
     benchmark_bars: Optional[Sequence[Dict[str, Any]]] = None,
     benchmark_symbol: Optional[str] = None,
     strategy_cls_override: Optional[type[BaseStrategy]] = None,
-    allow_holdout_retest: bool = False,
     closed_bars_now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Execute the complete non-bypassable 12-Stage Credible Strategy Validation Pipeline.
@@ -474,7 +474,7 @@ def run_12_stage_validation(
         ver_row = db.query(StrategyVersion).filter_by(id=ver_info["id"]).first()
         if ver_row is not None:
             ver_row.holdout_eval_count = int(ver_row.holdout_eval_count or 0) + 1
-            if prev_sym_evals >= 1 and not allow_holdout_retest:
+            if prev_sym_evals >= 1:
                 holdout_contaminated = True
             db.commit()
         holdout_eval_num = prev_sym_evals + 1
@@ -902,11 +902,30 @@ def run_12_stage_validation(
     elif core_10_passed:
         overall_status = "VALIDATED"
         recommendation = "PROMOTE_TO_SHADOW"
-        rec_zh = "第 1–10 阶扣费样本外与统计验真全部通过！建议立即部署至实时影子盘累积 ≥14 天、≥10 笔前向验证。"
+        rec_zh = "历史检验已通过，仍需模拟交易验证。历史结果不保证未来收益。"
     else:
         overall_status = "REJECTED"
         recommendation = "CONTINUE_RESEARCH"
         rec_zh = f"未通过全部核心验证门槛（未过项：{', '.join(failure_reasons[:3])}），仅保留研究候选标记，禁止进入实盘。"
+
+    # Keep the exact input identity alongside the audit, without changing historical rows.
+    def digest_bars(series):
+        raw = json.dumps(list(series), sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    inputs = {
+        "code_hash": ver_info["code_hash"], "params_hash": ver_info["params_hash"],
+        "symbol": canon_sym, "bars_sha256": digest_bars(closed_bars),
+        "from": dates_seq[0], "through": dates_seq[-1],
+        "benchmark_symbol": benchmark_symbol,
+        "benchmark_sha256": digest_bars(benchmark_bars) if benchmark_bars else None,
+        "execution": {
+            "initial_capital": initial_capital, "commission_per_trade": commission_per_trade,
+            "slippage_pct": slippage_pct, "stop_loss_pct": stop_loss_pct,
+            "take_profit_pct": take_profit_pct, "cooldown_bars": cooldown_bars,
+        },
+    }
+    stages[0]["metrics"]["validation_inputs"] = inputs
 
     # Persist Experiment Trial + Validation Report + Update StrategyVersion
     exp_rec = record_experiment_trial(
@@ -927,7 +946,7 @@ def run_12_stage_validation(
         trade_count=combined_oos_trades,
         status="PASS" if core_10_passed else ("ELIMINATED" if recommendation == "RETIRE" else "FAIL"),
         failure_reasons=failure_reasons,
-        summary={"overall_status": overall_status, "recommendation": recommendation},
+        summary={"overall_status": overall_status, "recommendation": recommendation, "validation_inputs": inputs},
     )
 
     passed_count = sum(1 for st in stages if st["status"] == "PASS")
@@ -968,22 +987,19 @@ def run_12_stage_validation(
                 {
                     "oos_return_pct": round(ho_ret, 2),
                     "oos_sharpe": effective_oos_sharpe,
-                    "oos_max_dd_pct": ho_m.get("max_drawdown_pct") or bt_m.get("max_drawdown_pct") or 10.0,
-                    "win_rate_pct": ho_m.get("win_rate_pct") or bt_m.get("win_rate_pct"),
+                    "oos_max_dd_pct": ho_m.get("max_drawdown_pct"),
+                    "win_rate_pct": ho_m.get("win_rate_pct"),
                     "dsr_pct": dsr_pct,
                     "pbo": pbo_val,
                     "stress_2x_return_pct": round(stress_2x_ret, 2),
                 },
                 ensure_ascii=False,
             )
-            if holdout_contaminated:
-                ver_row.lifecycle_state = "RESEARCH"
-            elif core_10_passed and shadow_gate["passed"] and ver_row.lifecycle_state != "APPROVED_LIVE":
-                ver_row.lifecycle_state = "SHADOW_PASSED"
-            elif core_10_passed and ver_row.lifecycle_state == "RESEARCH":
-                ver_row.lifecycle_state = "VALIDATED"
-            elif not core_10_passed and ver_row.lifecycle_state not in ("RETIRED", "PAUSED_DRIFT"):
-                ver_row.lifecycle_state = "RESEARCH"
+            if ver_row.lifecycle_state not in ("RETIRED", "PAUSED_DRIFT"):
+                if overall_status in ("REJECTED", "HOLDOUT_CONTAMINATED"):
+                    ver_row.lifecycle_state = "RESEARCH"
+                else:
+                    ver_row.lifecycle_state = overall_status
 
         db.commit()
         db.refresh(report_row)

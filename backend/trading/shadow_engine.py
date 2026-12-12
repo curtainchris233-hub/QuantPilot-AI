@@ -135,15 +135,15 @@ def _serialize_session(session: ShadowSession, trades: List[ShadowTrade], includ
         try:
             from database import ensure_strategy_tables
             from models.strategy_registry import StrategyVersion
-            from strategy_lab.registry import FORMAL_SIGNAL_STATES
+            from strategy_lab.registry import is_forward_session, serialize_strategy_version
 
             ensure_strategy_tables()
             db_v = SessionLocal()
             try:
                 v_row = db_v.query(StrategyVersion).filter_by(id=int(ver_id)).first()
                 if v_row is not None:
-                    ver_state = str(v_row.lifecycle_state or "RESEARCH")
-                    if ver_state in FORMAL_SIGNAL_STATES:
+                    ver_state = serialize_strategy_version(v_row)["lifecycle_state"]
+                    if is_forward_session(v_row, session):
                         track = "FORMAL_VALIDATION"
             finally:
                 db_v.close()
@@ -541,6 +541,16 @@ def step_shadow_session(
         sig_high_p = float(decision_bar["high"])
         # Trades are stamped with the bar they actually filled on (the execution bar).
         bar_label = exec_label
+        if sess.strategy_version_id:
+            from models.strategy_registry import StrategyVersion
+            from strategy_lab.registry import forward_fill_time
+
+            version = db.get(StrategyVersion, sess.strategy_version_id)
+            if version is not None and version.linked_shadow_session_id == sess.id:
+                fill_time = forward_fill_time(sess, bar_label)
+                if fill_time is None or not sess.created_at <= fill_time <= _utcnow_naive():
+                    return {"stepped": False, "reason": "等待会话创建后的有效行情。",
+                            "session": _serialize_session(sess, trades, include_trades=True)}
         # Valuation marks to the latest closed bar close (known at end of that bar).
         close_p = exec_close_p
 

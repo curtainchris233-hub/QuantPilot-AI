@@ -711,7 +711,7 @@ function ResearchWorkbenchInner({
                             </ul>
                           </div>
                           <div className="rounded-control border border-negative/30 bg-panelSolid p-2.5">
-                            <div className="mb-1.5 text-micro font-semibold text-negative">反方魔鬼代言人质询</div>
+                            <div className="mb-1.5 text-micro font-semibold text-negative">反方观点与证据缺口</div>
                             <ul className="space-y-1.5 text-micro text-inkSoft">
                               {stressTest.devils_advocate.map((d, i) => (
                                 <li key={i}>
@@ -721,7 +721,10 @@ function ResearchWorkbenchInner({
                                   >
                                     {d.category}
                                   </Badge>
-                                  {d.challenge}
+                                  {d.challenge}{" "}
+                                  <span className="text-muted">
+                                    {d.evidence_note ?? d.evidence_refs.filter((ref) => !d.challenge.includes(`[${ref}]`)).map((ref) => `[${ref}]`).join(" ")}
+                                  </span>
                                 </li>
                               ))}
                             </ul>
@@ -739,7 +742,7 @@ function ResearchWorkbenchInner({
                                   <span className="text-micro font-semibold text-ink">{pm.title}</span>
                                   <Badge tone="neutral">{pm.probability_tier}</Badge>
                                 </div>
-                                <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path}</p>
+                                <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path} {pm.evidence_note}</p>
                                 <div className="mt-1.5 border-t border-line pt-1 text-caution">
                                   <strong>早期预警：</strong>
                                   {pm.early_warning_trigger}
@@ -1095,7 +1098,7 @@ function ResearchWorkbenchInner({
                         </ul>
                       </div>
                       <div className="rounded-control border border-negative/30 bg-panelSolid p-2.5">
-                        <div className="mb-1.5 text-micro font-semibold text-negative">反方魔鬼代言人质询</div>
+                        <div className="mb-1.5 text-micro font-semibold text-negative">反方观点与证据缺口</div>
                         <ul className="space-y-1.5 text-micro text-inkSoft">
                           {stressTest.devils_advocate.map((d, i) => (
                             <li key={i}>
@@ -1105,7 +1108,10 @@ function ResearchWorkbenchInner({
                               >
                                 {d.category}
                               </Badge>
-                              {d.challenge}
+                              {d.challenge}{" "}
+                                  <span className="text-muted">
+                                    {d.evidence_note ?? d.evidence_refs.filter((ref) => !d.challenge.includes(`[${ref}]`)).map((ref) => `[${ref}]`).join(" ")}
+                                  </span>
                             </li>
                           ))}
                         </ul>
@@ -1123,7 +1129,7 @@ function ResearchWorkbenchInner({
                               <span className="text-micro font-semibold text-ink">{pm.title}</span>
                               <Badge tone="neutral">{pm.probability_tier}</Badge>
                             </div>
-                            <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path}</p>
+                            <p className="mt-1 leading-relaxed text-inkSoft">{pm.failure_path} {pm.evidence_note}</p>
                             <div className="mt-1.5 border-t border-line pt-1 text-caution">
                               <strong>早期预警：</strong>
                               {pm.early_warning_trigger}

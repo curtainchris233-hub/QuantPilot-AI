@@ -554,6 +554,12 @@ def _compute_forward_next_open_returns(df: pd.DataFrame, horizon: int) -> pd.Ser
     return (exit_open / entry_open.replace(0.0, np.nan)) - 1.0
 
 
+PANEL_LIMITS = [
+    "按当前股票池回看历史，未还原各期成分，存在幸存者偏差。",
+    "相关性仅用于探索，未校正同时检验多个因子的影响。",
+]
+
+
 def evaluate_factor_ic_suite(
     symbol: str,
     bars: Sequence[Mapping[str, Any]],
@@ -686,6 +692,13 @@ def evaluate_factor_ic_suite(
             }
         )
 
+    # Bonferroni across all applicable hypotheses, including those lacking enough observations.
+    tests = sum(1 for row in rows if row["applicable_to_market"])
+    for row in rows:
+        p = row.get("p_value")
+        row["spread_p_bonferroni"] = (
+            min(1.0, float(p) * tests) if row["applicable_to_market"] and p is not None and math.isfinite(p) else None
+        )
     rows.sort(
         key=lambda r: (
             1 if r["applicable_to_market"] else 0,
@@ -700,6 +713,11 @@ def evaluate_factor_ic_suite(
         "bars_evaluated": n,
         "horizon_bars": horizon,
         "cost_bps": cost_bps,
+        "research_only": True,
+        "disclosures_zh": [
+            "多空差值仅扣换手成本，不含借券、融资或召回影响，不能视为可交易净收益。",
+            "筛选仅供探索，多重检验校正只针对多空差值，不适用于相关性。",
+        ],
         "causality_audit": causality,
         "effective_count": sum(1 for r in rows if r["verdict"] == "EFFECTIVE"),
         "factors": rows,
@@ -774,7 +792,7 @@ def _evaluate_cross_sectional_panel_factors_pandas(
         arr_ic = np.asarray(daily_rics, dtype=np.float64)
         mean_ic = float(np.mean(arr_ic))
         sd_ic = float(np.std(arr_ic, ddof=1))
-        icir = (mean_ic / sd_ic) * math.sqrt(252.0 / max(1, horizon)) if sd_ic > 1e-9 else 0.0
+        icir = (mean_ic / sd_ic) * math.sqrt(252.0 / max(1, horizon)) if sd_ic > 1e-9 else None
         results.append(
             {
                 "factor_id": fid,
@@ -782,7 +800,7 @@ def _evaluate_cross_sectional_panel_factors_pandas(
                 "category": meta["category"],
                 "cs_days": len(daily_rics),
                 "mean_cs_rank_ic": round(mean_ic, 4),
-                "cs_icir": round(icir, 3),
+                "cs_icir": round(icir, 3) if icir is not None else None,
                 "positive_ic_days_pct": round(float(np.mean(arr_ic > 0.0) * 100.0), 1),
             }
         )
@@ -791,6 +809,8 @@ def _evaluate_cross_sectional_panel_factors_pandas(
     return {
         "success": True,
         "engine": "pandas",
+        "research_only": True,
+        "disclosures_zh": PANEL_LIMITS,
         "symbols": list(fac_Frames.keys()),
         "symbols_count": len(fac_Frames),
         "horizon_bars": horizon,
@@ -1408,7 +1428,7 @@ def evaluate_cross_sectional_panel_factors(
         arr_ic = np.asarray(daily_rics, dtype=np.float64)
         mean_ic = float(np.mean(arr_ic))
         sd_ic = float(np.std(arr_ic, ddof=1))
-        icir = (mean_ic / sd_ic) * math.sqrt(252.0 / max(1, h)) if sd_ic > 1e-9 else 0.0
+        icir = (mean_ic / sd_ic) * math.sqrt(252.0 / max(1, h)) if sd_ic > 1e-9 else None
         results.append(
             {
                 "factor_id": fid,
@@ -1416,7 +1436,7 @@ def evaluate_cross_sectional_panel_factors(
                 "category": meta["category"],
                 "cs_days": len(daily_rics),
                 "mean_cs_rank_ic": round(mean_ic, 4),
-                "cs_icir": round(icir, 3),
+                "cs_icir": round(icir, 3) if icir is not None else None,
                 "positive_ic_days_pct": round(float(np.mean(arr_ic > 0.0) * 100.0), 1),
             }
         )
@@ -1428,6 +1448,8 @@ def evaluate_cross_sectional_panel_factors(
     return {
         "success": True,
         "engine": "polars",
+        "research_only": True,
+        "disclosures_zh": PANEL_LIMITS,
         "symbols": valid_symbols,
         "symbols_count": len(valid_symbols),
         "horizon_bars": horizon,

@@ -27,7 +27,6 @@ def run_8_family_benchmark_arena(
     equity_fallback_bars: Optional[Sequence[Mapping[str, Any]]] = None,
     interval: str = "1d",
     initial_capital: float = 100000.0,
-    allow_holdout_retest: bool = True,
 ) -> Dict[str, Any]:
     """Run all 8 canonical strategy families through the frozen 12-stage verifier and rank honestly."""
     ident = resolve_symbol_identity(symbol)
@@ -95,7 +94,6 @@ def run_8_family_benchmark_arena(
             strategy_params=dict(spec.get("default_params") or {}),
             interval=interval,
             initial_capital=initial_capital,
-            allow_holdout_retest=allow_holdout_retest,
         )
         failed_stages = [
             {

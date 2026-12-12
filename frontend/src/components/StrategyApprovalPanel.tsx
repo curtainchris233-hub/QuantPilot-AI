@@ -83,19 +83,16 @@ export default function StrategyApprovalPanel({
         fetchStrategyLabOverview().catch(() => null),
       ]);
       setApprovals(appRes.items || []);
-      const versions = (labRes?.leaderboard || []).filter((v) =>
-        ["APPROVED_LIVE", "SHADOW_PASSED", "VALIDATED"].includes(v.lifecycle_state),
+      const versions = (labRes?.leaderboard || []).filter(
+        (v) => v.can_trade_live && v.lifecycle_state === "APPROVED_LIVE",
       );
       setEligibleVersions(versions);
       setForm((prev) => ({
         ...prev,
         strategy_version_id:
-          prev.strategy_version_id ||
-          (versions.find((v) => v.lifecycle_state === "APPROVED_LIVE")?.id
-            ? String(versions.find((v) => v.lifecycle_state === "APPROVED_LIVE")!.id)
-            : versions[0]
-              ? String(versions[0].id)
-              : ""),
+          versions.some((v) => String(v.id) === prev.strategy_version_id)
+            ? prev.strategy_version_id
+            : String(versions[0]?.id ?? ""),
         account_id: prev.account_id || (accounts[0] ? String(accounts[0].id) : ""),
       }));
     } catch (e) {
@@ -253,13 +250,13 @@ export default function StrategyApprovalPanel({
           className="mx-3 mb-3 space-y-3 rounded-control border border-accent/35 bg-panelAlt p-3"
         >
           <Notice tone="info">
-            仅生命周期为 <code>APPROVED_LIVE</code>（已完成 12 阶段验真 + 影子盘考核 + 人工审批）的策略版本可签发实盘授权；若选择未达标版本，后端闸门将直接拦截。
+            只有通过历史检验、模拟考核和人工审批的版本才能申请授权。
           </Notice>
 
           <div className="grid gap-3 md:grid-cols-3">
             <div>
               <label className="mb-1 block text-micro font-medium text-inkSoft">
-                已验真策略版本 ID
+                已审批的策略版本
               </label>
               {eligibleVersions.length > 0 ? (
                 <select
