@@ -1,10 +1,28 @@
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  protocol,
+  safeStorage,
+  screen,
+  session,
+  shell,
+} from "electron";
 import { CloudTokenStore } from "./cloudTokenStore";
-import { registerDesktopIpcHandlers } from "./ipcHandlers";
+import {
+  buildApplicationMenuTemplate,
+  forwardMenuActionToWindow,
+  registerDesktopIpcHandlers,
+  type DesktopMenuActionPayload,
+} from "./ipcHandlers";
 import { DesktopLifecycleController } from "./lifecycle";
 import {
-  allocateSidecarPorts,
+  LOOPBACK_HOST,
+  allocateLoopbackPort,
   loadBuildMetadata,
   mintLocalSessionToken,
   resolveUserDataLayout,
@@ -12,22 +30,40 @@ import {
   type UserDataLayout,
 } from "./runtimeConfig";
 import {
+  APP_PROTOCOL_SCHEME,
+  PRIVILEGED_APP_SCHEME,
+  attachDesktopCspHeaders,
+  attachLocalApiHeaderInjection,
   attachWindowSecurityGuards,
+  buildDesktopCspHeader,
+  createAppProtocolHandler,
   createHardenedWebPreferences,
   validateSecondaryChartRequest,
 } from "./securityPolicy";
 import { SidecarManager } from "./sidecarManager";
 import {
+  MAX_SECONDARY_CHART_WINDOWS,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
-  WindowStateStore,
+  SECONDARY_WINDOW_RESTORE_STAGGER_MS,
+  WORKSPACE_STATE_V2_FILENAME,
+  WorkspaceStateStore,
   computeSecondaryWindowBounds,
+  recoverDetachedWindowStates,
   recoverVisibleWindowBounds,
+  sanitizeWorkspaceRoute,
+  type PersistedSecondaryWindowState,
   type RecoveredWindowBounds,
   type WindowStateSnapshot,
+  type WorkspaceStateV2,
 } from "./windowState";
 
-const MAX_SECONDARY_CHART_WINDOWS = 6;
+// ===========================================================================
+// Privileged Custom Scheme Registration (MUST execute synchronously before app.whenReady())
+// ===========================================================================
+protocol.registerSchemesAsPrivileged([PRIVILEGED_APP_SCHEME]);
+
+const WORKSPACE_SAVE_DEBOUNCE_MS = 300;
 
 interface SecondaryWindowRecord {
   readonly windowKey: string;
@@ -39,8 +75,9 @@ interface SecondaryWindowRecord {
 let primaryWindow: BrowserWindow | null = null;
 let sidecarManager: SidecarManager | null = null;
 let lifecycleController: DesktopLifecycleController | null = null;
-let windowStateStore: WindowStateStore | null = null;
+let workspaceStateStore: WorkspaceStateStore | null = null;
 let lastRecoveredBounds: RecoveredWindowBounds | null = null;
+let workspaceSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const secondaryWindows = new Map<string, SecondaryWindowRecord>();
 
 function resolvePreloadPath(): string {
@@ -56,40 +93,131 @@ function focusPrimaryWindow(): void {
   primaryWindow.focus();
 }
 
-function persistPrimaryWindowState(): void {
-  if (!windowStateStore || !primaryWindow || primaryWindow.isDestroyed()) return;
+function extractCurrentRoute(win: BrowserWindow, uiOrigin: string): string | undefined {
+  try {
+    const rawUrl = win.webContents.getURL();
+    if (!rawUrl || !rawUrl.startsWith(uiOrigin)) return undefined;
+    const parsed = new URL(rawUrl);
+    return sanitizeWorkspaceRoute(`${parsed.pathname}${parsed.search}`);
+  } catch {
+    return undefined;
+  }
+}
+
+function collectDetachedWindowStates(): PersistedSecondaryWindowState[] {
+  const result: PersistedSecondaryWindowState[] = [];
+  for (const entry of secondaryWindows.values()) {
+    if (result.length >= MAX_SECONDARY_CHART_WINDOWS) break;
+    if (entry.browserWindow.isDestroyed()) continue;
+    const bounds = entry.browserWindow.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    result.push({
+      windowKey: entry.windowKey,
+      symbol: entry.symbol,
+      interval: entry.interval,
+      bounds,
+      displayId: display.id,
+    });
+  }
+  return result;
+}
+
+function persistWorkspaceStateNow(): void {
+  if (workspaceSaveTimer) {
+    clearTimeout(workspaceSaveTimer);
+    workspaceSaveTimer = null;
+  }
+  if (!workspaceStateStore || !primaryWindow || primaryWindow.isDestroyed()) return;
   const bounds = primaryWindow.getBounds();
   const display = screen.getDisplayMatching(bounds);
-  windowStateStore.save({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-    isMaximized: primaryWindow.isMaximized(),
-    isFullScreen: primaryWindow.isFullScreen(),
-    displayId: display.id,
+  const currentRoute = sidecarManager ? extractCurrentRoute(primaryWindow, sidecarManager.uiOrigin) : undefined;
+  workspaceStateStore.save({
+    primaryWindow: {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      isMaximized: primaryWindow.isMaximized(),
+      isFullScreen: primaryWindow.isFullScreen(),
+      displayId: display.id,
+      ...(currentRoute ? { route: currentRoute } : {}),
+    },
+    detachedWindows: collectDetachedWindowStates(),
   });
 }
 
-function ensurePrimaryWindowVisibleOnDisplays(): void {
-  if (!primaryWindow || primaryWindow.isDestroyed()) return;
-  const current = primaryWindow.getBounds();
-  const recovered = recoverVisibleWindowBounds(
-    {
-      ...current,
-      isMaximized: primaryWindow.isMaximized(),
-      isFullScreen: primaryWindow.isFullScreen(),
-    },
-    screen,
-  );
-  lastRecoveredBounds = recovered;
-  if (recovered.wasRecoveredFromOffscreen) {
-    primaryWindow.setBounds({
-      x: recovered.x,
-      y: recovered.y,
-      width: recovered.width,
-      height: recovered.height,
-    });
+function scheduleWorkspaceStateSave(): void {
+  if (workspaceSaveTimer) {
+    clearTimeout(workspaceSaveTimer);
+  }
+  workspaceSaveTimer = setTimeout(() => {
+    workspaceSaveTimer = null;
+    persistWorkspaceStateNow();
+  }, WORKSPACE_SAVE_DEBOUNCE_MS);
+}
+
+function ensureAllWindowsVisibleOnDisplays(): void {
+  if (primaryWindow && !primaryWindow.isDestroyed()) {
+    const current = primaryWindow.getBounds();
+    const recovered = recoverVisibleWindowBounds(
+      {
+        ...current,
+        isMaximized: primaryWindow.isMaximized(),
+        isFullScreen: primaryWindow.isFullScreen(),
+      },
+      screen,
+    );
+    lastRecoveredBounds = recovered;
+    if (recovered.wasRecoveredFromOffscreen) {
+      primaryWindow.setBounds({
+        x: recovered.x,
+        y: recovered.y,
+        width: recovered.width,
+        height: recovered.height,
+      });
+    }
+  }
+
+  for (const entry of secondaryWindows.values()) {
+    if (entry.browserWindow.isDestroyed()) continue;
+    const current = entry.browserWindow.getBounds();
+    const recovered = recoverVisibleWindowBounds(
+      {
+        ...current,
+        isMaximized: entry.browserWindow.isMaximized(),
+        isFullScreen: entry.browserWindow.isFullScreen(),
+      },
+      screen,
+      800,
+      560,
+    );
+    if (recovered.wasRecoveredFromOffscreen) {
+      entry.browserWindow.setBounds({
+        x: recovered.x,
+        y: recovered.y,
+        width: recovered.width,
+        height: recovered.height,
+      });
+    }
+  }
+}
+
+function closeAllSecondaryChartWindows(): void {
+  for (const entry of Array.from(secondaryWindows.values())) {
+    if (!entry.browserWindow.isDestroyed()) {
+      entry.browserWindow.close();
+    }
+  }
+}
+
+function dispatchMenuActionToActiveWindow(payload: DesktopMenuActionPayload): void {
+  if (!sidecarManager) return;
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && forwardMenuActionToWindow(focused, sidecarManager.uiOrigin, payload)) {
+    return;
+  }
+  if (primaryWindow && !primaryWindow.isDestroyed()) {
+    forwardMenuActionToWindow(primaryWindow, sidecarManager.uiOrigin, payload);
   }
 }
 
@@ -129,6 +257,7 @@ function getWindowStateSnapshot(): WindowStateSnapshot {
     },
     secondaryWindows: secondaryList,
     displayCount: Math.max(1, allDisplays.length),
+    maxSecondaryWindows: MAX_SECONDARY_CHART_WINDOWS,
   };
 }
 
@@ -136,6 +265,7 @@ async function openSecondaryChartWindow(
   uiOrigin: string,
   symbol: string,
   interval: string,
+  initialBounds?: { x: number; y: number; width: number; height: number },
 ): Promise<{
   ok: boolean;
   reused: boolean;
@@ -172,7 +302,7 @@ async function openSecondaryChartWindow(
     primaryWindow && !primaryWindow.isDestroyed()
       ? screen.getDisplayMatching(primaryWindow.getBounds())
       : screen.getPrimaryDisplay();
-  const bounds = computeSecondaryWindowBounds(baseDisplay.workArea, secondaryWindows.size);
+  const bounds = initialBounds ?? computeSecondaryWindowBounds(baseDisplay.workArea, secondaryWindows.size);
 
   const chartWin = new BrowserWindow({
     x: bounds.x,
@@ -183,9 +313,11 @@ async function openSecondaryChartWindow(
     minHeight: 560,
     title: `QuantPilot AI — ${validated.symbol} (${validated.interval})`,
     show: false,
-    backgroundColor: "#0c1220",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0f17" : "#f5f5f7",
     autoHideMenuBar: true,
-    webPreferences: createHardenedWebPreferences(resolvePreloadPath()),
+    webPreferences: createHardenedWebPreferences(resolvePreloadPath(), {
+      backgroundThrottling: false,
+    }),
   });
 
   attachWindowSecurityGuards(chartWin, uiOrigin, shell);
@@ -202,11 +334,15 @@ async function openSecondaryChartWindow(
       chartWin.show();
     }
   });
+  chartWin.on("resize", () => scheduleWorkspaceStateSave());
+  chartWin.on("move", () => scheduleWorkspaceStateSave());
   chartWin.on("closed", () => {
     secondaryWindows.delete(validated.windowKey);
+    persistWorkspaceStateNow();
   });
 
   await chartWin.loadURL(targetUrl);
+  persistWorkspaceStateNow();
   return {
     ok: true,
     reused: false,
@@ -220,10 +356,9 @@ async function openSecondaryChartWindow(
 async function createPrimaryWindow(
   uiOrigin: string,
   buildMetadata: BuildMetadata,
-  store: WindowStateStore,
+  savedWorkspace: WorkspaceStateV2 | null,
 ): Promise<BrowserWindow> {
-  const saved = store.load();
-  const recovered = recoverVisibleWindowBounds(saved, screen);
+  const recovered = recoverVisibleWindowBounds(savedWorkspace?.primaryWindow, screen);
   lastRecoveredBounds = recovered;
 
   const titleSuffix =
@@ -240,8 +375,8 @@ async function createPrimaryWindow(
     minHeight: MIN_WINDOW_HEIGHT,
     title: `${buildMetadata.product_name} v${buildMetadata.version}${titleSuffix}`,
     show: false,
-    backgroundColor: "#0c1220",
-    autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0f17" : "#f5f5f7",
+    autoHideMenuBar: process.platform !== "darwin",
     webPreferences: createHardenedWebPreferences(resolvePreloadPath()),
   });
 
@@ -255,15 +390,35 @@ async function createPrimaryWindow(
     win.show();
   });
 
-  win.on("resize", () => persistPrimaryWindowState());
-  win.on("move", () => persistPrimaryWindowState());
-  win.on("close", () => persistPrimaryWindowState());
+  win.on("resize", () => scheduleWorkspaceStateSave());
+  win.on("move", () => scheduleWorkspaceStateSave());
+  win.on("close", () => persistWorkspaceStateNow());
   win.on("closed", () => {
     primaryWindow = null;
   });
 
-  await win.loadURL(uiOrigin);
+  const safeInitialRoute = sanitizeWorkspaceRoute(savedWorkspace?.primaryWindow?.route);
+  const initialUrl = safeInitialRoute && safeInitialRoute !== "/" ? `${uiOrigin}${safeInitialRoute}` : uiOrigin;
+  await win.loadURL(initialUrl);
   return win;
+}
+
+function restoreSecondaryWindowsStaggered(uiOrigin: string, savedWorkspace: WorkspaceStateV2 | null): void {
+  const recoveredList = recoverDetachedWindowStates(savedWorkspace?.detachedWindows, screen);
+  recoveredList.forEach((entry, idx) => {
+    const delayMs = (idx + 1) * SECONDARY_WINDOW_RESTORE_STAGGER_MS;
+    setTimeout(() => {
+      if (!primaryWindow || primaryWindow.isDestroyed()) return;
+      void openSecondaryChartWindow(uiOrigin, entry.symbol, entry.interval, {
+        x: entry.recoveredBounds.x,
+        y: entry.recoveredBounds.y,
+        width: entry.recoveredBounds.width,
+        height: entry.recoveredBounds.height,
+      }).catch(() => {
+        // Never allow secondary chart window restore failure to disrupt primary workstation
+      });
+    }, delayMs);
+  });
 }
 
 async function bootstrapDesktopWorkstation(): Promise<void> {
@@ -271,27 +426,67 @@ async function bootstrapDesktopWorkstation(): Promise<void> {
   const buildMetadata = loadBuildMetadata(appRoot);
   const userDataLayout: UserDataLayout = resolveUserDataLayout(app.getPath("userData"), process.env);
   const localSessionToken = mintLocalSessionToken(32);
-  const ports = await allocateSidecarPorts();
+  const pythonPort = await allocateLoopbackPort(LOOPBACK_HOST);
 
-  windowStateStore = new WindowStateStore(userDataLayout.windowStateFile);
+  const workspaceStateV2Path = path.join(userDataLayout.stateDir, WORKSPACE_STATE_V2_FILENAME);
+  workspaceStateStore = new WorkspaceStateStore(workspaceStateV2Path, userDataLayout.windowStateFile);
   const cloudTokenStore = new CloudTokenStore(userDataLayout.cloudTokenFile, safeStorage);
 
   const electronProcess = process as NodeJS.Process & { resourcesPath?: string };
+  const frontendUrlOverride = (process.env.QP_DESKTOP_FRONTEND_URL || "").trim() || null;
+
   sidecarManager = new SidecarManager({
     appRoot,
     resourcesPath: electronProcess.resourcesPath || path.join(appRoot, "resources"),
     isPackaged: app.isPackaged,
-    pythonPort: ports.pythonPort,
-    uiPort: ports.uiPort,
+    pythonPort,
     localSessionToken,
     userDataLayout,
+    frontendUrlOverride,
   });
+
+  sidecarManager.verifyFrontendAssetsReady();
+  if (sidecarManager.uiMode === "vite_app_protocol" && sidecarManager.frontendDistDir) {
+    const cspHeader = buildDesktopCspHeader({
+      uiOrigin: sidecarManager.uiOrigin,
+      backendPort: pythonPort,
+      isDev: !app.isPackaged,
+    });
+    protocol.handle(
+      APP_PROTOCOL_SCHEME,
+      createAppProtocolHandler(sidecarManager.frontendDistDir, { cspHeader }),
+    );
+  }
+
+  // Transparent main-process X-QuantPilot-Local-Token injection & strict CSP enforcement
+  attachLocalApiHeaderInjection(session.defaultSession, {
+    backendPort: pythonPort,
+    localSessionToken,
+    uiOrigin: sidecarManager.uiOrigin,
+  });
+  attachDesktopCspHeaders(session.defaultSession, {
+    uiOrigin: sidecarManager.uiOrigin,
+    backendPort: pythonPort,
+    isDev: sidecarManager.uiMode === "dev_server",
+  });
+
+  // Native macOS/cross-platform application menu forwarding accelerators cleanly via IPC
+  const appMenuTemplate = buildApplicationMenuTemplate({
+    platform: process.platform,
+    productName: buildMetadata.product_name,
+    isPackaged: app.isPackaged,
+    dispatchAction: (payload) => dispatchMenuActionToActiveWindow(payload),
+    onRecoverWindows: () => ensureAllWindowsVisibleOnDisplays(),
+    onFocusPrimaryWindow: () => focusPrimaryWindow(),
+    onCloseSecondaryWindows: () => closeAllSecondaryChartWindows(),
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate));
 
   lifecycleController = new DesktopLifecycleController({
     listActiveLocalJobs: () => sidecarManager!.listActiveLocalJobs(),
     cancelActiveLocalJobs: (jobIds) => sidecarManager!.cancelActiveLocalJobs(jobIds),
     abortPendingRequests: () => sidecarManager?.abortPendingRequests(),
-    persistWindowState: () => persistPrimaryWindowState(),
+    persistWindowState: () => persistWorkspaceStateNow(),
     stopAllChildren: () => sidecarManager!.stopAllChildren(),
     confirmQuitWithActiveJobs: async (jobs) => {
       const boxOpts = {
@@ -319,12 +514,15 @@ async function bootstrapDesktopWorkstation(): Promise<void> {
     ipcMain,
     dialog,
     uiOrigin: sidecarManager.uiOrigin,
+    pythonOrigin: sidecarManager.pythonOrigin,
+    uiMode: sidecarManager.uiMode,
     isPackaged: app.isPackaged,
     appVersion: app.getVersion() || buildMetadata.version,
     buildMetadata,
     userDataLayout,
     localSessionToken,
     cloudTokenStore,
+    workspaceStateStore,
     isBackendReady: () => Boolean(sidecarManager?.isBackendReady()),
     getWindowStateSnapshot,
     openSecondaryChartWindow: (symbol, interval) =>
@@ -333,10 +531,13 @@ async function bootstrapDesktopWorkstation(): Promise<void> {
   });
 
   await sidecarManager.startAll();
-  primaryWindow = await createPrimaryWindow(sidecarManager.uiOrigin, buildMetadata, windowStateStore);
 
-  screen.on("display-removed", () => ensurePrimaryWindowVisibleOnDisplays());
-  screen.on("display-metrics-changed", () => ensurePrimaryWindowVisibleOnDisplays());
+  const savedWorkspace = workspaceStateStore.load();
+  primaryWindow = await createPrimaryWindow(sidecarManager.uiOrigin, buildMetadata, savedWorkspace);
+  restoreSecondaryWindowsStaggered(sidecarManager.uiOrigin, savedWorkspace);
+
+  screen.on("display-removed", () => ensureAllWindowsVisibleOnDisplays());
+  screen.on("display-metrics-changed", () => ensureAllWindowsVisibleOnDisplays());
 }
 
 // ===========================================================================

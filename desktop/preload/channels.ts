@@ -22,6 +22,7 @@ export const ALLOWED_CHART_INTERVALS = Object.freeze([
   "240m",
   "1h",
   "60m",
+  "15m",
   "1wk",
   "1mo",
 ] as const);
