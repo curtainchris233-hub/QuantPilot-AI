@@ -19,14 +19,14 @@
   <a href="#开发与贡献">开发与贡献</a>
 </p>
 
-QuantPilot AI 2.0 是一个离线优先的个人量化与基本面投研桌面工作台，基于 `Electron 35 + Vite 6 / React 19 + Lightweight Charts v5` 前端与 `FastAPI + Polars 2.2 + SQLite WAL + 26 列 RAW Parquet` 本地侧车引擎构建。它面向管理美股高流动性标的（兼顾港股、A 股与主流加密现货）的个人研究者，在同一本地工作台内完成每日变化分诊、多周期防前视 K 线回放、SEC EDGAR 四维时点（PIT）财报核验、多策略五维横向对照、因果因子实验与隔离账本组合优化。所有核心研究均可在零云端依赖下独立运行，可选的 2 核 / 2.5 GB VPS 离机插件默认关闭（`UNCONFIGURED`），真实资金委托在数据库与配置双层永久锁定关闭。
+QuantPilot AI 2.0 是一个离线优先的个人量化与基本面投研桌面工作台，基于 `Electron 35 + Vite 6 / React 19 + Lightweight Charts v5` 前端与 `FastAPI + Polars 2.2 + SQLite WAL（含 FTS5 与 Alembic 迁移）+ 26 列 RAW Parquet` 本地侧车引擎构建。它面向管理美股高流动性标的（兼顾港股、A 股与主流加密现货）的个人研究者，在同一本地工作台内完成每日变化分诊、多周期防前视 K 线回放、SEC EDGAR 四维时点（PIT）财报核验、多标的 12 阶段科学策略验证、因果因子实验与隔离账本组合优化。所有核心研究均可在零云端依赖下独立运行，全仓无 `DuckDB` 或云端数据库依赖，可选的 2 核 / 2.5 GB VPS 离机插件默认关闭（`UNCONFIGURED`），真实资金委托在数据库与配置双层永久锁定关闭。
 
 ## 项目定位
 
 - **适用场景**：个人跨市场行情研究、多周期历史逐根复盘、严格扣除交易摩擦的策略回测与样本外（OOS）检验、因果因子截面分析、结构化交易假设记录，以及隔离账本下的模拟组合与风控推演。
 - **不适用场景**：不支持高频逐笔撮合、实盘自动下单或托管他人资金；不提供免付费授权的全美实时逐笔流（US SIP）、期权链实时流（OPRA）或 L2/L3 深度盘口（接口契约已预埋且严禁静默降级冒充）。
 - **核心原则（零主观综合分）**：主界面、选股排序、机会扫描与策略留存裁决全部禁用主观拼盘总分，仅展示可核验的**客观证据三元组**（客观市场体制 `Regime` + 策略规则与样本外/前向证据 + 单一 Wilder 数学真源硬指标）。
-- **当前版本与渠道说明**：2.0 桌面安装包已在 Apple Silicon（Mac mini M4，macOS 26.2 `arm64`）完成构建、打包卫生校验与全栈验证；当前分发渠道为**未签名内部测试构建（`INTERNAL_TEST_BUILD`）**，未开启自动更新，Apple Developer ID 公证与 Windows x64 真机安装尚待后续完成。
+- **当前版本与渠道说明**：当前主分支版本为 **`v2.0.0`**（PR #86 已通过 7/7 GitHub Actions 全量 CI 并合并至 `main`）。Apple Silicon（Mac mini M4，macOS 26.2 `arm64`）已完成冻结打包、打包卫生校验与实机启动验收；Windows x64 已在 GitHub Actions 完成侧车自检与 NSIS 安装包构建，实体 Windows 真机安装与 Apple Developer ID 正式公证尚待后续完成；当前分发渠道保持**未签名内部测试构建（`INTERNAL_TEST_BUILD`）**且未开启自动更新。
 
 ## 产品展示
 
@@ -38,16 +38,16 @@ QuantPilot AI 2.0 是一个离线优先的个人量化与基本面投研桌面�
 
 | 功能模块 | 状态 | 说明 |
 | --- | --- | --- |
-| 今日简报与市场发现（`/`、`/market`） | 已实现 | 覆盖美股、港股、A 股与加密现货；本机研究湖实测已填充 `29` 个标的共 `60,049` 行 Parquet 数据，市场发现页展示板块热力、9 大前沿产业主题入口（仅发现用途，不作策略过滤）及客观硬指标可排序横截面表，零主观拼盘总分。 |
+| 今日简报与市场发现（`/`、`/market`） | 已实现 | 覆盖美股、港股、A 股与加密现货；本机研究湖实测已填充 `29` 个标的共 `60,049` 行 Parquet 数据，内置 SQLite FTS5 离线全局搜索（`⌘K`，本机热查询实测 `< 10 ms`），市场发现页展示板块热力、9 大前沿产业主题入口（仅发现用途，不作策略过滤）及客观 Wilder 硬指标横截面表，零主观拼盘总分。 |
 | 证券研究终端与防前视回放（`/stock/:symbol`） | 已实现 | 唯一 `Lightweight Charts v5` 图表引擎，支持单图与 `1d+4h` 双图同步、因果 `AVWAP`、柱内近似成交量分布（`VP`）、持久化水平线/趋势线、逐根 K 线回放控制条（`-1` / 播放 / `+1` / `1×/2×/4×`）及全局 `ReplayBarrierContext` 零未来泄露；右侧四签集成客观体制、SEC EDGAR 四维 PIT 财报、AI 证据链与结构化交易计划。 |
 | SEC EDGAR 四维 PIT 法定财报 | 已实现 | 本机实测已填充 `NVDA`、`AAPL`、`MSFT`、`AVGO`、`AMD`、`AMZN`、`GOOGL`、`META` 8 只核心美股共 `5,676` 条四维 PIT 事实，保留首次披露日（防止后年报比较栏覆盖）并自动完成单季现金流 YTD 差分还原。 |
-| 策略库、回测工坊与因果因子实验室（`/strategy`） | 已实现 | 6 大策略家族五维并排对比并诚实展示当前样本外门禁状态（`0/6 Validated`）与淘汰墓志铭；支持自然语言 `NL → L1 dsl_ast` 静态量纲/零前视草稿编译（永久锁为 `RESEARCH_DRAFT`）、统一撮合 1×/2×/3× 成本压力三序列资金曲线、最多 25 格 Walk-Forward 二维参数高原，以及 Polars 因果因子评估（Rank IC / ICIR / HAC / `VIF > 5.0` 拦截 / BH FDR）。 |
+| 策略库、12 阶段验证与因子实验室（`/strategy`） | 已实现 | 6 大策略家族 + `H1-Free` PEAD 五维并排对比，接入实测入库的多标的 12 阶段科学验证引擎（`S1–S12` 冻结门槛，含前缀截断 0 翻转、25% 密封保留集防污染锁、3 折净化滚动、1×/2×/3× 成本压力、Politis-Romano 块重采样、累计 `DSR` 与 Bailey CSCV `PBO`），诚实维持 `0/6 Validated`；同步提供自然语言 `NL → L1 dsl_ast` 编译（永久锁 `RESEARCH_DRAFT`）、25 格参数高原热力图与 Polars 因果因子实验室。 |
 | A09 交易机会中心与双轨记分卡（`/opportunities`） | 已实现 | 基于已收盘 K 线规则输出 `Triggered / Near / Watch / Expired` 状态与确定性 Wilder ATR 距离，一键带入证券研究计划线；双轨记分卡严格隔离新旧统计口径，已平仓样本 `< 10` 笔时强制隐藏胜率百分比。 |
-| 四账本隔离与 `skfolio` 组合优化（`/portfolio`） | 已实现 | 6 表不可变复式账本按 `SHADOW_VIRTUAL` / `LOCAL_PAPER` / `MANUAL_IMPORTED` / `BROKER_READONLY` 四类 `book_type` 硬隔离，严禁跨账本加总；支持手工 CSV 幂等导入、三态归因隔离、行业集中度 45% 监控与单一 `skfolio` 组合优化（等权 / 反波动率 / 风险平价 / HRP / 最小 CVaR），以及不可变假设账本与盘后复盘。 |
-| 分层数据源与 A34 沙箱恢复演练（`/settings`） | 已实现 | 诚实区分 Tier 0 免费/官方源（含 FRED 强制禁入云端 AI/ML）与 `$0/月` 预埋的 Tier 1 付费授权接口契约（零静默降级）；内置 A34 WAL 在线备份与四关只读沙箱恢复演练（SHA-256 → SQLite 完整性 → Schema → 五重账本守恒），脏备份自动拦截并禁止热切换，运行中主库零改动。 |
+| 四账本隔离与 `skfolio` 组合优化（`/portfolio`） | 已实现 | 不可变复式账本按 `SHADOW_VIRTUAL` / `LOCAL_PAPER` / `MANUAL_IMPORTED` / `BROKER_READONLY` 四类 `book_type` 硬隔离，严禁跨账本加总；支持手工 CSV 幂等导入、三态归因隔离、行业集中度 45% 监控与单一 `skfolio` 组合优化（等权 / 反波动率 / 风险平价 / HRP / 最小 CVaR），以及不可变假设账本与盘后复盘。 |
+| 分层数据源、Alembic 与 A34 恢复演练（`/settings`） | 已实现 | 诚实区分 Tier 0 免费/官方源（含 FRED 强制禁入云端 AI/ML）与 `$0/月` 预埋的 Tier 1 付费授权接口契约（零静默降级）；内置 Alembic 2.0 线性迁移（`PRAGMA user_version = 200` + 升级前 WAL 备份）及 A34 四关只读沙箱恢复演练（SHA-256 → 完整性 → Schema → 五重守恒），脏备份自动拦截且不触碰主库。 |
 | 可选 2c / 2.5 GB VPS 离机插件 | 已实现（默认关闭） | 100% 非强制单向插件，未配置时保持 `UNCONFIGURED` 零界面噪音；严禁 SQLite 双向同步，仅支持单向 `FrozenWorkerBundle` 推送与过载配额硬拦截（`HTTP 422`）。 |
-| Apple Silicon 桌面安装包（`macOS arm64`） | 已实现（内部测试构建） | 已在 Mac mini M4（macOS 26.2 `arm64`）完成冻结打包、冷启、零孤儿看门狗与全端冒烟验证；当前为未签名 `INTERNAL_TEST_BUILD` 渠道。 |
-| macOS 公证与 Windows x64 桌面安装包 | 待验证 | 尚未接入 Apple Developer ID 签名公证；Windows x64 打包脚本已保留，真机安装与全链路闭环待实际验证。 |
+| Apple Silicon 桌面安装包（`macOS arm64`） | 已实现（内部测试构建） | 已在 Mac mini M4（macOS 26.2 `arm64`）完成冻结打包（`.app` `663 MB` / `.dmg` `240 MB`）、冷启、零孤儿看门狗与全端冒烟验证；当前为未签名 `INTERNAL_TEST_BUILD` 渠道。 |
+| macOS 公证与 Windows x64 真机安装验收 | 待验证 | `sign_and_notarize_mac.sh` 签名公证脚本已就绪，待接入 Apple Developer ID 证书；Windows x64 已在 GitHub Actions 跑通侧车自检（含原生 Win32 Job Object 守卫）与 NSIS 安装包构建，实体 Windows 真机安装与全链路闭环待验证。 |
 | 真实资金交易委托 | 未实现 / 未开放 | 数据库级 `live_execution_locked_off = 1` 与环境变量 `TRADING_LIVE_ENABLED=false` 双重永久锁闭；旧 `POST /api/signals/confirm-order` 接口已物理退役（返回 `410 Gone`）。 |
 
 ## 核心功能
@@ -68,8 +68,8 @@ QuantPilot AI 2.0 是一个离线优先的个人量化与基本面投研桌面�
 
 围绕单一 `StrategySpec v2 → CompiledStrategyIR` 编译链与唯一真实成本撮合入口（`execution_model.py`），将横向对照、单策略实验与多因子因果审计收敛在三个平级视图内。
 
-- **策略对比库**：并排比较 6 大策略家族的样本区间、1×/2×/3× 成本压力、样本外夏普与多重检验、四类市场体制适应性及前向模拟留存裁决，同时完整保留策略淘汰墓志铭与累计试验次数（`N_trials`）。
-- **策略工坊与回测**：支持自然语言描述编译为经静态量纲与零前视审计的 `L1 dsl_ast` 规则草稿（永久锁定 `RESEARCH_DRAFT`，禁止生成任意 Python 代码）；点击运行因果回测后即时输出多周期三序列资金曲线，并可展开 Walk-Forward（70% IS / 30% OOS）与最多 25 格二维参数高原热力图，直观辨别稳健高原与脆弱孤峰。
+- **策略对比库与多标的 12 阶段验证**：并排比较 6 大策略家族与 `H1-Free` PEAD 的样本区间、1×/2×/3× 成本压力、样本外夏普、六体制因果矩阵及前向留存裁决；支持一键执行「预演不拆封」或「正式密封拆封并入库」的 `S1–S12` 科学验证并自动回填实测徽章与淘汰墓志铭。在本地 21 只美股 × 5 年日线湖（`2021-12-13..2026-12-11`，尾部 25% 为独立保留窗，统一 `NEXT_OPEN` 摩擦、扣除 4.5% 无风险利率、存在活跃标的幸存者偏差提示）实测中：`F1_VWAP_CMF_PROXY` 与 `A1_TSMOM_EMA_ADX` 通过 `S1–S9`（`9/12`，保留集 OOS 净收益 `+27.30%` / `+14.90%`、2× 成本 `+25.38%` / `+14.01%`、综合 OOS Sharpe `+1.42` / `+0.86`、PBO `0.35` / `0.40`），但因历史累计试验次数下的 `S10 DSR` 与 `S11` 14 交易日前向影子门禁尚未达成，全部策略均诚实维持 `0/6 Validated`（历史回测不代表未来收益）。
+- **策略工坊与回测**：支持自然语言描述编译为经静态量纲与零前视审计的 `L1 dsl_ast` 规则草稿（永久锁定 `RESEARCH_DRAFT`，禁止生成任意 Python 代码）；点击运行因果回测后即时输出多周期三序列资金曲线，并可展开 Walk-Forward（70% IS / 30% OOS）、最多 25 格二维参数高原热力图与内嵌的 `S1–S12` 阶梯证据面板。
 - **Polars 因果因子实验室**：直接扫描本机 Parquet 日线分区计算截面 Rank IC、ICIR、HAC t-stat、1d/3d/5d/10d 衰减、Q1→Q5 单调性、`VIF > 5.0` 共线性拦截与 Benjamini-Hochberg FDR 校正；当股票池退市历史覆盖率 `< 95%` 时在顶部强制显示 `EXPLORATORY_SURVIVORSHIP_BIASED` 诚实警示。
 
 ![策略工坊与因果回测：NL 草稿、多周期资金曲线与 5×5 二维参数高原热力图](docs/screenshots/v2-strategy-workshop.png)
@@ -123,11 +123,12 @@ QuantPilot AI 2.0 是一个离线优先的个人量化与基本面投研桌面�
   - [verify_backtest_independent.py](scripts/verify_backtest_independent.py)：`21/21 PASS`（独立重放次日开盘撮合、市场费用、滑点与下级周期保守消歧）。
   - [verify_ledger_independent.py](scripts/verify_ledger_independent.py)：`0 FAIL`（纯 SQL + Python 独立审计复式账本五重守恒，同时驱动 `/settings` A34 沙箱恢复演练）。
   - [verify_factor_causality.py](scripts/verify_factor_causality.py)：`4/4 PASS`（前缀截断与未来扰动审计，`lookahead_flips == 0`）。
-- **全仓自动化测试与治理门禁**：
-  - 后端 `pytest`：**`440/440 PASS`**（含 `e2e_v45` 隔离、退役与安全回归 `292/292`）。
-  - 前端 Vitest：**`63/63 PASS`**；桌面壳 Node 测试：**`8/8 PASS`**。
+- **全仓自动化测试与治理门禁（PR #86 合并至 `main` 时 7/7 GitHub Actions 全绿）**：
+  - 后端 `pytest`：**全量 `1,960+` 用例全部通过**（含 `e2e_v45` 隔离/退役/安全套件、多标的 12 阶段验证、FTS5/Alembic/Win32 Job Object 与反主观分负向篡改测试）。
+  - 前端 Vitest：**`64/64 PASS`**；桌面壳 Node 测试：**`8/8 PASS`**。
   - Playwright 6 视口 × 深浅主题布局合同与 `@axe-core/playwright` 无障碍检查：**`50/50 PASS`**（`0 critical` / `0 serious`）。
-  - 接口与安全门禁：OpenAPI `347` 操作 / `444` Schema **`0` 漂移**；`security_scan.py` `0` 问题；`check_indicator_singletons.py` **`0` 豁免**；`check_score_bands.py` `0` 违例。
+  - 静态与契约门禁：OpenAPI **`349` 操作 / `449` Schema `0` 漂移**；`security_scan.py` `0` 问题；`check_indicator_singletons.py` **`0` 豁免**；`check_score_bands.py` `0` 违例；[check_no_subjective_score_in_engine.py](scripts/check_no_subjective_score_in_engine.py) PASS（核心引擎 0 主观 3D/6D 分 + `/confirm-order` HTTP 410）；`check_noqa_budget.py` **`49/50`**。
+  - 跨平台桌面构建 CI：GitHub Actions 已同步跑通 `macOS arm64` 与 `Windows x64` 冻结侧车 `--self-check`、打包卫生门禁与未签名安装包构建。
 - **交易安全与统计诚实硬约束**：
   - 真实资金委托在数据库级（`live_execution_locked_off = 1`）与运行配置（`TRADING_LIVE_ENABLED=false`）双重永久锁死，旧下单确认接口 `POST /api/signals/confirm-order` 已物理退役（`410 Gone`）。
   - 未收盘 K 线默认不参与评级、扫描与正式策略信号；历史缺失值保留 `null`/`NaN`，绝不以 `0` 或中性常量填补。
@@ -136,7 +137,7 @@ QuantPilot AI 2.0 是一个离线优先的个人量化与基本面投研桌面�
 
 ### 环境要求
 
-- 操作系统：macOS（Apple Silicon 已实机验证）；Linux 源码开发可用；Windows x64 桌面打包尚未完成真机安装验收。
+- 操作系统：macOS（Apple Silicon 已实机验证）；Linux 源码开发可用；Windows x64 已在 GitHub Actions 完成侧车自检与 NSIS 安装包构建，实体 Windows 真机安装尚待验收。
 - 运行环境：Python `3.12`、Node.js `22`。
 - 个人数据库、Parquet 行情湖与备份默认存放在仓库之外（`~/.quantpilot` 或自定义 `QUANTPILOT_USER_DATA_DIR`），不污染 Git 仓库；环境变量模板见 [.env.example](.env.example)。
 
@@ -165,7 +166,11 @@ cd ..
 backend/.venv/bin/python scripts/hydrate_local_research_lake.py
 ```
 
-默认拉取 24 只跨市场核心标的的 5 年 `1d`、1 年 RTH 感知 `4h` / `1h` 已收盘 K 线，以及 8 只美股核心标的（`NVDA`、`AAPL`、`MSFT`、`AVGO`、`AMD`、`AMZN`、`GOOGL`、`META`）的 SEC EDGAR 四维 PIT 财报事实。
+默认拉取 24 只跨市场核心标的的 5 年 `1d`、1 年 RTH 感知 `4h` / `1h` 已收盘 K 线，以及 8 只美股核心标的（`NVDA`、`AAPL`、`MSFT`、`AVGO`、`AMD`、`AMZN`、`GOOGL`、`META`）的 SEC EDGAR 四维 PIT 财报事实。填充完成后，可选运行一次约 5 秒的多标的 12 阶段预演审计（默认不拆封保留集）：
+
+```bash
+backend/.venv/bin/python scripts/run_v2_universe_12stage_audit.py
+```
 
 ### 3. 启动本地全栈工作台
 
@@ -209,10 +214,10 @@ npm run dist:mac
 
 QuantPilot AI 2.0 收敛为单一本地优先桌面栈，不依赖外部云端数据库或托管边缘服务：
 
-- **桌面与前端（[desktop/](desktop/)、[frontend/](frontend/)）**：`Electron 35` 安全壳（`app://quantpilot.local` 协议与无感本机 Token 注入、双保险父进程看门狗）+ `Vite 6 + React 19` 纯 SPA + 唯一图表引擎 `Lightweight Charts v5` + `BroadcastChannel` 跨窗同步。
-- **本地量化侧车（[backend/](backend/)）**：`FastAPI` 提供本地只环回 API，核心指标统一收敛于 `backend/quant_core/indicators.py`（前端离线镜像跨语言 `< 1e-10` 锁定），统一撮合与风控收敛于 `backend/backtest/execution_model.py`，组合优化收敛于 `backend/quant_core/portfolio_optimizer.py`（`skfolio`）。
-- **本地存储与数据网关**：`SQLite WAL` 承载控制面、6 表不可变复式账本、3 表不可变假设账本与 SEC 四维 PIT 财报；单标年度分区 26 列 `RAW` Parquet 由 `Polars 2.2 + PyArrow` 分块扫描，所有 Parquet 写入锁定单一入口。
-- **完整架构文档与验证报告**：[QuantPilot AI 2.0 总架构蓝图](docs/v2_architecture/README.md) · [独立技术验证实测与验收矩阵](docs/v2_architecture/15_independent_technical_validation_and_acceptance.md)
+- **桌面与前端（[desktop/](desktop/)、[frontend/](frontend/)）**：`Electron 35` 安全壳（`app://quantpilot.local` 协议与无感本机 Token 注入、POSIX `--parent-pid` 看门狗 + Windows 原生 `Job Object` 零孤儿守卫）+ `Vite 6 + React 19` 纯 SPA + 唯一图表引擎 `Lightweight Charts v5` + `BroadcastChannel` 跨窗同步。
+- **本地量化侧车（[backend/](backend/)）**：`FastAPI` 提供本地只环回 API，核心指标统一收敛于 `backend/quant_core/indicators.py`（前端离线镜像跨语言 `< 1e-10` 锁定），统一撮合与风控收敛于 `backend/backtest/execution_model.py`，组合优化收敛于 `backend/quant_core/portfolio_optimizer.py`（`skfolio`），多标的 12 阶段验证位于 `backend/strategy_lab/universe_verifier.py`。
+- **本地存储与数据网关**：`SQLite WAL`（含 `v2_global_search_fts` FTS5 全文索引与 `backend/alembic/` 线性迁移）承载控制面、隔离复式账本、3 表不可变假设账本与 SEC 四维 PIT 财报；单标年度分区 26 列 `RAW` Parquet 由 `Polars 2.2 + PyArrow` 分块扫描（全仓 0 `DuckDB` 依赖），所有 Parquet 写入锁定单一入口。
+- **完整架构文档与验证报告**：[QuantPilot AI 2.0 总架构蓝图](docs/v2_architecture/README.md) · [独立技术验证实测与验收矩阵](docs/v2_architecture/15_independent_technical_validation_and_acceptance.md) · [可选 VPS 部署说明](deploy/vps/README.md)
 
 ## 开发与贡献
 

@@ -2,6 +2,7 @@
 
 > **产品定位**：**QuantPilot AI 2.0 — Personal AI Investment Workbench（本地优先 · 统计诚实 · 证据驱动的个人系统化投研桌面工作台）**  
 > **架构状态**：**Round 2 双评审团 31 项对抗仲裁锁定终稿（`ADR-01..ADR-15`）**  
+> **交付状态**：**`v2.0.0` 已通过 7/7 GitHub Actions 全量 CI 并合并至 `main`**（产品入口与最新实机验证基准见根目录 [`README.md`](../../README.md)）  
 > **安全与诚实底线**：真实资金实盘下单数据库级永久关闭锁死（`accounts.live_execution_locked_off = 1`）；零主观 3D/6D 拼盘总分主导决策；零未来函数（双时间戳 `available_at_utc` + `ReplayBarrierContext`）；零不可复现回测神话（Phase 0 先清 `V-01..V-08` 债务）。
 
 ---
