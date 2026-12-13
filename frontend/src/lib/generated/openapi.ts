@@ -4,7 +4,7 @@
 export const OPENAPI_VERSION = "3.1.0" as const;
 export const OPENAPI_INFO = {
   title: "QuantPilot AI",
-  version: "4.6.0",
+  version: "2.0.0",
 } as const;
 
 export interface components {
@@ -307,6 +307,13 @@ export interface components {
       zt_count?: number;
       [key: string]: unknown;
     };
+    CompactRegimeCell: {
+      expectancy_r?: number | null;
+      key: string;
+      label_zh: string;
+      oos_sharpe?: number | null;
+      status: "VALID" | "THROTTLE" | "INSUFFICIENT_EVIDENCE";
+    };
     CompanyEventsResponse: {
       analyst_consensus?: Record<string, unknown>;
       as_of: string;
@@ -323,6 +330,49 @@ export interface components {
       symbol: string;
       themes?: Array<Record<string, unknown>>;
       [key: string]: unknown;
+    };
+    CompareStrategiesRequest: {
+      strategy_ids: Array<string>;
+    };
+    CompareStrategiesResponse: {
+      metric_comparisons: Array<components["schemas"]["MetricComparisonRow"]>;
+      regime_side_by_side: Array<components["schemas"]["RegimeComparisonRow"]>;
+      strategies: Array<components["schemas"]["StrategyComparisonRecord"]>;
+      strategy_ids: Array<string>;
+      trade_off_notes: Array<string>;
+    };
+    ComparisonRegistryResponse: {
+      core_family_count?: number;
+      execution_model_version: string;
+      frozen_thresholds: Record<string, unknown>;
+      indicator_manifest_hash: string;
+      revoked_count: number;
+      schema_version?: string;
+      strategies: Array<components["schemas"]["StrategyComparisonRecord"]>;
+      total_strategies: number;
+      validated_count: number;
+      validated_label: string;
+    };
+    ConsumerCapabilities: {
+      alerts_a09?: boolean;
+      backtest?: boolean;
+      chart_marker_mode?: "DIRECT_BAR_SIGNALS" | "PORTFOLIO_REBALANCE_MARKER" | "PAIR_SPREAD_ONLY";
+      market_scan?: boolean;
+      paper_shadow?: boolean;
+      scorecard_tracks?: Array<string>;
+      [key: string]: unknown;
+    };
+    CostPillar: {
+      breakeven_cost_mult?: number | null;
+      commission_model: string;
+      cost_drag_pct?: number | null;
+      execution_model_version: string;
+      gross_return_pct?: number | null;
+      net_return_pct?: number | null;
+      round_trip_cost_1x_pct: number;
+      stress_1x_r?: number | null;
+      stress_2x_r?: number | null;
+      stress_3x_r?: number | null;
     };
     CoverageLevelSummary: {
       coverage_pct?: number | null;
@@ -428,6 +478,15 @@ export interface components {
       offset: number;
       total: number;
       [key: string]: unknown;
+    };
+    DataBackfillRequest: {
+      idempotency_key?: string | null;
+      lookback_days?: number;
+      market?: string | null;
+      mode?: string;
+      offline_mode?: boolean;
+      symbols?: Array<string>;
+      timeframe?: string;
     };
     DataQualityAuditResponse: {
       bars?: Record<string, unknown>;
@@ -1532,6 +1591,14 @@ export interface components {
       validated_count?: number;
       [key: string]: unknown;
     };
+    ForwardPaperPillar: {
+      forward_days: number;
+      forward_net_expectancy_r?: number | null;
+      forward_trades_n: number;
+      live_vs_bt_slippage_drift_bps?: number | null;
+      retention_verdict: "RETAIN" | "WATCH" | "DEMOTE" | "RETIRED";
+      verdict_reason: string;
+    };
     FundamentalsProvenance: {
       as_of_utc?: string | null;
       available_at_utc?: string | null;
@@ -1619,6 +1686,23 @@ export interface components {
     };
     HTTPValidationError: {
       detail?: Array<components["schemas"]["ValidationError"]>;
+    };
+    IdeaCard: {
+      expected_regimes?: Array<string>;
+      hypothesis: string;
+      invalidation_criteria?: string;
+      known_failure_modes?: Array<string>;
+      [key: string]: unknown;
+    };
+    IndicatorBinding: {
+      alias: string;
+      fn: string;
+      output_field?: string | null;
+      params?: Record<string, number | boolean | string>;
+      smoothing_method?: "wilder" | "ema" | "sma" | "none";
+      timeframe?: string;
+      unit: "PRICE" | "RATIO_0_100" | "PCT" | "VOL_RATIO" | "ZSCORE" | "ATR" | "BOOL";
+      [key: string]: unknown;
     };
     IndustryKpiResponse: {
       as_of: string;
@@ -1760,6 +1844,25 @@ export interface components {
       treasury_yields?: Record<string, number | null> | null;
       [key: string]: unknown;
     };
+    ManualLedgerImportResponse: {
+      account_id?: number | null;
+      imported_events?: number;
+      imported_fills?: number;
+      reconciliation?: Record<string, unknown>;
+      skipped_duplicates?: number;
+      status?: string | null;
+      [key: string]: unknown;
+    };
+    ManualLedgerReconcileResponse: {
+      account_id?: number | null;
+      cash_by_currency?: Record<string, unknown>;
+      equity?: number | null;
+      positions?: Array<Record<string, unknown>>;
+      reconciled?: boolean;
+      twr_return_pct?: number | null;
+      unvalued_positions?: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
     MarketNewsResponse: {
       as_of: string;
       cache_hit: boolean;
@@ -1853,6 +1956,15 @@ export interface components {
       zone?: string | null;
       zone_label_zh?: string | null;
       [key: string]: unknown;
+    };
+    MetricComparisonRow: {
+      higher_is_better?: boolean | null;
+      label: string;
+      metric: string;
+      pillar: "sample" | "cost" | "oos" | "regime_adaptability" | "forward_paper";
+      values: Array<unknown>;
+      winner_index?: number | null;
+      winner_strategy_id?: string | null;
     };
     ModelCard: {
       calibration: components["schemas"]["ModelCardCalibration"];
@@ -1979,6 +2091,15 @@ export interface components {
       verdict_label_zh: string;
       [key: string]: unknown;
     };
+    MortalityLogResponse: {
+      eliminated_count: number;
+      obituaries: Array<components["schemas"]["StrategyObituaryRecord"]>;
+      retired_count: number;
+      revoked_count: number;
+      schema_version?: string;
+      total_n_trials_preserved: number;
+      total_obituaries: number;
+    };
     OnchainAssetMutationResponse: {
       asset: Record<string, unknown>;
       status: string;
@@ -1990,6 +2111,17 @@ export interface components {
       items?: Array<Record<string, unknown>>;
       supported_chains?: Array<string>;
       [key: string]: unknown;
+    };
+    OosPillar: {
+      is_sharpe?: number | null;
+      mc_p95_max_dd_pct?: number | null;
+      n_trials: number;
+      oos_decay_pct?: number | null;
+      oos_decay_ratio?: number | null;
+      oos_sharpe?: number | null;
+      validated: boolean;
+      wf_folds_passed: number;
+      wf_folds_total: number;
     };
     OptionsWallResponse: {
       anomalies?: Array<Record<string, unknown>> | null;
@@ -2338,6 +2470,24 @@ export interface components {
       database: components["schemas"]["ReachabilityStageTimedSchema"];
       [key: string]: unknown;
     };
+    RegimeAdaptabilityPillar: {
+      best_regime?: string | null;
+      compact_cells: Array<components["schemas"]["CompactRegimeCell"]>;
+      failure_regime?: string | null;
+      matrix: Record<string, components["schemas"]["RegimeCell"]>;
+    };
+    RegimeCell: {
+      expectancy_r?: number | null;
+      n: number;
+      oos_sharpe?: number | null;
+      status: "VALID" | "THROTTLE" | "INSUFFICIENT_EVIDENCE";
+    };
+    RegimeComparisonRow: {
+      cells: Array<components["schemas"]["RegimeCell"]>;
+      regime: string;
+      winner_index?: number | null;
+      winner_strategy_id?: string | null;
+    };
     ReportSettingsPublicResponse: {
       channels?: Array<string>;
       email_provider?: Record<string, unknown>;
@@ -2365,9 +2515,11 @@ export interface components {
     ResearchBriefResponse: {
       ai_interpretation?: Record<string, unknown> | null;
       asset_class?: string | null;
+      bear_case?: Array<Record<string, unknown>>;
       cache?: Record<string, unknown> | null;
       canonical_symbol?: string | null;
       currency?: string | null;
+      evidences?: Array<Record<string, unknown>>;
       facts?: Array<Record<string, unknown>>;
       falsification_conditions?: Array<unknown>;
       financial_currency?: string | null;
@@ -2375,16 +2527,21 @@ export interface components {
       generation_mode: string;
       inferences?: Array<Record<string, unknown>>;
       llm_configured?: boolean | null;
+      llm_error?: string | null;
       llm_model?: string | null;
       llm_provider?: string | null;
       llm_status?: string | null;
       market?: string | null;
       market_timezone?: string | null;
+      metric_traces?: Record<string, unknown> | null;
       name?: string | null;
+      peer_context?: string | null;
+      periods?: Record<string, unknown> | null;
       research_roles?: Record<string, unknown> | null;
       signal_consistency?: Record<string, unknown> | null;
       symbol: string;
       ten_dimensions?: Array<Record<string, unknown>> | null;
+      valuation_percentiles?: Record<string, unknown> | null;
       [key: string]: unknown;
     };
     ResendWebhookOut: {
@@ -2397,6 +2554,16 @@ export interface components {
       skipped_regression?: number;
       svix_id?: string | null;
       updated_rows: number;
+    };
+    RiskConfig: {
+      cooldown_bars?: number;
+      max_holding_bars?: number;
+      max_single_weight_pct?: number;
+      risk_per_trade_pct?: number;
+      stop_loss_atr_mult?: number;
+      take_profit_r_mult?: number;
+      trailing_stop_atr_mult?: number | null;
+      [key: string]: unknown;
     };
     RiskPolicyMutationResponse: {
       policy: components["schemas"]["RiskPolicyResponse"];
@@ -2421,6 +2588,16 @@ export interface components {
       status: string;
       version: string;
       [key: string]: unknown;
+    };
+    SamplePillar: {
+      date_range: string;
+      oos_trades_n: number;
+      parquet_snapshot_sha256: string;
+      pit_grade: "PIT_VERIFIED" | "PARTIAL_SURVIVORSHIP_WARN" | "NON_PIT_EXPLORATORY";
+      symbol_count: number;
+      timeframe: string;
+      total_trades_n: number;
+      universe: string;
     };
     ScoreHistoryItem: {
       composite_score?: number | null;
@@ -2461,6 +2638,7 @@ export interface components {
     };
     ScorecardEvaluateRequest: {
       judgment_id?: string | null;
+      lower_tf_bars_by_bar?: Record<string, Array<Record<string, unknown>>> | null;
       symbol?: string | null;
       timeframe?: "1h" | "60m" | "4h" | "240m" | "1d" | "1wk" | "1w" | "1mo" | null;
       [key: string]: unknown;
@@ -2478,16 +2656,20 @@ export interface components {
     ScorecardFreezeRequest: {
       anchor_price: number;
       direction: "UP" | "DOWN" | "NEUTRAL";
+      entry_zone_high?: number | null;
+      entry_zone_low?: number | null;
       evidence?: Record<string, unknown> | null;
       invalidation_condition?: string | null;
       published_at_utc?: string | null;
       replay_cutoff_utc?: string | null;
       rule_version?: string;
       snapshot_sha256?: string;
+      source_kind?: "BACKTEST" | "HISTORICAL_BACKFILL" | "FORWARD_PAPER" | "MANUAL_ACTUAL";
       stop_price?: number | null;
       symbol: string;
       target_price?: number | null;
       timeframe?: "1h" | "60m" | "4h" | "240m" | "1d" | "1wk" | "1w" | "1mo";
+      trigger_price?: number | null;
       [key: string]: unknown;
     };
     ScorecardFreezeResponse: {
@@ -2497,14 +2679,19 @@ export interface components {
       completed_bars_count?: number;
       created_at_utc: string;
       direction: "UP" | "DOWN" | "NEUTRAL";
+      entry_zone_high?: number | null;
+      entry_zone_low?: number | null;
       eval_close_price?: number | null;
       eval_detail?: Record<string, unknown> | null;
       eval_horizon_bars?: number;
       eval_status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
       evaluated_at_utc?: string | null;
       evidence?: Record<string, unknown> | null;
+      factual_order?: string | null;
+      factual_order_zh?: string | null;
       first_touch?: string | null;
       hit?: boolean | null;
+      horizon_outcomes?: Record<string, unknown> | null;
       id: string;
       invalidation_condition?: string | null;
       judgment: components["schemas"]["ScorecardJudgmentItem"];
@@ -2514,17 +2701,23 @@ export interface components {
       matured_bar_date?: string | null;
       mfe?: number | null;
       naive_up_hit?: boolean | null;
+      plan_outcome?: Record<string, unknown> | null;
       published_at_utc: string;
       replay_cutoff_utc: string;
+      resolution_rule?: string | null;
       return_pct?: number | null;
       rule_version: string;
       signed_return_pct?: number | null;
       snapshot_sha256: string;
+      source_kind?: string;
       status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
+      stock_deeplink?: string | null;
       stop_price?: number | null;
       symbol: string;
       target_price?: number | null;
       timeframe: string;
+      trading_day_horizons?: Record<string, unknown> | null;
+      trigger_price?: number | null;
       [key: string]: unknown;
     };
     ScorecardJudgmentItem: {
@@ -2534,14 +2727,19 @@ export interface components {
       completed_bars_count?: number;
       created_at_utc: string;
       direction: "UP" | "DOWN" | "NEUTRAL";
+      entry_zone_high?: number | null;
+      entry_zone_low?: number | null;
       eval_close_price?: number | null;
       eval_detail?: Record<string, unknown> | null;
       eval_horizon_bars?: number;
       eval_status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
       evaluated_at_utc?: string | null;
       evidence?: Record<string, unknown> | null;
+      factual_order?: string | null;
+      factual_order_zh?: string | null;
       first_touch?: string | null;
       hit?: boolean | null;
+      horizon_outcomes?: Record<string, unknown> | null;
       id: string;
       invalidation_condition?: string | null;
       judgment_id: string;
@@ -2550,17 +2748,23 @@ export interface components {
       matured_bar_date?: string | null;
       mfe?: number | null;
       naive_up_hit?: boolean | null;
+      plan_outcome?: Record<string, unknown> | null;
       published_at_utc: string;
       replay_cutoff_utc: string;
+      resolution_rule?: string | null;
       return_pct?: number | null;
       rule_version: string;
       signed_return_pct?: number | null;
       snapshot_sha256: string;
+      source_kind?: string;
       status?: "PENDING" | "MATURED" | "INSUFFICIENT_DATA" | "NON_TRADING" | "INVALIDATED";
+      stock_deeplink?: string | null;
       stop_price?: number | null;
       symbol: string;
       target_price?: number | null;
       timeframe: string;
+      trading_day_horizons?: Record<string, unknown> | null;
+      trigger_price?: number | null;
       [key: string]: unknown;
     };
     ScorecardListResponse: {
@@ -2579,11 +2783,14 @@ export interface components {
       ambiguous_touch_count?: number;
       avg_mae_pct?: number | null;
       avg_mfe_pct?: number | null;
+      benchmarks?: Record<string, unknown>;
+      by_timeframe?: Record<string, unknown>;
       denominator_policy?: string;
       directional_matured_count?: number;
       eval_horizon_bars?: number;
       hit_count?: number;
       hit_rate?: number | null;
+      horizon_direction_stats?: Record<string, unknown>;
       insufficient_data_count?: number;
       invalidated_count?: number;
       matured_count?: number;
@@ -2595,9 +2802,12 @@ export interface components {
       neutral_count?: number;
       non_trading_count?: number;
       pending_count?: number;
+      plan_execution_stats?: Record<string, unknown>;
       sl_first_count?: number;
+      source_kind_breakdown?: Record<string, number>;
       total_count?: number;
       tp_first_count?: number;
+      trading_day_stats?: Record<string, unknown>;
       [key: string]: unknown;
     };
     ScreenerItemSchema: {
@@ -3056,6 +3266,24 @@ export interface components {
       items?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
+    StrategyComparisonRecord: {
+      cost: components["schemas"]["CostPillar"];
+      data_honesty_disclosure: string;
+      data_tier: string;
+      db_mapped_strategy_ids: Array<string>;
+      family: string;
+      family_code: string;
+      forward_paper: components["schemas"]["ForwardPaperPillar"];
+      is_core_family: boolean;
+      lifecycle_stage: string;
+      oos: components["schemas"]["OosPillar"];
+      regime_adaptability: components["schemas"]["RegimeAdaptabilityPillar"];
+      sample: components["schemas"]["SamplePillar"];
+      snapshot_hash: string;
+      strategy_id: string;
+      title: string;
+      validation_badge: string;
+    };
     StrategyDriftCheckResponse: {
       auto_paused_versions?: Array<unknown>;
       checked_at: string;
@@ -3068,6 +3296,14 @@ export interface components {
       items?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
+    StrategyHorizonCompareResponse: {
+      bars_evaluated?: number | null;
+      horizons?: Array<Record<string, unknown>>;
+      interval?: string | null;
+      strategy_id?: string | null;
+      symbol?: string | null;
+      [key: string]: unknown;
+    };
     StrategyLabOverviewResponse: {
       counts?: Record<string, number>;
       frozen_default_thresholds?: Record<string, unknown>;
@@ -3076,6 +3312,23 @@ export interface components {
       recent_drift_events?: Array<Record<string, unknown>>;
       triage?: Record<string, unknown>;
       [key: string]: unknown;
+    };
+    StrategyObituaryRecord: {
+      actionable_lesson_for_kb: string;
+      attribution_summary_zh: string;
+      death_cause_codes: Array<string>;
+      family: string;
+      formal_signals_blocked?: boolean;
+      n_trials_preserved: number;
+      obituary_id: string;
+      oos_expected_vs_forward_actual: Record<string, unknown>;
+      recorded_at_utc: string;
+      retention_verdict?: "RETIRED";
+      risk_stop_remains_active?: boolean;
+      snapshot_id: string;
+      status: "REVOKED_NON_REPRODUCIBLE" | "RETIRED_OBITUARY" | "ELIMINATED_CANDIDATE";
+      strategy_id: string;
+      version_tag: string;
     };
     StrategyPositionsListResponse: {
       count: number;
@@ -3095,6 +3348,39 @@ export interface components {
       param_bounds?: Record<string, unknown> | null;
       risk_budget_pct?: number | null;
       supported_intervals?: Array<string> | null;
+      [key: string]: unknown;
+    };
+    StrategySpecV2: {
+      api_version?: string;
+      consumer_capabilities?: components["schemas"]["ConsumerCapabilities"];
+      cost_profile?: string;
+      direction?: "LONG_ONLY" | "SHORT_ONLY" | "LONG_SHORT";
+      engine?: "dsl_ast" | "causal_primitive" | "python_v2_sandbox";
+      entry_dsl: string | Array<string>;
+      execution_timing?: string;
+      exit_dsl: string | Array<string>;
+      family: string;
+      hard_gates?: Array<string>;
+      id: string;
+      idea_card: components["schemas"]["IdeaCard"];
+      indicator_bindings?: Array<components["schemas"]["IndicatorBinding"]>;
+      lifecycle_stage?: "RESEARCH_DRAFT" | "RESEARCH_BACKTEST" | "VALIDATED_OOS" | "SHADOW_PROVING" | "ACTIVE_CHAMPION" | "WATCH_DEGRADED" | "PAUSED_BY_GUARDIAN" | "RETIRED_OBITUARY" | "REVOKED_NON_REPRODUCIBLE" | "FORMAL";
+      market?: string;
+      params?: Record<string, unknown>;
+      risk?: components["schemas"]["RiskConfig"];
+      source_origin?: "BUILTIN" | "USER_DSL" | "VISUAL_BUILDER" | "NL_AI" | "PYTHON_SANDBOX";
+      stress_multiplier?: number;
+      timeframe?: string;
+      title: string;
+      universe?: Record<string, unknown> | null;
+      version?: string;
+      [key: string]: unknown;
+    };
+    StrategyTimeframeCompareResponse: {
+      honesty_statement_zh?: string | null;
+      strategy_id?: string | null;
+      symbol?: string | null;
+      timeframes?: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
     StrategyVersionEnvelopeResponse: {
@@ -3268,6 +3554,7 @@ export interface components {
       [key: string]: unknown;
     };
     ThesisStressTestResponse: {
+      ai_adversarial_debate?: Record<string, unknown> | null;
       bull_case?: unknown;
       canonical_symbol?: string | null;
       devils_advocate?: unknown;
@@ -3282,6 +3569,13 @@ export interface components {
       verdict_label?: string | null;
       veto_snapshot?: Record<string, unknown> | null;
       vulnerability_score: number;
+      [key: string]: unknown;
+    };
+    TradeJournalNoteResponse: {
+      frozen_judgment_preserved?: boolean;
+      note?: unknown | null;
+      order_id?: number | null;
+      status?: string;
       [key: string]: unknown;
     };
     TradeJournalResponse: {
@@ -3577,6 +3871,1439 @@ export interface components {
       unsupported_count: number;
       [key: string]: unknown;
     };
+    V2A09OpportunityItem: {
+      atr_14?: number | null;
+      atr_distance?: number | null;
+      bar_close_utc: string;
+      channel: string;
+      close_price?: number | null;
+      entry_price?: number | null;
+      expiry_reason?: string | null;
+      lifecycle_stage: string;
+      market: string;
+      opportunity_id: string;
+      proximity_label_zh: string;
+      proximity_state: string;
+      risk_reward_ratio?: number | null;
+      rule_summary_zh: string;
+      signed_gap?: number | null;
+      source: "A09_EVENT" | "LIVE_CAUSAL_SCAN";
+      stage: "TRIGGERED" | "NEAR" | "WATCH" | "PLAN" | "EXECUTED" | "EXPIRED";
+      stop_loss_price?: number | null;
+      strategy_id: string;
+      strategy_title: string;
+      symbol: string;
+      take_profit_price?: number | null;
+      threshold_price?: number | null;
+      timeframe: string;
+      unit_basis?: string;
+      [key: string]: unknown;
+    };
+    V2A09OpportunityListResponse: {
+      as_of_utc: string;
+      opportunities?: Array<components["schemas"]["V2A09OpportunityItem"]>;
+      scanned_symbols?: Array<string>;
+      schema_version?: string;
+      scorecard: components["schemas"]["V2DualTrackScorecardSummary"];
+      stage_counts?: Record<string, number>;
+      timeframe: string;
+      total_count: number;
+      [key: string]: unknown;
+    };
+    V2A09SignalEmitRequest: {
+      atr?: number | null;
+      bar_close_utc: string;
+      channel?: "FORMAL" | "RESEARCH_OBSERVE" | "RISK_STOP";
+      consumer_id: string;
+      direction?: "above" | "below";
+      hard_gates_passed?: boolean;
+      lifecycle_stage?: string;
+      near_atr_band?: number;
+      opportunity_status?: string | null;
+      payload?: Record<string, unknown>;
+      snapshot_id: string;
+      strategy_id: string;
+      symbol: string;
+      threshold?: number | null;
+      timeframe?: string;
+      transition_type: string;
+      value?: number | null;
+    };
+    V2A09SignalEmitResponse: {
+      bar_close_utc: string;
+      channel: string;
+      consumer_id: string;
+      created_at_utc: string;
+      deduplicated: boolean;
+      delivered: boolean;
+      event_id: string;
+      idempotency_key: string;
+      lifecycle_stage: string;
+      opportunity_status: string;
+      proximity?: components["schemas"]["V2NearProximityResult"] | null;
+      schema_version?: string;
+      snapshot_id: string;
+      strategy_id: string;
+      symbol: string;
+      timeframe: string;
+      transition_type: string;
+      [key: string]: unknown;
+    };
+    V2AiPrivacyStatusResponse: {
+      egress_audit_count?: number;
+      egress_audit_log?: Array<components["schemas"]["V2EgressAuditEntry"]>;
+      egress_audit_ring_capacity?: number;
+      fred_cloud_blocked?: boolean;
+      l2_private_execution_default?: string;
+      macro_compliance_policy: components["schemas"]["V2MacroCompliancePolicy"];
+      ollama_guard: components["schemas"]["V2OllamaGuardStatus"];
+      [key: string]: unknown;
+    };
+    V2BacktestEquityPoint: {
+      benchmark: number;
+      date: string;
+      drawdown_pct: number;
+      equity: number;
+      position_qty: number;
+      [key: string]: unknown;
+    };
+    V2BacktestHorizonRow: {
+      avg_gross_return_pct?: number | null;
+      avg_net_return_pct?: number | null;
+      horizon_bars: number;
+      median_net_return_pct?: number | null;
+      sample_count: number;
+      sample_sufficient: boolean;
+      win_rate_pct?: number | null;
+      [key: string]: unknown;
+    };
+    V2BacktestMetrics: {
+      avg_r_multiple?: number | null;
+      closed_trade_count: number;
+      cost_drag_pct: number;
+      gross_return_pct: number;
+      max_drawdown_pct: number;
+      net_return_pct: number;
+      sharpe_ratio?: number | null;
+      total_fees: number;
+      total_slippage: number;
+      win_rate_pct?: number | null;
+      [key: string]: unknown;
+    };
+    V2BacktestRequest: {
+      adjustment?: string;
+      cutoff_ts?: string | null;
+      end?: string | null;
+      include_user_imported?: boolean;
+      initial_capital?: number;
+      interval?: string;
+      max_bar_volume_pct?: number;
+      max_holding_bars?: number | null;
+      source_id?: string | null;
+      spec?: components["schemas"]["StrategySpecV2"] | null;
+      start?: string | null;
+      stop_loss_atr_mult?: number | null;
+      strategy_id?: string | null;
+      symbol: string;
+      take_profit_r_mult?: number | null;
+    };
+    V2BacktestResponse: {
+      bars_evaluated: number;
+      closed_bars_only?: boolean;
+      date_range: string;
+      deterministic_hash: string;
+      diagnostics?: Record<string, unknown>;
+      equity_curve?: Array<components["schemas"]["V2BacktestEquityPoint"]>;
+      execution_model_version: string;
+      execution_timing?: string;
+      horizon_summary?: Array<components["schemas"]["V2BacktestHorizonRow"]>;
+      indicator_manifest_hash: string;
+      interval: string;
+      market: string;
+      metrics: components["schemas"]["V2BacktestMetrics"];
+      parquet_snapshot_sha256: string;
+      schema_version?: string;
+      snapshot_hash?: string | null;
+      strategy_id: string;
+      stress_test: components["schemas"]["V2BacktestStressTest"];
+      symbol: string;
+      trades?: Array<components["schemas"]["V2BacktestTradeRecord"]>;
+      [key: string]: unknown;
+    };
+    V2BacktestStressLevel: {
+      avg_r_multiple?: number | null;
+      cost_multiplier: number;
+      return_pct: number;
+      sharpe_ratio?: number | null;
+      total_fees: number;
+      total_slippage: number;
+      [key: string]: unknown;
+    };
+    V2BacktestStressTest: {
+      "1x": components["schemas"]["V2BacktestStressLevel"];
+      "2x": components["schemas"]["V2BacktestStressLevel"];
+      "3x": components["schemas"]["V2BacktestStressLevel"];
+      breakeven_cost_mult?: number | null;
+      passes_2x_gate?: boolean;
+      [key: string]: unknown;
+    };
+    V2BacktestTradeRecord: {
+      entry_date: string;
+      entry_price: number;
+      exit_date: string;
+      exit_price: number;
+      exit_reason: string;
+      fee: number;
+      holding_bars: number;
+      net_pnl: number;
+      qty: number;
+      r_multiple?: number | null;
+      slippage_cost: number;
+      [key: string]: unknown;
+    };
+    V2BackupCreateRequest: {
+      label?: string;
+    };
+    V2BackupCreateResponse: {
+      audit_fail_count?: number;
+      audit_ok: boolean;
+      audit_warn_count?: number;
+      backup_id: string;
+      created_at_utc: string;
+      filename: string;
+      has_sha256_sidecar?: boolean;
+      label?: string;
+      live_execution_locked_off?: boolean;
+      sha256: string;
+      size_bytes: number;
+      status?: string;
+      [key: string]: unknown;
+    };
+    V2BackupItem: {
+      backup_id: string;
+      created_at_utc: string;
+      filename: string;
+      has_sha256_sidecar?: boolean;
+      sha256: string;
+      size_bytes: number;
+      [key: string]: unknown;
+    };
+    V2BackupListResponse: {
+      backups?: Array<components["schemas"]["V2BackupItem"]>;
+      count?: number;
+      live_execution_locked_off?: boolean;
+      [key: string]: unknown;
+    };
+    V2CompiledStrategyIR: {
+      cost_profile: string;
+      direction: string;
+      effective_lifecycle_stage: string;
+      engine: string;
+      entry_ast_node_count?: number;
+      entry_expressions?: Array<string>;
+      execution_model_version: string;
+      execution_timing: string;
+      exit_ast_node_count?: number;
+      exit_expressions?: Array<string>;
+      family: string;
+      formal_eligible: boolean;
+      hard_gates?: Array<string>;
+      id: string;
+      indicator_aliases?: Array<string>;
+      indicator_manifest_hash: string;
+      inferred_units?: Record<string, string>;
+      market: string;
+      optimizable_param_count?: number;
+      source_origin: string;
+      stress_multiplier: number;
+      timeframe: string;
+      title: string;
+      version: string;
+      [key: string]: unknown;
+    };
+    V2ConcentrationWarning: {
+      code: string;
+      message: string;
+      sector: string;
+      severity: string;
+      threshold: number;
+      weight: number;
+      [key: string]: unknown;
+    };
+    V2CsvImportRowError: {
+      message: string;
+      row: number;
+      [key: string]: unknown;
+    };
+    V2DataBackfillJobResponse: {
+      cancelled_at_utc?: string | null;
+      created_at_utc: string;
+      error_code?: string | null;
+      error_message?: string | null;
+      finished_at_utc?: string | null;
+      frozen_input_sha256: string;
+      idempotency_key?: string | null;
+      job_id: string;
+      job_type: string;
+      network_deferred?: boolean;
+      offline_mode?: boolean;
+      payload_summary?: components["schemas"]["V2JobPayloadSummary"] | null;
+      progress_done?: number;
+      progress_total?: number;
+      result?: unknown | null;
+      result_sha256?: string | null;
+      reused?: boolean;
+      stage: string;
+      started_at_utc?: string | null;
+      status: string;
+      symbols?: Array<string>;
+      timeframe?: string;
+      validation_verdict?: string | null;
+      [key: string]: unknown;
+    };
+    V2DataManagerOverviewResponse: {
+      as_of_utc: string;
+      offline_ready?: boolean;
+      parquet_storage: components["schemas"]["V2ParquetStorageSummary"];
+      provider_contracts: components["schemas"]["V2ProviderContractsBundle"];
+      sqlite_storage: components["schemas"]["V2SqliteStorageSummary"];
+      tier0_active?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
+      tier1_prewired?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
+      [key: string]: unknown;
+    };
+    V2DiscoveryInstrumentItem: {
+      as_of_date?: string | null;
+      atr_pct?: number | null;
+      bars_count?: number;
+      change_pct?: number | null;
+      data_status: string;
+      market: string;
+      name: string;
+      name_zh: string;
+      price?: number | null;
+      regime: components["schemas"]["V2MarketRegime"];
+      rsi14?: number | null;
+      sector: string;
+      sector_zh: string;
+      sparkline?: Array<number>;
+      strategy_signals?: Array<components["schemas"]["V2DiscoveryStrategySignal"]>;
+      symbol: string;
+      themes?: Array<string>;
+      volume_ratio?: number | null;
+      [key: string]: unknown;
+    };
+    V2DiscoveryStrategySignal: {
+      bar_date?: string | null;
+      classification: string;
+      direction: string;
+      family_id: string;
+      family_name_zh: string;
+      rule_summary: string;
+      [key: string]: unknown;
+    };
+    V2DualTrackScorecardSummary: {
+      min_sample_threshold?: number;
+      v1_legacy_12bar: components["schemas"]["V2DualTrackScorecardTrack"];
+      v2_multi_h: components["schemas"]["V2DualTrackScorecardTrack"];
+      [key: string]: unknown;
+    };
+    V2DualTrackScorecardTrack: {
+      avg_net_return_pct?: number | null;
+      disclosure_zh: string;
+      horizons?: Array<components["schemas"]["V2ScorecardTrackHorizon"]>;
+      label_zh: string;
+      min_sample_threshold?: number;
+      read_only: boolean;
+      sample_count: number;
+      sample_sufficient: boolean;
+      track_id: "v2_multi_h" | "v1_legacy_12bar";
+      win_rate_pct?: number | null;
+      [key: string]: unknown;
+    };
+    V2EgressAuditEntry: {
+      audit_id: string;
+      endpoint: string;
+      provider: string;
+      redacted_categories?: Array<string>;
+      redaction_count?: number;
+      scrubbed_preview: string;
+      timestamp_utc: string;
+      [key: string]: unknown;
+    };
+    V2EvidenceRef: {
+      ai_training_allowed?: boolean;
+      available_at_utc?: string | null;
+      category: string;
+      copyright_class: string;
+      derivation: string;
+      evidence_id: string;
+      instrument_id: string;
+      local_snapshot_sha256?: string | null;
+      metric_key: string;
+      pit_verified?: boolean;
+      source_id: string;
+      source_tier: string;
+      symbol: string;
+      unit: string;
+      value?: unknown | null;
+      venue_scope: string;
+      [key: string]: unknown;
+    };
+    V2FactorDraftSpecSummary: {
+      audit_ok?: boolean;
+      factor_name: string;
+      formal_eligible?: boolean;
+      lifecycle_stage?: string;
+      snapshot_hash?: string | null;
+      spec_dict?: Record<string, unknown>;
+      spec_yaml?: string;
+      [key: string]: unknown;
+    };
+    V2FactorEvaluationItem: {
+      collinearity_blocked?: boolean;
+      decay_curve?: Array<components["schemas"]["V2FactorHorizonPoint"]>;
+      description: string;
+      factor_name: string;
+      fdr_q_value?: number | null;
+      fdr_significant?: boolean;
+      hac_tstat?: number | null;
+      icir?: number | null;
+      long_only_net_curve: components["schemas"]["V2FactorLongOnlyCostSummary"];
+      n_dates?: number;
+      ols_neutralization: components["schemas"]["V2FactorOlsNeutralizationSummary"];
+      p_value?: number | null;
+      primary_horizon: number;
+      quantile_monotonicity?: number | null;
+      quantiles?: Array<components["schemas"]["V2FactorQuantileBucket"]>;
+      rank_ic?: number | null;
+      uses_quant_core_indicators?: boolean;
+      vif?: number | null;
+      [key: string]: unknown;
+    };
+    V2FactorHorizonPoint: {
+      hac_tstat?: number | null;
+      horizon: number;
+      icir?: number | null;
+      n_dates?: number;
+      p_value?: number | null;
+      rank_ic?: number | null;
+      [key: string]: unknown;
+    };
+    V2FactorLabRequest: {
+      adjustment?: string;
+      compile_top_draft?: boolean;
+      factors?: Array<string> | null;
+      horizons?: Array<number>;
+      in_sample_ratio?: number;
+      include_user_imported?: boolean;
+      mad_sigma?: number;
+      primary_horizon?: number;
+      survivorship_coverage_ratio?: number | null;
+      symbols?: Array<string> | null;
+      timeframe?: string;
+    };
+    V2FactorLabResponse: {
+      as_of_utc: string;
+      collinearity_blocked_factors?: Array<string>;
+      compiled_strategy_draft?: components["schemas"]["V2FactorDraftSpecSummary"] | null;
+      correlation_matrix?: Record<string, Record<string, number | null>>;
+      date_range?: string | null;
+      engine?: string;
+      execution_model_version: string;
+      execution_timing?: string;
+      factors?: Array<components["schemas"]["V2FactorEvaluationItem"]>;
+      in_sample_ratio?: number;
+      lookahead_flips?: number;
+      mad_sigma?: number;
+      missing_symbols?: Array<string>;
+      panel_rows?: number;
+      schema_version?: string;
+      survivorship_coverage_ratio: number;
+      survivorship_warning: boolean;
+      symbols_evaluated?: Array<string>;
+      symbols_requested?: Array<string>;
+      timeframe: string;
+      validity_tag: string;
+      [key: string]: unknown;
+    };
+    V2FactorLongOnlyCostSummary: {
+      avg_turnover_pct?: number | null;
+      cost_drag_1x_pct?: number | null;
+      cost_drag_2x_pct?: number | null;
+      curve?: Array<components["schemas"]["V2FactorNetCurvePoint"]>;
+      execution_model_version: string;
+      gross_return_pct?: number | null;
+      net_1x_return_pct?: number | null;
+      net_2x_return_pct?: number | null;
+      passes_2x_cost_gate?: boolean;
+      rebalance_horizon: number;
+      [key: string]: unknown;
+    };
+    V2FactorNetCurvePoint: {
+      date: string;
+      gross_nav: number;
+      holdings_count?: number;
+      net_1x_nav: number;
+      net_2x_nav: number;
+      [key: string]: unknown;
+    };
+    V2FactorOlsNeutralizationSummary: {
+      fit_split?: string;
+      is_date_cutoff?: string | null;
+      is_observations?: number;
+      oos_observations?: number;
+      r2_in_sample?: number | null;
+      sectors_used?: Array<string>;
+      size_proxy_beta?: number | null;
+      [key: string]: unknown;
+    };
+    V2FactorQuantileBucket: {
+      mean_forward_return_pct?: number | null;
+      observation_count?: number;
+      quantile: string;
+      [key: string]: unknown;
+    };
+    V2FrontierThemeItem: {
+      avg_change_pct?: number | null;
+      description_zh: string;
+      discovery_only_notice_zh: string;
+      is_discovery_only?: boolean;
+      local_cached_count?: number;
+      name_en: string;
+      name_zh: string;
+      slug: string;
+      symbol_count?: number;
+      symbols?: Array<string>;
+      theme_id: string;
+      [key: string]: unknown;
+    };
+    V2FrozenBundleBuildRequest: {
+      config?: Record<string, unknown>;
+      strategy_snapshots?: Array<Record<string, unknown>>;
+      symbols: Array<string>;
+      timeframe?: string;
+    };
+    V2FrozenBundleResponse: {
+      bundle_id: string;
+      bundle_sha256: string;
+      contains_secrets?: boolean;
+      contains_sqlite_files?: boolean;
+      created_at_utc: string;
+      data_compliance?: Record<string, unknown>;
+      estimated_peak_rss_mb: number;
+      idempotency_key: string;
+      job_type: string;
+      live_execution_locked_off?: boolean;
+      push_mode?: string;
+      schema_version?: string;
+      strategy_snapshots?: Array<Record<string, unknown>>;
+      symbol_count: number;
+      symbols?: Array<string>;
+      timeframe: string;
+      workload_config?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    V2HypothesisCheckRun: {
+      checked_at_utc?: string | null;
+      details?: Record<string, unknown>;
+      hypothesis_id: string;
+      id: string;
+      outcome: string;
+      [key: string]: unknown;
+    };
+    V2HypothesisListResponse: {
+      allowed_invalidation_rule_types?: Array<string>;
+      count?: number;
+      items?: Array<components["schemas"]["V2HypothesisRecord"]>;
+      [key: string]: unknown;
+    };
+    V2HypothesisPostmortem: {
+      attribution_tag: string;
+      hypothesis_id: string;
+      id: string;
+      note_text: string;
+      updated_at_utc?: string | null;
+      [key: string]: unknown;
+    };
+    V2HypothesisPostmortemResponse: {
+      frozen_judgment_hash: string;
+      frozen_judgment_preserved: boolean;
+      hypothesis_id: string;
+      postmortem: components["schemas"]["V2HypothesisPostmortem"];
+      status: string;
+      [key: string]: unknown;
+    };
+    V2HypothesisRecord: {
+      anchor_price?: number | null;
+      book_type: string;
+      check_runs?: Array<components["schemas"]["V2HypothesisCheckRun"]>;
+      created_at_utc: string;
+      direction: string;
+      frozen_judgment_hash: string;
+      horizon_days: number;
+      id: string;
+      invalidation_rules?: Array<Record<string, unknown>>;
+      invalidation_rules_json: string;
+      linked_opportunity_id?: string | null;
+      linked_plan_id?: string | null;
+      linked_snapshot_id?: string | null;
+      linked_trade_ids?: Array<string>;
+      postmortem?: components["schemas"]["V2HypothesisPostmortem"] | null;
+      status: string;
+      symbol: string;
+      thesis_text: string;
+      [key: string]: unknown;
+    };
+    V2JobCancelResponse: {
+      cancelled_at_utc: string;
+      job_id: string;
+      previous_status?: string | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    V2JobListResponse: {
+      active_count?: number;
+      cancelled_count?: number;
+      count?: number;
+      failed_count?: number;
+      items?: Array<components["schemas"]["V2JobRecord"]>;
+      queued_count?: number;
+      queued_offline_count?: number;
+      running_count?: number;
+      succeeded_count?: number;
+      total?: number;
+      [key: string]: unknown;
+    };
+    V2JobPayloadSummary: {
+      market?: string | null;
+      mode?: string | null;
+      offline_mode?: boolean;
+      symbols?: Array<string> | null;
+      timeframe?: string | null;
+      [key: string]: unknown;
+    };
+    V2JobRecord: {
+      cancelled_at_utc?: string | null;
+      created_at_utc: string;
+      error_code?: string | null;
+      error_message?: string | null;
+      finished_at_utc?: string | null;
+      frozen_input_sha256: string;
+      idempotency_key?: string | null;
+      job_id: string;
+      job_type: string;
+      payload_summary?: components["schemas"]["V2JobPayloadSummary"] | null;
+      progress_done?: number;
+      progress_total?: number;
+      result?: unknown | null;
+      result_sha256?: string | null;
+      stage: string;
+      started_at_utc?: string | null;
+      status: string;
+      validation_verdict?: string | null;
+      [key: string]: unknown;
+    };
+    V2LedgerAuditFinding: {
+      code: string;
+      deployment_id?: unknown | null;
+      invariant: string;
+      level: string;
+      message: string;
+      scope?: string | null;
+      [key: string]: unknown;
+    };
+    V2LedgerBookBucket: {
+      account_count?: number;
+      available_cash?: number | null;
+      book_type: string;
+      currency?: string;
+      holdings_value?: number | null;
+      live_execution_locked_off?: boolean;
+      status?: string;
+      total_equity?: number | null;
+      unrealized_pnl?: number | null;
+      [key: string]: unknown;
+    };
+    V2LedgerSummary: {
+      broker_readonly: components["schemas"]["V2LedgerBookBucket"];
+      cross_book_sum_forbidden?: boolean;
+      live_execution_locked_off?: boolean;
+      local_paper: components["schemas"]["V2LedgerBookBucket"];
+      manual_imported: components["schemas"]["V2LedgerBookBucket"];
+      [key: string]: unknown;
+    };
+    V2MacroCompliancePolicy: {
+      fred_blocked_for_cloud_llm: boolean;
+      fred_blocked_for_ml: boolean;
+      require_ai_training_allowed: boolean;
+      required_copyright_class: string;
+      [key: string]: unknown;
+    };
+    V2MacroPulseItem: {
+      as_of_date?: string | null;
+      change_pct?: number | null;
+      is_live?: boolean;
+      key: string;
+      label: string;
+      label_zh: string;
+      source: string;
+      sparkline?: Array<number>;
+      status: string;
+      symbol: string;
+      value?: number | null;
+      [key: string]: unknown;
+    };
+    V2ManualCsvImportResponse: {
+      account_id: number;
+      book_type?: string;
+      deduped_count?: number;
+      errors?: Array<components["schemas"]["V2CsvImportRowError"]>;
+      imported_count?: number;
+      live_execution_locked_off?: boolean;
+      reconciliation?: Record<string, unknown>;
+      total_processed?: number;
+      [key: string]: unknown;
+    };
+    V2MarketDiscoveryFilters: {
+      market?: string;
+      q?: string;
+      theme?: string | null;
+      [key: string]: unknown;
+    };
+    V2MarketDiscoveryResponse: {
+      as_of_utc: string;
+      filters: components["schemas"]["V2MarketDiscoveryFilters"];
+      frontier_themes?: Array<components["schemas"]["V2FrontierThemeItem"]>;
+      instruments?: Array<components["schemas"]["V2DiscoveryInstrumentItem"]>;
+      offline_ready?: boolean;
+      sectors?: Array<components["schemas"]["V2MarketSectorItem"]>;
+      total_instruments?: number;
+      [key: string]: unknown;
+    };
+    V2MarketRegime: {
+      as_of_date?: string | null;
+      bars_used?: number;
+      benchmark_symbol?: string | null;
+      code: string;
+      evidence?: Record<string, unknown>;
+      label_zh: string;
+      trend: string;
+      volatility: string;
+      [key: string]: unknown;
+    };
+    V2MarketSectorItem: {
+      advancers?: number;
+      avg_change_pct?: number | null;
+      decliners?: number;
+      instrument_count?: number;
+      leaders?: Array<components["schemas"]["V2SectorLeaderItem"]>;
+      priced_count?: number;
+      sector: string;
+      sector_zh: string;
+      symbols?: Array<string>;
+      unchanged?: number;
+      [key: string]: unknown;
+    };
+    V2MortalityCascadeRequest: {
+      n_trials_before: number;
+      obituary_summary: string;
+      reason_codes: Array<string>;
+      snapshot_id: string;
+      strategy_id: string;
+    };
+    V2MortalityCascadeResponse: {
+      expired_event_ids?: Array<string>;
+      expired_opportunities_count?: number;
+      formal_signals_blocked?: boolean;
+      lifecycle_stage?: string;
+      n_trials_after: number;
+      n_trials_before: number;
+      n_trials_preserved?: boolean;
+      obituary_id: string;
+      obituary_summary: string;
+      preserved_risk_stops_count?: number;
+      reason_codes?: Array<string>;
+      recorded_at_utc: string;
+      retention_verdict?: string;
+      risk_stop_remains_active?: boolean;
+      schema_version?: string;
+      scorecard_preserved_readonly?: boolean;
+      snapshot_id: string;
+      strategy_id: string;
+      [key: string]: unknown;
+    };
+    V2NearProximityResult: {
+      atr_distance?: number | null;
+      direction?: string;
+      hard_gates_passed?: boolean;
+      near_atr_band?: number | null;
+      reason?: string | null;
+      signed_gap?: number | null;
+      state: string;
+      unit_basis?: string;
+      [key: string]: unknown;
+    };
+    V2NlDraftAuditIssue: {
+      code: string;
+      expression?: string | null;
+      field: string;
+      message: string;
+      severity?: string;
+      [key: string]: unknown;
+    };
+    V2NlDraftRequest: {
+      market?: string | null;
+      prompt: string;
+      symbol?: string | null;
+      timeframe?: string | null;
+    };
+    V2NlDraftResponse: {
+      compiled_ir?: Record<string, unknown> | null;
+      detected_template: string;
+      diagnostics_zh?: Array<string>;
+      engine?: "dsl_ast";
+      formal_eligible?: boolean;
+      lifecycle_stage?: "RESEARCH_DRAFT";
+      nl_ai_locked_to_draft?: boolean;
+      parsed_parameters?: Record<string, unknown>;
+      schema_version?: string;
+      snapshot_hash?: string | null;
+      source_origin?: "NL_AI";
+      spec_dict?: Record<string, unknown> | null;
+      spec_yaml?: string;
+      valid: boolean;
+      violations?: Array<components["schemas"]["V2NlDraftAuditIssue"]>;
+      warnings?: Array<components["schemas"]["V2NlDraftAuditIssue"]>;
+      [key: string]: unknown;
+    };
+    V2OllamaGuardStatus: {
+      allow_redirects?: boolean;
+      allowed_in_current_mode: boolean;
+      allowed_origin: string;
+      allowed_paths?: Array<string>;
+      fingerprint_endpoint: string;
+      fingerprint_verified?: boolean;
+      last_verified_at_utc?: string | null;
+      required_runtime_mode: string;
+      runtime_mode: string;
+      verified_models?: Array<string>;
+      zero_egress_badge_active?: boolean;
+      [key: string]: unknown;
+    };
+    V2ParquetPartitionItem: {
+      bytes?: number;
+      date_range?: Record<string, string | null>;
+      files?: number;
+      market: string;
+      missing_day_gap_count?: number;
+      missing_day_gaps?: Array<Record<string, unknown>>;
+      missing_days_total?: number;
+      rows?: number;
+      symbol_count?: number;
+      symbols?: Array<string>;
+      timeframe: string;
+      [key: string]: unknown;
+    };
+    V2ParquetStorageSummary: {
+      archive_bytes?: number;
+      archive_files?: number;
+      engine?: string;
+      missing_day_gap_count?: number;
+      partitions?: Array<components["schemas"]["V2ParquetPartitionItem"]>;
+      scanned_at_utc?: string | null;
+      total_bytes?: number;
+      total_files?: number;
+      total_rows?: number;
+      total_symbols?: number;
+      [key: string]: unknown;
+    };
+    V2PlateauCell: {
+      col_index: number;
+      full_return_pct: number;
+      is_default_cell?: boolean;
+      is_return_pct: number;
+      is_sharpe?: number | null;
+      oos_max_drawdown_pct: number;
+      oos_positive: boolean;
+      oos_return_pct: number;
+      oos_sharpe?: number | null;
+      oos_trade_count: number;
+      row_index: number;
+      x_param: string;
+      x_value: number;
+      y_param: string;
+      y_value: number;
+      [key: string]: unknown;
+    };
+    V2PlateauRequest: {
+      adjustment?: string;
+      cost_multiplier?: number;
+      in_sample_ratio?: number;
+      include_user_imported?: boolean;
+      initial_capital?: number;
+      interval?: string;
+      max_bar_volume_pct?: number;
+      strategy_id?: string;
+      symbol?: string;
+      x_param?: string | null;
+      x_values?: Array<number> | null;
+      y_param?: string | null;
+      y_values?: Array<number> | null;
+    };
+    V2PlateauResponse: {
+      as_of_utc: string;
+      bars_evaluated: number;
+      cells?: Array<components["schemas"]["V2PlateauCell"]>;
+      execution_model_version: string;
+      execution_timing?: string;
+      grid_cols: number;
+      grid_rows: number;
+      in_sample: components["schemas"]["V2WalkForwardSplitMetrics"];
+      in_sample_ratio: number;
+      indicator_manifest_hash: string;
+      interval: string;
+      market: string;
+      matrix?: Array<Array<components["schemas"]["V2PlateauCell"]>>;
+      n_trials_increment: number;
+      oos_decay_pct?: number | null;
+      oos_positive_cells: number;
+      out_of_sample: components["schemas"]["V2WalkForwardSplitMetrics"];
+      plateau_pass_pct: number;
+      plateau_pass_ratio: number;
+      plateau_verdict: "ROBUST_PLATEAU" | "FRAGILE_PEAK" | "NEGATIVE_OOS";
+      schema_version?: string;
+      strategy_id: string;
+      symbol: string;
+      total_cells: number;
+      x_label_zh: string;
+      x_param: string;
+      x_values?: Array<number>;
+      y_label_zh: string;
+      y_param: string;
+      y_values?: Array<number>;
+      [key: string]: unknown;
+    };
+    V2PortfolioAccountMeta: {
+      access_mode?: string | null;
+      broker: string;
+      environment?: string | null;
+      id: number;
+      name: string;
+      status?: string | null;
+      [key: string]: unknown;
+    };
+    V2PortfolioAllocateResponse: {
+      buy_turnover?: number | null;
+      cash_weight?: number;
+      cost_breakdown?: Record<string, Record<string, unknown>>;
+      cost_model?: string;
+      current_weights?: Record<string, number>;
+      deltas?: Record<string, number>;
+      diagnostics?: Record<string, unknown>;
+      engine: string;
+      estimated_cost_drag?: number;
+      estimated_cost_drag_bps?: number;
+      expected_annual_vol?: number | null;
+      expected_cvar_95?: number | null;
+      gross_turnover?: number | null;
+      infeasibility_reason?: string | null;
+      live_execution_locked_off?: boolean;
+      method: string;
+      one_way_turnover?: number | null;
+      sell_turnover?: number | null;
+      status: string;
+      total_allocation?: number | null;
+      weights?: Record<string, number>;
+      [key: string]: unknown;
+    };
+    V2PortfolioBookDetailResponse: {
+      accounts?: Array<components["schemas"]["V2PortfolioAccountMeta"]>;
+      attribution_breakdown?: Record<string, number>;
+      attribution_state: string;
+      book_type: string;
+      cash?: number;
+      cash_by_currency?: Record<string, number>;
+      concentration_threshold?: number;
+      concentration_warnings?: Array<components["schemas"]["V2ConcentrationWarning"]>;
+      equity?: number;
+      holdings_value?: number;
+      label_zh: string;
+      live_execution_locked_off?: boolean;
+      positions?: Array<components["schemas"]["V2PortfolioPositionItem"]>;
+      read_only?: boolean;
+      sessions_count?: number;
+      [key: string]: unknown;
+    };
+    V2PortfolioBookSummary: {
+      accounts_count?: number | null;
+      book_type: string;
+      cash?: number;
+      cash_by_currency?: Record<string, number>;
+      equity?: number;
+      holdings_value?: number;
+      label_zh: string;
+      live_execution_locked_off?: boolean;
+      positions_count?: number;
+      read_only?: boolean;
+      sessions_count?: number | null;
+      [key: string]: unknown;
+    };
+    V2PortfolioBooksResponse: {
+      books?: Record<string, components["schemas"]["V2PortfolioBookSummary"]>;
+      cross_book_aggregation_forbidden?: boolean;
+      live_execution_locked_off?: boolean;
+      [key: string]: unknown;
+    };
+    V2PortfolioJournalResponse: {
+      count?: number;
+      entries?: Array<components["schemas"]["V2TradeJournalEntry"]>;
+      live_execution_locked_off?: boolean;
+      [key: string]: unknown;
+    };
+    V2PortfolioPositionItem: {
+      account_id?: number | null;
+      attribution_state: string;
+      avg_entry_price: number;
+      currency: string;
+      mark_price: number;
+      market_value: number;
+      quantity: number;
+      sector?: string | null;
+      session_id?: number | null;
+      strategy_id: string;
+      symbol: string;
+      weight?: number;
+      [key: string]: unknown;
+    };
+    V2PrewiredTier1Slot: {
+      cost_note: string;
+      display_name: string;
+      options_coverage: string;
+      orderflow_fidelity: string;
+      protocol_interface: string;
+      provider_id: string;
+      status: string;
+      tape_scope: string;
+      [key: string]: unknown;
+    };
+    V2ProviderCapabilityCard: {
+      active_in_tier0?: boolean | null;
+      ai_training_allowed?: boolean | null;
+      copyright_class?: string | null;
+      cost_note?: string | null;
+      display_name: string;
+      exchange_entitlement_required?: boolean | null;
+      latency_class?: string | null;
+      monthly_cost?: string | null;
+      options_coverage: string;
+      orderflow_fidelity: string;
+      protocol_interface?: string | null;
+      provider_id: string;
+      redistribution_allowed?: boolean | null;
+      status: string;
+      tape_scope: string;
+      [key: string]: unknown;
+    };
+    V2ProviderContractsBundle: {
+      tier0_active?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
+      tier1_prewired?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
+      total_providers?: number;
+      [key: string]: unknown;
+    };
+    V2ResearchAiStatus: {
+      disclosure_en?: string | null;
+      disclosure_zh?: string | null;
+      external_search_disabled?: boolean;
+      fail_closed?: boolean;
+      fred_cloud_blocked?: boolean | null;
+      non_pit_blocked?: boolean;
+      ollama_guard?: components["schemas"]["V2OllamaGuardStatus"] | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    V2ResearchDataQuality: {
+      active_tier_label: string;
+      latency_class: string;
+      options_coverage: string;
+      orderflow_fidelity: string;
+      prewired_tier1_note: string;
+      prewired_tier1_slots?: Array<components["schemas"]["V2PrewiredTier1Slot"]>;
+      source_id: string;
+      tape_scope: string;
+      volume_profile_disclosure: string;
+      [key: string]: unknown;
+    };
+    V2ResearchIndicators: {
+      indicator_source?: string;
+      indicator_version: string;
+      latest?: Record<string, number | null>;
+      series?: Record<string, Array<number | null>>;
+      smoothing_method?: string;
+      warmup_null_counts?: Record<string, number>;
+      [key: string]: unknown;
+    };
+    V2ResearchRegime: {
+      as_of_utc?: string | null;
+      atr_pct?: number | null;
+      atr_pct_percentile?: number | null;
+      bar_count?: number;
+      label: string;
+      trend: string;
+      volatility: string;
+      [key: string]: unknown;
+    };
+    V2ResearchStrategyMatch: {
+      conditions_met?: Array<string>;
+      conditions_missed?: Array<string>;
+      evaluated_as_of_utc?: string | null;
+      matched: boolean;
+      name: string;
+      oos_sample_count?: number;
+      oos_win_rate_pct?: number | null;
+      regime_label?: string | null;
+      sample_sufficient?: boolean;
+      signal: number;
+      smoothing_method: string;
+      strategy_id: string;
+      [key: string]: unknown;
+    };
+    V2ResonanceCell: {
+      atr14?: number | null;
+      available?: boolean;
+      bar_count?: number;
+      bias?: string | null;
+      ema20?: number | null;
+      last_available_at_utc?: string | null;
+      latest_close?: number | null;
+      reason?: string | null;
+      rsi14?: number | null;
+      status: string;
+      timeframe: string;
+      [key: string]: unknown;
+    };
+    V2RestoreDryRunRequest: {
+      backup_filename?: string | null;
+      base64_db_bytes?: string | null;
+      expected_sha256?: string | null;
+    };
+    V2RestoreDryRunResponse: {
+      audit_summary?: Record<string, unknown>;
+      can_hot_swap: boolean;
+      candidate_name: string;
+      checked_at_utc: string;
+      detected_tables?: Array<string>;
+      expected_sha256?: string | null;
+      failure_code?: string | null;
+      failure_message?: string | null;
+      failures?: Array<components["schemas"]["V2LedgerAuditFinding"]>;
+      gates?: Array<components["schemas"]["V2RestoreGateResult"]>;
+      live_db_touched?: boolean;
+      live_execution_locked_off?: boolean;
+      ok: boolean;
+      schema_version?: number | null;
+      sha256?: string | null;
+      size_bytes?: number;
+      source_kind: string;
+      warnings?: Array<components["schemas"]["V2LedgerAuditFinding"]>;
+      [key: string]: unknown;
+    };
+    V2RestoreGateResult: {
+      code?: string | null;
+      details?: Record<string, unknown>;
+      gate: string;
+      message: string;
+      status: string;
+      title: string;
+      [key: string]: unknown;
+    };
+    V2ScorecardTrackHorizon: {
+      avg_net_return_pct?: number | null;
+      horizon_label: string;
+      sample_count: number;
+      sample_sufficient: boolean;
+      win_rate_pct?: number | null;
+      [key: string]: unknown;
+    };
+    V2SearchCommandHit: {
+      category: string;
+      command_id: string;
+      route: string;
+      shortcut: string;
+      title: string;
+      [key: string]: unknown;
+    };
+    V2SearchHypothesisHit: {
+      book_type?: string;
+      created_at_utc?: string | null;
+      hypothesis_id: string;
+      route: string;
+      source_table: string;
+      status: string;
+      symbol?: string | null;
+      title: string;
+      [key: string]: unknown;
+    };
+    V2SearchResponse: {
+      commands?: Array<components["schemas"]["V2SearchCommandHit"]>;
+      elapsed_ms: number;
+      hypotheses?: Array<components["schemas"]["V2SearchHypothesisHit"]>;
+      offline_ready?: boolean;
+      query: string;
+      strategies?: Array<components["schemas"]["V2SearchStrategyHit"]>;
+      symbols?: Array<components["schemas"]["V2SearchSymbolHit"]>;
+      themes?: Array<components["schemas"]["V2SearchThemeHit"]>;
+      total_hits?: number;
+      [key: string]: unknown;
+    };
+    V2SearchStrategyHit: {
+      code: string;
+      description_zh: string;
+      family_id: string;
+      holding_horizon: string;
+      name_en: string;
+      name_zh: string;
+      representative_model: string;
+      route: string;
+      [key: string]: unknown;
+    };
+    V2SearchSymbolHit: {
+      as_of_date?: string | null;
+      change_pct?: number | null;
+      in_local_store?: boolean;
+      market: string;
+      name: string;
+      name_zh: string;
+      price?: number | null;
+      route: string;
+      sector: string;
+      symbol: string;
+      themes?: Array<string>;
+      [key: string]: unknown;
+    };
+    V2SearchThemeHit: {
+      description_zh: string;
+      discovery_only_notice_zh: string;
+      is_discovery_only?: boolean;
+      name_en: string;
+      name_zh: string;
+      route: string;
+      slug: string;
+      symbols?: Array<string>;
+      theme_id: string;
+      [key: string]: unknown;
+    };
+    V2SecFundamentalsSummary: {
+      available?: boolean;
+      available_at_utc?: string | null;
+      metrics?: Record<string, unknown> | null;
+      pit_status: string;
+      pit_verified?: boolean;
+      source_id?: string | null;
+      [key: string]: unknown;
+    };
+    V2SectorLeaderItem: {
+      change_pct?: number | null;
+      price?: number | null;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    V2SecurityResearchResponse: {
+      ai_research: components["schemas"]["V2ResearchAiStatus"];
+      available?: boolean;
+      bar_count?: number;
+      bars?: Array<Record<string, unknown>>;
+      currency?: string | null;
+      data_quality: components["schemas"]["V2ResearchDataQuality"];
+      evidence_refs?: Array<components["schemas"]["V2EvidenceRef"]>;
+      indicators: components["schemas"]["V2ResearchIndicators"];
+      live_execution_locked_off?: boolean;
+      market?: string | null;
+      paper_order_lock_reason?: string | null;
+      paper_order_locked?: boolean;
+      regime: components["schemas"]["V2ResearchRegime"];
+      replay_cutoff_utc?: string | null;
+      replay_mode?: boolean;
+      resonance_matrix?: Record<string, components["schemas"]["V2ResonanceCell"]>;
+      sec_fundamentals: components["schemas"]["V2SecFundamentalsSummary"];
+      secondary_available?: boolean | null;
+      secondary_bars_4h?: Array<Record<string, unknown>>;
+      secondary_indicators?: components["schemas"]["V2ResearchIndicators"] | null;
+      secondary_tf?: string | null;
+      split?: boolean;
+      strategy_matches?: Array<components["schemas"]["V2ResearchStrategyMatch"]>;
+      symbol: string;
+      tf: string;
+      unavailable_reason?: string | null;
+      [key: string]: unknown;
+    };
+    V2SpecAuditIssue: {
+      code: string;
+      expression?: string | null;
+      field: string;
+      message: string;
+      severity?: string;
+      [key: string]: unknown;
+    };
+    V2SqliteStorageSummary: {
+      db_bytes?: number;
+      dialect: string;
+      integrity_status?: string;
+      journal_mode?: string;
+      manifest_count?: number;
+      shm_bytes?: number;
+      table_count?: number;
+      total_bytes?: number;
+      wal_bytes?: number;
+      wal_enabled?: boolean;
+      [key: string]: unknown;
+    };
+    V2StrategyHealthSummary: {
+      active_local_jobs?: number;
+      eliminated_count?: number;
+      queued_offline_jobs?: number;
+      revoked_count?: number;
+      running_jobs?: number;
+      total_families?: number;
+      validated_count?: number;
+      [key: string]: unknown;
+    };
+    V2TodayBriefResponse: {
+      as_of_utc: string;
+      deltas?: Array<components["schemas"]["V2TodayDeltaItem"]>;
+      ledger_summary: components["schemas"]["V2LedgerSummary"];
+      macro_pulse?: Array<components["schemas"]["V2MacroPulseItem"]>;
+      market_regime: components["schemas"]["V2MarketRegime"];
+      offline_ready?: boolean;
+      strategy_health: components["schemas"]["V2StrategyHealthSummary"];
+      [key: string]: unknown;
+    };
+    V2TodayDeltaItem: {
+      as_of_date?: string | null;
+      category: string;
+      id: string;
+      priority: string;
+      read?: boolean;
+      summary: string;
+      symbol?: string | null;
+      target_workspace: string;
+      title: string;
+      [key: string]: unknown;
+    };
+    V2TradeJournalEntry: {
+      attribution_tag: string;
+      book_type: string;
+      currency?: string;
+      entry_bar_timestamp_utc?: string | null;
+      entry_id: number;
+      fee?: number;
+      filled_avg_price?: number | null;
+      frozen_judgment_hash: string;
+      order_id: number;
+      post_trade_note?: components["schemas"]["V2TradeJournalNote"] | null;
+      quantity: number;
+      reference_price: number;
+      replay_jump_url: string;
+      side: string;
+      status: string;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    V2TradeJournalNote: {
+      deviation_note?: string | null;
+      id: number;
+      next_rule_to_test?: string | null;
+      order_id: number;
+      reason_note?: string | null;
+      tags?: Array<string>;
+      updated_at_utc?: string | null;
+      [key: string]: unknown;
+    };
+    V2TradeJournalNoteUpdateResponse: {
+      entry_id: number;
+      frozen_judgment_hash: string;
+      frozen_judgment_preserved: boolean;
+      live_execution_locked_off?: boolean;
+      post_trade_note?: components["schemas"]["V2TradeJournalNote"] | null;
+      status: string;
+      [key: string]: unknown;
+    };
+    V2ValidateSpecResponse: {
+      compiled_ir?: components["schemas"]["V2CompiledStrategyIR"] | null;
+      effective_lifecycle_stage: string;
+      formal_eligible: boolean;
+      nl_ai_locked_to_draft?: boolean;
+      snapshot_hash?: string | null;
+      valid: boolean;
+      violations?: Array<components["schemas"]["V2SpecAuditIssue"]>;
+      warnings?: Array<components["schemas"]["V2SpecAuditIssue"]>;
+      [key: string]: unknown;
+    };
+    V2VpsAdmissionResponse: {
+      admitted?: boolean;
+      available_ram_mb?: number | null;
+      dispatch_paused?: boolean;
+      estimated_peak_rss_mb: number;
+      job_type: string;
+      live_execution_locked_off?: boolean;
+      lookback_years: number;
+      quota_limits: components["schemas"]["V2VpsQuotaLimits"];
+      symbol_count: number;
+      target?: string;
+      trial_count: number;
+      vps_state?: components["schemas"]["VpsHeartbeatState"];
+      [key: string]: unknown;
+    };
+    V2VpsQuotaLimits: {
+      api_memory_max_mb?: number;
+      disallowed_job_types?: Array<string>;
+      max_estimated_peak_rss_mb?: number;
+      max_symbols?: number;
+      max_trials?: number;
+      min_available_ram_mb?: number;
+      total_ram_mb?: number;
+      worker_memory_max_mb?: number;
+      [key: string]: unknown;
+    };
+    V2VpsStatusResponse: {
+      active_job_id?: string | null;
+      available_ram_mb?: number | null;
+      bidirectional_sqlite_sync_allowed?: boolean;
+      can_dispatch?: boolean;
+      checked_at_utc: string;
+      configured?: boolean;
+      dispatch_paused?: boolean;
+      endpoint_configured?: boolean;
+      heartbeat_age_seconds?: number | null;
+      label_zh?: string;
+      last_heartbeat_utc?: string | null;
+      live_execution_locked_off?: boolean;
+      message?: string;
+      queue_depth?: number;
+      quota_limits: components["schemas"]["V2VpsQuotaLimits"];
+      ram_total_mb?: number;
+      rss_mb?: number | null;
+      state?: components["schemas"]["VpsHeartbeatState"];
+      ui_noise_suppressed?: boolean;
+      [key: string]: unknown;
+    };
+    V2VpsWorkloadAdmitRequest: {
+      available_ram_mb?: number | null;
+      job_type: string;
+      lookback_years?: number;
+      symbol_count: number;
+      trial_count?: number;
+    };
+    V2WalkForwardSplitMetrics: {
+      bars_count: number;
+      closed_trade_count: number;
+      date_range: string;
+      max_drawdown_pct: number;
+      net_return_pct: number;
+      sharpe_ratio?: number | null;
+      split: "IS" | "OOS";
+      win_rate_pct?: number | null;
+      [key: string]: unknown;
+    };
     ValidationError: {
       ctx?: Record<string, unknown>;
       input?: unknown;
@@ -3622,6 +5349,7 @@ export interface components {
       vix9d_to_vix_ratio?: number | null;
       [key: string]: unknown;
     };
+    VpsHeartbeatState: "UNCONFIGURED" | "HEALTHY" | "STALE" | "DEGRADED_MEMORY_PRESSURE" | "SYNC_CONFLICT" | "AUTH_FAILED" | "OFFLINE";
     WalkForwardResponse: {
       completed_at: string;
       folds?: Array<Record<string, unknown>>;
@@ -3876,7 +5604,13 @@ export type CnDragonTigerResponse = components["schemas"]["CnDragonTigerResponse
 export type CnFuturesSnapshotResponse = components["schemas"]["CnFuturesSnapshotResponse"];
 export type CnInvestorQaResponse = components["schemas"]["CnInvestorQaResponse"];
 export type CnLimitBoardResponse = components["schemas"]["CnLimitBoardResponse"];
+export type CompactRegimeCell = components["schemas"]["CompactRegimeCell"];
 export type CompanyEventsResponse = components["schemas"]["CompanyEventsResponse"];
+export type CompareStrategiesRequest = components["schemas"]["CompareStrategiesRequest"];
+export type CompareStrategiesResponse = components["schemas"]["CompareStrategiesResponse"];
+export type ComparisonRegistryResponse = components["schemas"]["ComparisonRegistryResponse"];
+export type ConsumerCapabilities = components["schemas"]["ConsumerCapabilities"];
+export type CostPillar = components["schemas"]["CostPillar"];
 export type CoverageLevelSummary = components["schemas"]["CoverageLevelSummary"];
 export type CoverageMarketSection = components["schemas"]["CoverageMarketSection"];
 export type DailyBriefResponse = components["schemas"]["DailyBriefResponse"];
@@ -3885,6 +5619,7 @@ export type DailyReportDetailResponse = components["schemas"]["DailyReportDetail
 export type DailyReportGenerateResponse = components["schemas"]["DailyReportGenerateResponse"];
 export type DailyReportSendResponse = components["schemas"]["DailyReportSendResponse"];
 export type DailyReportsListResponse = components["schemas"]["DailyReportsListResponse"];
+export type DataBackfillRequest = components["schemas"]["DataBackfillRequest"];
 export type DataQualityAuditResponse = components["schemas"]["DataQualityAuditResponse"];
 export type DataSourceCatalogResponse = components["schemas"]["DataSourceCatalogResponse"];
 export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"];
@@ -3960,11 +5695,14 @@ export type ExperimentTrialsListResponse = components["schemas"]["ExperimentTria
 export type FactorCatalogListResponse = components["schemas"]["FactorCatalogListResponse"];
 export type FactorEvaluationResponse = components["schemas"]["FactorEvaluationResponse"];
 export type FamilyArenaRunResponse = components["schemas"]["FamilyArenaRunResponse"];
+export type ForwardPaperPillar = components["schemas"]["ForwardPaperPillar"];
 export type FundamentalsProvenance = components["schemas"]["FundamentalsProvenance"];
 export type FundamentalsResponse = components["schemas"]["FundamentalsResponse"];
 export type FxRatesResponse = components["schemas"]["FxRatesResponse"];
 export type GlobalCentralBankRatesResponse = components["schemas"]["GlobalCentralBankRatesResponse"];
 export type HTTPValidationError = components["schemas"]["HTTPValidationError"];
+export type IdeaCard = components["schemas"]["IdeaCard"];
+export type IndicatorBinding = components["schemas"]["IndicatorBinding"];
 export type IndustryKpiResponse = components["schemas"]["IndustryKpiResponse"];
 export type IntelligenceCandidateFactorsResponse = components["schemas"]["IntelligenceCandidateFactorsResponse"];
 export type InternalCronTickOut = components["schemas"]["InternalCronTickOut"];
@@ -3980,6 +5718,8 @@ export type LlmSettingsPublicResponse = components["schemas"]["LlmSettingsPublic
 export type LlmSettingsUpdateResponse = components["schemas"]["LlmSettingsUpdateResponse"];
 export type MacroCalendarResponse = components["schemas"]["MacroCalendarResponse"];
 export type MacroRatesResponse = components["schemas"]["MacroRatesResponse"];
+export type ManualLedgerImportResponse = components["schemas"]["ManualLedgerImportResponse"];
+export type ManualLedgerReconcileResponse = components["schemas"]["ManualLedgerReconcileResponse"];
 export type MarketNewsResponse = components["schemas"]["MarketNewsResponse"];
 export type MarketOverviewResponse = components["schemas"]["MarketOverviewResponse"];
 export type MarketRegimeResponse = components["schemas"]["MarketRegimeResponse"];
@@ -3987,6 +5727,7 @@ export type MarketSnapshotResponse = components["schemas"]["MarketSnapshotRespon
 export type MarketSyncItem = components["schemas"]["MarketSyncItem"];
 export type MarketSyncResponse = components["schemas"]["MarketSyncResponse"];
 export type MarketTemperatureResponse = components["schemas"]["MarketTemperatureResponse"];
+export type MetricComparisonRow = components["schemas"]["MetricComparisonRow"];
 export type ModelCard = components["schemas"]["ModelCard"];
 export type ModelCardCalibration = components["schemas"]["ModelCardCalibration"];
 export type ModelCardConfidenceInterval95 = components["schemas"]["ModelCardConfidenceInterval95"];
@@ -3998,8 +5739,10 @@ export type MonitorEventsListResponse = components["schemas"]["MonitorEventsList
 export type MonitorReliabilityStatusResponse = components["schemas"]["MonitorReliabilityStatusResponse"];
 export type MonitorScanResponse = components["schemas"]["MonitorScanResponse"];
 export type MonteCarloResponse = components["schemas"]["MonteCarloResponse"];
+export type MortalityLogResponse = components["schemas"]["MortalityLogResponse"];
 export type OnchainAssetMutationResponse = components["schemas"]["OnchainAssetMutationResponse"];
 export type OnchainAssetsListResponse = components["schemas"]["OnchainAssetsListResponse"];
+export type OosPillar = components["schemas"]["OosPillar"];
 export type OptionsWallResponse = components["schemas"]["OptionsWallResponse"];
 export type OrderCancelResponse = components["schemas"]["OrderCancelResponse"];
 export type OrderExecutionOutcomeResponse = components["schemas"]["OrderExecutionOutcomeResponse"];
@@ -4032,13 +5775,18 @@ export type ReachabilityStageOkSchema = components["schemas"]["ReachabilityStage
 export type ReachabilityStageTimedSchema = components["schemas"]["ReachabilityStageTimedSchema"];
 export type ReachabilityStagesMsSchema = components["schemas"]["ReachabilityStagesMsSchema"];
 export type ReachabilityStagesSchema = components["schemas"]["ReachabilityStagesSchema"];
+export type RegimeAdaptabilityPillar = components["schemas"]["RegimeAdaptabilityPillar"];
+export type RegimeCell = components["schemas"]["RegimeCell"];
+export type RegimeComparisonRow = components["schemas"]["RegimeComparisonRow"];
 export type ReportSettingsPublicResponse = components["schemas"]["ReportSettingsPublicResponse"];
 export type ReportSettingsUpdateResponse = components["schemas"]["ReportSettingsUpdateResponse"];
 export type ResearchBriefResponse = components["schemas"]["ResearchBriefResponse"];
 export type ResendWebhookOut = components["schemas"]["ResendWebhookOut"];
+export type RiskConfig = components["schemas"]["RiskConfig"];
 export type RiskPolicyMutationResponse = components["schemas"]["RiskPolicyMutationResponse"];
 export type RiskPolicyResponse = components["schemas"]["RiskPolicyResponse"];
 export type RootStatusResponse = components["schemas"]["RootStatusResponse"];
+export type SamplePillar = components["schemas"]["SamplePillar"];
 export type ScoreHistoryItem = components["schemas"]["ScoreHistoryItem"];
 export type ScoreResultResponse = components["schemas"]["ScoreResultResponse"];
 export type ScorecardEvaluateRequest = components["schemas"]["ScorecardEvaluateRequest"];
@@ -4082,11 +5830,16 @@ export type SimulatedPortfolioResponse = components["schemas"]["SimulatedPortfol
 export type SrAnchorsResponse = components["schemas"]["SrAnchorsResponse"];
 export type StrategyApprovalMutationResponse = components["schemas"]["StrategyApprovalMutationResponse"];
 export type StrategyApprovalsListResponse = components["schemas"]["StrategyApprovalsListResponse"];
+export type StrategyComparisonRecord = components["schemas"]["StrategyComparisonRecord"];
 export type StrategyDriftCheckResponse = components["schemas"]["StrategyDriftCheckResponse"];
 export type StrategyFamiliesListResponse = components["schemas"]["StrategyFamiliesListResponse"];
+export type StrategyHorizonCompareResponse = components["schemas"]["StrategyHorizonCompareResponse"];
 export type StrategyLabOverviewResponse = components["schemas"]["StrategyLabOverviewResponse"];
+export type StrategyObituaryRecord = components["schemas"]["StrategyObituaryRecord"];
 export type StrategyPositionsListResponse = components["schemas"]["StrategyPositionsListResponse"];
 export type StrategySpecItem = components["schemas"]["StrategySpecItem"];
+export type StrategySpecV2 = components["schemas"]["StrategySpecV2"];
+export type StrategyTimeframeCompareResponse = components["schemas"]["StrategyTimeframeCompareResponse"];
 export type StrategyVersionEnvelopeResponse = components["schemas"]["StrategyVersionEnvelopeResponse"];
 export type StrategyVersionsListResponse = components["schemas"]["StrategyVersionsListResponse"];
 export type SubsystemV2ItemSchema = components["schemas"]["SubsystemV2ItemSchema"];
@@ -4103,6 +5856,7 @@ export type SystemHealthResponse = components["schemas"]["SystemHealthResponse"]
 export type ThemeMasterListResponse = components["schemas"]["ThemeMasterListResponse"];
 export type ThemeRotationResponse = components["schemas"]["ThemeRotationResponse"];
 export type ThesisStressTestResponse = components["schemas"]["ThesisStressTestResponse"];
+export type TradeJournalNoteResponse = components["schemas"]["TradeJournalNoteResponse"];
 export type TradeJournalResponse = components["schemas"]["TradeJournalResponse"];
 export type TradeJournalReviewResponse = components["schemas"]["TradeJournalReviewResponse"];
 export type TradeLawsEvaluationResponse = components["schemas"]["TradeLawsEvaluationResponse"];
@@ -4125,10 +5879,125 @@ export type UniverseScanCreateRequest = components["schemas"]["UniverseScanCreat
 export type UniverseScanItemResponse = components["schemas"]["UniverseScanItemResponse"];
 export type UniverseScanRunListResponse = components["schemas"]["UniverseScanRunListResponse"];
 export type UniverseScanRunResponse = components["schemas"]["UniverseScanRunResponse"];
+export type V2A09OpportunityItem = components["schemas"]["V2A09OpportunityItem"];
+export type V2A09OpportunityListResponse = components["schemas"]["V2A09OpportunityListResponse"];
+export type V2A09SignalEmitRequest = components["schemas"]["V2A09SignalEmitRequest"];
+export type V2A09SignalEmitResponse = components["schemas"]["V2A09SignalEmitResponse"];
+export type V2AiPrivacyStatusResponse = components["schemas"]["V2AiPrivacyStatusResponse"];
+export type V2BacktestEquityPoint = components["schemas"]["V2BacktestEquityPoint"];
+export type V2BacktestHorizonRow = components["schemas"]["V2BacktestHorizonRow"];
+export type V2BacktestMetrics = components["schemas"]["V2BacktestMetrics"];
+export type V2BacktestRequest = components["schemas"]["V2BacktestRequest"];
+export type V2BacktestResponse = components["schemas"]["V2BacktestResponse"];
+export type V2BacktestStressLevel = components["schemas"]["V2BacktestStressLevel"];
+export type V2BacktestStressTest = components["schemas"]["V2BacktestStressTest"];
+export type V2BacktestTradeRecord = components["schemas"]["V2BacktestTradeRecord"];
+export type V2BackupCreateRequest = components["schemas"]["V2BackupCreateRequest"];
+export type V2BackupCreateResponse = components["schemas"]["V2BackupCreateResponse"];
+export type V2BackupItem = components["schemas"]["V2BackupItem"];
+export type V2BackupListResponse = components["schemas"]["V2BackupListResponse"];
+export type V2CompiledStrategyIR = components["schemas"]["V2CompiledStrategyIR"];
+export type V2ConcentrationWarning = components["schemas"]["V2ConcentrationWarning"];
+export type V2CsvImportRowError = components["schemas"]["V2CsvImportRowError"];
+export type V2DataBackfillJobResponse = components["schemas"]["V2DataBackfillJobResponse"];
+export type V2DataManagerOverviewResponse = components["schemas"]["V2DataManagerOverviewResponse"];
+export type V2DiscoveryInstrumentItem = components["schemas"]["V2DiscoveryInstrumentItem"];
+export type V2DiscoveryStrategySignal = components["schemas"]["V2DiscoveryStrategySignal"];
+export type V2DualTrackScorecardSummary = components["schemas"]["V2DualTrackScorecardSummary"];
+export type V2DualTrackScorecardTrack = components["schemas"]["V2DualTrackScorecardTrack"];
+export type V2EgressAuditEntry = components["schemas"]["V2EgressAuditEntry"];
+export type V2EvidenceRef = components["schemas"]["V2EvidenceRef"];
+export type V2FactorDraftSpecSummary = components["schemas"]["V2FactorDraftSpecSummary"];
+export type V2FactorEvaluationItem = components["schemas"]["V2FactorEvaluationItem"];
+export type V2FactorHorizonPoint = components["schemas"]["V2FactorHorizonPoint"];
+export type V2FactorLabRequest = components["schemas"]["V2FactorLabRequest"];
+export type V2FactorLabResponse = components["schemas"]["V2FactorLabResponse"];
+export type V2FactorLongOnlyCostSummary = components["schemas"]["V2FactorLongOnlyCostSummary"];
+export type V2FactorNetCurvePoint = components["schemas"]["V2FactorNetCurvePoint"];
+export type V2FactorOlsNeutralizationSummary = components["schemas"]["V2FactorOlsNeutralizationSummary"];
+export type V2FactorQuantileBucket = components["schemas"]["V2FactorQuantileBucket"];
+export type V2FrontierThemeItem = components["schemas"]["V2FrontierThemeItem"];
+export type V2FrozenBundleBuildRequest = components["schemas"]["V2FrozenBundleBuildRequest"];
+export type V2FrozenBundleResponse = components["schemas"]["V2FrozenBundleResponse"];
+export type V2HypothesisCheckRun = components["schemas"]["V2HypothesisCheckRun"];
+export type V2HypothesisListResponse = components["schemas"]["V2HypothesisListResponse"];
+export type V2HypothesisPostmortem = components["schemas"]["V2HypothesisPostmortem"];
+export type V2HypothesisPostmortemResponse = components["schemas"]["V2HypothesisPostmortemResponse"];
+export type V2HypothesisRecord = components["schemas"]["V2HypothesisRecord"];
+export type V2JobCancelResponse = components["schemas"]["V2JobCancelResponse"];
+export type V2JobListResponse = components["schemas"]["V2JobListResponse"];
+export type V2JobPayloadSummary = components["schemas"]["V2JobPayloadSummary"];
+export type V2JobRecord = components["schemas"]["V2JobRecord"];
+export type V2LedgerAuditFinding = components["schemas"]["V2LedgerAuditFinding"];
+export type V2LedgerBookBucket = components["schemas"]["V2LedgerBookBucket"];
+export type V2LedgerSummary = components["schemas"]["V2LedgerSummary"];
+export type V2MacroCompliancePolicy = components["schemas"]["V2MacroCompliancePolicy"];
+export type V2MacroPulseItem = components["schemas"]["V2MacroPulseItem"];
+export type V2ManualCsvImportResponse = components["schemas"]["V2ManualCsvImportResponse"];
+export type V2MarketDiscoveryFilters = components["schemas"]["V2MarketDiscoveryFilters"];
+export type V2MarketDiscoveryResponse = components["schemas"]["V2MarketDiscoveryResponse"];
+export type V2MarketRegime = components["schemas"]["V2MarketRegime"];
+export type V2MarketSectorItem = components["schemas"]["V2MarketSectorItem"];
+export type V2MortalityCascadeRequest = components["schemas"]["V2MortalityCascadeRequest"];
+export type V2MortalityCascadeResponse = components["schemas"]["V2MortalityCascadeResponse"];
+export type V2NearProximityResult = components["schemas"]["V2NearProximityResult"];
+export type V2NlDraftAuditIssue = components["schemas"]["V2NlDraftAuditIssue"];
+export type V2NlDraftRequest = components["schemas"]["V2NlDraftRequest"];
+export type V2NlDraftResponse = components["schemas"]["V2NlDraftResponse"];
+export type V2OllamaGuardStatus = components["schemas"]["V2OllamaGuardStatus"];
+export type V2ParquetPartitionItem = components["schemas"]["V2ParquetPartitionItem"];
+export type V2ParquetStorageSummary = components["schemas"]["V2ParquetStorageSummary"];
+export type V2PlateauCell = components["schemas"]["V2PlateauCell"];
+export type V2PlateauRequest = components["schemas"]["V2PlateauRequest"];
+export type V2PlateauResponse = components["schemas"]["V2PlateauResponse"];
+export type V2PortfolioAccountMeta = components["schemas"]["V2PortfolioAccountMeta"];
+export type V2PortfolioAllocateResponse = components["schemas"]["V2PortfolioAllocateResponse"];
+export type V2PortfolioBookDetailResponse = components["schemas"]["V2PortfolioBookDetailResponse"];
+export type V2PortfolioBookSummary = components["schemas"]["V2PortfolioBookSummary"];
+export type V2PortfolioBooksResponse = components["schemas"]["V2PortfolioBooksResponse"];
+export type V2PortfolioJournalResponse = components["schemas"]["V2PortfolioJournalResponse"];
+export type V2PortfolioPositionItem = components["schemas"]["V2PortfolioPositionItem"];
+export type V2PrewiredTier1Slot = components["schemas"]["V2PrewiredTier1Slot"];
+export type V2ProviderCapabilityCard = components["schemas"]["V2ProviderCapabilityCard"];
+export type V2ProviderContractsBundle = components["schemas"]["V2ProviderContractsBundle"];
+export type V2ResearchAiStatus = components["schemas"]["V2ResearchAiStatus"];
+export type V2ResearchDataQuality = components["schemas"]["V2ResearchDataQuality"];
+export type V2ResearchIndicators = components["schemas"]["V2ResearchIndicators"];
+export type V2ResearchRegime = components["schemas"]["V2ResearchRegime"];
+export type V2ResearchStrategyMatch = components["schemas"]["V2ResearchStrategyMatch"];
+export type V2ResonanceCell = components["schemas"]["V2ResonanceCell"];
+export type V2RestoreDryRunRequest = components["schemas"]["V2RestoreDryRunRequest"];
+export type V2RestoreDryRunResponse = components["schemas"]["V2RestoreDryRunResponse"];
+export type V2RestoreGateResult = components["schemas"]["V2RestoreGateResult"];
+export type V2ScorecardTrackHorizon = components["schemas"]["V2ScorecardTrackHorizon"];
+export type V2SearchCommandHit = components["schemas"]["V2SearchCommandHit"];
+export type V2SearchHypothesisHit = components["schemas"]["V2SearchHypothesisHit"];
+export type V2SearchResponse = components["schemas"]["V2SearchResponse"];
+export type V2SearchStrategyHit = components["schemas"]["V2SearchStrategyHit"];
+export type V2SearchSymbolHit = components["schemas"]["V2SearchSymbolHit"];
+export type V2SearchThemeHit = components["schemas"]["V2SearchThemeHit"];
+export type V2SecFundamentalsSummary = components["schemas"]["V2SecFundamentalsSummary"];
+export type V2SectorLeaderItem = components["schemas"]["V2SectorLeaderItem"];
+export type V2SecurityResearchResponse = components["schemas"]["V2SecurityResearchResponse"];
+export type V2SpecAuditIssue = components["schemas"]["V2SpecAuditIssue"];
+export type V2SqliteStorageSummary = components["schemas"]["V2SqliteStorageSummary"];
+export type V2StrategyHealthSummary = components["schemas"]["V2StrategyHealthSummary"];
+export type V2TodayBriefResponse = components["schemas"]["V2TodayBriefResponse"];
+export type V2TodayDeltaItem = components["schemas"]["V2TodayDeltaItem"];
+export type V2TradeJournalEntry = components["schemas"]["V2TradeJournalEntry"];
+export type V2TradeJournalNote = components["schemas"]["V2TradeJournalNote"];
+export type V2TradeJournalNoteUpdateResponse = components["schemas"]["V2TradeJournalNoteUpdateResponse"];
+export type V2ValidateSpecResponse = components["schemas"]["V2ValidateSpecResponse"];
+export type V2VpsAdmissionResponse = components["schemas"]["V2VpsAdmissionResponse"];
+export type V2VpsQuotaLimits = components["schemas"]["V2VpsQuotaLimits"];
+export type V2VpsStatusResponse = components["schemas"]["V2VpsStatusResponse"];
+export type V2VpsWorkloadAdmitRequest = components["schemas"]["V2VpsWorkloadAdmitRequest"];
+export type V2WalkForwardSplitMetrics = components["schemas"]["V2WalkForwardSplitMetrics"];
 export type ValidationError = components["schemas"]["ValidationError"];
 export type ValidationReportResponse = components["schemas"]["ValidationReportResponse"];
 export type ValidationReportsListResponse = components["schemas"]["ValidationReportsListResponse"];
 export type VixTermStructureResponse = components["schemas"]["VixTermStructureResponse"];
+export type VpsHeartbeatState = components["schemas"]["VpsHeartbeatState"];
 export type WalkForwardResponse = components["schemas"]["WalkForwardResponse"];
 export type WatchlistCatalogImportResponse = components["schemas"]["WatchlistCatalogImportResponse"];
 export type WatchlistGroupMutationResponse = components["schemas"]["WatchlistGroupMutationResponse"];
@@ -4153,6 +6022,54 @@ export type WorkbenchBootstrapResponse = components["schemas"]["WorkbenchBootstr
 export type WorkbenchPulseResponse = components["schemas"]["WorkbenchPulseResponse"];
 
 export interface operations {
+  admit_v2_vps_workload_api_v2_vps_workload_admit_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2VpsWorkloadAdmitRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2VpsAdmissionResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  allocate_v2_portfolio_api_v2_portfolio_allocate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2PortfolioAllocateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   api_approve_version_live_api_strategy_lab_versions__version_id__approve_live_post: {
     parameters: {
       path: {
@@ -4287,6 +6204,54 @@ export interface operations {
       };
     };
   };
+  api_compare_holding_horizons_api_strategy_lab_horizon_compare_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyHorizonCompareResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_compare_timeframes_api_strategy_lab_timeframe_compare_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["StrategyTimeframeCompareResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   api_confirm_order_api_trading_orders__order_id__confirm_post: {
     parameters: {
       path: {
@@ -4348,6 +6313,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["PriceAlertMutationResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_create_manual_account_api_trading_accounts_manual_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["BrokerAccountMutationResponse"];
         };
       };
       "422": {
@@ -4860,6 +6849,8 @@ export interface operations {
       query?: {
         account_id?: number | null;
         base_currency?: string | null;
+        book?: string | null;
+        include_virtual?: boolean;
         limit?: number;
         strategy_id?: string | null;
         symbol?: string | null;
@@ -4938,6 +6929,32 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["WeeklyDigestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_import_manual_csv_api_trading_accounts__account_id__import_csv_post: {
+    parameters: {
+      path: {
+        account_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ManualLedgerImportResponse"];
         };
       };
       "422": {
@@ -5448,11 +7465,38 @@ export interface operations {
       };
     };
   };
+  api_patch_journal_note_api_trading_journal_notes__order_id__patch: {
+    parameters: {
+      path: {
+        order_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradeJournalNoteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   api_portfolio_diagnostics_api_trading_portfolio_diagnostics_get: {
     parameters: {
       path?: never;
       query?: {
         base_currency?: string;
+        target_vol_pct?: number;
       };
       header?: never;
     };
@@ -5481,6 +7525,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["AggregatedPortfolioResponse"];
+        };
+      };
+    };
+  };
+  api_post_journal_note_api_trading_journal_notes_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["TradeJournalNoteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -5667,6 +7735,31 @@ export interface operations {
       };
     };
   };
+  api_reconcile_manual_account_get_api_trading_accounts__account_id__reconcile_get: {
+    parameters: {
+      path: {
+        account_id: number;
+      };
+      query?: {
+        fetch_market_prices?: boolean;
+        mark_prices_json?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ManualLedgerReconcileResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   api_reconcile_orders_api_trading_orders_reconcile_post: {
     parameters: {
       path?: never;
@@ -5781,6 +7874,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ValidationReportResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  api_run_6_core_family_arena_api_strategy_lab_core_arena_run_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["FamilyArenaRunResponse"];
         };
       };
       "422": {
@@ -6406,6 +8523,30 @@ export interface operations {
       };
     };
   };
+  build_v2_vps_frozen_bundle_api_v2_vps_bundle_build_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2FrozenBundleBuildRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2FrozenBundleResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   cancel_local_research_job_api_jobs__job_id__cancel_post: {
     parameters: {
       path: {
@@ -6450,6 +8591,28 @@ export interface operations {
       };
     };
   };
+  cancel_v2_job_api_v2_jobs__job_id__cancel_post: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2JobCancelResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   clear_service_connection_api_settings_connections__provider__delete: {
     parameters: {
       path: {
@@ -6466,6 +8629,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ServiceConnectionItemOut"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  compare_strategies_api_v2_strategies_compare_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CompareStrategiesRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["CompareStrategiesResponse"];
         };
       };
       "422": {
@@ -6571,6 +8758,78 @@ export interface operations {
       };
     };
   };
+  create_v2_hypothesis_api_v2_hypotheses_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "201": {
+        content: {
+          "application/json": components["schemas"]["V2HypothesisRecord"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_v2_nl_strategy_draft_api_v2_strategies_nl_draft_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2NlDraftRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2NlDraftResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_v2_portfolio_backup_api_v2_portfolio_backup_create_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["V2BackupCreateRequest"] | null;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2BackupCreateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   custom_evaluate_api_scoring_custom_evaluate_post: {
     parameters: {
       path?: never;
@@ -6630,6 +8889,54 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineDeleteResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  emit_v2_a09_signal_api_v2_strategies_signals_emit_a09_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2A09SignalEmitRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2A09SignalEmitResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  enqueue_data_backfill_api_v2_data_manager_backfill_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DataBackfillRequest"];
+      };
+    };
+    responses: {
+      "202": {
+        content: {
+          "application/json": components["schemas"]["V2DataBackfillJobResponse"];
         };
       };
       "422": {
@@ -6702,6 +9009,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["ScoreResultResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  evaluate_v2_factor_lab_api_v2_strategies_factor_lab_evaluate_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2FactorLabRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2FactorLabResponse"];
         };
       };
       "422": {
@@ -7125,6 +9456,30 @@ export interface operations {
       };
     };
   };
+  get_comparison_registry_api_v2_strategies_comparison_registry_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        family?: string | null;
+        include_h1?: boolean;
+        verdict?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["ComparisonRegistryResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_daily_brief_api_signals_daily_brief_get: {
     parameters: {
       path?: never;
@@ -7173,6 +9528,21 @@ export interface operations {
       "200": {
         content: {
           "application/json": Array<components["schemas"]["DataSourceHealthItem"]>;
+        };
+      };
+    };
+  };
+  get_data_manager_overview_api_v2_data_manager_overview_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2DataManagerOverviewResponse"];
         };
       };
     };
@@ -7778,6 +10148,30 @@ export interface operations {
       };
     };
   };
+  get_market_discovery_api_v2_market_discovery_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        market?: string | null;
+        q?: string | null;
+        theme?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2MarketDiscoveryResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_market_fx_rates_api_market_fx_rates_get: {
     parameters: {
       path?: never;
@@ -8241,6 +10635,21 @@ export interface operations {
       };
     };
   };
+  get_strategy_mortality_log_api_v2_strategies_mortality_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["MortalityLogResponse"];
+        };
+      };
+    };
+  };
   get_symbol_data_quality_api_market_data_quality__symbol__get: {
     parameters: {
       path: {
@@ -8518,6 +10927,21 @@ export interface operations {
       };
     };
   };
+  get_today_brief_api_v2_today_brief_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2TodayBriefResponse"];
+        };
+      };
+    };
+  };
   get_trend_alerts_api_trend_alerts_get: {
     parameters: {
       path?: never;
@@ -8626,6 +11050,130 @@ export interface operations {
       };
     };
   };
+  get_v2_ai_privacy_status_api_v2_ai_privacy_status_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2AiPrivacyStatusResponse"];
+        };
+      };
+    };
+  };
+  get_v2_portfolio_book_detail_api_v2_portfolio_books__book_type__get: {
+    parameters: {
+      path: {
+        book_type: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2PortfolioBookDetailResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_v2_portfolio_books_api_v2_portfolio_books_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        aggregate_books?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2PortfolioBooksResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_v2_portfolio_journal_api_v2_portfolio_journal_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        book_type?: string | null;
+        limit?: number;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2PortfolioJournalResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_v2_security_research_api_v2_research__symbol__get: {
+    parameters: {
+      path: {
+        symbol: string;
+      };
+      query?: {
+        replay_cutoff_utc?: string | null;
+        split?: boolean;
+        tf?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2SecurityResearchResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_v2_vps_status_api_v2_vps_status_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2VpsStatusResponse"];
+        };
+      };
+    };
+  };
   get_vix_term_structure_api_market_vix_term_structure_get: {
     parameters: {
       path?: never;
@@ -8713,6 +11261,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["DatasetImportResponse"];
+        };
+      };
+    };
+  };
+  import_v2_manual_csv_api_v2_portfolio_books_manual_import_csv_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2ManualCsvImportResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -9082,6 +11654,94 @@ export interface operations {
       };
     };
   };
+  list_v2_a09_opportunities_api_v2_strategies_signals_a09_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        stage?: string | null;
+        symbols?: string | null;
+        timeframe?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2A09OpportunityListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_v2_hypotheses_api_v2_hypotheses_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        book_type?: string | null;
+        status?: string | null;
+        symbol?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2HypothesisListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_v2_jobs_api_v2_jobs_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        job_type?: string | null;
+        limit?: number;
+        status?: string | null;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2JobListResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_v2_portfolio_backups_api_v2_portfolio_backups_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2BackupListResponse"];
+        };
+      };
+    };
+  };
   mark_alerts_read_api_trend_alerts_mark_read_post: {
     parameters: {
       path?: never;
@@ -9199,6 +11859,58 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["EngineSubscriptionItemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  patch_v2_hypothesis_api_v2_hypotheses__hypothesis_id__patch: {
+    parameters: {
+      path: {
+        hypothesis_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2HypothesisRecord"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  patch_v2_portfolio_journal_note_api_v2_portfolio_journal__entry_id__note_patch: {
+    parameters: {
+      path: {
+        entry_id: number;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2TradeJournalNoteUpdateResponse"];
         };
       };
       "422": {
@@ -9830,6 +12542,54 @@ export interface operations {
       };
     };
   };
+  restore_v2_portfolio_dry_run_api_v2_portfolio_backup_restore_dry_run_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2RestoreDryRunRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2RestoreDryRunResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  retire_v2_strategy_mortality_cascade_api_v2_strategies_mortality_retire_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2MortalityCascadeRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2MortalityCascadeResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   retry_universe_scan_api_jobs_universe_scans__run_id__retry_post: {
     parameters: {
       path: {
@@ -10019,6 +12779,54 @@ export interface operations {
       };
     };
   };
+  run_v2_causal_backtest_api_v2_strategies_backtest_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2BacktestRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2BacktestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_v2_parameter_plateau_api_v2_strategies_plateau_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2PlateauRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2PlateauResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   scan_engine_signals_api_engine_signals_scan_post: {
     parameters: {
       path?: never;
@@ -10132,6 +12940,29 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["SecuritySearchResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  search_v2_local_api_v2_search_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        limit?: number;
+        q?: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2SearchResponse"];
         };
       };
       "422": {
@@ -10668,6 +13499,47 @@ export interface operations {
       "422": {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  upsert_v2_hypothesis_postmortem_api_v2_hypotheses__hypothesis_id__postmortem_post: {
+    parameters: {
+      path: {
+        hypothesis_id: string;
+      };
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2HypothesisPostmortemResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  validate_strategy_spec_api_v2_strategies_validate_spec_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2ValidateSpecResponse"];
         };
       };
     };
@@ -11599,6 +14471,9 @@ export interface paths {
   "/api/strategy-lab/arena/run": {
     post: operations["api_run_8_family_arena_api_strategy_lab_arena_run_post"];
   };
+  "/api/strategy-lab/core-arena/run": {
+    post: operations["api_run_6_core_family_arena_api_strategy_lab_core_arena_run_post"];
+  };
   "/api/strategy-lab/drift/check": {
     post: operations["api_trigger_drift_check_api_strategy_lab_drift_check_post"];
   };
@@ -11616,6 +14491,9 @@ export interface paths {
   };
   "/api/strategy-lab/families": {
     get: operations["api_list_strategy_families_api_strategy_lab_families_get"];
+  };
+  "/api/strategy-lab/horizon-compare": {
+    post: operations["api_compare_holding_horizons_api_strategy_lab_horizon_compare_post"];
   };
   "/api/strategy-lab/overview": {
     get: operations["api_strategy_lab_overview_api_strategy_lab_overview_get"];
@@ -11637,6 +14515,9 @@ export interface paths {
   };
   "/api/strategy-lab/rd/sessions/{session_id}": {
     delete: operations["api_forbid_delete_rd_archive_api_strategy_lab_rd_sessions__session_id__delete"];
+  };
+  "/api/strategy-lab/timeframe-compare": {
+    post: operations["api_compare_timeframes_api_strategy_lab_timeframe_compare_post"];
   };
   "/api/strategy-lab/validations": {
     get: operations["api_list_validation_reports_api_strategy_lab_validations_get"];
@@ -11682,11 +14563,18 @@ export interface paths {
     get: operations["api_list_accounts_api_trading_accounts_get"];
     post: operations["api_create_account_api_trading_accounts_post"];
   };
+  "/api/trading/accounts/manual": {
+    post: operations["api_create_manual_account_api_trading_accounts_manual_post"];
+  };
   "/api/trading/accounts/{account_id}": {
     delete: operations["api_delete_account_api_trading_accounts__account_id__delete"];
     patch: operations["api_update_account_api_trading_accounts__account_id__patch"];
   };
+  "/api/trading/accounts/{account_id}/import-csv": {
+    post: operations["api_import_manual_csv_api_trading_accounts__account_id__import_csv_post"];
+  };
   "/api/trading/accounts/{account_id}/reconcile": {
+    get: operations["api_reconcile_manual_account_get_api_trading_accounts__account_id__reconcile_get"];
     post: operations["api_reconcile_account_orders_api_trading_accounts__account_id__reconcile_post"];
   };
   "/api/trading/accounts/{account_id}/sync": {
@@ -11719,6 +14607,12 @@ export interface paths {
   };
   "/api/trading/journal": {
     get: operations["api_get_trade_journal_api_trading_journal_get"];
+  };
+  "/api/trading/journal/notes": {
+    post: operations["api_post_journal_note_api_trading_journal_notes_post"];
+  };
+  "/api/trading/journal/notes/{order_id}": {
+    patch: operations["api_patch_journal_note_api_trading_journal_notes__order_id__patch"];
   };
   "/api/trading/journal/review": {
     post: operations["api_generate_journal_review_api_trading_journal_review_post"];
@@ -11821,6 +14715,112 @@ export interface paths {
   };
   "/api/trend/{symbol}/pine": {
     get: operations["get_symbol_pine_script_api_trend__symbol__pine_get"];
+  };
+  "/api/v2/ai/privacy-status": {
+    get: operations["get_v2_ai_privacy_status_api_v2_ai_privacy_status_get"];
+  };
+  "/api/v2/data-manager/backfill": {
+    post: operations["enqueue_data_backfill_api_v2_data_manager_backfill_post"];
+  };
+  "/api/v2/data-manager/overview": {
+    get: operations["get_data_manager_overview_api_v2_data_manager_overview_get"];
+  };
+  "/api/v2/hypotheses": {
+    get: operations["list_v2_hypotheses_api_v2_hypotheses_get"];
+    post: operations["create_v2_hypothesis_api_v2_hypotheses_post"];
+  };
+  "/api/v2/hypotheses/{hypothesis_id}": {
+    patch: operations["patch_v2_hypothesis_api_v2_hypotheses__hypothesis_id__patch"];
+  };
+  "/api/v2/hypotheses/{hypothesis_id}/postmortem": {
+    post: operations["upsert_v2_hypothesis_postmortem_api_v2_hypotheses__hypothesis_id__postmortem_post"];
+  };
+  "/api/v2/jobs": {
+    get: operations["list_v2_jobs_api_v2_jobs_get"];
+  };
+  "/api/v2/jobs/{job_id}/cancel": {
+    post: operations["cancel_v2_job_api_v2_jobs__job_id__cancel_post"];
+  };
+  "/api/v2/market/discovery": {
+    get: operations["get_market_discovery_api_v2_market_discovery_get"];
+  };
+  "/api/v2/portfolio/allocate": {
+    post: operations["allocate_v2_portfolio_api_v2_portfolio_allocate_post"];
+  };
+  "/api/v2/portfolio/backup/create": {
+    post: operations["create_v2_portfolio_backup_api_v2_portfolio_backup_create_post"];
+  };
+  "/api/v2/portfolio/backup/restore-dry-run": {
+    post: operations["restore_v2_portfolio_dry_run_api_v2_portfolio_backup_restore_dry_run_post"];
+  };
+  "/api/v2/portfolio/backups": {
+    get: operations["list_v2_portfolio_backups_api_v2_portfolio_backups_get"];
+  };
+  "/api/v2/portfolio/books": {
+    get: operations["get_v2_portfolio_books_api_v2_portfolio_books_get"];
+  };
+  "/api/v2/portfolio/books/manual/import-csv": {
+    post: operations["import_v2_manual_csv_api_v2_portfolio_books_manual_import_csv_post"];
+  };
+  "/api/v2/portfolio/books/{book_type}": {
+    get: operations["get_v2_portfolio_book_detail_api_v2_portfolio_books__book_type__get"];
+  };
+  "/api/v2/portfolio/journal": {
+    get: operations["get_v2_portfolio_journal_api_v2_portfolio_journal_get"];
+  };
+  "/api/v2/portfolio/journal/{entry_id}/note": {
+    patch: operations["patch_v2_portfolio_journal_note_api_v2_portfolio_journal__entry_id__note_patch"];
+  };
+  "/api/v2/research/{symbol}": {
+    get: operations["get_v2_security_research_api_v2_research__symbol__get"];
+  };
+  "/api/v2/search": {
+    get: operations["search_v2_local_api_v2_search_get"];
+  };
+  "/api/v2/strategies/backtest": {
+    post: operations["run_v2_causal_backtest_api_v2_strategies_backtest_post"];
+  };
+  "/api/v2/strategies/compare": {
+    post: operations["compare_strategies_api_v2_strategies_compare_post"];
+  };
+  "/api/v2/strategies/comparison-registry": {
+    get: operations["get_comparison_registry_api_v2_strategies_comparison_registry_get"];
+  };
+  "/api/v2/strategies/factor-lab/evaluate": {
+    post: operations["evaluate_v2_factor_lab_api_v2_strategies_factor_lab_evaluate_post"];
+  };
+  "/api/v2/strategies/mortality": {
+    get: operations["get_strategy_mortality_log_api_v2_strategies_mortality_get"];
+  };
+  "/api/v2/strategies/mortality/retire": {
+    post: operations["retire_v2_strategy_mortality_cascade_api_v2_strategies_mortality_retire_post"];
+  };
+  "/api/v2/strategies/nl-draft": {
+    post: operations["create_v2_nl_strategy_draft_api_v2_strategies_nl_draft_post"];
+  };
+  "/api/v2/strategies/plateau": {
+    post: operations["run_v2_parameter_plateau_api_v2_strategies_plateau_post"];
+  };
+  "/api/v2/strategies/signals/a09": {
+    get: operations["list_v2_a09_opportunities_api_v2_strategies_signals_a09_get"];
+  };
+  "/api/v2/strategies/signals/emit-a09": {
+    post: operations["emit_v2_a09_signal_api_v2_strategies_signals_emit_a09_post"];
+  };
+  "/api/v2/strategies/validate-spec": {
+    post: operations["validate_strategy_spec_api_v2_strategies_validate_spec_post"];
+  };
+  "/api/v2/today/brief": {
+    get: operations["get_today_brief_api_v2_today_brief_get"];
+  };
+  "/api/v2/vps/bundle/build": {
+    post: operations["build_v2_vps_frozen_bundle_api_v2_vps_bundle_build_post"];
+  };
+  "/api/v2/vps/status": {
+    get: operations["get_v2_vps_status_api_v2_vps_status_get"];
+  };
+  "/api/v2/vps/workload/admit": {
+    post: operations["admit_v2_vps_workload_api_v2_vps_workload_admit_post"];
   };
   "/api/webhooks/resend": {
     post: operations["receive_resend_delivery_webhook_api_webhooks_resend_post"];

@@ -1,0 +1,835 @@
+/* ==========================================================================
+   QuantPilot AI 2.0 — Hero 1 (TodayPage & ResearchPage) Targeted Craft Styles
+   Strictly token-driven (`var(--...)`), zero overrides to globals.css shell.
+   ========================================================================== */
+
+/* Lightweight Charts v5 Canvas Mount */
+.lwc-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Calm Apple Empty / Loading Overlay inside Chart Panes */
+.chart-empty-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--chart-bg);
+}
+
+.chart-empty-card {
+  max-width: 390px;
+  padding: 22px 24px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+}
+
+.chart-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.chart-empty-sub {
+  margin: 8px 0 14px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+/* Watchlist zero-truncation guarantee for long tickers (600519.SH / BTC-USDT) */
+.wl-row-hero {
+  grid-template-columns: minmax(74px, 1fr) 30px auto;
+  gap: 5px;
+}
+
+.wl-row-hero .wl-sym {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.wl-row-hero .wl-spark {
+  width: 30px;
+}
+
+@media (max-width: 1120px) {
+  .wl-row-hero {
+    grid-template-columns: minmax(60px, 1fr) auto;
+    gap: 4px;
+  }
+  .wl-row-hero .wl-spark {
+    display: none;
+  }
+}
+
+.wl-search-wrap {
+  padding: 8px 8px 4px;
+  border-bottom: 1px solid var(--line-hair);
+}
+
+.wl-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-hair);
+  background: var(--fill-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.wl-search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-surface);
+}
+
+/* Serene Skeleton Shimmer */
+.hero-skeleton {
+  border-radius: 6px;
+  background: var(--fill-subtle);
+  animation: heroSkeletonPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes heroSkeletonPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-skeleton {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* TodayPage Macro Interactive Cue & Isolation Footnote */
+.macro-col-btn {
+  text-align: left;
+  width: 100%;
+  border-radius: 8px;
+  transition: background-color 140ms ease, transform 100ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .macro-col-btn:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.macro-col-btn:active {
+  transform: scale(0.985);
+}
+
+.today-book-footnote {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-hair);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.today-empty-feed {
+  padding: 28px 16px;
+  text-align: center;
+  border-bottom: 1px solid var(--line-hair);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* Popover Detail Rows (Data Quality & SEC Evidence Popovers) */
+.pop-kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4.5px 0;
+  font-size: 12px;
+}
+
+.pop-kv-key {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.pop-kv-val {
+  color: var(--text-primary);
+  font-weight: 520;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pop-hash {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface-sub);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+/* Inspector Hypothesis & Plan Enhancements */
+.plan-sub-group {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-textarea {
+  width: 100%;
+  min-height: 62px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.plan-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.hyp-card {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-hair);
+}
+
+.hyp-card:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.hyp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.hyp-card-thesis {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-primary);
+}
+
+.hyp-card-meta {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.insp-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.insp-metric-cell {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-surface-sub);
+}
+
+.insp-metric-lbl {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.insp-metric-val {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pane-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wl-live-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 540;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.check-icon {
+  flex-shrink: 0;
+  line-height: 1.38;
+}
+
+.res-anchor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-hair);
+}
+
+.res-anchor-row:last-child {
+  border-bottom: none;
+}
+
+/* ==========================================================================
+   W4-D: Desktop-Native Research Tabs & Pro Chart Primitives
+   Strict top chrome budget: 44px topbar + 26px tabs + 34px chart-header = 104px <= 108px
+   Token-only Apple Design × Emil Kowalski minimalism
+   ========================================================================== */
+.app-frame.is-research {
+  --topbar-h: 44px;
+}
+
+.ws-view-research-active .pane-head,
+.ws-view-research-active .chart-header,
+.ws-view-research-active .inspector-head {
+  height: 34px;
+}
+
+.ws-view-research-active .chart-sym,
+.ws-view-research-active .chart-price {
+  font-size: 15px;
+}
+
+.ws-view-research-active .chart-header .segmented {
+  padding: 2px;
+  border-radius: 7px;
+}
+
+.ws-view-research-active .chart-header .seg-thumb {
+  top: 2px;
+  height: calc(100% - 4px);
+  border-radius: 5px;
+}
+
+.ws-view-research-active .chart-header .seg-btn {
+  height: 21px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.ws-view-research-active .chart-header .ghost-btn {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.ws-view-research-active .inspector-head .segmented {
+  padding: 2px;
+}
+
+.ws-view-research-active .inspector-head .seg-btn {
+  height: 21px;
+  font-size: 11px;
+}
+
+/* 26px Compact Desktop-Native Symbol Tab Strip */
+.research-tab-strip {
+  height: 26px;
+  flex: 0 0 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--line-hair);
+  user-select: none;
+  overflow: hidden;
+}
+
+.research-tabs-list {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.research-tabs-list::-webkit-scrollbar {
+  display: none;
+}
+
+.research-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 5.5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: background-color 130ms ease, color 130ms ease, opacity 130ms ease, transform 100ms var(--ease-out);
+}
+
+.research-tab-main {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 2px;
+  border-radius: 4px;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .research-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.research-tab.is-active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-seg);
+}
+
+.research-tab.is-dragging {
+  opacity: 0.48;
+}
+
+.research-tab.is-drag-over {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.research-tab-sym {
+  letter-spacing: -0.015em;
+  line-height: 1;
+}
+
+.research-tab-pin,
+.research-tab-close {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.research-tab-pin:not(.is-pinned) {
+  opacity: 0;
+  width: 0;
+  overflow: hidden;
+}
+
+.research-tab:hover .research-tab-pin:not(.is-pinned),
+.research-tab:focus-within .research-tab-pin:not(.is-pinned) {
+  opacity: 0.72;
+  width: 14px;
+}
+
+.research-tab-pin.is-pinned {
+  opacity: 1;
+  color: var(--accent-text);
+}
+
+.research-tab-close {
+  opacity: 0.45;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .research-tab-pin:hover,
+  .research-tab-close:hover {
+    opacity: 1;
+    background: var(--bg-row-active);
+    color: var(--text-primary);
+  }
+}
+
+.research-tab-reopen {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 130ms ease, color 130ms ease, opacity 130ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .research-tab-reopen:not(:disabled):hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.research-tab-reopen.is-empty {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.research-tab-kbd {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 520;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--fill-subtle);
+  color: var(--text-muted);
+  line-height: 15px;
+}
+
+.chart-detach-btn {
+  gap: 3.5px;
+}
+
+@media (max-width: 1220px) {
+  .chart-detach-label {
+    display: none;
+  }
+}
+
+/* Volume Profile Canvas Overlay inside Primary Chart Pane */
+.vp-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vp-overlay-canvas.is-hidden {
+  display: none;
+}
+
+/* Integrated Pro Chart Overlay Control Strip (0px added vertical chrome) */
+.chart-hud-split {
+  right: 68px;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.chart-hud-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.hud-dot-avwap {
+  background: var(--warn);
+}
+
+.hud-avwap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hud-avwap b {
+  color: var(--warn);
+  font-weight: 580;
+  margin-left: 3px;
+}
+
+.hud-vp-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 540;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.chart-overlay-tools {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--chart-bg);
+  border: 1px solid var(--line-hair);
+  flex-shrink: 0;
+}
+
+.chart-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 540;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chart-tool-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.chart-tool-btn:active {
+  transform: scale(0.96);
+}
+
+.chart-tool-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.chart-tool-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--line-hair);
+  margin: 0 2px;
+}
+
+@media (max-width: 1260px) {
+  .chart-tool-lbl {
+    display: none;
+  }
+}
+
+.chart-mode-hint {
+  position: absolute;
+  top: 36px;
+  right: 74px;
+  z-index: 4;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 560;
+}
+
+.chart-pane.is-interactive-pick canvas {
+  cursor: crosshair;
+}
+
+/* Trade Plan Field Interactive Pick Trigger */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.field-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5.5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 540;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  white-space: nowrap;
+  transition: background-color 120ms ease, opacity 120ms ease, transform 100ms var(--ease-out);
+}
+
+.field-pick-btn.is-active {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+
+.field-pick-btn:disabled {
+  opacity: 0.4;
+  background: var(--fill-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
+  transform: none;
+}
+
+.field input:disabled {
+  opacity: 0.58;
+  background: var(--bg-surface-sub);
+  cursor: not-allowed;
+}
+
+/* W5-C: Compact Inline Bar Replay Autoplay Controls inside existing 38px #replayDock */
+.replay-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.replay-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 520;
+  color: var(--text-primary);
+  background: var(--fill-subtle);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
+}
+
+.replay-step-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .replay-step-btn:not(:disabled):hover {
+    background: var(--bg-row-active);
+  }
+}
+
+.replay-step-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.replay-play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  white-space: nowrap;
+  transition: background-color 120ms ease, transform 100ms var(--ease-out);
+}
+
+.replay-play-btn.is-playing {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.replay-play-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .replay-play-btn:not(:disabled):hover {
+    background: var(--accent-fill-hover);
+  }
+  .replay-play-btn.is-playing:not(:disabled):hover {
+    opacity: 0.92;
+  }
+}
+
+.replay-play-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.replay-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--fill-seg);
+  flex-shrink: 0;
+}
+
+.replay-speed-pill {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 560;
+  color: var(--text-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.replay-speed-pill.is-active {
+  background: var(--seg-thumb);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-seg);
+}
+
+.replay-slider-fluid {
+  flex: 1 1 90px;
+  min-width: 68px;
+  max-width: 176px;
+  width: auto;
+}
+
+@media (max-width: 1280px) {
+  .replay-step-lbl {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .ws-view-research-active .chart-header {
+    height: auto;
+  }
+  .chart-hud-split {
+    right: 12px;
+    flex-wrap: wrap;
+  }
+}
