@@ -54,10 +54,13 @@ jobs:
       - name: Verify PyInstaller One-Dir Sidecar Spec & Dependencies
         run: python scripts/build_python_sidecar.py --check
 
-      - name: Install Frontend TypeScript Compiler & Verify Desktop Shell
+      - name: Install Frontend & Desktop TypeScript Toolchain & Verify Desktop Shell
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: |
           npm --prefix frontend ci
-          ./frontend/node_modules/.bin/tsc -p desktop/tsconfig.json --noEmit
+          npm --prefix desktop ci --no-audit --no-fund
+          npm --prefix desktop run typecheck
           node --test desktop/tests/*.node.mjs
           node desktop/scripts/verify_bundle_hygiene.mjs
 

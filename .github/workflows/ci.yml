@@ -69,9 +69,6 @@ jobs:
   independent-verification:
     name: Independent Quant Verification (V-06 Gate)
     runs-on: ubuntu-latest
-    env:
-      DATABASE_URL: sqlite:///${{ runner.temp }}/qp_independent_verify.db
-      QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
     steps:
       - uses: actions/checkout@v4
 
@@ -85,6 +82,9 @@ jobs:
         run: pip install -r backend/requirements.txt
 
       - name: Seed deterministic offline verification fixtures
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/qp_independent_verify.db
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
         run: |
           python - <<'PY'
           import datetime as dt
@@ -281,18 +281,32 @@ jobs:
           PY
 
       - name: Independent indicator recomputation (verify_indicators_independent.py)
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/qp_independent_verify.db
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
         run: python scripts/verify_indicators_independent.py
 
       - name: Independent backtest recomputation (verify_backtest_independent.py)
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/qp_independent_verify.db
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
         run: python scripts/verify_backtest_independent.py
 
       - name: Independent ledger conservation audit (verify_ledger_independent.py)
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/qp_independent_verify.db
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
         run: python scripts/verify_ledger_independent.py
 
       - name: Independent factor causality audit (verify_factor_causality.py)
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/qp_independent_verify.db
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
         run: python scripts/verify_factor_causality.py
 
       - name: Negative-control tamper check on independent ledger audit
+        env:
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
         run: |
           cp "${{ runner.temp }}/qp_independent_verify.db" "${{ runner.temp }}/qp_tampered.db"
           python -c "import sqlite3; c=sqlite3.connect('${{ runner.temp }}/qp_tampered.db'); c.execute('UPDATE engine_deployments SET cash = cash + 0.50 WHERE id = 1'); c.commit(); c.close()"
@@ -343,9 +357,12 @@ jobs:
         run: npm run build
 
       - name: Verify Electron 35 Desktop Shell & Bundle Hygiene
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: |
+          npm --prefix desktop ci --no-audit --no-fund
           npm --prefix desktop run stage:frontend
-          ./frontend/node_modules/.bin/tsc -p desktop/tsconfig.json --noEmit
+          npm --prefix desktop run typecheck
           node --test desktop/tests/*.node.mjs
           node desktop/scripts/verify_bundle_hygiene.mjs
 

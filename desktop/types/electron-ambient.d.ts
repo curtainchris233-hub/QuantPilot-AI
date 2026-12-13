@@ -25,6 +25,7 @@ export interface WebPreferences {
   allowRunningInsecureContent?: boolean;
   webviewTag?: boolean;
   spellcheck?: boolean;
+  backgroundThrottling?: boolean;
 }
 
 export interface BrowserWindowConstructorOptions {
@@ -64,6 +65,8 @@ export type WindowOpenHandlerResponse =
 
 export interface WebContents {
   getURL(): string;
+  isDestroyed(): boolean;
+  send(channel: string, ...args: unknown[]): void;
   setWindowOpenHandler(handler: (details: HandlerDetails) => WindowOpenHandlerResponse): void;
   on(event: "will-navigate", listener: (event: Event, url: string) => void): this;
   on(event: "will-attach-webview", listener: (event: Event) => void): this;
@@ -89,6 +92,7 @@ export declare class BrowserWindow {
   on(event: string, listener: (...args: unknown[]) => void): this;
   once(event: string, listener: (...args: unknown[]) => void): this;
   static getAllWindows(): BrowserWindow[];
+  static getFocusedWindow(): BrowserWindow | null;
 }
 
 export interface App {
@@ -207,6 +211,100 @@ export interface IpcRenderer {
   removeListener(channel: string, listener: (...args: unknown[]) => void): this;
 }
 
+export interface MenuItemConstructorOptions {
+  label?: string;
+  role?: string;
+  type?: "normal" | "separator" | "submenu" | "checkbox" | "radio";
+  accelerator?: string;
+  submenu?: MenuItemConstructorOptions[];
+  click?: (menuItem?: unknown, browserWindow?: BrowserWindow) => void;
+  enabled?: boolean;
+  visible?: boolean;
+}
+
+export interface MenuStatic {
+  buildFromTemplate(template: MenuItemConstructorOptions[]): unknown;
+  setApplicationMenu(menu: unknown): void;
+}
+
+export interface NativeTheme {
+  themeSource: "system" | "light" | "dark";
+  readonly shouldUseDarkColors: boolean;
+}
+
+export interface CustomScheme {
+  scheme: string;
+  privileges?: {
+    standard?: boolean;
+    secure?: boolean;
+    bypassCSP?: boolean;
+    allowServiceWorkers?: boolean;
+    supportFetchAPI?: boolean;
+    corsEnabled?: boolean;
+    stream?: boolean;
+  };
+}
+
+export interface Protocol {
+  registerSchemesAsPrivileged(customSchemes: CustomScheme[]): void;
+  handle(scheme: string, handler: (request: Request) => Response | Promise<Response>): void;
+  unhandle?(scheme: string): void;
+}
+
+export interface OnBeforeSendHeadersListenerDetails {
+  url: string;
+  method: string;
+  requestHeaders: Record<string, string>;
+}
+
+export interface BeforeSendResponse {
+  cancel?: boolean;
+  requestHeaders?: Record<string, string>;
+}
+
+export interface OnHeadersReceivedListenerDetails {
+  url: string;
+  method: string;
+  statusCode: number;
+  responseHeaders?: Record<string, string[]>;
+}
+
+export interface HeadersReceivedResponse {
+  cancel?: boolean;
+  responseHeaders?: Record<string, string[]>;
+}
+
+export interface WebRequest {
+  onBeforeSendHeaders(
+    filter: { urls: string[] },
+    listener:
+      | ((
+          details: OnBeforeSendHeadersListenerDetails,
+          callback: (beforeSendResponse: BeforeSendResponse) => void,
+        ) => void)
+      | null,
+  ): void;
+  onHeadersReceived(
+    filter: { urls: string[] },
+    listener:
+      | ((
+          details: OnHeadersReceivedListenerDetails,
+          callback: (headersReceivedResponse: HeadersReceivedResponse) => void,
+        ) => void)
+      | null,
+  ): void;
+}
+
+export interface Session {
+  readonly webRequest: WebRequest;
+  readonly protocol: Protocol;
+}
+
+export interface SessionStatic {
+  readonly defaultSession: Session;
+  fromPartition(partition: string): Session;
+}
+
 export declare const app: App;
 export declare const screen: Screen;
 export declare const safeStorage: SafeStorage;
@@ -215,3 +313,7 @@ export declare const dialog: Dialog;
 export declare const ipcMain: IpcMain;
 export declare const contextBridge: ContextBridge;
 export declare const ipcRenderer: IpcRenderer;
+export declare const Menu: MenuStatic;
+export declare const nativeTheme: NativeTheme;
+export declare const protocol: Protocol;
+export declare const session: SessionStatic;
