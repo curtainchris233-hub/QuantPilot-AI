@@ -13,6 +13,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+from services.market_calendar import (
+    MARKET_TZ,
+    _session_bounds_utc,
+    is_trading_day,
+    market_for_symbol_market,
+    session_close_utc,
+)
+
 
 INTERVAL_SECONDS: Dict[str, int] = {
     "1m": 60,
@@ -309,8 +317,13 @@ def validate_bar_series(
             explicit_minutes = _number(raw_bar_minutes)
             if explicit_minutes is not None and explicit_minutes > 0:
                 # Session-clipped buckets declare their real width (e.g. a 150-minute
-                # US 13:30 bucket) so the close check does not wait for a 240-minute span.
+                # US 13:30 bucket or 210-minute early-close bucket) so the close check
+                # does not wait for a 240-minute span.
                 bar_span = explicit_minutes * 60.0
+        elif intraday and interval_key in ("60m", "1h") and market in _EQUITY_MARKETS:
+            _slot, remaining_mins = _session_position(local_dt, str(market))
+            if remaining_mins is not None and 0 < remaining_mins < 60:
+                bar_span = float(remaining_mins) * 60.0
         if intraday and bar_span is not None:
             end_ts = utc_dt.timestamp() + bar_span
             if end_ts > now_utc_value.timestamp() + float(max_future_skew_seconds):
@@ -405,16 +418,56 @@ def validate_bar_series(
     return result
 
 
+def _sessions_for_date(
+    market: str,
+    d: date,
+) -> Tuple[Tuple[Tuple[time, time], ...], bool, str]:
+    """Return `(local_sessions, is_session_day, calendar_mode)` for an equity market on date `d`.
+
+    Consults `services.market_calendar` (`exchange_calendars`) first so holidays (e.g. Thanksgiving)
+    and early closes (e.g. US 13:00 Black Friday / Christmas Eve) use the real exchange schedule.
+    """
+    if market not in _EQUITY_MARKETS:
+        static = _MARKET_SESSIONS.get(str(market))
+        return (static or ()), bool(static), "static"
+
+    mkt_code = market_for_symbol_market(market)
+    ok, cal_mode = is_trading_day(mkt_code, d)
+    if not ok:
+        return (), False, cal_mode
+
+    open_utc, bs_utc, be_utc, close_utc, _is_early_close, bound_mode = _session_bounds_utc(
+        mkt_code,
+        d,
+        trading_day_result=(ok, cal_mode),
+    )
+    if open_utc is None or close_utc is None:
+        return (), False, bound_mode
+
+    ex_tz = ZoneInfo(MARKET_TZ[mkt_code])
+    open_local = open_utc.astimezone(ex_tz).time().replace(second=0, microsecond=0)
+    close_local = close_utc.astimezone(ex_tz).time().replace(second=0, microsecond=0)
+    if bs_utc is not None and be_utc is not None and open_utc < bs_utc < be_utc < close_utc:
+        bs_local = bs_utc.astimezone(ex_tz).time().replace(second=0, microsecond=0)
+        be_local = be_utc.astimezone(ex_tz).time().replace(second=0, microsecond=0)
+        return ((open_local, bs_local), (be_local, close_local)), True, bound_mode
+    return ((open_local, close_local),), True, bound_mode
+
+
 def _session_position(
     local_dt: datetime,
     market: str,
+    *,
+    sessions: Optional[Tuple[Tuple[time, time], ...]] = None,
 ) -> Tuple[Optional[int], Optional[int]]:
     """Map a local timestamp to (trading-minute offset, remaining segment minutes).
 
-    Lunch breaks are skipped, so the A-share 13:00 bar is two trading hours
-    after the 09:30 open and can occupy the third hourly slot of the day.
+    Lunch breaks are skipped, and early closes / holidays follow the exchange calendar.
     """
-    sessions = _MARKET_SESSIONS.get(market)
+    if sessions is None:
+        sessions, is_open_day, _mode = _sessions_for_date(market, local_dt.date())
+        if not is_open_day:
+            return None, None
     if not sessions:
         return None, None
     clock = local_dt.time().replace(microsecond=0)
@@ -438,11 +491,16 @@ def _daily_bar_is_closed(
 ) -> bool:
     """Whether the daily bar labelled by local_dt has finished its trading day.
 
-    Equity markets close inside the labelled local date; crypto (and unknown
-    markets) close the UTC day at the next midnight. The check never repairs or
-    shifts the label - it only answers whether today's bar is still forming.
+    Equity markets consult the exchange calendar close (honouring early closes);
+    crypto (and unknown markets) close the UTC day at the next midnight.
     """
-    sessions = _MARKET_SESSIONS.get(str(market or ""))
+    mkt_str = str(market or "")
+    if mkt_str in _EQUITY_MARKETS:
+        mkt_code = market_for_symbol_market(mkt_str)
+        close_utc = session_close_utc(mkt_code, local_dt.date())
+        if close_utc is not None:
+            return now_utc >= close_utc
+    sessions = _MARKET_SESSIONS.get(mkt_str)
     if sessions:
         close_time = sessions[-1][1]
         tzinfo = local_dt.tzinfo or timezone.utc
@@ -452,9 +510,21 @@ def _daily_bar_is_closed(
     return now_utc >= day_end
 
 
-def _session_total_minutes(market: str) -> Optional[int]:
+def _session_total_minutes(
+    market: str,
+    d: Optional[date] = None,
+    *,
+    sessions: Optional[Tuple[Tuple[time, time], ...]] = None,
+) -> Optional[int]:
     """Total regular-session trading minutes for an equity market (lunch excluded)."""
-    sessions = _MARKET_SESSIONS.get(str(market))
+    if sessions is None:
+        if d is not None and market in _EQUITY_MARKETS:
+            day_sessions, is_open_day, _mode = _sessions_for_date(market, d)
+            if not is_open_day:
+                return 0
+            sessions = day_sessions
+        else:
+            sessions = _MARKET_SESSIONS.get(str(market))
     if not sessions:
         return None
     total = 0
@@ -470,20 +540,19 @@ def _hourly_timestamp_is_end_labeled(
 ) -> bool:
     """Detect feeds that label an hourly candle by its closing clock time.
 
-    Tencent-style A-share feeds commonly return ``1030/1130/1400/1500`` for
-    the four hourly bars of a trading day.  Other feeds use the bar-start
-    convention, e.g. ``0930/1030/1300/1400``.  We only switch to the closing
-    convention when the close markers outnumber the open markers; this avoids
-    changing the common start-labeled fixtures while supporting both.
+    Uses per-date exchange sessions so early-close markers (e.g. US 13:00) are
+    recognized as closing labels alongside regular close times.
     """
-    sessions = _MARKET_SESSIONS.get(market)
-    if not sessions:
+    if market not in _EQUITY_MARKETS and market not in _MARKET_SESSIONS:
         return False
     open_hits = 0
     close_hits = 0
     for bar in bars:
         local_dt = _bar_datetime(bar, "60m", tz)[0]
         if local_dt is None:
+            continue
+        sessions, is_open_day, _mode = _sessions_for_date(market, local_dt.date())
+        if not is_open_day or not sessions:
             continue
         clock = local_dt.time().replace(microsecond=0)
         for open_time, close_time in sessions:
@@ -494,13 +563,35 @@ def _hourly_timestamp_is_end_labeled(
     return close_hits > open_hits
 
 
+def _end_labeled_bar_width_minutes(
+    local_dt: datetime,
+    sessions: Tuple[Tuple[time, time], ...],
+) -> int:
+    """Actual bar width in minutes for an end-labeled hourly bar (never blindly 60m on clipped close)."""
+    clock = local_dt.time().replace(microsecond=0)
+    clock_min = clock.hour * 60 + clock.minute
+    for open_time, close_time in sessions:
+        open_min = open_time.hour * 60 + open_time.minute
+        close_min = close_time.hour * 60 + close_time.minute
+        if open_min < clock_min <= close_min:
+            elapsed = clock_min - open_min
+            rem = elapsed % 60
+            return rem if (clock_min == close_min and rem > 0) else min(60, elapsed)
+    return 60
+
+
 def _normalise_end_labeled_hourly_bars(
     bars: List[Dict[str, Any]],
     tz: ZoneInfo,
     market: str,
+    *,
+    timestamp_convention: str = "auto",
 ) -> List[Dict[str, Any]]:
     """Return copies whose timestamp means the start of the hourly candle."""
-    if not _hourly_timestamp_is_end_labeled(bars, tz, market):
+    conv = str(timestamp_convention or "auto").strip().lower()
+    if conv == "start":
+        return bars
+    if conv != "end" and not _hourly_timestamp_is_end_labeled(bars, tz, market):
         return bars
     out: List[Dict[str, Any]] = []
     for bar in bars:
@@ -508,21 +599,23 @@ def _normalise_end_labeled_hourly_bars(
         if local_dt is None:
             out.append(bar)
             continue
-        start_local = local_dt - timedelta(hours=1)
+        sessions, _is_open, _mode = _sessions_for_date(market, local_dt.date())
+        width_mins = _end_labeled_bar_width_minutes(local_dt, sessions) if sessions else 60
+        start_utc = local_dt.astimezone(timezone.utc) - timedelta(minutes=width_mins)
+        start_local = start_utc.astimezone(tz)
         adjusted = dict(bar)
         raw_time = adjusted.get("time")
         if raw_time is not None and not isinstance(raw_time, bool):
             try:
                 if _number(raw_time) is not None:
-                    adjusted["time"] = int(start_local.timestamp())
+                    adjusted["time"] = int(start_utc.timestamp())
             except (TypeError, ValueError, OverflowError):
                 pass
-        if "time" not in adjusted or adjusted.get("time") == raw_time:
-            for key in ("datetime", "label", "date"):
-                value = adjusted.get(key)
-                if isinstance(value, str) and _parse_local_datetime(value, tz)[1]:
-                    adjusted[key] = start_local.strftime("%Y-%m-%d %H:%M")
-                    break
+        for key in ("datetime", "label", "date"):
+            value = adjusted.get(key)
+            if isinstance(value, str) and _parse_local_datetime(value, tz)[1]:
+                adjusted[key] = start_local.strftime("%Y-%m-%d %H:%M")
+        adjusted["bar_minutes"] = width_mins
         out.append(adjusted)
     return out
 
@@ -604,19 +697,30 @@ def aggregate_60m_bars_to_4h_result(
     market: Optional[str] = None,
     now_utc: Optional[datetime] = None,
     require_closed: bool = True,
+    timestamp_convention: str = "auto",
 ) -> AggregationResult:
-    """Aggregate genuine 60m bars into complete 4h buckets.
+    """Aggregate genuine 60m bars into complete, calendar-aligned 4h buckets.
 
-    Equity sessions are grouped by local calendar day from 09:30.  A group must
-    contain four hourly bars; one lunch gap of at most two hours is allowed.
-    Crypto uses fixed four-hour UTC buckets.  Incomplete or malformed buckets
-    are never emitted as partial 4h bars.
+    Equity sessions consult `services.market_calendar` per trading date so holidays,
+    early closes (e.g. US 210m sessions), and DST transitions are exact. Incomplete
+    or malformed buckets are never emitted as closed 4h bars.
     """
     clock = now_utc or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
+    tz = ZoneInfo(str(tz_name or "UTC"))
+    prepared_input = (
+        _normalise_end_labeled_hourly_bars(
+            [dict(b) for b in (bars_60m or []) if isinstance(b, dict)],
+            tz,
+            str(market),
+            timestamp_convention=timestamp_convention,
+        )
+        if market in _EQUITY_MARKETS
+        else list(bars_60m or [])
+    )
     validation = validate_bar_series(
-        bars_60m,
+        prepared_input,
         interval="60m",
         market=market,
         timezone_name=tz_name,
@@ -633,12 +737,7 @@ def aggregate_60m_bars_to_4h_result(
         result.error_message = "No valid 60m bars were available; daily bars are never resampled into 4h."
         return result
 
-    tz = ZoneInfo(str(tz_name or "UTC"))
-    aggregation_bars = _normalise_end_labeled_hourly_bars(
-        validation.valid_bars,
-        tz,
-        str(market),
-    )
+    aggregation_bars = validation.valid_bars
     groups: List[Tuple[List[Dict[str, Any]], Dict[str, Any]]] = []
     if market == "crypto":
         by_bucket: Dict[int, List[Dict[str, Any]]] = {}
@@ -684,34 +783,46 @@ def aggregate_60m_bars_to_4h_result(
                     }
                 )
     elif market in _EQUITY_MARKETS:
-        # Session-aligned aggregation.  A 4h bucket is derived from the trading-minute
-        # offset from the session open (lunch excluded), never from a wall-clock
-        # floor(), and the final bucket is clipped at the session close so the
-        # afternoon of a 6.5h US session is not silently dropped.
-        session_total = _session_total_minutes(str(market))
-        if session_total is None:
-            result.status = 'UNSUPPORTED'
-            result.error_code = 'UNSUPPORTED_MARKET_4H_POLICY'
-            result.error_message = f'No reviewed session map for equity market {market!r}.'
-            return result
+        # Calendar-aligned equity aggregation: each trading day uses its real exchange
+        # open/close schedule (honouring holidays, early closes and DST transitions).
+        # Scheduled 4h buckets are `[0, min(240, session_total)), [240, min(480, session_total)), ...`.
+        # A bucket is emitted only when 100% of its scheduled trading minutes are covered
+        # contiguously by closed 60m bars with exact alignment and zero overlap.
+        ex_tz = ZoneInfo(MARKET_TZ[market_for_symbol_market(str(market))])
+        day_sessions_cache: Dict[str, Tuple[Tuple[Tuple[time, time], ...], bool, str]] = {}
         by_day: Dict[str, List[Tuple[int, int, Dict[str, Any]]]] = {}
         for bar in aggregation_bars:
-            local_dt = _bar_datetime(bar, '60m', tz)[0]
+            local_dt = _bar_datetime(bar, '60m', ex_tz)[0]
             if local_dt is None:
                 continue
-            if bar.get('closed') is False or bar.get('is_closed') is False:
-                result.skipped.append({'code': 'BAR_NOT_CLOSED', 'timestamp': local_dt.isoformat()})
+            day_key = local_dt.date().isoformat()
+            if day_key not in day_sessions_cache:
+                day_sessions_cache[day_key] = _sessions_for_date(str(market), local_dt.date())
+            day_sessions, is_open_day, _cal_mode = day_sessions_cache[day_key]
+            if not is_open_day or not day_sessions:
+                result.skipped.append({'code': 'NON_TRADING_DAY', 'date': day_key, 'timestamp': local_dt.isoformat()})
                 continue
-            slot, remaining = _session_position(local_dt, str(market))
+            slot, remaining = _session_position(local_dt, str(market), sessions=day_sessions)
             if slot is None or remaining is None or remaining <= 0:
                 result.skipped.append({'code': 'OUTSIDE_REGULAR_SESSION', 'timestamp': local_dt.isoformat()})
                 continue
-            # A 60m source bar is clipped at the session close (US 15:30 -> 30m,
-            # HK 11:30 -> 30m).  Width is exactly what the session contains.
             width = min(60, remaining)
-            by_day.setdefault(local_dt.date().isoformat(), []).append((slot, slot + width, bar))
+            bar_end_utc = local_dt.astimezone(timezone.utc) + timedelta(minutes=width)
+            bar_is_open = (
+                bar.get('closed') is False
+                or bar.get('is_closed') is False
+                or (require_closed and bar_end_utc > clock.astimezone(timezone.utc))
+            )
+            if bar_is_open:
+                result.skipped.append({'code': 'BAR_NOT_CLOSED', 'date': day_key, 'timestamp': local_dt.isoformat()})
+                continue
+            by_day.setdefault(day_key, []).append((slot, slot + width, bar))
 
         for day_key, entries in sorted(by_day.items()):
+            day_sessions, _is_open_day, _cal_mode = day_sessions_cache[day_key]
+            session_total = _session_total_minutes(str(market), sessions=day_sessions)
+            if not session_total or session_total <= 0:
+                continue
             entries.sort(key=lambda item: item[0])
             bar_ends = {end for _start, end, _bar in entries}
             coverage_end = 0
@@ -729,17 +840,31 @@ def aggregate_60m_bars_to_4h_result(
                     interior_gap = True
                     break
                 coverage_end = max(coverage_end, end)
-            if interior_gap:
-                result.skipped.append({'code': 'INCOMPLETE_SESSION_COVERAGE', 'date': day_key})
-                continue
             if coverage_end <= 0:
+                if interior_gap:
+                    result.skipped.append({'code': 'INCOMPLETE_SESSION_COVERAGE', 'date': day_key})
                 continue
 
+            # Scheduled buckets for this date's real exchange session length
             bucket_start = 0
             alignment_ok = True
-            while bucket_start < coverage_end:
-                bucket_end = min(bucket_start + 240, coverage_end)
-                if bucket_end not in bar_ends:
+            emitted_for_day = 0
+            while bucket_start < session_total:
+                scheduled_end = min(bucket_start + 240, session_total)
+                if coverage_end < scheduled_end:
+                    # This scheduled bucket is not fully covered (unclosed tail or missing hours).
+                    # Never emit a half-finished bucket as a closed 4h bar; earlier complete buckets stay!
+                    result.skipped.append(
+                        {
+                            'code': 'INCOMPLETE_4H_BUCKET',
+                            'date': day_key,
+                            'bucket_start_minute': bucket_start,
+                            'expected_end_minute': scheduled_end,
+                            'covered_end_minute': coverage_end,
+                        }
+                    )
+                    break
+                if scheduled_end not in bar_ends:
                     # Splitting a 60m bar to force a 240-minute boundary would
                     # fabricate the OHLC of a bar that the source never printed.
                     result.skipped.append(
@@ -747,7 +872,7 @@ def aggregate_60m_bars_to_4h_result(
                             'code': 'UNSUPPORTED_4H_SESSION_ALIGNMENT',
                             'date': day_key,
                             'bucket_start_minute': bucket_start,
-                            'bucket_end_minute': bucket_end,
+                            'bucket_end_minute': scheduled_end,
                         }
                     )
                     alignment_ok = False
@@ -755,7 +880,7 @@ def aggregate_60m_bars_to_4h_result(
                 bucket_entries = [
                     (start, end, bar)
                     for start, end, bar in entries
-                    if start >= bucket_start and end <= bucket_end
+                    if start >= bucket_start and end <= scheduled_end
                 ]
                 group_bars = [bar for _start, _end, bar in bucket_entries]
                 if not group_bars:
@@ -768,23 +893,20 @@ def aggregate_60m_bars_to_4h_result(
                         overlap = True
                         break
                     previous_end = end
-                if overlap or previous_end != bucket_end:
-                    # The feed printed two bars covering the same trading minutes (for
-                    # example a session-close print on top of the last hourly bar).
-                    # Emitting an aggregate for it would double count volume.
+                if overlap or previous_end != scheduled_end:
                     result.skipped.append(
                         {
                             "code": "OVERLAPPING_60M_BAR",
                             "date": day_key,
                             "bucket_start_minute": bucket_start,
-                            "bucket_end_minute": bucket_end,
+                            "bucket_end_minute": scheduled_end,
                         }
                     )
-                    bucket_start = bucket_end
+                    bucket_start = scheduled_end
                     continue
-                bucket_minutes = bucket_end - bucket_start
+                bucket_minutes = scheduled_end - bucket_start
                 last_start, last_end, _last_bar = max(
-                    (item for item in entries if item[0] >= bucket_start and item[1] <= bucket_end),
+                    (item for item in bucket_entries),
                     key=lambda item: item[0],
                 )
                 groups.append(
@@ -796,19 +918,19 @@ def aggregate_60m_bars_to_4h_result(
                             'bucket_minutes': bucket_minutes,
                             'is_partial_bucket': bucket_minutes < 240,
                             'session_clipped': (
-                                bucket_end >= coverage_end
-                                and coverage_end >= session_total
+                                scheduled_end == session_total
                                 and bucket_minutes < 240
                             ),
-                            'coverage_incomplete': coverage_end < session_total,
+                            'coverage_incomplete': coverage_end < session_total or interior_gap,
                             'session_minutes_covered': coverage_end,
                             'session_minutes_expected': session_total,
                             'last_bar_minutes': last_end - last_start,
                         },
                     )
                 )
-                bucket_start = bucket_end
-            if not alignment_ok:
+                emitted_for_day += 1
+                bucket_start = scheduled_end
+            if not alignment_ok or (interior_gap and emitted_for_day == 0):
                 result.skipped.append({'code': 'INCOMPLETE_SESSION_COVERAGE', 'date': day_key})
     elif market is None:
         # Compatibility for internal callers that only know a timezone.  This
@@ -828,7 +950,7 @@ def aggregate_60m_bars_to_4h_result(
             if set(slots) == expected:
                 groups.append(
                     (
-                        [slots[index] for index in range(4)],
+                        [slots[index * 3600] for index in range(4)],
                         {
                             "session_date": datetime.fromtimestamp(bucket, tz=timezone.utc).strftime("%Y-%m-%d"),
                             "bucket_start_utc": datetime.fromtimestamp(bucket, tz=timezone.utc).isoformat(),
@@ -938,6 +1060,7 @@ def aggregate_60m_bars_to_4h(
     market: Optional[str] = None,
     now_utc: Optional[datetime] = None,
     require_closed: bool = True,
+    timestamp_convention: str = "auto",
 ) -> List[Dict[str, Any]]:
     """Compatibility wrapper that returns bars or raises an explicit error."""
     result = aggregate_60m_bars_to_4h_result(
@@ -946,6 +1069,7 @@ def aggregate_60m_bars_to_4h(
         market=market,
         now_utc=now_utc,
         require_closed=require_closed,
+        timestamp_convention=timestamp_convention,
     )
     if not result.bars:
         raise UnsupportedAggregationError(

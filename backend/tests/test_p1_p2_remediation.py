@@ -133,7 +133,8 @@ def test_p0_limit_buy_below_market_and_sell_above_market_rest_and_cancel(tmp_pat
     assert r_mkt_buy.status_code == 200, r_mkt_buy.text
     mkt_order = r_mkt_buy.json()["order"]
     assert mkt_order["status"] == "FILLED"
-    assert float(mkt_order["filled_avg_price"]) == pytest.approx(round(180.0 * 1.0003, 6))
+    # Unified execution_model US base slippage = 5 bps (0.0005)
+    assert float(mkt_order["filled_avg_price"]) == pytest.approx(round(180.0 * 1.0005, 6))
 
     # 3. SELL LIMIT at 300 (> market 180), reference_price=None -> SUBMITTED (resting!)
     r_sell_rest = client.post(
@@ -187,7 +188,8 @@ def test_p0_marketable_limits_fill_at_server_market_plus_slippage_never_breachin
     assert r_buy_wide.status_code == 200, r_buy_wide.text
     o1 = r_buy_wide.json()["order"]
     assert o1["status"] == "FILLED"
-    assert float(o1["filled_avg_price"]) == pytest.approx(180.054, abs=1e-6)
+    # Unified execution_model US base slippage = 5 bps -> 180 * 1.0005 = 180.09
+    assert float(o1["filled_avg_price"]) == pytest.approx(180.09, abs=1e-6)
     assert float(o1["filled_avg_price"]) != pytest.approx(200.0)
     assert float(o1["filled_avg_price"]) <= 200.0
 
@@ -227,7 +229,8 @@ def test_p0_marketable_limits_fill_at_server_market_plus_slippage_never_breachin
     assert r_sell_wide.status_code == 200, r_sell_wide.text
     o3 = r_sell_wide.json()["order"]
     assert o3["status"] == "FILLED"
-    assert float(o3["filled_avg_price"]) == pytest.approx(179.946, abs=1e-6)
+    # Unified execution_model US base slippage = 5 bps -> 180 * 0.9995 = 179.91
+    assert float(o3["filled_avg_price"]) == pytest.approx(179.91, abs=1e-6)
     assert float(o3["filled_avg_price"]) != pytest.approx(160.0)
     assert float(o3["filled_avg_price"]) >= 160.0
 
@@ -537,9 +540,10 @@ def test_p2b_idempotent_retry_concurrent_vs_distinct_orders_and_reconciliation(t
     assert r_indep.json()["order"]["status"] == "FILLED"
 
     # 3. Verify cash + holdings reconciliation matches exact 2 fills (total 6 shares)
-    fill_px = round(200.0 * 1.0003, 6)
+    # Unified execution_model US: 5 bps slippage, max($1, 2 bps) commission
+    fill_px = round(200.0 * 1.0005, 6)
     each_notional = round(fill_px * 3.0, 4)
-    each_fee = round(max(each_notional * 0.0005, 1.0), 4)
+    each_fee = round(max(each_notional * 0.0002, 1.0), 4)
     expected_cash = round(100000.0 - 2 * (each_notional + each_fee), 4)
 
     db = database.SessionLocal()

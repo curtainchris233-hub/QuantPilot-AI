@@ -373,7 +373,7 @@ def test_s2d_nvda_1h_archive_matches_manifest_and_detects_live_regression(real_e
     # live 分区确实被外部写成了 v1（版本回退/无 manifest 记录），读取不能采信它
     live_version = snap["manifest_consistency"]["live_version"]
     assert live_version.startswith("v1-")
-    live_rows = store._duckdb_select(
+    live_rows = store._polars_select(
         [store.resolve_parquet_root() / p for p in json.loads(manifest["partition_files_json"])],
         columns=["date", "dataset_version"],
     )

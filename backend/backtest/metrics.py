@@ -5,9 +5,12 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-import quantstats.stats as qs_stats
-from scipy import stats as sp_stats
 
+from quant_core.markets import (
+    INTRADAY_INTERVALS,
+    daily_periods_per_year_for,
+    normalize_interval_token,
+)
 from services.risk_contract import (
     STATUS_AVAILABLE,
     STATUS_NOT_COMPUTABLE,
@@ -64,6 +67,8 @@ def compute_deflated_sharpe_ratio(
     if observed_sharpe_annual is not None and math.isfinite(float(observed_sharpe_annual)):
         sr_bar = float(observed_sharpe_annual) / math.sqrt(float(per_yr))
 
+    from scipy import stats as sp_stats
+
     skew = float(sp_stats.skew(ex, bias=False)) if n >= 8 else 0.0
     kurt = float(sp_stats.kurtosis(ex, fisher=False, bias=False)) if n >= 8 else 3.0  # Pearson kurtosis (Normal = 3)
 
@@ -93,6 +98,64 @@ def compute_deflated_sharpe_ratio(
     }
 
 
+def _omega_ratio(returns: np.ndarray, *, rf: float = 0.0, periods: int = 252) -> Optional[float]:
+    """Exact Omega ratio matching `quantstats.stats.omega` without importing matplotlib."""
+    r = np.asarray(returns, dtype=float)
+    r = r[np.isfinite(r)]
+    if len(r) < 2:
+        return None
+    rf_per = (1.0 + float(rf)) ** (1.0 / float(max(1, periods))) - 1.0 if periods > 1 else float(rf)
+    ex = r - rf_per
+    numer = float(np.sum(ex[ex > 0.0]))
+    denom = float(-np.sum(ex[ex < 0.0]))
+    if denom <= 1e-18:
+        return None
+    return _finite_or_none(numer / denom, 2)
+
+
+def _tail_ratio(returns: np.ndarray, *, cutoff: float = 0.95) -> Optional[float]:
+    """Exact 95/5 tail ratio matching `quantstats.stats.tail_ratio`."""
+    r = np.asarray(returns, dtype=float)
+    r = r[np.isfinite(r)]
+    if len(r) < 2:
+        return None
+    upper = float(np.quantile(r, cutoff))
+    lower = float(np.quantile(r, 1.0 - cutoff))
+    if not (math.isfinite(upper) and math.isfinite(lower)) or abs(lower) <= 1e-18:
+        return None
+    return _finite_or_none(abs(upper / lower), 2)
+
+
+def _information_ratio(returns: np.ndarray, benchmark: np.ndarray) -> Optional[float]:
+    """Exact Information Ratio matching `quantstats.stats.information_ratio`."""
+    diff = np.asarray(returns, dtype=float) - np.asarray(benchmark, dtype=float)
+    diff = diff[np.isfinite(diff)]
+    if len(diff) < 2:
+        return None
+    sd = float(np.std(diff, ddof=1))
+    if sd <= 1e-18:
+        return 0.0
+    return _finite_or_none(float(np.mean(diff)) / sd, 2)
+
+
+def _alpha_beta_greeks(
+    returns: np.ndarray, benchmark: np.ndarray, *, periods: float = 252.0
+) -> tuple[Optional[float], Optional[float]]:
+    """Exact annualized Alpha & Beta matching `quantstats.stats.greeks`."""
+    r = np.asarray(returns, dtype=float)
+    b = np.asarray(benchmark, dtype=float)
+    mask = np.isfinite(r) & np.isfinite(b)
+    r, b = r[mask], b[mask]
+    if len(r) < 2:
+        return None, None
+    cov = np.cov(r, b)
+    if cov.shape != (2, 2) or float(cov[1, 1]) <= 1e-18:
+        return None, None
+    beta = float(cov[0, 1] / cov[1, 1])
+    alpha_ann = (float(np.mean(r)) - beta * float(np.mean(b))) * float(periods)
+    return _finite_or_none(beta, 2), _finite_or_none(alpha_ann * 100.0, 2)
+
+
 def _hac_newey_west_tstat(excess_returns: np.ndarray) -> tuple[Optional[float], Optional[float]]:
     """Newey-West HAC autocorrelation-robust t-statistic & two-sided p-value on `E[excess_returns] = 0`."""
     x = np.asarray(excess_returns, dtype=float)
@@ -111,6 +174,8 @@ def _hac_newey_west_tstat(excess_returns: np.ndarray) -> tuple[Optional[float], 
         weight = 1.0 - (float(lag) / float(max_lag + 1))
         gamma_l = float(np.dot(u[lag:], u[:-lag])) / float(n)
         lrv += 2.0 * weight * gamma_l
+    from scipy import stats as sp_stats
+
     if lrv <= 1e-18:
         t_res = sp_stats.ttest_1samp(x, popmean=0.0)
         return _finite_or_none(t_res.statistic, 2), _finite_or_none(t_res.pvalue, 4)
@@ -281,6 +346,7 @@ class BacktestMetricsCalculator:
         trials_sharpe_std: Optional[float] = None,
         interval_label: Optional[str] = None,
         valuation_currency: Optional[str] = None,
+        market_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not equity_series or len(equity_series) < 2:
             return cls._empty_metrics(
@@ -357,23 +423,87 @@ class BacktestMetricsCalculator:
 
         ddof = 1 if num_days > 1 else 0
         daily_std = float(np.std(daily_returns, ddof=ddof))
-        annual_vol_pct: Optional[float] = (
+        bar_annual_vol_pct: Optional[float] = (
             daily_std * np.sqrt(per_year) * 100.0 if num_days >= 2 else None
         )
 
         daily_rf = (1.0 + risk_free_rate) ** (1.0 / float(per_year)) - 1.0
         excess_returns = daily_returns - daily_rf
         mean_excess = float(np.mean(excess_returns))
-        sharpe = float((mean_excess / daily_std) * np.sqrt(per_year)) if daily_std > 1e-9 else None
+        bar_sharpe = float((mean_excess / daily_std) * np.sqrt(per_year)) if daily_std > 1e-9 else None
 
         # True Target Downside Semi-Deviation over ALL observations (`min(0, r - rf)`)
         downside_diff = np.minimum(0.0, excess_returns)
         downside_semi_std = float(np.sqrt(np.mean(downside_diff ** 2)))
-        sortino = (
+        bar_sortino = (
             float((mean_excess / downside_semi_std) * np.sqrt(per_year))
             if downside_semi_std > 1e-9
             else None
         )
+
+        # Comparative external risk metrics: for intraday series (`4h`, `60m`, `15m`, ...),
+        # prefer computing comparable Sharpe/Sortino/Vol from end-of-day net equity so
+        # strategies across timeframes share one daily-return yardstick.
+        norm_interval = normalize_interval_token(interval_label) if interval_label else "1d"
+        is_intraday_series = norm_interval in INTRADAY_INTERVALS
+        daily_ppy = (
+            daily_periods_per_year_for(market_code)
+            if market_code
+            else (365 if per_year >= 2000 and per_year % 365 == 0 else 252)
+        )
+        annual_vol_pct = bar_annual_vol_pct
+        sharpe = bar_sharpe
+        sortino = bar_sortino
+        annualization_basis = "CALENDAR_SESSION_SEGMENTS" if is_intraday_series else "DAILY_EQUITY"
+        comparative_daily_obs = 0
+        comparative_risk_metrics: Dict[str, Any] = {
+            "basis": annualization_basis,
+            "daily_periods_per_year": daily_ppy,
+            "bar_periods_per_year": per_year,
+            "daily_observations": len(equities) if not is_intraday_series else 0,
+            "sharpe_ratio": round(bar_sharpe, 2) if bar_sharpe is not None else None,
+            "sortino_ratio": round(bar_sortino, 2) if bar_sortino is not None else None,
+            "annualized_volatility_pct": round(bar_annual_vol_pct, 2) if bar_annual_vol_pct is not None else None,
+        }
+        if is_intraday_series:
+            eod_map: Dict[str, float] = {}
+            for d_str, eq_val in zip(dates, equities):
+                day_key = str(d_str)[:10]
+                if len(day_key) == 10 and day_key[4] == "-" and day_key[7] == "-":
+                    eod_map[day_key] = float(eq_val)
+            eod_vals = np.array([eod_map[k] for k in sorted(eod_map)], dtype=float)
+            comparative_daily_obs = len(eod_vals)
+            if len(eod_vals) >= 6:
+                eod_rets = np.diff(eod_vals) / np.maximum(eod_vals[:-1], 1e-9)
+                eod_std = float(np.std(eod_rets, ddof=1))
+                eod_rf = (1.0 + risk_free_rate) ** (1.0 / float(daily_ppy)) - 1.0
+                eod_ex = eod_rets - eod_rf
+                eod_mean = float(np.mean(eod_ex))
+                eod_vol = eod_std * np.sqrt(daily_ppy) * 100.0
+                eod_sharpe = float((eod_mean / eod_std) * np.sqrt(daily_ppy)) if eod_std > 1e-9 else None
+                eod_down = float(np.sqrt(np.mean(np.minimum(0.0, eod_ex) ** 2)))
+                eod_sortino = float((eod_mean / eod_down) * np.sqrt(daily_ppy)) if eod_down > 1e-9 else None
+                annual_vol_pct = eod_vol
+                sharpe = eod_sharpe
+                sortino = eod_sortino
+                annualization_basis = "DAILY_EQUITY"
+                comparative_risk_metrics = {
+                    "basis": "DAILY_EQUITY",
+                    "daily_periods_per_year": daily_ppy,
+                    "bar_periods_per_year": per_year,
+                    "daily_observations": comparative_daily_obs,
+                    "sharpe_ratio": round(eod_sharpe, 2) if eod_sharpe is not None else None,
+                    "sortino_ratio": round(eod_sortino, 2) if eod_sortino is not None else None,
+                    "annualized_volatility_pct": round(eod_vol, 2) if math.isfinite(eod_vol) else None,
+                }
+        bar_level_metrics = {
+            "basis": "CALENDAR_SESSION_SEGMENTS" if is_intraday_series else "STANDARD_TRADING_CALENDAR",
+            "periods_per_year": per_year,
+            "bar_observations": len(equities),
+            "sharpe_ratio": round(bar_sharpe, 2) if bar_sharpe is not None else None,
+            "sortino_ratio": round(bar_sortino, 2) if bar_sortino is not None else None,
+            "annualized_volatility_pct": round(bar_annual_vol_pct, 2) if bar_annual_vol_pct is not None else None,
+        }
 
         calmar = round(cagr_pct / max_dd_pct, 2) if max_dd_pct > 1e-9 else None
 
@@ -383,28 +513,22 @@ class BacktestMetricsCalculator:
         return_t_stat: Optional[float] = None
         return_p_value: Optional[float] = None
 
-        ret_series = pd.Series(daily_returns, dtype=float)
         if num_days >= 20 and daily_std > 1e-9:
-            try:
-                omega_ratio = _finite_or_none(qs_stats.omega(ret_series, rf=risk_free_rate, periods=per_year), 2)
-            except Exception:
-                omega_ratio = None
-            try:
-                tail_ratio = _finite_or_none(qs_stats.tail_ratio(ret_series), 2)
-            except Exception:
-                tail_ratio = None
-            try:
-                # NOTE: quantstats expects ANNUALIZED `rf` when `periods` is supplied!
-                psr_raw = qs_stats.probabilistic_sharpe_ratio(ret_series, rf=risk_free_rate, periods=per_year)
-                if psr_raw is not None and math.isfinite(float(psr_raw)):
-                    probabilistic_sharpe_pct = round(float(psr_raw) * 100.0, 2)
-            except Exception:
-                probabilistic_sharpe_pct = None
+            omega_ratio = _omega_ratio(daily_returns, rf=risk_free_rate, periods=per_year)
+            tail_ratio = _tail_ratio(daily_returns)
+            psr_info = compute_deflated_sharpe_ratio(
+                daily_returns,
+                observed_sharpe_annual=bar_sharpe,
+                n_trials=1,
+                periods_per_year=per_year,
+                risk_free_rate=risk_free_rate,
+            )
+            probabilistic_sharpe_pct = psr_info["dsr_pct"]
             return_t_stat, return_p_value = _hac_newey_west_tstat(excess_returns)
 
         dsr_info = compute_deflated_sharpe_ratio(
             daily_returns,
-            observed_sharpe_annual=sharpe,
+            observed_sharpe_annual=bar_sharpe,
             n_trials=n_trials,
             trials_sharpe_std=trials_sharpe_std,
             periods_per_year=per_year,
@@ -513,22 +637,10 @@ class BacktestMetricsCalculator:
                 b_arr = raw_b.to_numpy(dtype=float)
                 b_rets = np.diff(b_arr) / np.maximum(b_arr[:-1], 1e-9)
                 if len(b_rets) == len(daily_returns) and float(np.std(b_rets, ddof=ddof)) > 1e-9:
-                    b_series = pd.Series(b_rets, dtype=float)
-                    try:
-                        information_ratio = _finite_or_none(
-                            qs_stats.information_ratio(ret_series, b_series), 2
-                        )
-                    except Exception:
-                        information_ratio = None
-                    try:
-                        greeks = qs_stats.greeks(ret_series, b_series, periods=per_year)
-                        beta = _finite_or_none(greeks.get("beta"), 2)
-                        raw_alpha = greeks.get("alpha")
-                        if raw_alpha is not None and math.isfinite(float(raw_alpha)):
-                            alpha_annualized_pct = round(float(raw_alpha) * 100.0, 2)
-                    except Exception:
-                        beta = None
-                        alpha_annualized_pct = None
+                    information_ratio = _information_ratio(daily_returns, b_rets)
+                    beta, alpha_annualized_pct = _alpha_beta_greeks(
+                        daily_returns, b_rets, periods=float(per_year)
+                    )
 
         monthly_returns_matrix = _build_monthly_returns_matrix(dates, equities)
         regime_splits = compute_regime_split_metrics(
@@ -650,6 +762,9 @@ class BacktestMetricsCalculator:
             "gross_return_pct": gross_return_pct,
             "risk_free_rate_used": round(risk_free_rate, 4),
             "periods_per_year": per_year,
+            "annualization_basis": annualization_basis,
+            "comparative_risk_metrics": comparative_risk_metrics,
+            "bar_level_metrics": bar_level_metrics,
             "benchmark_symbol": benchmark_symbol,
             "benchmark_source": benchmark_source,
             "benchmark_curve_used": benchmark_curve_used,
@@ -780,6 +895,9 @@ class BacktestMetricsCalculator:
             "gross_return_pct": None,
             "risk_free_rate_used": round(risk_free_rate, 4),
             "periods_per_year": per_year,
+            "annualization_basis": None,
+            "comparative_risk_metrics": None,
+            "bar_level_metrics": None,
             "benchmark_symbol": benchmark_symbol,
             "benchmark_source": benchmark_source,
             "benchmark_curve_used": False,

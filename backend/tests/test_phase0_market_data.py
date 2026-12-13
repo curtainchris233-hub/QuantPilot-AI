@@ -291,8 +291,12 @@ def test_us_4h_excludes_unclosed_60m_bars():
     )
     codes = [item["code"] for item in result.skipped]
     assert "BAR_NOT_CLOSED" in codes
+    assert "INCOMPLETE_4H_BUCKET" in codes
+    # Only the complete, closed 09:30-13:30 (240m, 4 bars) morning bucket is emitted;
+    # the still-forming afternoon bucket (missing unclosed 15:30) is NOT emitted as closed.
+    assert len(result.bars) == 1
     emitted_volume = sum(bar["volume"] for bar in result.bars)
-    assert emitted_volume == pytest.approx(60.0), "the unclosed bar must not be counted"
+    assert emitted_volume == pytest.approx(40.0), "only complete closed buckets may be emitted"
 
 
 def test_session_clipped_bucket_is_accepted_by_strict_4h_validation():

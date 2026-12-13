@@ -246,7 +246,7 @@ def test_real_nvda_still_archived(real_env):
     assert snap["row_count"] == int(manifest["row_count"]) == 454
     assert snap["served_from_archive"] is True
     assert snap["manifest_consistency"]["code"] == "VERSION_REGRESSION"
-    live = store._duckdb_select(
+    live = store._polars_select(
         [store.resolve_parquet_root() / p for p in json.loads(manifest["partition_files_json"])],
         columns=["dataset_version"],
     )
@@ -379,14 +379,14 @@ def test_overwrite_failure_restores_previous_partition_bytes(isolated_store, mon
     part = sorted(root.glob("market=*/instrument=*/interval=1d/source=*/adjustment=*/year=*.parquet"))[0]
     before = part.read_bytes()
     before_count = len(_manifest_rows(store, "SPY", "1d"))
-    orig = store._duckdb_select
+    orig = store._polars_select
 
     def fake_select(files, columns=None, **kwargs):  # noqa: ANN001
         if columns is not None and list(columns) == ["dataset_version"]:
             raise RuntimeError("forced verify failure")
         return orig(files, columns=columns, **kwargs)
 
-    monkeypatch.setattr(store, "_duckdb_select", fake_select)
+    monkeypatch.setattr(store, "_polars_select", fake_select)
     changed = [dict(b) for b in bars]
     changed[-1]["close"] = round(float(changed[-1]["close"]) + 0.75, 4)
     changed[-1]["high"] = max(float(changed[-1]["high"]), float(changed[-1]["close"]))
@@ -395,7 +395,7 @@ def test_overwrite_failure_restores_previous_partition_bytes(isolated_store, mon
             symbol="SPY", raw_bars=changed, interval="1d", source_id="s2e2_verify",
             adjustment="raw", fetched_at_utc="2026-12-10T02:00:00Z", mode="replace",
         )
-    monkeypatch.setattr(store, "_duckdb_select", orig)
+    monkeypatch.setattr(store, "_polars_select", orig)
     assert part.read_bytes() == before  # 覆盖写失败后旧分区字节恢复
     assert len(_manifest_rows(store, "SPY", "1d")) == before_count
     assert list(part.parent.glob(".*bak*")) == []

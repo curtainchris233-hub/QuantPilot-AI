@@ -301,6 +301,18 @@ def kdj(df: pd.DataFrame, length: int = 9, k_smooth: int = 3, d_smooth: int = 3)
     return {"k": k, "d": d, "j": 3.0 * k - 2.0 * d}
 
 
+def stochastic_k(df: pd.DataFrame, length: int = 14) -> pd.Series:
+    """Fast Stochastic %K (George Lane): 100 * (close - low_n) / (high_n - low_n).
+
+    Warmup bars (< length) and zero-range windows strictly remain NaN.
+    """
+    n = max(2, int(length))
+    low_n = _s(df["low"]).rolling(n, min_periods=n).min()
+    high_n = _s(df["high"]).rolling(n, min_periods=n).max()
+    denom = (high_n - low_n).replace(0.0, np.nan)
+    return 100.0 * (_s(df["close"]) - low_n) / denom
+
+
 # ---------------------------------------------------------------------------
 # 量价
 # ---------------------------------------------------------------------------

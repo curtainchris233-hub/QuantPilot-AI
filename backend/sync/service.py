@@ -14,7 +14,7 @@ import uuid
 
 from sqlalchemy.exc import IntegrityError
 
-from config import get_effective_runtime_mode
+from config import get_effective_runtime_mode, settings
 from jobs.runner import _normalize_canonical_json_obj, compute_canonical_result_sha256
 from models.sync import (
     ExperimentSyncSubmission,
@@ -27,8 +27,8 @@ from security.local_auth import QuantPilotHttpError
 logger = logging.getLogger(__name__)
 
 SYNC_SCHEMA_VERSION = "1.1"
-MIN_CLIENT_VERSION = "4.5.0"
-SERVER_VERSION = "4.5.0"
+MIN_CLIENT_VERSION = "2.0.0"
+SERVER_VERSION = settings.APP_VERSION
 
 ALLOWED_SYNC_OBJECTS: Tuple[str, ...] = (
     "watchlist",
@@ -144,13 +144,14 @@ def ensure_sync_tables(target_engine: Any = None) -> None:
 
 def compute_handshake(
     *,
-    client_version: str = "4.5.0",
+    client_version: Optional[str] = None,
     schema_version: str = "1.1",
     runtime_mode: Optional[str] = None,
     viewer_role: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Negotiate protocol compatibility, object scopes, and graceful degradation features."""
-    client_v_clean = str(client_version or "").strip() or "0.0.0"
+    raw_client_version = settings.APP_VERSION if client_version is None else client_version
+    client_v_clean = str(raw_client_version or "").strip() or "0.0.0"
     schema_v_clean = str(schema_version or "").strip()
     effective_mode = get_effective_runtime_mode()
 

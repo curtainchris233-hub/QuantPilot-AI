@@ -260,7 +260,7 @@ def test_nvda_1h_still_serves_archive_and_bad_live_not_used(real_env):
     assert consistency["status"] == "MISMATCH"
     assert consistency["code"] == "VERSION_REGRESSION"
     assert consistency["live_version"].startswith("v1-")
-    live_rows = store._duckdb_select(
+    live_rows = store._polars_select(
         [store.resolve_parquet_root() / p for p in json.loads(manifest["partition_files_json"])],
         columns=["date", "dataset_version"],
     )
@@ -390,7 +390,7 @@ def test_write_selfcheck_fails_on_divergent_live(isolated_store, monkeypatch):
         fetched_at_utc="2026-12-09T02:00:00Z",
     )
     before = len(_manifest_rows(store, "SPY", "1d"))
-    orig = store._duckdb_select
+    orig = store._polars_select
 
     def fake_select(files, columns=None, **kwargs):  # noqa: ANN001
         rows = orig(files, columns=columns, **kwargs)
@@ -398,7 +398,7 @@ def test_write_selfcheck_fails_on_divergent_live(isolated_store, monkeypatch):
             return [{"dataset_version": "v99-tampered"} for _ in (rows or [1])]
         return rows
 
-    monkeypatch.setattr(store, "_duckdb_select", fake_select)
+    monkeypatch.setattr(store, "_polars_select", fake_select)
     changed = [dict(b) for b in bars]
     changed[-1]["close"] = round(float(changed[-1]["close"]) + 0.5, 4)
     changed[-1]["high"] = max(float(changed[-1]["high"]), float(changed[-1]["close"]))

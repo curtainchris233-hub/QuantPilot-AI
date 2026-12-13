@@ -310,30 +310,32 @@ def test_t3_c08_sync_handshake_concurrent_draft_409_diff_and_formal_object_403_g
         },
     ).status_code == 200
 
-    # Verify Next.js BFF also forwards /api/qp/sync/push and preserves HTTP 409 conflict diff payload
-    conflict_payload = {
-        "code": "SYNC_VERSION_CONFLICT",
-        "object_type": "research_draft",
-        "object_id": "draft-c08",
-        "local_draft": {"thesis": "local stale edit"},
-        "cloud_draft": {"thesis": "cloud version 1"},
-        "cloud_version": 1,
-    }
-    bff_409 = v45_helpers.invoke_bff_route(
-        ["sync", "push"],
-        method="POST",
-        body={
+    # Verify stale base_version=0 directly against FastAPI /api/sync/push preserves HTTP 409 diff payload
+    stale_409 = cloud_admin_client.post(
+        "/api/sync/push",
+        json={
             "operation_id": "op-c08-stale",
             "object_type": "research_draft",
             "object_id": "draft-c08",
             "base_version": 0,
             "payload": {"thesis": "local stale edit"},
         },
-        env={"RUNTIME_MODE": "local_research", "LOCAL_SESSION_TOKEN": "tok_" + "a" * 36},
-        mock_upstream={"status": 409, "body": conflict_payload},
     )
-    assert bff_409["status"] == 409, f"BFF failed to proxy /api/qp/sync/push 409: {bff_409}"
-    assert bff_409["json"]["code"] == "SYNC_VERSION_CONFLICT"
+    c_body = v45_helpers.assert_error_code(stale_409, 409, "SYNC_VERSION_CONFLICT")
+    c_det = c_body.get("detail") if isinstance(c_body.get("detail"), dict) else c_body
+    assert c_det.get("object_type") == "research_draft" and c_det.get("object_id") == "draft-c08"
+    assert "local stale edit" in json.dumps(c_det.get("local_draft"))
+    assert "cloud version 1" in json.dumps(c_det.get("cloud_draft"))
+
+    # Verify Electron securityPolicy transparently attaches X-QuantPilot-Local-Token on loopback /api/sync/push
+    tok = "tok_" + "a" * 36
+    hdrs = v45_helpers.inspect_desktop_header_injection(
+        url="http://127.0.0.1:48123/api/sync/push",
+        local_token=tok,
+        backend_port=48123,
+        request_headers={"Origin": "app://quantpilot.local"},
+    )
+    assert hdrs["requestHeaders"].get("X-QuantPilot-Local-Token") == tok
 
     # Resolve conflict on backend with base_version=1 -> version 2
     res_ok = cloud_admin_client.post(
@@ -577,20 +579,23 @@ def test_t3_c13_openapi_export_ts_codegen_sync_gate_and_settings_reachability_pr
     assert v45_helpers.run_repo_python_script("scripts/generate_ts_client.py", ["--openapi", str(oa_out), "--out", str(ts_out)]).returncode == 0
     assert v45_helpers.run_repo_python_script("scripts/check_openapi_sync.py", extra_env=env_sec).returncode == 0
 
-    live_probe = local_research_client.get("/api/settings/reachability").json()
-    bff_probe = v45_helpers.invoke_bff_route(
-        ["settings", "reachability"],
-        method="GET",
-        mock_upstream={
-            "status": 200,
-            "headers": {"x-request-id": "req-c13-bff", "x-trace-id": "trace-c13-bff"},
-            "body": live_probe,
-        },
+    probe_resp = local_research_client.get(
+        "/api/settings/reachability",
+        headers={"Origin": "app://quantpilot.local", "X-Request-Id": "req-c13-local"},
     )
-    assert bff_probe["status"] == 200
-    assert bff_probe["json"]["status"] == "REACHABLE"
-    assert bff_probe["headers"].get("x-request-id") == "req-c13-bff"
-    assert bff_probe["headers"].get("x-trace-id") == "trace-c13-bff"
+    assert probe_resp.status_code == 200, probe_resp.text
+    assert probe_resp.json()["status"] == "REACHABLE"
+    assert probe_resp.headers.get("x-request-id") == "req-c13-local"
+    assert probe_resp.headers.get("x-trace-id")
+
+    hdrs = v45_helpers.inspect_desktop_header_injection(
+        url="http://127.0.0.1:48123/api/settings/reachability",
+        local_token="tok_" + "c" * 36,
+        backend_port=48123,
+        request_headers={"Origin": "app://quantpilot.local", "X-Request-Id": "req-c13-local"},
+    )
+    assert hdrs["requestHeaders"].get("X-QuantPilot-Local-Token") == "tok_" + "c" * 36
+    assert hdrs["requestHeaders"].get("X-Request-Id") == "req-c13-local"
 
 
 @pytest.mark.tier3
@@ -723,7 +728,18 @@ def test_t3_c17_desktop_electron_preload_allowlist_safestorage_bounds_clamp_and_
     assert set(shape["cloudTokenStore"].keys()) == {"getStatus", "setToken", "clearToken"}
 
     main_src = v45_helpers.read_desktop_sources("main")
-    for req_tok in ("requestSingleInstanceLock", "ELECTRON_RUN_AS_NODE", "safeStorage", "workArea", "INTERNAL_TEST_BUILD"):
+    assert "ELECTRON_RUN_AS_NODE" not in main_src, (
+        "QuantPilot AI 2.0 desktop/main must not spawn legacy ELECTRON_RUN_AS_NODE Next.js servers"
+    )
+    for req_tok in (
+        "requestSingleInstanceLock",
+        "PRIVILEGED_APP_SCHEME",
+        "attachLocalApiHeaderInjection",
+        "quantpilot.local",
+        "safeStorage",
+        "workArea",
+        "INTERNAL_TEST_BUILD",
+    ):
         assert req_tok in main_src, f"desktop/main missing required contract token {req_tok}"
 
 
@@ -741,20 +757,25 @@ def test_t3_c18_local_owner_setting_scopes_watchlist_sync_and_cloud_admin_reject
         "LOCAL_ADMIN_FORBIDDEN",
     )
 
-    # Verify Next.js BFF injects X-QuantPilot-Local-Token when forwarding to local Python sidecar
-    bff_fwd = v45_helpers.invoke_bff_route(
-        ["jobs"],
-        method="GET",
-        env={
-            "RUNTIME_MODE": "local_research",
-            "LOCAL_SESSION_TOKEN": domain_workspace.local_token,
-            "INTERNAL_SERVICE_SECRET": None,
-        },
-        mock_upstream={"status": 200, "body": {"items": []}},
+    # Verify Electron main securityPolicy.ts transparently injects X-QuantPilot-Local-Token
+    # for app://quantpilot.local requests to /api/jobs and FastAPI serves 200 for that origin.
+    hdrs = v45_helpers.inspect_desktop_header_injection(
+        url="http://127.0.0.1:48123/api/jobs",
+        local_token=domain_workspace.local_token,
+        backend_port=48123,
+        request_headers={"Origin": "app://quantpilot.local"},
     )
-    assert bff_fwd["status"] == 200, f"BFF failed to allow /api/qp/jobs in local_research: {bff_fwd}"
-    up_hdrs = (bff_fwd.get("capturedUpstream") or {}).get("headers") or {}
-    assert up_hdrs.get("x-quantpilot-local-token") == domain_workspace.local_token
+    assert hdrs["requestHeaders"].get("X-QuantPilot-Local-Token") == domain_workspace.local_token
+    evil_hdrs = v45_helpers.inspect_desktop_header_injection(
+        url="http://127.0.0.1:48123/api/jobs",
+        local_token=domain_workspace.local_token,
+        backend_port=48123,
+        request_headers={"Origin": "https://evil.example", "X-QuantPilot-Local-Token": "spoofed"},
+    )
+    assert "x-quantpilot-local-token" not in evil_hdrs["lowerHeaders"]
+
+    jobs_resp = local_research_client.get("/api/jobs", headers={"Origin": "app://quantpilot.local"})
+    assert jobs_resp.status_code == 200, f"FastAPI failed to allow /api/jobs from app://quantpilot.local: {jobs_resp.text}"
 
 
 @pytest.mark.tier3

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -239,20 +239,216 @@ def _apply_weight_cap(raw_weights: Dict[str, float], max_single_weight: float) -
     return normalize_and_cap_weights(raw_weights, max_single_weight)
 
 
+def resolve_portfolio_constraint_spec(
+    *,
+    max_single_weight: float,
+    symbols: Sequence[str] = (),
+    specs_by_symbol: Optional[Mapping[str, MarketExecutionSpec]] = None,
+    portfolio_spec: Optional[PortfolioSpec] = None,
+    params: Optional[Mapping[str, Any]] = None,
+    cash_buffer: Optional[float] = None,
+    max_gross_exposure: Optional[float] = None,
+    max_turnover: Optional[float] = None,
+    min_trade_threshold: Optional[float] = None,
+    min_notional: Optional[float] = None,
+    board_lot: Optional[float] = None,
+    qty_step: Optional[float] = None,
+    min_qty: Optional[float] = None,
+    allow_short: Optional[bool] = None,
+) -> Tuple[PortfolioSpec, bool]:
+    """Resolve the unified `PortfolioSpec` constraint chain for backtest & deployment execution (RC-06).
+
+    Precedence: explicit kwargs > explicit `portfolio_spec` > `params["portfolio_spec"]` >
+    top-level keys in `params` > defaults. Returns `(spec, has_explicit_min_trade_threshold)`.
+    """
+    raw_param_spec: Mapping[str, Any] = {}
+    param_spec_obj: Optional[PortfolioSpec] = None
+    if isinstance(params, Mapping):
+        ps_val = params.get("portfolio_spec")
+        if isinstance(ps_val, PortfolioSpec):
+            param_spec_obj = ps_val
+        elif isinstance(ps_val, Mapping):
+            raw_param_spec = ps_val
+
+    base_spec = portfolio_spec if portfolio_spec is not None else param_spec_obj
+
+    def _pick(
+        explicit: Any,
+        spec_attr: str,
+        *param_keys: str,
+        default: Any = None,
+    ) -> Tuple[Any, bool]:
+        if explicit is not None:
+            return explicit, True
+        if base_spec is not None:
+            val = getattr(base_spec, spec_attr)
+            if val is not None:
+                return val, True
+        for key in param_keys:
+            if key in raw_param_spec and raw_param_spec[key] is not None:
+                return raw_param_spec[key], True
+        if isinstance(params, Mapping):
+            for key in param_keys:
+                if key in params and params[key] is not None:
+                    return params[key], True
+        return default, False
+
+    eff_max_sym = (
+        float(base_spec.max_symbol_weight)
+        if base_spec is not None
+        else max(0.01, min(1.0, float(max_single_weight)))
+    )
+    eff_max_gross, _ = _pick(max_gross_exposure, "max_gross_exposure", "max_gross_exposure", default=1.0)
+    eff_cash_buf, _ = _pick(cash_buffer, "cash_buffer", "cash_buffer", default=0.0)
+    eff_min_notional, _ = _pick(min_notional, "min_notional", "min_notional", default=0.0)
+    eff_min_trade, has_explicit_min_trade = _pick(
+        min_trade_threshold, "min_trade_threshold", "min_trade_threshold", default=0.0
+    )
+    eff_max_turnover, _ = _pick(max_turnover, "max_turnover", "max_turnover", default=None)
+    eff_allow_short, _ = _pick(allow_short, "allow_short", "allow_short", default=False)
+
+    eff_lot_size, _ = _pick(board_lot, "lot_size", "board_lot", "lot_size", default=0.0)
+    eff_qty_step, has_explicit_step = _pick(qty_step, "qty_step", "qty_step", default=1.0)
+    eff_min_qty, has_explicit_min_qty = _pick(min_qty, "min_qty", "min_qty", default=0.0)
+
+    # Single board-lot market auto-derivation (matches `portfolio_target_service._resolve_trading_unit`)
+    # unless caller explicitly passed `board_lot`.
+    if board_lot is None and float(eff_lot_size or 0.0) <= 0.0 and symbols:
+        resolved_specs = [
+            (
+                specs_by_symbol[s]
+                if (specs_by_symbol and s in specs_by_symbol)
+                else resolve_market_execution_spec(s)
+            )
+            for s in symbols
+        ]
+        markets = {sp.market for sp in resolved_specs}
+        if len(markets) == 1 and next(iter(markets)) in ("CN", "HK"):
+            lot_pairs = {(float(sp.min_buy_qty), float(sp.qty_step)) for sp in resolved_specs}
+            if len(lot_pairs) == 1:
+                min_buy_q, step_q = next(iter(lot_pairs))
+                eff_lot_size = min_buy_q
+                if (not has_explicit_step or float(eff_qty_step) == 1.0) and step_q > 0:
+                    eff_qty_step = step_q
+                if not has_explicit_min_qty or float(eff_min_qty) <= 0.0:
+                    eff_min_qty = min_buy_q
+
+    spec = PortfolioSpec(
+        max_symbol_weight=max(0.01, min(1.0, float(eff_max_sym))),
+        max_gross_exposure=max(0.01, float(eff_max_gross)),
+        cash_buffer=max(0.0, min(0.999999, float(eff_cash_buf))),
+        min_notional=max(0.0, float(eff_min_notional)),
+        min_trade_threshold=max(0.0, min(0.999999, float(eff_min_trade))),
+        max_turnover=float(eff_max_turnover) if eff_max_turnover is not None else None,
+        allow_short=bool(eff_allow_short),
+        lot_size=max(0.0, float(eff_lot_size or 0.0)),
+        qty_step=max(1e-9, float(eff_qty_step or 1.0)),
+        min_qty=max(0.0, float(eff_min_qty or 0.0)),
+        equity=base_spec.equity if base_spec is not None else None,
+        prices=base_spec.prices if base_spec is not None else None,
+    )
+    explicit_threshold_active = bool(
+        (min_trade_threshold is not None)
+        or (base_spec is not None and float(base_spec.min_trade_threshold) > 0.0)
+        or ("min_trade_threshold" in raw_param_spec and raw_param_spec["min_trade_threshold"] is not None)
+        or (isinstance(params, Mapping) and params.get("min_trade_threshold") is not None)
+    )
+    return spec, explicit_threshold_active
+
+
 def _apply_portfolio_constraints(
     as_of: str,
     raw_weights: Mapping[str, float],
     max_single_weight: float,
+    *,
+    portfolio_spec: Optional[PortfolioSpec] = None,
+    max_gross_exposure: float = 1.0,
+    cash_buffer: float = 0.0,
+    min_notional: float = 0.0,
+    min_trade_threshold: float = 0.0,
+    max_turnover: Optional[float] = None,
+    lot_size: float = 0.0,
+    qty_step: float = 1.0,
+    min_qty: float = 0.0,
+    equity: Optional[float] = None,
+    prices: Optional[Mapping[str, float]] = None,
+    current_weights: Optional[Mapping[str, float]] = None,
+    allow_short: bool = False,
 ) -> Dict[str, float]:
-    """Apply the shared target-weight chain used by preview, backtest, and paper trading."""
-    spec = PortfolioSpec(
-        max_symbol_weight=max(0.05, min(1.0, float(max_single_weight))),
-        max_gross_exposure=1.0,
-        cash_buffer=0.0,
-        allow_short=False,
+    """Apply the shared target-weight chain used by preview, backtest, and paper trading (RC-06)."""
+    if portfolio_spec is not None:
+        spec = PortfolioSpec(
+            max_symbol_weight=float(portfolio_spec.max_symbol_weight),
+            max_gross_exposure=float(portfolio_spec.max_gross_exposure),
+            cash_buffer=float(portfolio_spec.cash_buffer),
+            min_notional=float(portfolio_spec.min_notional),
+            min_trade_threshold=float(portfolio_spec.min_trade_threshold),
+            max_turnover=portfolio_spec.max_turnover,
+            allow_short=bool(portfolio_spec.allow_short),
+            lot_size=float(portfolio_spec.lot_size),
+            qty_step=float(portfolio_spec.qty_step),
+            min_qty=float(portfolio_spec.min_qty),
+            equity=equity if equity is not None else portfolio_spec.equity,
+            prices=prices if prices is not None else portfolio_spec.prices,
+        )
+    else:
+        spec = PortfolioSpec(
+            max_symbol_weight=max(0.01, min(1.0, float(max_single_weight))),
+            max_gross_exposure=max(0.01, float(max_gross_exposure)),
+            cash_buffer=max(0.0, min(0.999999, float(cash_buffer))),
+            min_notional=max(0.0, float(min_notional)),
+            min_trade_threshold=max(0.0, min(0.999999, float(min_trade_threshold))),
+            max_turnover=float(max_turnover) if max_turnover is not None else None,
+            allow_short=bool(allow_short),
+            lot_size=max(0.0, float(lot_size)),
+            qty_step=max(1e-9, float(qty_step)),
+            min_qty=max(0.0, float(min_qty)),
+            equity=equity,
+            prices=prices,
+        )
+    target = build_target_from_weights(
+        as_of,
+        raw_weights,
+        spec=spec,
+        current_weights=current_weights,
     )
-    target = build_target_from_weights(as_of, raw_weights, spec=spec)
     return {symbol: float(weight) for symbol, weight in target.weight_map.items()}
+
+
+def _clamp_weights_pct_to_policy(
+    weights_pct: Mapping[str, float],
+    *,
+    max_position_pct: Optional[float] = None,
+    max_gross_exposure_pct: Optional[float] = None,
+) -> Dict[str, float]:
+    """Clamp percentage target weights (including post-overlay parking) to global RiskPolicy caps."""
+    out: Dict[str, float] = {}
+    pos_cap = (
+        max(0.0, min(100.0, float(max_position_pct)))
+        if max_position_pct is not None and math.isfinite(float(max_position_pct))
+        else None
+    )
+    gross_cap = (
+        max(0.0, min(100.0, float(max_gross_exposure_pct)))
+        if max_gross_exposure_pct is not None and math.isfinite(float(max_gross_exposure_pct))
+        else None
+    )
+    for sym, raw_w in weights_pct.items():
+        w = float(raw_w or 0.0)
+        if w <= 0.0:
+            out[sym] = 0.0
+            continue
+        if pos_cap is not None and w > pos_cap:
+            w = pos_cap
+        out[sym] = math.floor(w * 100.0 + 1e-9) / 100.0
+    if gross_cap is not None:
+        total_pos = sum(w for w in out.values() if w > 0.0)
+        if total_pos > gross_cap + 1e-9 and total_pos > 0.0:
+            scale = gross_cap / total_pos
+            for sym, w in list(out.items()):
+                if w > 0.0:
+                    out[sym] = math.floor(w * scale * 100.0 + 1e-9) / 100.0
+    return out
 
 
 def _apply_dsl_param_overrides(
@@ -380,6 +576,17 @@ def run_portfolio_backtest(
     cost_multiplier: float = 1.0,
     stop_loss_pct: Optional[float] = None,
     risk_overlay: Optional[Mapping[str, Any]] = None,
+    portfolio_spec: Optional[PortfolioSpec] = None,
+    cash_buffer: Optional[float] = None,
+    max_gross_exposure: Optional[float] = None,
+    max_turnover: Optional[float] = None,
+    min_trade_threshold: Optional[float] = None,
+    min_notional: Optional[float] = None,
+    board_lot: Optional[float] = None,
+    policy_max_position_pct: Optional[float] = None,
+    policy_max_gross_exposure_pct: Optional[float] = None,
+    policy_halve_drawdown_pct: Optional[float] = None,
+    policy_max_total_drawdown_pct: Optional[float] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     warmup_bars: int = 30,
@@ -491,6 +698,22 @@ def run_portfolio_backtest(
         if overlay_cfg.any_active()
         else max_single_weight
     )
+    if policy_max_position_pct is not None and math.isfinite(float(policy_max_position_pct)):
+        eff_max_single_weight = min(
+            eff_max_single_weight,
+            max(0.01, min(1.0, float(policy_max_position_pct) / 100.0)),
+        )
+    eff_policy_max_gross: Optional[float] = max_gross_exposure
+    if (
+        policy_max_gross_exposure_pct is not None
+        and math.isfinite(float(policy_max_gross_exposure_pct))
+    ):
+        pol_gross = max(0.01, min(1.0, float(policy_max_gross_exposure_pct) / 100.0))
+        eff_policy_max_gross = (
+            min(float(eff_policy_max_gross), pol_gross)
+            if eff_policy_max_gross is not None
+            else pol_gross
+        )
 
     # Determine evaluation date window while preserving prior bars as causal warmup.
     all_dates = prepared.all_dates
@@ -512,9 +735,64 @@ def run_portfolio_backtest(
         raise ValueError("选定时间区间内有效交易日不足（少于 2 天），请拉长回测区间或更换标的池。")
 
     symbols = sorted(prepared.ohlcv_by_symbol.keys())
-    specs: Dict[str, MarketExecutionSpec] = {
+    base_specs: Dict[str, MarketExecutionSpec] = {
         sym: resolve_market_execution_spec(sym, cost_multiplier=cost_multiplier) for sym in symbols
     }
+    constraint_spec, has_explicit_min_trade = resolve_portfolio_constraint_spec(
+        max_single_weight=eff_max_single_weight,
+        symbols=symbols,
+        specs_by_symbol=base_specs,
+        portfolio_spec=portfolio_spec,
+        params=params,
+        cash_buffer=cash_buffer,
+        max_gross_exposure=eff_policy_max_gross,
+        max_turnover=max_turnover,
+        min_trade_threshold=min_trade_threshold,
+        min_notional=min_notional,
+        board_lot=board_lot,
+    )
+    eff_max_single_weight = float(constraint_spec.max_symbol_weight)
+    eff_cash_buffer = float(constraint_spec.cash_buffer)
+    dust_weight_threshold = (
+        float(constraint_spec.min_trade_threshold) if has_explicit_min_trade else 0.015
+    )
+
+    specs: Dict[str, MarketExecutionSpec] = {}
+    for sym, base_sp in base_specs.items():
+        if constraint_spec.lot_size > 0.0:
+            eff_step = max(
+                base_sp.qty_step,
+                float(constraint_spec.lot_size),
+                float(constraint_spec.qty_step),
+            )
+            eff_min_buy = max(
+                base_sp.min_buy_qty,
+                float(constraint_spec.lot_size),
+                float(constraint_spec.min_qty),
+            )
+        elif base_sp.market != "CRYPTO" and (
+            constraint_spec.qty_step > base_sp.qty_step
+            or constraint_spec.min_qty > base_sp.min_buy_qty
+        ):
+            eff_step = max(base_sp.qty_step, float(constraint_spec.qty_step))
+            eff_min_buy = max(base_sp.min_buy_qty, float(constraint_spec.min_qty))
+        else:
+            eff_step = base_sp.qty_step
+            eff_min_buy = base_sp.min_buy_qty
+        eff_min_notional = max(base_sp.min_notional, float(constraint_spec.min_notional))
+        if (
+            eff_step != base_sp.qty_step
+            or eff_min_buy != base_sp.min_buy_qty
+            or eff_min_notional != base_sp.min_notional
+        ):
+            specs[sym] = replace(
+                base_sp,
+                min_buy_qty=eff_min_buy,
+                qty_step=eff_step,
+                min_notional=eff_min_notional,
+            )
+        else:
+            specs[sym] = base_sp
 
     # Build fast date -> bar lookup & prev_close lookup per symbol
     bar_lookup: Dict[str, Dict[str, Dict[str, float]]] = {}
@@ -648,10 +926,21 @@ def run_portfolio_backtest(
                     continue
                 spec = specs[sym]
                 tgt_w = pending_targets.get(sym, 0.0)
-                tgt_q = target_shares.get(sym, 0.0) if tgt_w > 0 else 0.0
+                if tgt_w > 0:
+                    tgt_q = (
+                        round_sell_quantity(
+                            open_equity * tgt_w / b["open"],
+                            spec,
+                            allow_odd_lot=(constraint_spec.lot_size <= 0.0),
+                        )
+                        if has_explicit_min_trade
+                        else target_shares.get(sym, 0.0)
+                    )
+                else:
+                    tgt_q = 0.0
                 sell_delta = pos.qty - tgt_q
                 # Avoid tiny dust trims unless fully exiting
-                if tgt_w > 0 and sell_delta * b["open"] < max(spec.min_notional, open_equity * 0.015):
+                if tgt_w > 0 and sell_delta * b["open"] < max(spec.min_notional, open_equity * dust_weight_threshold):
                     continue
                 if sell_delta <= 1e-9:
                     continue
@@ -669,7 +958,11 @@ def run_portfolio_backtest(
 
                 desired_sell = min(sellable_qty, sell_delta)
                 if tgt_w > 0:
-                    desired_sell = round_sell_quantity(desired_sell, spec, allow_odd_lot=True)
+                    desired_sell = round_sell_quantity(
+                        desired_sell,
+                        spec,
+                        allow_odd_lot=(constraint_spec.lot_size <= 0.0),
+                    )
                 if desired_sell <= 1e-9:
                     continue
 
@@ -746,15 +1039,37 @@ def run_portfolio_backtest(
                 add_q = tgt_q - held_q
                 if add_q <= 1e-9:
                     continue
-                if add_q * b["open"] < max(spec.min_notional, open_equity * 0.015):
+                if add_q * b["open"] < max(spec.min_notional, open_equity * dust_weight_threshold):
                     continue
 
-                # Clamp desired buy to affordable cash
+                # Clamp desired buy to spendable cash above configured `cash_buffer`
+                min_cash_reserve = open_equity * eff_cash_buffer
+                spendable_cash = max(0.0, cash - min_cash_reserve)
+                if spendable_cash <= 1.0:
+                    continue
                 est_unit = b["open"] * (1.0 + max(0.002, spec.base_slippage_pct + spec.commission_rate + spec.buy_tax_rate))
-                max_cash_q = round_buy_quantity(max(0.0, cash - spec.min_commission) / est_unit, spec)
+                max_cash_q = round_buy_quantity(max(0.0, spendable_cash - spec.min_commission) / est_unit, spec)
                 desired_buy = min(round_buy_quantity(add_q, spec), max_cash_q)
                 if desired_buy <= 1e-9:
                     continue
+
+                if peak_equity > 0 and (
+                    policy_max_total_drawdown_pct is not None
+                    or policy_halve_drawdown_pct is not None
+                ):
+                    open_dd_pct = ((peak_equity - open_equity) / peak_equity) * 100.0
+                    if (
+                        policy_max_total_drawdown_pct is not None
+                        and open_dd_pct >= float(policy_max_total_drawdown_pct)
+                    ):
+                        continue
+                    if (
+                        policy_halve_drawdown_pct is not None
+                        and open_dd_pct >= float(policy_halve_drawdown_pct)
+                    ):
+                        desired_buy = round_buy_quantity(desired_buy * 0.5, spec)
+                        if desired_buy <= 1e-9:
+                            continue
 
                 leg = compute_leg_execution(
                     side="BUY",
@@ -764,9 +1079,9 @@ def run_portfolio_backtest(
                     spec=spec,
                     realistic_costs=realistic_costs,
                 )
-                # Ensure strict zero-margin cash invariant even if volume-impact slippage exceeded buffer
-                if float(leg["qty"]) > 0 and (float(leg["notional"]) + float(leg["fee"])) > cash:
-                    scale = (cash * 0.995) / max(float(leg["notional"]) + float(leg["fee"]), 1e-9)
+                # Ensure strict zero-margin + cash_buffer invariant even if volume-impact slippage exceeded buffer
+                if float(leg["qty"]) > 0 and (float(leg["notional"]) + float(leg["fee"])) > spendable_cash:
+                    scale = (spendable_cash * 0.995) / max(float(leg["notional"]) + float(leg["fee"]), 1e-9)
                     shrunk = round_buy_quantity(float(leg["qty"]) * scale, spec)
                     if shrunk <= 1e-9:
                         continue
@@ -778,7 +1093,7 @@ def run_portfolio_backtest(
                         spec=spec,
                         realistic_costs=realistic_costs,
                     )
-                    if float(leg["notional"]) + float(leg["fee"]) > cash:
+                    if float(leg["notional"]) + float(leg["fee"]) > spendable_cash:
                         continue
 
                 diag.record_leg("BUY", leg)
@@ -1069,6 +1384,26 @@ def run_portfolio_backtest(
                         step_reason = f"策略 V2 信号调仓{regime_note}"
 
             if desired_weights_pct is not None:
+                current_weights_map = {
+                    s_h: (p_h.qty * last_known_close.get(s_h, p_h.avg_cost)) / max(equity, 1e-9)
+                    for s_h, p_h in positions.items()
+                    if p_h.qty > 1e-9
+                }
+                close_prices_map = {
+                    s_p: float(last_known_close[s_p])
+                    for s_p in (set(desired_weights_pct.keys()) | set(current_weights_map.keys()))
+                    if s_p in last_known_close and last_known_close[s_p] > 0
+                }
+                use_turnover_state = (
+                    constraint_spec.max_turnover is not None
+                    or constraint_spec.min_trade_threshold > 0.0
+                )
+                use_unit_rounding = (
+                    constraint_spec.lot_size > 0.0
+                    or constraint_spec.min_notional > 0.0
+                    or constraint_spec.min_qty > 0.0
+                    or portfolio_spec is not None
+                )
                 constrained = _apply_portfolio_constraints(
                     dk,
                     {
@@ -1076,6 +1411,10 @@ def run_portfolio_backtest(
                         for symbol, weight in desired_weights_pct.items()
                     },
                     eff_max_single_weight,
+                    portfolio_spec=constraint_spec,
+                    equity=equity if use_unit_rounding else None,
+                    prices=(close_prices_map or None) if use_unit_rounding else None,
+                    current_weights=current_weights_map if use_turnover_state else None,
                 )
                 desired_weights_pct = {
                     symbol: round(weight * 100.0, 2)
@@ -1098,6 +1437,15 @@ def run_portfolio_backtest(
                 )
                 if park_rsn and not step_reason:
                     step_reason = park_rsn
+                if (
+                    policy_max_position_pct is not None
+                    or policy_max_gross_exposure_pct is not None
+                ):
+                    desired_weights_pct = _clamp_weights_pct_to_policy(
+                        desired_weights_pct,
+                        max_position_pct=policy_max_position_pct,
+                        max_gross_exposure_pct=policy_max_gross_exposure_pct,
+                    )
 
             # Daily per-position ATR hard-stop & trailing profit lock (runs EVERY bar, even between rebalances!)
             if overlay_cfg.daily_atr_stop_enabled and positions:
@@ -1141,6 +1489,15 @@ def run_portfolio_backtest(
                             prepared.ohlcv_by_symbol,
                             dk,
                             overlay_cfg,
+                        )
+                    if (
+                        policy_max_position_pct is not None
+                        or policy_max_gross_exposure_pct is not None
+                    ):
+                        desired_weights_pct = _clamp_weights_pct_to_policy(
+                            desired_weights_pct,
+                            max_position_pct=policy_max_position_pct,
+                            max_gross_exposure_pct=policy_max_gross_exposure_pct,
                         )
 
             if desired_weights_pct is not None:
@@ -1325,6 +1682,17 @@ def run_portfolio_backtest(
         "weight_scheme": eff_weight_scheme,
         "params": effective_params,
         "risk_overlay": overlay_cfg.to_dict(),
+        "portfolio_constraints": {
+            "max_symbol_weight": float(constraint_spec.max_symbol_weight),
+            "max_gross_exposure": float(constraint_spec.max_gross_exposure),
+            "cash_buffer": float(constraint_spec.cash_buffer),
+            "min_notional": float(constraint_spec.min_notional),
+            "min_trade_threshold": float(constraint_spec.min_trade_threshold),
+            "max_turnover": constraint_spec.max_turnover,
+            "lot_size": float(constraint_spec.lot_size),
+            "qty_step": float(constraint_spec.qty_step),
+            "min_qty": float(constraint_spec.min_qty),
+        },
         "realistic_costs": bool(realistic_costs),
         "metrics": metrics,
         "execution_diagnostics": exec_diag,

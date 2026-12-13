@@ -1,20 +1,24 @@
-"""Local analytical market history store: partitioned float64 Parquet + SQLite WAL manifest + DuckDB pushdown.
+"""Local analytical market history store: partitioned float64 Parquet + SQLite WAL manifest + Polars 2.2 pushdown.
 
-Implements Manual v1.1 §5.1–5.2 (D03, E03, F04, F08, F10, F11, A07, A12, A41, EC08, EC13, HZ-04, HZ-05):
-  - Keeps ``backend/storage/parquet_lake.py`` (float32 R2 ML panel) 100% untouched (HZ-04).
+Implements Manual v1.1 §5.1–5.2 & QuantPilot 2.0 ADR-06:
   - Enforces ``pyarrow.float64()`` on all OHLCV columns (HZ-05) and full 18-field ``BarIdentity`` columns.
   - Dynamically resolves ``<user_data_dir>/market_parquet`` and ``database.SessionLocal()`` per call so
     in-process & subprocess ``QUANTPILOT_USER_DATA_DIR`` (CJK, spaces, >200-char paths) work seamlessly.
   - Single-writer lock + atomic ``.tmp`` write + ``os.fsync`` + ``os.replace`` + SQLite manifest commit,
     with startup/lazy orphan ``.tmp`` cleanup (A41) and immutable ``dataset_version`` snapshots on revisions (EC13).
-  - Direct parameterized DuckDB ``read_parquet(?)`` column & date/timestamp pushdown (0 ``io.BytesIO`` loads).
+  - Pure Polars 2.2 ``scan_parquet().filter().select().collect()`` predicate & projection pushdown
+    (zero ``io.BytesIO`` loads, zero dual-pool OOM), bounded ``<=100``-symbol chunked batch scanner,
+    and real disk partition inventory inspection for the 2.0 Local Data Manager.
 """
 
 from __future__ import annotations
 
 import csv
 from datetime import date, datetime, timedelta, timezone
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
 import hashlib
 import io
 import json
@@ -25,12 +29,12 @@ from pathlib import Path
 import re
 import shutil
 import threading
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import duckdb
-import pyarrow as pa
-import pyarrow.parquet as pq
+if TYPE_CHECKING:
+    import polars as pl
+    import pyarrow as pa
 
 from data_gateway.series_admission import evaluate_series_admission
 from data_gateway.symbols import resolve_bar_instrument_meta
@@ -76,38 +80,64 @@ CANONICAL_18_BAR_IDENTITY_COLUMNS: Tuple[str, ...] = (
     "dataset_version",
 )
 
-BAR_PARQUET_ARROW_SCHEMA = pa.schema(
-    [
-        pa.field("date", pa.string(), nullable=False),
-        pa.field("open", pa.float64(), nullable=False),
-        pa.field("high", pa.float64(), nullable=False),
-        pa.field("low", pa.float64(), nullable=False),
-        pa.field("close", pa.float64(), nullable=False),
-        pa.field("volume", pa.float64(), nullable=False),
-        pa.field("adj_close", pa.float64(), nullable=True),
-        pa.field("instrument_id", pa.string(), nullable=False),
-        pa.field("market", pa.string(), nullable=False),
-        pa.field("symbol", pa.string(), nullable=False),
-        pa.field("venue", pa.string(), nullable=False),
-        pa.field("quote_currency", pa.string(), nullable=False),
-        pa.field("asset_type", pa.string(), nullable=False),
-        pa.field("interval", pa.string(), nullable=False),
-        pa.field("source_id", pa.string(), nullable=False),
-        pa.field("adjustment", pa.string(), nullable=False),
-        pa.field("exchange_timezone", pa.string(), nullable=False),
-        pa.field("session_date", pa.string(), nullable=False),
-        pa.field("bar_start_utc", pa.string(), nullable=False),
-        pa.field("bar_end_utc", pa.string(), nullable=False),
-        pa.field("available_at_utc", pa.string(), nullable=False),
-        pa.field("fetched_at_utc", pa.string(), nullable=False),
-        pa.field("closed", pa.bool_(), nullable=False),
-        pa.field("quality", pa.string(), nullable=False),
-        pa.field("dataset_version", pa.string(), nullable=False),
-    ]
+ALL_PARQUET_COLUMN_NAMES: Tuple[str, ...] = (
+    "date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "adj_close",
+    *CANONICAL_18_BAR_IDENTITY_COLUMNS,
 )
-
-ALL_PARQUET_COLUMN_NAMES: Tuple[str, ...] = tuple(BAR_PARQUET_ARROW_SCHEMA.names)
 _ALLOWED_COLUMN_SET = frozenset(ALL_PARQUET_COLUMN_NAMES)
+
+_BAR_PARQUET_ARROW_SCHEMA_CACHE: Optional[Any] = None
+
+
+def _get_bar_parquet_arrow_schema() -> pa.Schema:
+    global _BAR_PARQUET_ARROW_SCHEMA_CACHE
+    if _BAR_PARQUET_ARROW_SCHEMA_CACHE is None:
+        import pyarrow as pa
+
+        _BAR_PARQUET_ARROW_SCHEMA_CACHE = pa.schema(
+            [
+                pa.field("date", pa.string(), nullable=False),
+                pa.field("open", pa.float64(), nullable=False),
+                pa.field("high", pa.float64(), nullable=False),
+                pa.field("low", pa.float64(), nullable=False),
+                pa.field("close", pa.float64(), nullable=False),
+                pa.field("volume", pa.float64(), nullable=False),
+                pa.field("adj_close", pa.float64(), nullable=True),
+                pa.field("instrument_id", pa.string(), nullable=False),
+                pa.field("market", pa.string(), nullable=False),
+                pa.field("symbol", pa.string(), nullable=False),
+                pa.field("venue", pa.string(), nullable=False),
+                pa.field("quote_currency", pa.string(), nullable=False),
+                pa.field("asset_type", pa.string(), nullable=False),
+                pa.field("interval", pa.string(), nullable=False),
+                pa.field("source_id", pa.string(), nullable=False),
+                pa.field("adjustment", pa.string(), nullable=False),
+                pa.field("exchange_timezone", pa.string(), nullable=False),
+                pa.field("session_date", pa.string(), nullable=False),
+                pa.field("bar_start_utc", pa.string(), nullable=False),
+                pa.field("bar_end_utc", pa.string(), nullable=False),
+                pa.field("available_at_utc", pa.string(), nullable=False),
+                pa.field("fetched_at_utc", pa.string(), nullable=False),
+                pa.field("closed", pa.bool_(), nullable=False),
+                pa.field("quality", pa.string(), nullable=False),
+                pa.field("dataset_version", pa.string(), nullable=False),
+            ]
+        )
+    return _BAR_PARQUET_ARROW_SCHEMA_CACHE
+
+
+def __getattr__(name: str) -> Any:
+    if name == "BAR_PARQUET_ARROW_SCHEMA":
+        schema = _get_bar_parquet_arrow_schema()
+        globals()["BAR_PARQUET_ARROW_SCHEMA"] = schema
+        return schema
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 _SNAPSHOT_INTERVAL_MAP: Dict[str, str] = {
     "1d": "1d",
@@ -117,8 +147,8 @@ _SNAPSHOT_INTERVAL_MAP: Dict[str, str] = {
     "1W": "1wk",
     "1WK": "1wk",
     "1mo": "1mo",
-    "1m": "1mo",
     "1M": "1mo",
+    "1Mo": "1mo",
     "1MO": "1mo",
     "1h": "1h",
     "1H": "1h",
@@ -128,6 +158,13 @@ _SNAPSHOT_INTERVAL_MAP: Dict[str, str] = {
     "4H": "4h",
     "240m": "4h",
     "240M": "4h",
+    "30m": "30m",
+    "30M": "30m",
+    "15m": "15m",
+    "15M": "15m",
+    "5m": "5m",
+    "5M": "5m",
+    "1m": "1m",
 }
 
 _ALLOWED_ADJUSTMENTS: Dict[str, str] = {
@@ -159,10 +196,12 @@ def normalize_snapshot_interval(interval: Optional[str]) -> str:
     raw = interval.strip()
     if not raw:
         raise InvalidSnapshotQueryError("Interval cannot be empty")
-    mapped = _SNAPSHOT_INTERVAL_MAP.get(raw) or _SNAPSHOT_INTERVAL_MAP.get(raw.lower())
+    mapped = _SNAPSHOT_INTERVAL_MAP.get(raw)
+    if mapped is None and raw != "1M":
+        mapped = _SNAPSHOT_INTERVAL_MAP.get(raw.lower())
     if not mapped:
         raise InvalidSnapshotQueryError(
-            f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 1wk, 1mo"
+            f"Unsupported interval {interval!r}; supported: 1d, 1h, 60m, 4h, 240m, 30m, 15m, 5m, 1m, 1wk, 1mo"
         )
     return mapped
 
@@ -446,7 +485,9 @@ def cleanup_orphan_parquet_temps(parquet_root: Optional[Path] = None) -> int:
 
 
 class LocalMarketStore:
-    """Partitioned float64 Parquet + SQLite WAL manifest + parameterized DuckDB pushdown store."""
+    """Partitioned float64 Parquet + SQLite WAL manifest + Polars 2.2 lazy pushdown store."""
+
+    MAX_SCAN_CHUNK_SIZE: int = 100
 
     def __init__(self, explicit_root: Optional[Path] = None) -> None:
         self._explicit_root: Optional[Path] = Path(explicit_root) if explicit_root is not None else None
@@ -486,15 +527,17 @@ class LocalMarketStore:
         lock_file = root / ".writer.lock"
         lock_file.parent.mkdir(parents=True, exist_ok=True)
         fh = open(lock_file, "a+", encoding="utf-8")
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         return fh
 
     @staticmethod
     def _release_writer_lock(fh: Any) -> None:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        except Exception:
-            pass
+        if fcntl is not None:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
         try:
             fh.close()
         except Exception:
@@ -531,11 +574,15 @@ class LocalMarketStore:
                 else:
                     cols[id_col].append(str(r[id_col]))
 
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        bar_schema = _get_bar_parquet_arrow_schema()
         arrays = [
             pa.array(cols[field.name], type=field.type)
-            for field in BAR_PARQUET_ARROW_SCHEMA
+            for field in bar_schema
         ]
-        table = pa.Table.from_arrays(arrays, schema=BAR_PARQUET_ARROW_SCHEMA)
+        table = pa.Table.from_arrays(arrays, schema=bar_schema)
 
         try:
             with open(tmp_path, "wb") as f_out:
@@ -751,21 +798,25 @@ class LocalMarketStore:
             target_files = [root / rel for rel in rel_list if (root / rel).is_file()]
         if not target_files:
             return []
-        return self._duckdb_select(target_files)
+        return self._polars_select(target_files)
 
     @staticmethod
-    def _duckdb_select(
+    def _polars_select(
         files: Sequence[Path],
         *,
         columns: Optional[Sequence[str]] = None,
         start_filter: Optional[str] = None,
         end_filter: Optional[str] = None,
         cutoff_ts: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
     ) -> List[Dict[str, Any]]:
         clean_files = [
             str(Path(p))
             for p in files
-            if Path(p).is_file() and not str(Path(p).name).endswith(".tmp") and ".parquet.tmp" not in str(Path(p).name)
+            if Path(p).is_file()
+            and not str(Path(p).name).endswith(".tmp")
+            and ".parquet.tmp" not in str(Path(p).name)
         ]
         if not clean_files:
             return []
@@ -778,49 +829,76 @@ class LocalMarketStore:
         else:
             proj_cols = list(ALL_PARQUET_COLUMN_NAMES)
 
-        col_sql = ", ".join(proj_cols)
-        clauses: List[str] = ["1=1"]
-        params: List[Any] = [clean_files]
+        eff_offset = max(0, int(offset or 0))
+        eff_limit: Optional[int] = None
+        if limit is not None:
+            eff_limit = max(0, int(limit))
+            if eff_limit == 0:
+                return []
 
+        import polars as pl
+
+        lf = pl.scan_parquet(
+            clean_files,
+            hive_partitioning=False,
+            missing_columns="insert",
+            extra_columns="ignore",
+        )
+        avail_cols = set(lf.collect_schema().names())
+
+        predicates: List[pl.Expr] = []
         if start_filter:
             if len(start_filter) == 10:
-                clauses.append("session_date >= ?")
-                params.append(start_filter)
-            else:
-                clauses.append("bar_start_utc >= ?")
-                params.append(start_filter)
+                if "session_date" in avail_cols:
+                    predicates.append(pl.col("session_date") >= start_filter)
+                elif "date" in avail_cols:
+                    predicates.append(pl.col("date").cast(pl.String).str.slice(0, 10) >= start_filter)
+            elif "bar_start_utc" in avail_cols:
+                predicates.append(pl.col("bar_start_utc") >= start_filter)
 
         if end_filter:
             if len(end_filter) == 10:
-                clauses.append("session_date <= ?")
-                params.append(end_filter)
-            else:
-                clauses.append("bar_end_utc <= ?")
-                params.append(end_filter)
+                if "session_date" in avail_cols:
+                    predicates.append(pl.col("session_date") <= end_filter)
+                elif "date" in avail_cols:
+                    predicates.append(pl.col("date").cast(pl.String).str.slice(0, 10) <= end_filter)
+            elif "bar_end_utc" in avail_cols:
+                predicates.append(pl.col("bar_end_utc") <= end_filter)
 
-        if cutoff_ts:
-            clauses.append("bar_end_utc <= ?")
-            params.append(cutoff_ts)
+        if cutoff_ts and "bar_end_utc" in avail_cols:
+            predicates.append(pl.col("bar_end_utc") <= cutoff_ts)
 
-        sql = (
-            f"SELECT {col_sql} FROM read_parquet(?) "
-            f"WHERE {' AND '.join(clauses)} "
-            f"ORDER BY bar_start_utc ASC, session_date ASC"
-        )
-        con = duckdb.connect(":memory:")
-        try:
-            cur = con.execute(sql, params)
-            col_names = [desc[0] for desc in cur.description]
-            raw_rows = cur.fetchall()
-            out: List[Dict[str, Any]] = []
-            for tup in raw_rows:
-                rec = dict(zip(col_names, tup))
-                if rec.get("adj_close") is None:
-                    rec.pop("adj_close", None)
-                out.append(rec)
-            return out
-        finally:
-            con.close()
+        if predicates:
+            combined = predicates[0]
+            for expr in predicates[1:]:
+                combined = combined & expr
+            lf = lf.filter(combined)
+
+        sort_cols = [c for c in ("bar_start_utc", "session_date") if c in avail_cols]
+        if sort_cols:
+            lf = lf.sort(sort_cols)
+
+        select_exprs = [
+            pl.col(c) if c in avail_cols else pl.lit(None).alias(c)
+            for c in proj_cols
+        ]
+        lf = lf.select(select_exprs)
+
+        if eff_limit is not None:
+            lf = lf.slice(eff_offset, eff_limit)
+        elif eff_offset > 0:
+            lf = lf.slice(eff_offset, None)
+
+        df = lf.collect()
+        if df.is_empty():
+            return []
+
+        out: List[Dict[str, Any]] = []
+        for rec in df.to_dicts():
+            if rec.get("adj_close") is None:
+                rec.pop("adj_close", None)
+            out.append(rec)
+        return out
 
     def commit_snapshot(
         self,
@@ -996,7 +1074,7 @@ class LocalMarketStore:
                         full_f = root / rel_f
                         if m_yr and full_f.is_file():
                             yr_key = m_yr.group(1)
-                            yr_existing = self._duckdb_select([full_f])
+                            yr_existing = self._polars_select([full_f])
                             if yr_existing:
                                 prev_year_hashes[yr_key] = compute_bars_snapshot_sha256(yr_existing)
 
@@ -1038,7 +1116,7 @@ class LocalMarketStore:
                 # here instead of silently poisoning every later read.
                 written_partitions = [pth for pth in written_paths if pth in {root / rel for rel in partition_relpaths}]
                 if written_partitions:
-                    verify_rows = self._duckdb_select(written_partitions, columns=["dataset_version"])
+                    verify_rows = self._polars_select(written_partitions, columns=["dataset_version"])
                     live_versions = {str(r.get("dataset_version") or "") for r in verify_rows}
                     if live_versions != {dataset_version}:
                         raise RuntimeError(
@@ -1120,6 +1198,8 @@ class LocalMarketStore:
             finally:
                 db.close()
                 self._release_writer_lock(lock_fh)
+
+    commit_bars = commit_snapshot
 
     @staticmethod
     def _manifest_to_meta_dict(m: ParquetSnapshotManifest) -> Dict[str, Any]:
@@ -1245,7 +1325,7 @@ class LocalMarketStore:
         if not files:
             return {**base, "status": "PARTITION_MISSING", "code": "PARTITION_FILES_MISSING", "live_version": None}
         try:
-            version_rows = self._duckdb_select(files, columns=["dataset_version"])
+            version_rows = self._polars_select(files, columns=["dataset_version"])
         except Exception:  # pragma: no cover - unreadable partition is treated as missing
             version_rows = []
         live_versions = sorted({str(r.get("dataset_version") or "") for r in version_rows if r.get("dataset_version")})
@@ -1259,7 +1339,7 @@ class LocalMarketStore:
         live_content_hash: Optional[str] = None
         if files:
             try:
-                full_rows = self._duckdb_select(files)
+                full_rows = self._polars_select(files)
                 if full_rows:
                     key_field = "bar_start_utc" if str(m_dict.get("interval") or "") in (
                         "1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m",
@@ -1331,9 +1411,11 @@ class LocalMarketStore:
         end: Optional[str] = None,
         cutoff_ts: Optional[str] = None,
         columns: Optional[Sequence[str]] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
         include_user_imported: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        """Query committed snapshot via direct parameterized DuckDB column + range pushdown."""
+        """Query committed snapshot via direct Polars 2.2 column + range pushdown."""
         start_clean = validate_iso_date_or_timestamp(start, param_name="start")
         end_clean = validate_iso_date_or_timestamp(end, param_name="end")
         cutoff_clean = validate_iso_date_or_timestamp(cutoff_ts, param_name="cutoff_ts")
@@ -1429,12 +1511,14 @@ class LocalMarketStore:
                         if imm_p.is_file():
                             target_files = [imm_p]
 
-            bars = self._duckdb_select(
+            bars = self._polars_select(
                 target_files,
                 columns=columns,
                 start_filter=start_clean,
                 end_filter=end_clean,
                 cutoff_ts=cutoff_clean,
+                limit=limit,
+                offset=offset,
             )
             # Ensure frozen dataset_version tag matches queried manifest
             for b in bars:
@@ -1494,9 +1578,9 @@ class LocalMarketStore:
             "dataset_version": m_dict["dataset_version"],
             "snapshot_sha256": m_dict["snapshot_sha256"],
             "row_count": len(bars),
-            "bar_start_utc": bars[0]["bar_start_utc"] if bars else None,
-            "bar_end_utc": bars[-1]["bar_end_utc"] if bars else None,
-            "available_at_utc": bars[-1]["available_at_utc"] if bars else m_dict["available_at_utc"],
+            "bar_start_utc": bars[0].get("bar_start_utc") if bars else None,
+            "bar_end_utc": bars[-1].get("bar_end_utc") if bars else None,
+            "available_at_utc": (bars[-1].get("available_at_utc") if bars else None) or m_dict["available_at_utc"],
             "fetched_at_utc": m_dict["fetched_at_utc"],
             "quality": quality,
             "allow_formal_signals": allow_formal,
@@ -1568,6 +1652,8 @@ class LocalMarketStore:
                 norm_r = {str(k).strip().lower(): v for k, v in r.items() if k is not None}
                 raw_rows.append(norm_r)
         else:
+            import pyarrow.parquet as pq
+
             try:
                 tbl = pq.read_table(io.BytesIO(raw_bytes))
             except Exception as exc:
@@ -1813,11 +1899,500 @@ class LocalMarketStore:
                 else:
                     cols[id_col].append(str(r[id_col]))
 
-        arrays = [pa.array(cols[f.name], type=f.type) for f in BAR_PARQUET_ARROW_SCHEMA]
-        table = pa.Table.from_arrays(arrays, schema=BAR_PARQUET_ARROW_SCHEMA)
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        bar_schema = _get_bar_parquet_arrow_schema()
+        arrays = [pa.array(cols[f.name], type=f.type) for f in bar_schema]
+        table = pa.Table.from_arrays(arrays, schema=bar_schema)
         sink = io.BytesIO()
         pq.write_table(table, sink, compression="zstd")
         return sink.getvalue(), "application/octet-stream", f"{filename_base}.parquet"
+
+    def scan_symbols_chunked(
+        self,
+        symbols: Sequence[str],
+        timeframe: str = "1d",
+        *,
+        chunk_size: int = 100,
+        adjustment: Optional[str] = "raw",
+        source_id: Optional[str] = None,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        cutoff_ts: Optional[str] = None,
+        columns: Optional[Sequence[str]] = None,
+        closed_only: bool = True,
+        include_user_imported: bool = False,
+        as_polars: bool = False,
+    ) -> Iterator[Dict[str, Any]]:
+        """Scan multi-symbol Parquet snapshots in bounded <=100-symbol Polars chunks (ADR-06 <=320 MB RSS)."""
+        if int(chunk_size) < 1:
+            raise ValueError(f"chunk_size must be >= 1, got {chunk_size!r}")
+        import polars as pl
+
+        eff_chunk_size = min(int(chunk_size), self.MAX_SCAN_CHUNK_SIZE)
+
+        norm_iv = normalize_snapshot_interval(timeframe)
+        norm_adj = normalize_adjustment_mode(adjustment) if adjustment is not None else None
+        start_clean = validate_iso_date_or_timestamp(start, param_name="start")
+        end_clean = validate_iso_date_or_timestamp(end, param_name="end")
+        cutoff_clean = validate_iso_date_or_timestamp(cutoff_ts, param_name="cutoff_ts")
+
+        if columns:
+            bad_cols = [c for c in columns if c not in _ALLOWED_COLUMN_SET]
+            if bad_cols:
+                raise InvalidSnapshotQueryError(f"Unsupported projection columns: {bad_cols}")
+            requested_cols = list(columns)
+        else:
+            requested_cols = list(ALL_PARQUET_COLUMN_NAMES)
+
+        # Preserve deterministic input order while deduplicating on canonical instrument_id
+        ordered_items: List[Tuple[str, str, str]] = []  # (requested, canonical, instrument_id)
+        seen_insts: set[str] = set()
+        for raw_sym in symbols:
+            s = str(raw_sym or "").strip()
+            if not s:
+                continue
+            meta = resolve_bar_instrument_meta(s)
+            inst_id = meta["instrument_id"]
+            if inst_id in seen_insts:
+                continue
+            seen_insts.add(inst_id)
+            ordered_items.append((s, meta["canonical"], inst_id))
+
+        if not ordered_items:
+            return
+
+        root = self.resolve_parquet_root()
+        start_yr = int(start_clean[:4]) if start_clean else 0
+        end_yr = int(end_clean[:4]) if end_clean else 9999
+        total_chunks = (len(ordered_items) + eff_chunk_size - 1) // eff_chunk_size
+
+        for chunk_idx in range(total_chunks):
+            batch = ordered_items[chunk_idx * eff_chunk_size : (chunk_idx + 1) * eff_chunk_size]
+            batch_inst_ids = [item[2] for item in batch]
+
+            db = self._open_session()
+            try:
+                q = db.query(ParquetSnapshotManifest).filter(
+                    ParquetSnapshotManifest.instrument_id.in_(batch_inst_ids),
+                    ParquetSnapshotManifest.interval == norm_iv,
+                    ParquetSnapshotManifest.is_latest.is_(True),
+                )
+                if norm_adj is not None:
+                    q = q.filter(ParquetSnapshotManifest.adjustment == norm_adj)
+                if source_id and source_id.strip():
+                    q = q.filter(ParquetSnapshotManifest.source_id == source_id.strip())
+                elif not include_user_imported:
+                    q = q.filter(ParquetSnapshotManifest.source_id != "USER_IMPORTED")
+                manifests = q.order_by(ParquetSnapshotManifest.id.desc()).all()
+            finally:
+                db.close()
+
+            latest_by_inst: Dict[str, ParquetSnapshotManifest] = {}
+            for m in manifests:
+                if m.instrument_id not in latest_by_inst:
+                    latest_by_inst[m.instrument_id] = m
+
+            chunk_files: List[str] = []
+            symbols_found: List[str] = []
+            missing_symbols: List[str] = []
+
+            for _req_sym, canon_sym, inst_id in batch:
+                m = latest_by_inst.get(inst_id)
+                if m is None:
+                    missing_symbols.append(canon_sym)
+                    continue
+
+                part_rels = json.loads(m.partition_files_json or "[]")
+                sym_files: List[Path] = []
+                for rel_p in part_rels:
+                    m_yr = _YEAR_PART_RE.search(rel_p)
+                    if m_yr:
+                        yr_int = int(m_yr.group(1))
+                        if yr_int < start_yr or yr_int > end_yr:
+                            continue
+                    p_obj = root / rel_p
+                    if p_obj.is_file():
+                        sym_files.append(p_obj)
+
+                if not sym_files and m.immutable_snapshot_relpath:
+                    all_part_years = [
+                        int(_YEAR_PART_RE.search(rp).group(1))
+                        for rp in part_rels
+                        if _YEAR_PART_RE.search(rp)
+                    ]
+                    if not all_part_years:
+                        imm_p = root / m.immutable_snapshot_relpath
+                        if imm_p.is_file():
+                            sym_files.append(imm_p)
+
+                has_any_backing = bool(
+                    (m.immutable_snapshot_relpath and (root / m.immutable_snapshot_relpath).is_file())
+                    or any((root / rp).is_file() for rp in part_rels)
+                )
+                if not has_any_backing:
+                    missing_symbols.append(canon_sym)
+                    continue
+
+                symbols_found.append(canon_sym)
+                for p_obj in sym_files:
+                    if not p_obj.name.endswith(".tmp") and ".parquet.tmp" not in p_obj.name:
+                        chunk_files.append(str(p_obj))
+
+            if not chunk_files or (start_clean and end_clean and start_clean[:10] > end_clean[:10]):
+                yield {
+                    "chunk_index": chunk_idx,
+                    "total_chunks": total_chunks,
+                    "chunk_size": eff_chunk_size,
+                    "timeframe": norm_iv,
+                    "symbols_requested": [item[1] for item in batch],
+                    "symbols_found": symbols_found,
+                    "missing_symbols": missing_symbols,
+                    "row_count": 0,
+                    "bars_by_symbol": {s: [] for s in symbols_found} if not as_polars else {},
+                    "frame": pl.DataFrame(schema={c: pl.String for c in requested_cols}) if as_polars else None,
+                }
+                continue
+
+            lf = pl.scan_parquet(
+                chunk_files,
+                hive_partitioning=False,
+                missing_columns="insert",
+                extra_columns="ignore",
+            )
+            avail_cols = set(lf.collect_schema().names())
+
+            predicates: List[pl.Expr] = []
+            if "symbol" in avail_cols and symbols_found:
+                predicates.append(pl.col("symbol").is_in(symbols_found))
+            if closed_only and "closed" in avail_cols:
+                predicates.append(pl.col("closed").eq(True))
+            if start_clean:
+                if len(start_clean) == 10 and "session_date" in avail_cols:
+                    predicates.append(pl.col("session_date") >= start_clean)
+                elif "bar_start_utc" in avail_cols:
+                    predicates.append(pl.col("bar_start_utc") >= start_clean)
+            if end_clean:
+                if len(end_clean) == 10 and "session_date" in avail_cols:
+                    predicates.append(pl.col("session_date") <= end_clean)
+                elif "bar_end_utc" in avail_cols:
+                    predicates.append(pl.col("bar_end_utc") <= end_clean)
+            if cutoff_clean and "bar_end_utc" in avail_cols:
+                predicates.append(pl.col("bar_end_utc") <= cutoff_clean)
+
+            if predicates:
+                combined = predicates[0]
+                for expr in predicates[1:]:
+                    combined = combined & expr
+                lf = lf.filter(combined)
+
+            sort_cols = [c for c in ("symbol", "bar_start_utc", "session_date") if c in avail_cols]
+            if sort_cols:
+                lf = lf.sort(sort_cols)
+
+            need_symbol_for_grouping = (not as_polars) and ("symbol" not in requested_cols)
+            proj_cols = list(requested_cols) + (["symbol"] if need_symbol_for_grouping else [])
+            select_exprs = [
+                pl.col(c) if c in avail_cols else pl.lit(None).alias(c)
+                for c in proj_cols
+            ]
+            df = lf.select(select_exprs).collect()
+
+            if as_polars:
+                yield {
+                    "chunk_index": chunk_idx,
+                    "total_chunks": total_chunks,
+                    "chunk_size": eff_chunk_size,
+                    "timeframe": norm_iv,
+                    "symbols_requested": [item[1] for item in batch],
+                    "symbols_found": symbols_found,
+                    "missing_symbols": missing_symbols,
+                    "row_count": int(df.height),
+                    "bars_by_symbol": {},
+                    "frame": df,
+                }
+            else:
+                bars_by_symbol: Dict[str, List[Dict[str, Any]]] = {s: [] for s in symbols_found}
+                for rec in df.to_dicts():
+                    if rec.get("adj_close") is None:
+                        rec.pop("adj_close", None)
+                    sym_key = str(rec.get("symbol") or "")
+                    if need_symbol_for_grouping:
+                        rec.pop("symbol", None)
+                    bars_by_symbol.setdefault(sym_key, []).append(rec)
+                yield {
+                    "chunk_index": chunk_idx,
+                    "total_chunks": total_chunks,
+                    "chunk_size": eff_chunk_size,
+                    "timeframe": norm_iv,
+                    "symbols_requested": [item[1] for item in batch],
+                    "symbols_found": symbols_found,
+                    "missing_symbols": missing_symbols,
+                    "row_count": int(df.height),
+                    "bars_by_symbol": bars_by_symbol,
+                    "frame": None,
+                }
+
+    @staticmethod
+    def _detect_missing_day_gaps(
+        market: str,
+        symbol: str,
+        session_dates: Sequence[str],
+    ) -> List[Dict[str, Any]]:
+        """Detect missing trading-day (or calendar-day for crypto) gaps for a single symbol."""
+        parsed: List[date] = []
+        for raw_d in session_dates:
+            s = str(raw_d or "")[:10]
+            if len(s) == 10:
+                try:
+                    parsed.append(date.fromisoformat(s))
+                except ValueError:
+                    continue
+        unique_dates = sorted(set(parsed))
+        if len(unique_dates) < 2:
+            return []
+
+        first_d, last_d = unique_dates[0], unique_dates[-1]
+        present = set(unique_dates)
+        mkt = str(market or "US").strip().upper()
+
+        expected_dates: Optional[List[date]] = None
+        expected_source = "weekday_fallback"
+
+        if mkt == "CRYPTO":
+            expected_source = "calendar_24x7"
+            span = (last_d - first_d).days
+            expected_dates = [first_d + timedelta(days=i) for i in range(span + 1)]
+        else:
+            cal_code = {"US": "XNYS", "CN": "XSHG", "HK": "XHKG"}.get(mkt)
+            if cal_code:
+                try:
+                    import exchange_calendars as xcals
+
+                    cal = xcals.get_calendar(cal_code)
+                    cal_first = cal.first_session.date()
+                    cal_last = cal.last_session.date()
+                    if first_d >= cal_first and last_d <= cal_last:
+                        sessions = cal.sessions_in_range(first_d.isoformat(), last_d.isoformat())
+                        expected_dates = [ts.date() for ts in sessions]
+                        expected_source = f"exchange_calendar:{cal_code}"
+                except Exception:
+                    expected_dates = None
+
+            if expected_dates is None:
+                span = (last_d - first_d).days
+                expected_dates = [
+                    d
+                    for d in (first_d + timedelta(days=i) for i in range(span + 1))
+                    if d.weekday() < 5
+                ]
+
+        missing = [d for d in expected_dates if d not in present]
+        if not missing:
+            return []
+
+        # Group consecutive missing expected sessions into contiguous gap spans
+        idx_map = {d: idx for idx, d in enumerate(expected_dates)}
+        gaps: List[Dict[str, Any]] = []
+        run_start = missing[0]
+        run_end = missing[0]
+        run_count = 1
+        prev_idx = idx_map[missing[0]]
+
+        for d in missing[1:]:
+            cur_idx = idx_map[d]
+            if cur_idx == prev_idx + 1:
+                run_end = d
+                run_count += 1
+            else:
+                gaps.append(
+                    {
+                        "symbol": symbol,
+                        "start_date": run_start.isoformat(),
+                        "end_date": run_end.isoformat(),
+                        "missing_days": run_count,
+                        "expected_source": expected_source,
+                    }
+                )
+                run_start = d
+                run_end = d
+                run_count = 1
+            prev_idx = cur_idx
+
+        gaps.append(
+            {
+                "symbol": symbol,
+                "start_date": run_start.isoformat(),
+                "end_date": run_end.isoformat(),
+                "missing_days": run_count,
+                "expected_source": expected_source,
+            }
+        )
+        return gaps
+
+    def get_storage_inventory(self) -> Dict[str, Any]:
+        """Inspect actual Parquet partitions on disk grouped by (market, timeframe) for the 2.0 Local Data Manager."""
+        import polars as pl
+
+        root = self.resolve_parquet_root()
+        archive_file_count = 0
+        archive_total_bytes = 0
+
+        grouped_files: Dict[Tuple[str, str], List[Tuple[Path, int]]] = {}
+
+        if root.is_dir():
+            for path in sorted(root.rglob("*.parquet")):
+                if not path.is_file():
+                    continue
+                name = path.name
+                if name.endswith(".tmp") or ".parquet.tmp" in name or ".bak." in name or name.startswith("."):
+                    continue
+                try:
+                    size_bytes = int(path.stat().st_size)
+                except OSError:
+                    continue
+
+                rel_parts = path.relative_to(root).parts
+                if rel_parts and rel_parts[0] == "_snapshots":
+                    archive_file_count += 1
+                    archive_total_bytes += size_bytes
+                    continue
+
+                market_tag: Optional[str] = None
+                tf_tag: Optional[str] = None
+                for seg in rel_parts[:-1]:
+                    if seg.startswith("market="):
+                        market_tag = seg.split("=", 1)[1].strip().upper()
+                    elif seg.startswith("interval="):
+                        tf_tag = seg.split("=", 1)[1].strip()
+                    elif seg == "tier=derived_4h" and tf_tag is None:
+                        tf_tag = "4h"
+
+                if not market_tag or not tf_tag:
+                    try:
+                        lf_meta = pl.scan_parquet(str(path), hive_partitioning=False)
+                        avail = set(lf_meta.collect_schema().names())
+                        probe_cols = [c for c in ("market", "interval") if c in avail]
+                        if probe_cols:
+                            first_row = lf_meta.select(probe_cols).limit(1).collect()
+                            if first_row.height > 0:
+                                rec = first_row.row(0, named=True)
+                                if not market_tag and rec.get("market"):
+                                    market_tag = str(rec["market"]).strip().upper()
+                                if not tf_tag and rec.get("interval"):
+                                    tf_tag = str(rec["interval"]).strip()
+                    except Exception:
+                        pass
+
+                bucket_key = (market_tag or "UNKNOWN", tf_tag or "unknown")
+                grouped_files.setdefault(bucket_key, []).append((path, size_bytes))
+
+        groups: List[Dict[str, Any]] = []
+        total_file_count = 0
+        total_bytes = 0
+        total_rows = 0
+        all_symbols: set[str] = set()
+        total_gap_count = 0
+
+        for (mkt, tf), file_entries in sorted(grouped_files.items()):
+            file_paths = [str(p) for p, _ in file_entries]
+            group_bytes = sum(sz for _, sz in file_entries)
+            group_files = len(file_entries)
+
+            group_rows = 0
+            sym_dates: Dict[str, set[str]] = {}
+            min_date: Optional[str] = None
+            max_date: Optional[str] = None
+
+            try:
+                lf = pl.scan_parquet(
+                    file_paths,
+                    hive_partitioning=False,
+                    missing_columns="insert",
+                    extra_columns="ignore",
+                )
+                avail = set(lf.collect_schema().names())
+                date_col = "session_date" if "session_date" in avail else ("date" if "date" in avail else None)
+                sym_col = "symbol" if "symbol" in avail else None
+
+                # Total row count
+                cnt_df = lf.select(pl.len().alias("n")).collect()
+                group_rows = int(cnt_df.item(0, 0)) if cnt_df.height > 0 else 0
+
+                if sym_col and date_col and group_rows > 0:
+                    pairs_df = (
+                        lf.select(
+                            pl.col(sym_col).cast(pl.String).alias("symbol"),
+                            pl.col(date_col).cast(pl.String).str.slice(0, 10).alias("session_date"),
+                        )
+                        .unique()
+                        .collect()
+                    )
+                    for s_val, d_val in pairs_df.iter_rows():
+                        if not s_val or not d_val:
+                            continue
+                        sym_dates.setdefault(str(s_val), set()).add(str(d_val))
+                        if min_date is None or str(d_val) < min_date:
+                            min_date = str(d_val)
+                        if max_date is None or str(d_val) > max_date:
+                            max_date = str(d_val)
+                elif date_col and group_rows > 0:
+                    rng_df = lf.select(
+                        pl.col(date_col).cast(pl.String).str.slice(0, 10).min().alias("d_min"),
+                        pl.col(date_col).cast(pl.String).str.slice(0, 10).max().alias("d_max"),
+                    ).collect()
+                    if rng_df.height > 0:
+                        min_date = rng_df.item(0, 0)
+                        max_date = rng_df.item(0, 1)
+            except Exception as exc:
+                logger.warning("Storage inventory scan failed for (%s, %s): %s", mkt, tf, exc)
+
+            group_symbols = sorted(sym_dates.keys())
+            all_symbols.update(group_symbols)
+
+            gaps: List[Dict[str, Any]] = []
+            for sym in group_symbols:
+                gaps.extend(self._detect_missing_day_gaps(mkt, sym, sorted(sym_dates[sym])))
+
+            missing_days_total = sum(int(g["missing_days"]) for g in gaps)
+            total_file_count += group_files
+            total_bytes += group_bytes
+            total_rows += group_rows
+            total_gap_count += len(gaps)
+
+            groups.append(
+                {
+                    "market": mkt,
+                    "timeframe": tf,
+                    "interval": tf,
+                    "file_count": group_files,
+                    "total_bytes": group_bytes,
+                    "row_count": group_rows,
+                    "symbol_count": len(group_symbols),
+                    "symbols": group_symbols,
+                    "date_min": min_date,
+                    "date_max": max_date,
+                    "date_range": {"start": min_date, "end": max_date},
+                    "missing_day_gap_count": len(gaps),
+                    "missing_days_total": missing_days_total,
+                    "missing_day_gaps": gaps,
+                }
+            )
+
+        return {
+            "root": str(root),
+            "scanned_at_utc": _to_rfc3339_utc(datetime.now(timezone.utc)),
+            "engine": "polars",
+            "total_file_count": total_file_count,
+            "total_bytes": total_bytes,
+            "total_rows": total_rows,
+            "total_symbols": len(all_symbols),
+            "archive_file_count": archive_file_count,
+            "archive_total_bytes": archive_total_bytes,
+            "missing_day_gap_count": total_gap_count,
+            "groups": groups,
+        }
 
 
 local_market_store = LocalMarketStore()

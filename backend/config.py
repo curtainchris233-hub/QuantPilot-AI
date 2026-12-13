@@ -70,7 +70,7 @@ def _is_default_repo_sqlite_url(url: Optional[str]) -> bool:
     return False
 
 
-def _read_repo_version(default: str = "4.6.0") -> str:
+def _read_repo_version(default: str = "2.0.0") -> str:
     """Read the canonical semantic version from the repository root VERSION file."""
     for candidate in (BASE_DIR.parent / "VERSION", BASE_DIR / "VERSION"):
         try:

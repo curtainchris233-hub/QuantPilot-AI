@@ -18,6 +18,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -32,9 +33,11 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+VERSION_FILE_PATH = REPO_ROOT / "VERSION"
 DEFAULT_SPEC_PATH = REPO_ROOT / "backend" / "quantpilot_local.spec"
 DEFAULT_ENTRYPOINT_PATH = REPO_ROOT / "desktop" / "scripts" / "sidecar_entrypoint.py"
 DEFAULT_OUTPUT_DIR = REPO_ROOT / "desktop" / "resources" / "python-sidecar"
+DEFAULT_STRATEGY_MANIFEST_PATH = REPO_ROOT / "backend" / "build" / "strategy_code_manifest.json"
 SIDECAR_NAME = "quantpilot-local-api"
 
 REQUIRED_SCIENTIFIC_PACKAGES: Tuple[str, ...] = (
@@ -119,6 +122,46 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def read_repo_version() -> str:
+    """Read the canonical application semantic version from repository-root VERSION."""
+    if not VERSION_FILE_PATH.is_file():
+        raise FileNotFoundError(f"Missing repository VERSION file: {VERSION_FILE_PATH}")
+    val = VERSION_FILE_PATH.read_text(encoding="utf-8").strip()
+    if not val:
+        raise ValueError(f"Repository VERSION file is empty: {VERSION_FILE_PATH}")
+    return val
+
+
+def _import_strategy_registry():
+    os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+    os.environ.setdefault("ENABLE_SCHEDULER", "false")
+    backend_dir = str(REPO_ROOT / "backend")
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from strategy_lab import registry as strategy_registry
+
+    return strategy_registry
+
+
+def generate_strategy_code_manifest(manifest_path: Path = DEFAULT_STRATEGY_MANIFEST_PATH) -> Dict[str, Any]:
+    """Build and write the verified frozen strategy code-hash manifest before PyInstaller runs."""
+    strategy_registry = _import_strategy_registry()
+    return strategy_registry.write_code_hash_manifest(manifest_path)
+
+
+def check_strategy_code_manifest_readiness() -> Dict[str, Any]:
+    """Verify frozen strategy code-hash manifest generation in memory without touching build files."""
+    strategy_registry = _import_strategy_registry()
+    manifest = strategy_registry.build_code_hash_manifest()
+    return {
+        "schema": manifest["schema"],
+        "app_version": manifest["app_version"],
+        "strategy_count": len(manifest["strategies"]),
+        "dependency_count": len(manifest["dependency_files"]),
+        "manifest_sha256": manifest["manifest_sha256"],
+    }
+
+
 def validate_spec_file(spec_path: Path) -> Dict[str, Any]:
     """Parse PyInstaller .spec AST and assert one-dir COLLECT(...) bundle invariants."""
     if not spec_path.is_file():
@@ -135,11 +178,25 @@ def validate_spec_file(spec_path: Path) -> Dict[str, Any]:
         raise ValueError(f"Spec {spec_path} is missing required one-dir calls: {missing_calls}")
     if SIDECAR_NAME not in src:
         raise ValueError(f"Spec {spec_path} must declare bundle name '{SIDECAR_NAME}'")
+    for required_pkg in ("quant_core", "adapters"):
+        if f'"{required_pkg}"' not in src and f"'{required_pkg}'" not in src:
+            raise ValueError(
+                f"Spec {spec_path} must include local package '{required_pkg}' in LOCAL_BACKEND_PACKAGES"
+            )
+    for required_asset in ("VERSION", "strategy_code_manifest.json"):
+        if required_asset not in src:
+            raise ValueError(f"Spec {spec_path} must bundle runtime asset '{required_asset}'")
+    try:
+        display_spec_path = spec_path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+    except ValueError:
+        display_spec_path = spec_path.name
     return {
-        "spec_path": str(spec_path),
+        "spec_path": display_spec_path,
         "mode": "one-dir",
         "bundle_name": SIDECAR_NAME,
         "ast_calls": sorted(call_names & {"Analysis", "PYZ", "EXE", "COLLECT"}),
+        "required_local_packages_present": ["adapters", "quant_core"],
+        "required_runtime_assets_present": ["VERSION", "strategy_code_manifest.json"],
     }
 
 
@@ -202,6 +259,8 @@ def write_checksums_and_manifest(
     manifest_out: Path,
     spec_info: Dict[str, Any],
     exe_path: Path,
+    version: str | None = None,
+    strategy_code_manifest_sha256: str | None = None,
 ) -> Dict[str, Any]:
     files = sorted(p for p in bundle_dir.rglob("*") if p.is_file())
     checksum_lines: List[str] = []
@@ -217,7 +276,7 @@ def write_checksums_and_manifest(
 
     manifest: Dict[str, Any] = {
         "name": SIDECAR_NAME,
-        "version": "4.5.0",
+        "version": str(version or read_repo_version()),
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
         "mode": "one-dir",
         "python_version": platform.python_version(),
@@ -230,6 +289,8 @@ def write_checksums_and_manifest(
         "total_bytes": total_bytes,
         "checksums_file": sums_path.name,
     }
+    if strategy_code_manifest_sha256:
+        manifest["strategy_code_manifest_sha256"] = strategy_code_manifest_sha256
     manifest_out.parent.mkdir(parents=True, exist_ok=True)
     manifest_out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return manifest
@@ -246,8 +307,10 @@ def main(argv: List[str] | None = None) -> int:
         print(f"ERROR: Missing sidecar entrypoint: {DEFAULT_ENTRYPOINT_PATH}", file=sys.stderr)
         return 1
 
+    repo_version = read_repo_version()
     spec_info = validate_spec_file(spec_path)
     env_info = check_required_packages()
+    strategy_manifest_info = check_strategy_code_manifest_readiness()
 
     pyinstaller_cmd = [
         args.python,
@@ -263,10 +326,13 @@ def main(argv: List[str] | None = None) -> int:
     ]
 
     plan = {
-        "ok": len(env_info["missing_packages"]) == 0,
+        "ok": len(env_info["missing_packages"]) == 0 and strategy_manifest_info["app_version"] == repo_version,
+        "version": repo_version,
         "mode": "check" if args.check else ("dry_run" if args.dry_run else "build"),
         "entrypoint": str(DEFAULT_ENTRYPOINT_PATH),
         "spec": spec_info,
+        "strategy_code_manifest": strategy_manifest_info,
+        "strategy_code_manifest_path": str(DEFAULT_STRATEGY_MANIFEST_PATH),
         "environment": env_info,
         "output_dir": str(output_dir),
         "bundle_dir": str(output_dir / SIDECAR_NAME),
@@ -300,6 +366,10 @@ def main(argv: List[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
+    # Generate verified strategy code-hash manifest right before invoking PyInstaller so the
+    # frozen sidecar computes bit-identical strategy code hashes without .py source files.
+    generated_strategy_manifest = generate_strategy_code_manifest(DEFAULT_STRATEGY_MANIFEST_PATH)
+
     proc = subprocess.run(pyinstaller_cmd, cwd=str(REPO_ROOT / "backend"), check=False)
     if proc.returncode != 0:
         print(f"ERROR: PyInstaller build failed with exit code {proc.returncode}", file=sys.stderr)
@@ -318,12 +388,43 @@ def main(argv: List[str] | None = None) -> int:
         return 1
 
     if not args.skip_smoke:
+        ver_smoke = subprocess.run(
+            [str(exe_path), "--version"],
+            cwd=str(bundle_dir),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if ver_smoke.returncode != 0:
+            print(
+                f"ERROR: Built sidecar --version failed ({ver_smoke.returncode}):\n"
+                f"STDOUT: {ver_smoke.stdout}\nSTDERR: {ver_smoke.stderr}",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            ver_payload = json.loads(ver_smoke.stdout.strip().splitlines()[-1])
+        except Exception as exc:
+            print(
+                f"ERROR: Built sidecar --version emitted invalid JSON ({exc}): {ver_smoke.stdout!r}",
+                file=sys.stderr,
+            )
+            return 1
+        if str(ver_payload.get("version") or "").strip() != repo_version:
+            print(
+                f"ERROR: Built sidecar --version mismatch: expected {repo_version!r}, "
+                f"got {ver_payload.get('version')!r}",
+                file=sys.stderr,
+            )
+            return 1
+
         smoke = subprocess.run(
             [str(exe_path), "--self-check"],
             cwd=str(bundle_dir),
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=180,
             check=False,
         )
         if smoke.returncode != 0:
@@ -339,6 +440,8 @@ def main(argv: List[str] | None = None) -> int:
         manifest_out=manifest_out,
         spec_info=spec_info,
         exe_path=exe_path,
+        version=repo_version,
+        strategy_code_manifest_sha256=str(generated_strategy_manifest["manifest_sha256"]),
     )
     print(json.dumps(manifest, indent=2, ensure_ascii=False))
     return 0

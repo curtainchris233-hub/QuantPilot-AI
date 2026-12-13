@@ -126,8 +126,8 @@ def get_symbol_timeframes(
     response_model_exclude_unset=True,
 )
 def get_watchlist_trend_summary(refresh: bool = Query(False)):
-    """Return multi-timeframe resonance radar for all personal watchlist symbols & detect new deltas."""
-    return scan_watchlist_trends(trigger_alerts=True, force_refresh=refresh)
+    """Return read-only multi-timeframe resonance radar for all personal watchlist symbols (never emits alerts)."""
+    return scan_watchlist_trends(trigger_alerts=False, force_refresh=refresh)
 
 
 @router.post(
@@ -184,6 +184,10 @@ def freeze_scorecard_judgment(body: ScorecardFreezeRequest):
         anchor_price=body.anchor_price,
         stop_price=body.stop_price,
         target_price=body.target_price,
+        entry_zone_low=body.entry_zone_low,
+        entry_zone_high=body.entry_zone_high,
+        trigger_price=body.trigger_price,
+        source_kind=body.source_kind,
         rule_version=body.rule_version,
         snapshot_sha256=body.snapshot_sha256,
         published_at_utc=body.published_at_utc,
@@ -199,12 +203,13 @@ def freeze_scorecard_judgment(body: ScorecardFreezeRequest):
     response_model_exclude_unset=True,
 )
 def evaluate_scorecard_judgments(body: Optional[ScorecardEvaluateRequest] = Body(default=None)):
-    """Evaluate pending directional judgments strictly after 12 completed post-publish bars."""
+    """Evaluate pending directional judgments strictly after completed post-publish bars."""
     req = body or ScorecardEvaluateRequest()
     return evaluate_direction_scorecard(
         symbol=req.symbol,
         timeframe=req.timeframe,
         judgment_id=req.judgment_id,
+        lower_tf_bars_by_bar=req.lower_tf_bars_by_bar,
     )
 
 

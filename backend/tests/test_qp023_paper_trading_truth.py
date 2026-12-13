@@ -145,20 +145,22 @@ def test_normal_fill_cash_and_fill_ledgers_reconcile_without_live_adapter(
         # BUY LIMIT @ 100.0 (market 100.0) caps at 100.0; SELL LIMIT @ 110.0 (market 110.0) floors at 110.0.
         assert simulated[0].filled_price == pytest.approx(100.0, abs=1e-9)
         assert simulated[1].filled_price == pytest.approx(110.0, abs=1e-9)
+        # Unified execution_model US: buy min commission $1.00; sell $1.00 + 440 * 0.0000278 SEC fee = $1.0122
+        expected_sell_fee = round(1.0 + 440.0 * 0.0000278, 4)
         assert simulated[0].commission == pytest.approx(1.0)
-        assert simulated[1].commission == pytest.approx(1.0)
+        assert simulated[1].commission == pytest.approx(expected_sell_fee, abs=1e-4)
 
         exec_rows = db.query(ExecutionFill).all()
         assert len(exec_rows) == 2
         assert all(row.venue_fill_id.startswith("local_paper:") for row in exec_rows)
         assert sum(row.fill_qty for row in exec_rows) == pytest.approx(14.0)
-        assert sum(row.fee for row in exec_rows) == pytest.approx(2.0)
+        assert sum(row.fee for row in exec_rows) == pytest.approx(1.0 + expected_sell_fee, abs=1e-4)
 
         persisted_orders = db.query(ExecutionOrder).order_by(ExecutionOrder.id.asc()).all()
         assert len(persisted_orders) == 2
         assert all(row.status == "FILLED" for row in persisted_orders)
         assert [row.accounted_filled_qty for row in persisted_orders] == pytest.approx([10.0, 4.0])
-        assert [row.fee for row in persisted_orders] == pytest.approx([1.0, 1.0])
+        assert [row.fee for row in persisted_orders] == pytest.approx([1.0, expected_sell_fee], abs=1e-4)
         assert persisted_orders[0].filled_avg_price == pytest.approx(simulated[0].filled_price)
         assert persisted_orders[1].filled_avg_price == pytest.approx(simulated[1].filled_price)
 

@@ -3,12 +3,11 @@ import io
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 import requests
-import yfinance as yf
 
 from data_gateway.quality import QualityStatus, assess_bar_series_quality, assess_data_quality
 from data_gateway.bar_validation import (
@@ -418,6 +417,8 @@ def fetch_yfinance_bars(
     *,
     prefer_raw: bool = False,
 ) -> BarFetchResult:
+    import yfinance as yf
+
     ticker = yf.Ticker(ident["yahoo"])
     hist = ticker.history(period=period, interval="1d", auto_adjust=not prefer_raw)
     if hist is None or hist.empty:
@@ -741,6 +742,8 @@ def _fast_get(fast: Any, *attr_names: str) -> Optional[float]:
 
 
 def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
+    import yfinance as yf
+
     ticker = yf.Ticker(ident["yahoo"])
     fast = getattr(ticker, "fast_info", None)
 
@@ -1048,6 +1051,8 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 3.0) -> Dict[
 
 
 def fetch_yfinance_info(ident: Dict[str, str]) -> Dict[str, Any]:
+    import yfinance as yf
+
     ticker = yf.Ticker(ident["yahoo"])
     info = ticker.info
     if not isinstance(info, dict) or not info:
@@ -1339,6 +1344,8 @@ def fetch_yfinance_intraday_bars(
     interval: str = "60m",
 ) -> BarFetchResult:
     """Fetch 60m bars via yfinance and aggregate genuine four-hour bars locally."""
+    import yfinance as yf
+
     ticker = yf.Ticker(ident["yahoo"])
     iv_low = str(interval).strip().lower()
     want_4h = iv_low in ("4h", "240m")
@@ -1416,6 +1423,194 @@ def fetch_yfinance_intraday_bars(
             "aggregation": aggregation.metadata(),
             "aggregated_from": "60m",
         },
+    )
+
+
+def resample_60m_to_rth_4h(
+    bars_60m: List[Dict[str, Any]],
+    ident: Dict[str, str],
+    *,
+    now_utc: Optional[datetime] = None,
+) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Resample closed 60m bars into strict 4h buckets tagged with session_type metadata."""
+    clock = now_utc or datetime.now(timezone.utc)
+    if clock.tzinfo is None:
+        clock = clock.replace(tzinfo=timezone.utc)
+    market = ident.get("market")
+    aggregation = aggregate_60m_bars_to_4h_result(
+        bars_60m,
+        ident["timezone"],
+        market=market,
+        now_utc=clock,
+        require_closed=True,
+    )
+    if not aggregation.bars:
+        from data_gateway.bar_validation import UnsupportedAggregationError
+
+        raise UnsupportedAggregationError(
+            aggregation.error_code or "UNSUPPORTED_4H_AGGREGATION",
+            aggregation.error_message or "60m bars cannot form complete closed 4h bars",
+            aggregation,
+        )
+
+    session_counts: Dict[str, int] = {}
+    tagged_bars: List[Dict[str, Any]] = []
+    for raw_bar in aggregation.bars:
+        bar = dict(raw_bar)
+        start_dt = datetime.fromtimestamp(int(bar["time"]), tz=timezone.utc)
+        bar_mins = int(bar.get("bar_minutes") or 240)
+        end_dt = start_dt + timedelta(minutes=bar_mins)
+        start_iso = start_dt.isoformat().replace("+00:00", "Z")
+        end_iso = end_dt.isoformat().replace("+00:00", "Z")
+        bar["bar_start_utc"] = start_iso
+        bar["bar_end_utc"] = end_iso
+        bar["available_at_utc"] = end_iso
+
+        if market == "us_equity":
+            b_start_min = int(bar.get("bucket_start_minute") or 0)
+            if b_start_min == 0 and bar_mins == 240:
+                s_type = "RTH_AM_4H"
+            elif b_start_min == 240 and bar_mins == 150:
+                s_type = "RTH_PM_2H30M"
+            else:
+                s_type = "RTH_EARLY_CLOSE"
+        elif market == "crypto":
+            s_type = "CONTINUOUS_24X7"
+        else:
+            s_type = "RTH"
+        bar["session_type"] = s_type
+        session_counts[s_type] = session_counts.get(s_type, 0) + 1
+        tagged_bars.append(bar)
+
+    return tagged_bars, {
+        "aggregation": aggregation.metadata(),
+        "aggregated_from": "60m",
+        "session_type_counts": session_counts,
+    }
+
+
+def fetch_yfinance_raw_bars(
+    ident: Dict[str, str],
+    *,
+    period: str = "5y",
+    interval: str = "1d",
+    now_utc: Optional[datetime] = None,
+) -> BarFetchResult:
+    """Fetch strictly unadjusted (RAW) closed bars via yfinance (`auto_adjust=False`, `prepost=False`)."""
+    clock = now_utc or datetime.now(timezone.utc)
+    if clock.tzinfo is None:
+        clock = clock.replace(tzinfo=timezone.utc)
+    iv_low = str(interval or "1d").strip().lower()
+    want_4h = iv_low in ("4h", "240m")
+    is_daily = iv_low == "1d"
+    if not is_daily and iv_low not in ("60m", "1h", "4h", "240m"):
+        raise ValueError(f"Unsupported raw yfinance interval: {interval!r}")
+
+    upstream_interval = "1d" if is_daily else "60m"
+    import yfinance as yf
+
+    ticker = yf.Ticker(ident["yahoo"])
+    hist = ticker.history(
+        period=period,
+        interval=upstream_interval,
+        auto_adjust=False,
+        prepost=False,
+    )
+    if hist is None or hist.empty:
+        raise RuntimeError(f"yfinance returned empty {upstream_interval} history for {ident['yahoo']}")
+
+    if is_daily:
+        bars_raw: List[Dict[str, Any]] = []
+        for idx, row in hist.iterrows():
+            d_str = _index_to_market_date(idx, ident["timezone"])
+            bar = sanitize_ohlcv_bar(
+                d_str,
+                row.get("Open"),
+                row.get("High"),
+                row.get("Low"),
+                row.get("Close"),
+                row.get("Volume"),
+            )
+            if bar is None:
+                continue
+            adj_val = safe_float(row.get("Adj Close"))
+            if adj_val is not None and adj_val > 0.0:
+                bar["adj_close"] = round(adj_val, 8)
+            bar["closed"] = True
+            bar["is_closed"] = True
+            bars_raw.append(bar)
+
+        validation = validate_bar_series(
+            bars_raw,
+            interval="1d",
+            market=ident.get("market"),
+            timezone_name=ident.get("timezone") or "UTC",
+            now_utc=clock,
+            require_closed=True,
+        )
+        if not validation.valid_bars:
+            raise BarSeriesValidationError(validation)
+        return BarFetchResult(
+            bars=validation.valid_bars,
+            source="yfinance",
+            adjustment_mode="raw",
+            meta={"bar_validation": validation.metadata()},
+        )
+
+    now_sec = int(clock.timestamp())
+    raw_60m: List[Dict[str, Any]] = []
+    for idx, row in hist.iterrows():
+        if getattr(idx, "tzinfo", None) is not None:
+            ts_val = int(idx.timestamp())
+        elif hasattr(idx, "timestamp"):
+            ts_val = int(idx.replace(tzinfo=ZoneInfo(ident["timezone"])).timestamp())
+        else:
+            continue
+        bar = sanitize_intraday_bar(
+            ts_val,
+            ident["timezone"],
+            row.get("Open"),
+            row.get("High"),
+            row.get("Low"),
+            row.get("Close"),
+            row.get("Volume"),
+        )
+        if bar is None:
+            continue
+        c_flag = (bar["time"] + 3600) <= now_sec
+        bar["closed"] = c_flag
+        bar["is_closed"] = c_flag
+        raw_60m.append(bar)
+
+    validation = validate_bar_series(
+        raw_60m,
+        interval="60m",
+        market=ident.get("market"),
+        timezone_name=ident.get("timezone") or "UTC",
+        now_utc=clock,
+        require_closed=True,
+    )
+    if not validation.valid_bars:
+        raise BarSeriesValidationError(validation)
+
+    if not want_4h:
+        return BarFetchResult(
+            bars=validation.valid_bars,
+            source="yfinance",
+            adjustment_mode="raw",
+            meta={"bar_validation": validation.metadata()},
+        )
+
+    bars_4h, agg_meta = resample_60m_to_rth_4h(
+        validation.valid_bars,
+        ident,
+        now_utc=clock,
+    )
+    return BarFetchResult(
+        bars=bars_4h,
+        source="yfinance",
+        adjustment_mode="raw",
+        meta={"bar_validation": validation.metadata(), **agg_meta},
     )
 
 

@@ -23,6 +23,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from backtest.engine import BacktestEngine, prepare_backtest_frame
+from backtest.execution_model import (
+    EXECUTION_MODEL_VERSION,
+    resolve_market_execution_spec,
+)
 from backtest.gate import BacktestGate
 from backtest.strategies import get_available_strategies
 
@@ -261,8 +265,10 @@ def run_2d_param_heatmap(
     y_param: Optional[str] = None,
     y_values: Optional[Sequence[float]] = None,
     initial_capital: float = 100000.0,
-    commission_per_trade: float = 1.0,
-    slippage_pct: float = 0.0005,
+    commission_per_trade: Optional[float] = None,
+    slippage_pct: Optional[float] = None,
+    realistic_costs: bool = True,
+    cost_multiplier: float = 1.0,
     stop_loss_pct: Optional[float] = 0.06,
     take_profit_pct: Optional[float] = 0.15,
     cooldown_bars: int = 0,
@@ -270,6 +276,7 @@ def run_2d_param_heatmap(
     cancel_check: Optional[Callable[[], bool]] = None,
     on_cell_complete: Optional[Callable[[int, int], None]] = None,
     closed_bars_only: bool = True,
+    interval: str = "1d",
 ) -> Dict[str, Any]:
     """Sweep a bounded 2D parameter grid strictly on IS bars for blind selection, then audit on warmed-up OOS.
 
@@ -310,6 +317,13 @@ def run_2d_param_heatmap(
 
     fixed_overrides = dict(preset.get("fixed_overrides") or {})
     use_acc = str(engine_mode or "accelerated").lower() != "baseline"
+    exec_spec = resolve_market_execution_spec(symbol, cost_multiplier=cost_multiplier)
+    eff_commission = (
+        float(commission_per_trade) if commission_per_trade is not None else exec_spec.min_commission
+    )
+    eff_slippage = (
+        float(slippage_pct) if slippage_pct is not None else exec_spec.base_slippage_pct
+    )
 
     is_prep: Optional[Dict[str, Any]] = None
     is_gate: Optional[Any] = None
@@ -321,7 +335,7 @@ def run_2d_param_heatmap(
         strat_meta = available.get(strategy_id)
         if strat_meta is not None:
             is_prep = prepare_backtest_frame(
-                symbol, is_bars, interval="1d", closed_bars_only=closed_bars_only
+                symbol, is_bars, interval=interval, closed_bars_only=closed_bars_only
             )
             is_gate = BacktestGate.validate(
                 symbol,
@@ -330,14 +344,14 @@ def run_2d_param_heatmap(
                 strategy_id,
                 applicable_markets=strat_meta.get("applicable_markets"),
                 supported_intervals=strat_meta.get("supported_intervals"),
-                interval="1d",
+                interval=interval,
             )
             if oos_bars is not None:
                 oos_prep = prepare_backtest_frame(
                     symbol,
                     oos_bars,
                     warmup_bars=oos_warmup,
-                    interval="1d",
+                    interval=interval,
                     closed_bars_only=closed_bars_only,
                 )
                 oos_gate = BacktestGate.validate(
@@ -347,7 +361,7 @@ def run_2d_param_heatmap(
                     strategy_id,
                     applicable_markets=strat_meta.get("applicable_markets"),
                     supported_intervals=strat_meta.get("supported_intervals"),
-                    interval="1d",
+                    interval=interval,
                 )
 
     def _cast_val(name: str, val: float) -> Any:
@@ -410,11 +424,14 @@ def run_2d_param_heatmap(
             res = BacktestEngine.run_backtest(
                 symbol=symbol,
                 bars=is_bars,
+                interval=interval,
                 strategy_id=strategy_id,
                 strategy_params=s_params,
                 initial_capital=initial_capital,
-                commission_per_trade=commission_per_trade,
-                slippage_pct=slippage_pct,
+                commission_per_trade=eff_commission,
+                slippage_pct=eff_slippage,
+                realistic_costs=realistic_costs,
+                cost_multiplier=cost_multiplier,
                 _prepared_slice=is_prep,
                 _prevalidated_gate=is_gate,
                 engine_mode=engine_mode,
@@ -439,11 +456,14 @@ def run_2d_param_heatmap(
                     symbol=symbol,
                     bars=oos_bars,
                     warmup_bars=oos_warmup,
+                    interval=interval,
                     strategy_id=strategy_id,
                     strategy_params=s_params,
                     initial_capital=initial_capital,
-                    commission_per_trade=commission_per_trade,
-                    slippage_pct=slippage_pct,
+                    commission_per_trade=eff_commission,
+                    slippage_pct=eff_slippage,
+                    realistic_costs=realistic_costs,
+                    cost_multiplier=cost_multiplier,
                     _prepared_slice=oos_prep,
                     _prevalidated_gate=oos_gate,
                     engine_mode=engine_mode,
@@ -561,6 +581,14 @@ def run_2d_param_heatmap(
         "verdict_label_zh": verdict_zh,
         "recommended_cell": recommended,
         "cells": cells,
+        "execution_model": EXECUTION_MODEL_VERSION,
+        "execution_cost_spec": {
+            "market": exec_spec.market,
+            "commission_per_trade": eff_commission,
+            "slippage_pct": eff_slippage,
+            "realistic_costs": bool(realistic_costs),
+            "cost_multiplier": float(cost_multiplier),
+        },
     }
 
 
@@ -569,10 +597,12 @@ def run_monte_carlo_stress(
     trades: Sequence[Dict[str, Any]],
     initial_capital: float = 100000.0,
     n_sims: int = 600,
-    slippage_shock_bps: float = 10.0,
+    slippage_shock_bps: Optional[float] = None,
     skip_prob: float = 0.05,
     dd_threshold_pct: float = 20.0,
     seed: int = 42,
+    symbol: Optional[str] = None,
+    cost_multiplier: float = 1.0,
 ) -> Dict[str, Any]:
     """Run vectorized Monte Carlo trade-order, slippage & missed-trade stress simulation (`<60ms`)."""
     sims = int(n_sims or 600)
@@ -608,7 +638,20 @@ def run_monte_carlo_stress(
             "summary": None,
         }
 
-    slip_bps = max(0.0, min(float(slippage_shock_bps or 0.0), 100.0))
+    inferred_symbol = str(
+        symbol
+        or next(
+            (str(tr.get("symbol")) for tr in (trades or ()) if isinstance(tr, dict) and tr.get("symbol")),
+            "SPY",
+        )
+    )
+    exec_spec = resolve_market_execution_spec(inferred_symbol, cost_multiplier=cost_multiplier)
+    raw_slip_bps = (
+        float(slippage_shock_bps)
+        if slippage_shock_bps is not None
+        else round(exec_spec.base_slippage_pct * 2.0 * 10000.0, 4)
+    )
+    slip_bps = max(0.0, min(raw_slip_bps, 100.0))
     drop_p = max(0.0, min(float(skip_prob or 0.0), 0.35))
     dd_thresh = max(2.0, min(float(dd_threshold_pct or 20.0), 80.0))
 
@@ -708,6 +751,8 @@ def run_monte_carlo_stress(
             "skip_prob": drop_p,
             "dd_threshold_pct": dd_thresh,
             "seed": int(seed),
+            "execution_model": EXECUTION_MODEL_VERSION,
+            "market": exec_spec.market,
         },
         "summary": {
             "p5_return_pct": p5_ret,

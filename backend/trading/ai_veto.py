@@ -27,6 +27,12 @@ import httpx
 from config import resolve_llm_config
 from data_gateway.gateway import gateway
 from data_gateway.symbols import resolve_symbol_identity
+from research.prompt_hygiene import (
+    UNTRUSTED_DATA_SYSTEM_GUARD,
+    filter_valid_evidence_refs,
+    sanitize_untrusted_text,
+    wrap_untrusted_data,
+)
 from research.service import checked_evidence_refs, generate_research_brief, sanitize_llm_error
 
 logger = logging.getLogger(__name__)
@@ -197,6 +203,7 @@ def _call_llm_veto_review(
         "你是 QuantPilot AI 自动交易系统的【黑天鹅风控官与魔鬼代言人（Devil's Advocate）】。"
         "你的职责不是预测涨跌，而是审查一笔即将执行的交易意图是否存在突发黑天鹅、财报跳空、监管打击、"
         "流动性崩溃或严重逻辑漏洞。严禁编造证据中不存在的事实。\n"
+        f"{UNTRUSTED_DATA_SYSTEM_GUARD}\n"
         "请严格只输出一个 JSON 对象，不要输出其他解释文字，字段格式如下：\n"
         '{"decision": "ALLOW" | "REDUCE_HALF" | "VETO_BLOCK", '
         '"risk_score": 0到100整数, '
@@ -204,13 +211,20 @@ def _call_llm_veto_review(
         '"devils_advocate": ["反方质疑1", "反方质疑2"], '
         '"evidence_refs": ["N1"]}'
     )
+    allowed_refs = set(
+        re.findall(r"\[([NE]\d+)\]", "\n".join(news_evidence_lines or []))
+    )
     news_block = "\n".join(news_evidence_lines) if news_evidence_lines else "（当前未检索到该标的近期快讯）"
+    fenced_news = wrap_untrusted_data("news_headlines", news_block, max_len=3000)
+    fenced_precheck = wrap_untrusted_data("deterministic_precheck", deterministic_summary, max_len=1200)
+    safe_symbol = sanitize_untrusted_text(symbol, max_len=32)
+    safe_strategy = sanitize_untrusted_text(strategy_id, max_len=64)
     user_prompt = (
-        f"标的：{symbol} | 方向：{side} | 策略：{strategy_id}\n"
+        f"标的：{safe_symbol} | 方向：{side} | 策略：{safe_strategy}\n"
         f"计划入场价：{entry_price} | 止损价：{stop_loss_price} | 止盈价：{take_profit_price}\n"
         f"距离下次财报天数：{next_earnings_days if next_earnings_days is not None else '未知'}\n"
-        f"确定性风控预检结论：{deterministic_summary}\n"
-        f"最新关联快讯证据：\n{news_block}"
+        f"确定性风控预检结论：\n{fenced_precheck}\n"
+        f"最新关联快讯证据：\n{fenced_news}"
     )
 
     try:
@@ -281,8 +295,7 @@ def _call_llm_veto_review(
         if not isinstance(da_list, list):
             da_list = []
         refs = parsed.get("evidence_refs")
-        if not isinstance(refs, list):
-            refs = []
+        validated_refs = filter_valid_evidence_refs(refs, allowed_refs)[:6]
 
         return (
             {
@@ -290,7 +303,7 @@ def _call_llm_veto_review(
                 "risk_score": score,
                 "reason": str(parsed.get("reason") or "").strip()[:300] or f"LLM 判定为 {dec}",
                 "devils_advocate": [str(x).strip()[:200] for x in da_list if str(x).strip()][:4],
-                "evidence_refs": [str(r).strip() for r in refs if str(r).strip()][:6],
+                "evidence_refs": validated_refs,
                 "provider": provider,
                 "model": model,
             },
@@ -719,11 +732,16 @@ def _call_llm_adversarial_debate(
     system_prompt = (
         "你是 QuantPilot AI 投委会【魔鬼代言人（Devil's Advocate）与事前验尸评审官】。"
         "严格基于提供的已核验证据 [E1]..[En] 进行正反方压力测试，严禁编造新数字。"
-        "用 260 字以内输出：1) 多头论点最脆弱的 1-2 个假设 2) 未来 6 个月最值得盯防的证伪拐点 3) 仓位与风控应对建议。"
+        "用 260 字以内输出：1) 多头论点最脆弱的 1-2 个假设 2) 未来 6 个月最值得盯防的证伪拐点 3) 仓位与风控应对建议。\n"
+        f"{UNTRUSTED_DATA_SYSTEM_GUARD}"
     )
+    safe_canonical = sanitize_untrusted_text(canonical, max_len=32)
+    fenced_ev = wrap_untrusted_data("research_evidences", ev_text, max_len=3500)
+    fenced_da = wrap_untrusted_data("deterministic_challenges", da_text, max_len=1500)
+    fenced_pm = wrap_untrusted_data("pre_mortem_scenarios", pm_text, max_len=1500)
     user_prompt = (
-        f"标的：{canonical}\n已核验证据：\n{ev_text}\n\n"
-        f"确定性反方质疑：\n{da_text}\n\n事前验尸情景：\n{pm_text}"
+        f"标的：{safe_canonical}\n已核验证据：\n{fenced_ev}\n\n"
+        f"确定性反方质疑：\n{fenced_da}\n\n事前验尸情景：\n{fenced_pm}"
     )
 
     try:
@@ -811,8 +829,11 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
     dims = list(brief.get("ten_dimensions") or [])
     unavailable = list(brief.get("unavailable_metrics") or [])
 
+    # Reuse the brief's single-pass fundamentals snapshot whenever present to prevent evidence_refs mismatch
     fund: Dict[str, Any] = {}
-    if brief.get("market") != "crypto":
+    if isinstance(brief.get("fundamentals_snapshot"), dict):
+        fund = dict(brief["fundamentals_snapshot"])
+    elif brief.get("market") != "crypto":
         try:
             fund = gateway.get_fundamentals(canonical) or {}
         except Exception:
@@ -926,6 +947,15 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
         )
 
     # 3. 6-Month Pre-Mortem Scenarios ("Assume we lost 30% in 6 months — how did this trade die?")
+    val_refs = [eid for eid in ("E3", "E2") if eid in available]
+    macro_refs = [eid for eid in ("E5", "E1") if eid in available]
+    veto_news_refs = [
+        str(rule["evidence_ref"])
+        for rule in (veto_snap.get("triggered_rules") or [])
+        if isinstance(rule, dict) and rule.get("evidence_ref")
+    ]
+    event_refs = list(dict.fromkeys([eid for eid in ("E5",) if eid in available] + veto_news_refs))
+
     pre_mortem_scenarios: List[Dict[str, Any]] = [
         {
             "title": "情景一 · 预期增速证伪与估值中枢下移",
@@ -936,6 +966,8 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
             "early_warning_trigger": "单季营收同比增速连续两季减速、或财报后放量跌破周线中枢下沿（ZD）。",
             "falsification_threshold": "财报后 5 日内无法收复跳空缺口，或 20 日均线拐头向下且成交量放大。",
             "probability_tier": "估值风险" if (isinstance(pe, (int, float)) and pe > 30) else "常规关注",
+            "evidence_refs": val_refs,
+            "evidence_note": "假设情景，未估算发生概率。",
         },
         {
             "title": "情景二 · 宏观流动性与行业贝塔共振杀跌",
@@ -946,6 +978,8 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
             "early_warning_trigger": "VIX 恐慌指数突破 25 或基准指数（SPY/HSI/BTC）日线级别走出三卖（3S）结构。",
             "falsification_threshold": "组合总回撤触及 RiskGuard 设定红线（默认 -10%）或单笔跌破结构止损位。",
             "probability_tier": "市场风险",
+            "evidence_refs": macro_refs,
+            "evidence_note": "假设情景，未估算发生概率。",
         },
         {
             "title": "情景三 · 突发监管/竞争格局或事件黑天鹅",
@@ -956,15 +990,14 @@ def run_thesis_stress_test(symbol: str, force_refresh: bool = False) -> Dict[str
             "early_warning_trigger": "AI 黑天鹅 Veto 命中高危关键词、或财报前 48 小时黑窗未主动降仓。",
             "falsification_threshold": "触发 `VETO_BLOCK` 告警或单日异常跌幅超过历史 95% CVaR 尾险阈值。",
             "probability_tier": "高危已触发" if veto_snap["decision"] != "ALLOW" else "尾部黑天鹅",
+            "evidence_refs": event_refs,
+            "evidence_note": "假设情景，未估算发生概率。",
         },
     ]
 
     for item in devils_advocate:
         if not item["evidence_refs"]:
             item["evidence_note"] = "规则推断，缺少可核对的直接引用。"
-    for scenario in pre_mortem_scenarios:
-        scenario["evidence_refs"] = []
-        scenario["evidence_note"] = "假设情景，未估算发生概率。"
 
     vuln_score = max(10, min(98, int(vuln_score)))
     if vuln_score >= 68:

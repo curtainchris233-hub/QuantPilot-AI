@@ -664,7 +664,7 @@ def test_t2_f07_01_ec03_delayed_nvda_response_never_overwrites_subsequent_btc_us
     assert r_btc.json()["market"] == "crypto"
     assert r_nvda.json()["canonical_symbol"] == "NVDA"
 
-    for route_entry in ("src/app/stock/[symbol]/page.tsx", "src/app/screener/page.tsx", "src/app/strategy/page.tsx"):
+    for route_entry in ("src/pages/ResearchPage.tsx", "src/pages/MarketPage.tsx", "src/pages/StrategyPage.tsx"):
         cl = v45_helpers.inspect_ts_closure("frontend", route_entry)
         assert "AbortController" in cl["identifiers"] or "useQuery" in cl["calls"], (
             f"{route_entry} must use AbortController or TanStack Query cancellation on symbol switch"
@@ -1481,8 +1481,17 @@ def test_t2_f14_03_unauthenticated_visitor_never_sees_fake_zero_active_risks_or_
     assert h_resp.status_code == 200, h_resp.text
     assert (h_resp.json().get("auth_context") or {}).get("viewer_role") == "public"
 
-    trd_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/trading/page.tsx")
-    assert "TradingVisitorHub" in trd_closure["identifiers"] or "can_execute_live" in trd_closure["properties"] or "can_execute_live" in trd_closure["identifiers"]
+    port_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx")
+    port_tokens = set(port_closure["properties"]) | set(port_closure["identifiers"]) | set(port_closure["strings"])
+    assert "live_execution_locked_off" in port_tokens and "实盘永久锁闭" in port_tokens, (
+        "PortfolioPage.tsx closure must enforce live_execution_locked_off across isolated books"
+    )
+    assert "单账本总净值（不跨账本加总）" in port_closure["strings"], (
+        "PortfolioPage.tsx must enforce strict single-book display with zero cross-book summation"
+    )
+    assert "/api/trading/unlock-live" not in port_closure["strings"], (
+        "PortfolioPage.tsx must never expose a live-trading unlock form"
+    )
 
 
 @pytest.mark.tier2
@@ -1497,8 +1506,20 @@ def test_t2_f14_04_small_viewport_1366x768_and_390px_mobile_layout_contracts_pre
 
 @pytest.mark.tier2
 def test_t2_f14_05_non_color_only_direction_and_risk_cues_enforced_with_privacy_mask(v45_helpers):
-    nav_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "components" / "Navbar.tsx").read_text(encoding="utf-8")
-    assert "privacy" in nav_src.lower() or "masked" in nav_src.lower()
+    settings_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx")
+    settings_tokens = (
+        set(settings_closure["strings"])
+        | set(settings_closure["identifiers"])
+        | set(settings_closure["properties"])
+    )
+    assert "/api/v2/ai/privacy-status" in settings_closure["strings"]
+    assert "redaction_count" in settings_tokens and "scrubbed_preview" in settings_tokens
+    assert "fred_cloud_blocked" in settings_tokens
+
+    market_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "MarketPage.tsx").read_text(encoding="utf-8")
+    port_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "PortfolioPage.tsx").read_text(encoding="utf-8")
+    assert "ArrowUp" in market_src and "ArrowDown" in market_src
+    assert "看多 (BULL)" in port_src and "看空 (BEAR)" in port_src and "中性观察 (WATCH)" in port_src
 
 
 # ===========================================================================
@@ -1541,12 +1562,12 @@ def test_t2_f15_03_10000_bar_stress_fixture_windowing_never_drops_ohlcv_extremes
     local_research_client, provider_harness, v45_helpers
 ):
     c1 = v45_helpers.inspect_ts_closure(
-        "frontend", "src/components/CandlestickChart.tsx", exclude_type_only=True, skip_lib_api=True
+        "frontend", "src/components/QuantChartEngine.tsx", exclude_type_only=True, skip_lib_api=True
     )
-    nums = set(c1["numbers"])
-    assert 2000 in nums and (10000 in nums or "subscribeVisibleLogicalRangeChange" in c1["calls"]), (
-        "CandlestickChart.tsx must implement 2,000-bar viewport window + 10,000-bar historical pan lazy load"
+    assert "subscribeVisibleLogicalRangeChange" in c1["calls"] and "setVisibleLogicalRange" in c1["calls"], (
+        "QuantChartEngine.tsx must implement bounded logical viewport windowing and range sync"
     )
+    assert "prepareChartDataset" in c1["identifiers"] and "sliceBarsAtReplayCutoff" in c1["identifiers"]
 
     bars_3k = v45_helpers.generate_ohlcv_bars(count=1200, start_price=100.0, seed=153)
     bars_3k[200]["high"] = 999.99

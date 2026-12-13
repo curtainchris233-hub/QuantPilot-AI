@@ -792,7 +792,12 @@ def _evaluate_on_sealed_holdout_vault(
     )
     prob_pos_sr = float(boot_res.get("prob_positive_sharpe_pct") or 0.0)
 
-    min_oos_trades = int(thresholds["min_oos_trades_60m"] if interval == "60m" else thresholds["min_oos_trades_1d"])
+    if interval == "60m":
+        min_oos_trades = int(thresholds.get("min_oos_trades_60m", 30))
+    elif interval == "4h":
+        min_oos_trades = int(thresholds.get("min_oos_trades_4h", 25))
+    else:
+        min_oos_trades = int(thresholds.get("min_oos_trades_1d", 20))
     combined_oos_trades = ho_trades + int(dev_eval.get("dev_wfo_trades") or 0)
     pbo_val = dev_eval.get("dev_pbo")
 
@@ -963,10 +968,15 @@ def run_controlled_rd_discovery(
     clean_holdout_budget = max(0, min(1, int(holdout_budget)))
     clean_iters = max(1, min(8, int(max_iterations)))
 
+    from data_gateway.bar_contract import audit_bars
+    from quant_core.markets import normalize_interval_token, to_contract_interval
+
     ident = resolve_symbol_identity(symbol)
     canon_sym = ident["canonical"]
     mkt = normalize_market_code(canon_sym, ident.get("market"))
-    tf = str(interval or "1d").strip().lower()
+    tf = normalize_interval_token(interval)
+    if tf not in {"1d", "4h", "60m"}:
+        raise ValueError(f"受控 RD-Agent 暂不支持周期 {interval!r}（规范化为 {tf}），当前仅支持 1d / 4h / 60m。")
     ppy = periods_per_year_for(mkt, tf)
 
     # Single closed-bar contract (`backtest.closed_bars`), no drop-last fallback.
@@ -977,9 +987,24 @@ def run_controlled_rd_discovery(
         raw_list, symbol=canon_sym, interval=tf, now_utc=closed_bars_now_utc
     )
 
-    if len(closed_bars) < 220:
+    audit = audit_bars(
+        closed_bars,
+        interval=to_contract_interval(tf),
+        symbol=canon_sym,
+        market=ident.get("market") or "",
+        require_closed_flag=False,
+    )
+    mismatch = [
+        i for i in (audit.get("issues") or [])
+        if i.get("severity") == "error" and i.get("code") == "INTERVAL_MISMATCH"
+    ]
+    if mismatch:
+        raise ValueError(f"输入 K 线与请求周期 {tf} 不匹配：{mismatch[0]['detail']}")
+
+    min_rd_bars = 320 if tf == "60m" else (240 if tf == "4h" else 220)
+    if len(closed_bars) < min_rd_bars:
         raise ValueError(
-            f"标的 {canon_sym} 有效闭合 K 线不足（{len(closed_bars)} < 220），无法严格划分 75% 开发集与 25% 密封保留集。"
+            f"标的 {canon_sym} 有效闭合 {tf} K 线不足（{len(closed_bars)} < {min_rd_bars}），无法严格划分 75% 开发集与 25% 密封保留集。"
         )
 
     split_idx = max(160, int(len(closed_bars) * 0.75))
@@ -1241,6 +1266,7 @@ def evaluate_single_rd_expression(
     symbol: str,
     bars: Sequence[Mapping[str, Any]],
     expression: str,
+    interval: str = "1d",
     title_zh: str = "自定义因果因子假设",
     economic_rationale: str = "手动提交的因果表达式在 AST 白名单沙箱与开发集内快速验真",
     entry_z: float = 0.55,
@@ -1253,6 +1279,7 @@ def evaluate_single_rd_expression(
     return run_controlled_rd_discovery(
         symbol=symbol,
         bars=bars,
+        interval=interval,
         max_iterations=1,
         holdout_budget=1 if unlock_holdout else 0,
         use_llm=False,

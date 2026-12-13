@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import inspect
 import json
 import logging
 import os
+import sys
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -18,6 +20,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import object_session
 
 import database
+from config import settings
 from backtest.strategies import BaseStrategy, get_available_strategies
 from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal, ensure_bot_tables, ensure_monitor_tables, ensure_shadow_tables, ensure_strategy_tables
@@ -38,6 +41,7 @@ logger = logging.getLogger(__name__)
 # Frozen institutional admission thresholds (locked on StrategyVersion before Holdout runs)
 DEFAULT_FROZEN_THRESHOLDS: Dict[str, Any] = {
     "min_oos_trades_1d": 20,
+    "min_oos_trades_4h": 25,
     "min_oos_trades_60m": 30,
     "min_oos_sharpe": 0.60,
     "min_dsr_pct": 90.0,
@@ -49,6 +53,24 @@ DEFAULT_FROZEN_THRESHOLDS: Dict[str, Any] = {
     "max_return_drift_pct": 12.0,
     "max_dd_excess_pct": 5.0,
 }
+
+CODE_HASH_MANIFEST_SCHEMA = "quantpilot.strategy_code_manifest.v1"
+CODE_HASH_MANIFEST_FILENAME = "strategy_code_manifest.json"
+
+VALIDATION_DEPENDENCY_FILES: tuple[str, ...] = (
+    "quant_core/indicators.py",
+    "strategy_lab/indicators.py",
+    "data_gateway/closed_bars.py",
+    "data_gateway/bar_validation.py",
+    "services/market_calendar.py",
+    "backtest/strategies.py",
+    "backtest/engine.py",
+    "backtest/execution_model.py",
+    "backtest/metrics.py",
+    "backtest/robustness.py",
+    "backtest/validator.py",
+    "strategy_lab/verifier.py",
+)
 
 FORMAL_SIGNAL_STATES = frozenset({"VALIDATED", "SHADOW_RUNNING", "SHADOW_PASSED", "APPROVED_LIVE"})
 
@@ -79,28 +101,257 @@ def _canonical_json(obj: Any) -> str:
     return json.dumps(obj or {}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def _is_sha256_hex(val: Any) -> bool:
+    if not isinstance(val, str) or len(val) != 64:
+        return False
+    return all(ch in "0123456789abcdef" for ch in val.lower())
+
+
+def normalize_strategy_timeframe(timeframe: Optional[str]) -> str:
+    """Canonicalize timeframe aliases while preserving monthly ('1M') vs 1-minute ('1m')."""
+    raw = str(timeframe or "1d").strip()
+    if not raw:
+        return "1d"
+    # Check monthly forms BEFORE lowercasing so '1M' never collides with 1-minute '1m'.
+    if raw == "1M" or raw.lower() == "1mo":
+        return "1mo"
+    lower = raw.lower()
+    if lower in ("1h", "60m"):
+        return "60m"
+    if lower in ("4h", "240m"):
+        return "4h"
+    if lower in ("1w", "1wk"):
+        return "1wk"
+    if lower == "1d":
+        return "1d"
+    if lower == "1m":
+        return "1m"
+    return lower
+
+
+def _backend_source_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _resolve_manifest_app_version(backend_root: Path) -> str:
+    for candidate in (backend_root.parent / "VERSION", backend_root / "VERSION"):
+        try:
+            if candidate.is_file():
+                val = candidate.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+        except OSError:
+            continue
+    return str(getattr(settings, "APP_VERSION", "") or "").strip()
+
+
+def _validation_dependencies_from_source(backend_root: Optional[Path] = None) -> str:
+    """Compute SHA-256 over all tracked validation dependency source files."""
+    root = backend_root if backend_root is not None else _backend_source_root()
+    digest = hashlib.sha256()
+    for rel_path in VALIDATION_DEPENDENCY_FILES:
+        file_path = root / rel_path
+        if not file_path.is_file():
+            raise FileNotFoundError(f"Missing validation dependency source file: {file_path}")
+        digest.update(file_path.read_text(encoding="utf-8").encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _manifest_candidate_paths() -> List[Path]:
+    candidates: List[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / CODE_HASH_MANIFEST_FILENAME)
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / CODE_HASH_MANIFEST_FILENAME)
+    candidates.append(Path(__file__).resolve().parent / CODE_HASH_MANIFEST_FILENAME)
+    candidates.append(_backend_source_root() / CODE_HASH_MANIFEST_FILENAME)
+    deduped: List[Path] = []
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(path)
+    return deduped
+
+
+def build_code_hash_manifest(backend_root: Optional[Path] = None) -> Dict[str, Any]:
+    """Build a tamper-evident build-time manifest of strategy code hashes for frozen runtimes."""
+    root = backend_root if backend_root is not None else _backend_source_root()
+    deps_sha256 = _validation_dependencies_from_source(root)
+    dependency_files = [
+        {
+            "path": rel_path,
+            "sha256": hashlib.sha256(
+                (root / rel_path).read_text(encoding="utf-8").encode("utf-8")
+            ).hexdigest(),
+        }
+        for rel_path in VALIDATION_DEPENDENCY_FILES
+    ]
+
+    strategies: Dict[str, Dict[str, str]] = {}
+    catalog = get_available_strategies()
+    for strategy_id in sorted(catalog.keys()):
+        meta = catalog[strategy_id]
+        strat_cls = meta["class"]
+        class_key = f"{strat_cls.__module__}.{strat_cls.__qualname__}"
+        src = inspect.getsource(strat_cls)
+        source_sha256 = hashlib.sha256(src.encode("utf-8")).hexdigest()
+        code_hash = hashlib.sha256((deps_sha256 + src).encode("utf-8")).hexdigest()
+        strategies[class_key] = {
+            "strategy_id": strategy_id,
+            "code_hash": code_hash,
+            "source_sha256": source_sha256,
+        }
+
+    payload: Dict[str, Any] = {
+        "schema": CODE_HASH_MANIFEST_SCHEMA,
+        "app_version": _resolve_manifest_app_version(root),
+        "validation_dependencies_sha256": deps_sha256,
+        "dependency_files": dependency_files,
+        "strategies": dict(sorted(strategies.items())),
+    }
+    manifest_sha256 = hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+    return {
+        **payload,
+        "manifest_sha256": manifest_sha256,
+    }
+
+
+def write_code_hash_manifest(path: Path, backend_root: Optional[Path] = None) -> Dict[str, Any]:
+    """Generate and atomically write the verified strategy code-hash manifest JSON."""
+    manifest = build_code_hash_manifest(backend_root=backend_root)
+    target = Path(path).resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}"
+    tmp_path.write_text(json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp_path, target)
+    return manifest
+
+
+def load_verified_code_hash_manifest(manifest_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Load and cryptographically verify `strategy_code_manifest.json` (fails closed on tampering)."""
+    target: Optional[Path] = None
+    if manifest_path is not None:
+        candidate = Path(manifest_path)
+        if candidate.is_file():
+            target = candidate
+    else:
+        for candidate in _manifest_candidate_paths():
+            if candidate.is_file():
+                target = candidate
+                break
+
+    if target is None:
+        return None
+
+    try:
+        raw_text = target.read_text(encoding="utf-8")
+        data = json.loads(raw_text)
+    except Exception as exc:
+        raise RuntimeError(f"Failed to parse strategy code-hash manifest at {target}: {exc}") from exc
+
+    if not isinstance(data, dict):
+        raise RuntimeError(f"Invalid strategy code-hash manifest format at {target}: expected JSON object.")
+
+    if data.get("schema") != CODE_HASH_MANIFEST_SCHEMA:
+        raise RuntimeError(
+            f"Unsupported strategy code-hash manifest schema at {target}: {data.get('schema')!r}."
+        )
+
+    claimed_sha = data.get("manifest_sha256")
+    if not _is_sha256_hex(claimed_sha):
+        raise RuntimeError(f"Tampered or incomplete strategy code-hash manifest at {target}: invalid manifest_sha256.")
+
+    payload = {k: v for k, v in data.items() if k != "manifest_sha256"}
+    expected_sha = hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(str(claimed_sha).lower(), expected_sha):
+        raise RuntimeError(
+            f"Tampered strategy code-hash manifest at {target}: manifest_sha256 mismatch."
+        )
+
+    deps_sha = data.get("validation_dependencies_sha256")
+    if not _is_sha256_hex(deps_sha):
+        raise RuntimeError(f"Invalid validation_dependencies_sha256 in manifest at {target}.")
+
+    dep_files = data.get("dependency_files")
+    if not isinstance(dep_files, list) or [
+        item.get("path") if isinstance(item, dict) else None for item in dep_files
+    ] != list(VALIDATION_DEPENDENCY_FILES):
+        raise RuntimeError(f"Incomplete or mismatched dependency_files list in manifest at {target}.")
+    for item in dep_files:
+        if not isinstance(item, dict) or not _is_sha256_hex(item.get("sha256")):
+            raise RuntimeError(f"Invalid dependency file entry in manifest at {target}.")
+
+    strategies = data.get("strategies")
+    if not isinstance(strategies, dict) or not strategies:
+        raise RuntimeError(f"Missing strategies map in manifest at {target}.")
+    for cls_key, entry in strategies.items():
+        if (
+            not isinstance(cls_key, str)
+            or not isinstance(entry, dict)
+            or not _is_sha256_hex(entry.get("code_hash"))
+            or not _is_sha256_hex(entry.get("source_sha256"))
+        ):
+            raise RuntimeError(f"Invalid strategy entry {cls_key!r} in manifest at {target}.")
+
+    return data
+
+
+def clear_code_hash_caches() -> None:
+    """Clear LRU caches for strategy code-hash resolution (used by tests & reload hooks)."""
+    _validation_dependencies.cache_clear()
+    compute_strategy_code_hash.cache_clear()
+
+
 @lru_cache(maxsize=1)
 def _validation_dependencies() -> str:
-    """A strategy also changes when shared indicators, fills or validation rules change."""
-    root = Path(__file__).resolve().parents[1]
-    digest = hashlib.sha256()
-    for source in (
-        "quant_core/indicators.py", "strategy_lab/indicators.py", "data_gateway/closed_bars.py",
-        "backtest/strategies.py", "backtest/engine.py", "backtest/execution_model.py",
-        "backtest/metrics.py", "backtest/robustness.py", "backtest/validator.py", "strategy_lab/verifier.py",
-    ):
-        digest.update((root / source).read_text(encoding="utf-8").encode("utf-8"))
-    return digest.hexdigest()
+    """A strategy also changes when shared indicators, calendar, bar validation, fills or rules change."""
+    root = _backend_source_root()
+    if all((root / rel_path).is_file() for rel_path in VALIDATION_DEPENDENCY_FILES):
+        return _validation_dependencies_from_source(root)
+
+    manifest = load_verified_code_hash_manifest()
+    if manifest is None:
+        raise RuntimeError(
+            "Unable to compute validation dependencies hash: backend source files are unavailable "
+            f"and no verified {CODE_HASH_MANIFEST_FILENAME} was found."
+        )
+    return str(manifest["validation_dependencies_sha256"])
 
 
 @lru_cache(maxsize=None)
 def compute_strategy_code_hash(strat_cls: type[BaseStrategy]) -> str:
-    src = inspect.getsource(strat_cls)
-    return hashlib.sha256((_validation_dependencies() + src).encode("utf-8")).hexdigest()
+    deps_hash = _validation_dependencies()
+    try:
+        src = inspect.getsource(strat_cls)
+    except (OSError, TypeError) as exc:
+        class_key = f"{strat_cls.__module__}.{strat_cls.__qualname__}"
+        manifest = load_verified_code_hash_manifest()
+        if manifest is None:
+            raise RuntimeError(
+                f"Unable to inspect source for strategy {class_key!r} and no verified "
+                f"{CODE_HASH_MANIFEST_FILENAME} is available."
+            ) from exc
+        manifest_deps = str(manifest.get("validation_dependencies_sha256") or "")
+        if not hmac.compare_digest(manifest_deps.lower(), deps_hash.lower()):
+            raise RuntimeError(
+                f"Strategy code-hash manifest dependency digest mismatch for {class_key!r}: "
+                "manifest does not match active validation dependencies."
+            ) from exc
+        entry = (manifest.get("strategies") or {}).get(class_key)
+        if not isinstance(entry, dict) or not _is_sha256_hex(entry.get("code_hash")):
+            raise RuntimeError(
+                f"Unknown or unverified strategy class {class_key!r} in frozen runtime: "
+                f"not present in verified {CODE_HASH_MANIFEST_FILENAME}."
+            ) from exc
+        return str(entry["code_hash"])
+    return hashlib.sha256((deps_hash + src).encode("utf-8")).hexdigest()
 
 
 def compute_params_hash(params: Optional[Dict[str, Any]], timeframe: str = "1d") -> str:
-    payload = {"timeframe": str(timeframe or "1d").lower(), "params": params or {}}
+    payload = {"timeframe": normalize_strategy_timeframe(timeframe), "params": params or {}}
     return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
 
@@ -133,12 +384,13 @@ def current_validation(ver: StrategyVersion, report: Optional[StrategyValidation
         return None
     if not (
         report.strategy_id == ver.strategy_id and report.symbol == ver.target_symbol
-        and report.timeframe == ver.timeframe and report.market == ver.target_market
+        and normalize_strategy_timeframe(report.timeframe) == normalize_strategy_timeframe(ver.timeframe)
+        and report.market == ver.target_market
         and _parse_json(report.frozen_thresholds_json, None) == thresholds
         and inputs.get("code_hash") == ver.code_hash == compute_strategy_code_hash(meta["class"])
         and inputs.get("params_hash") == ver.params_hash == compute_params_hash(params, ver.timeframe)
         and inputs.get("symbol") == report.symbol
-        and isinstance(inputs.get("bars_sha256"), str) and len(inputs["bars_sha256"]) == 64
+        and _is_sha256_hex(inputs.get("bars_sha256"))
         and isinstance(inputs.get("execution"), dict)
         and {"stop_loss_pct", "take_profit_pct", "cooldown_bars", "initial_capital",
              "commission_per_trade", "slippage_pct"} <= inputs["execution"].keys()
@@ -370,7 +622,7 @@ def get_or_create_strategy_version(
     meta = catalog[strategy_id]
     strat_cls = meta["class"]
     merged_params = {**(meta.get("default_params") or {}), **(params or {})}
-    tf = str(timeframe or "1d").strip().lower()
+    tf = normalize_strategy_timeframe(timeframe)
     code_h = compute_strategy_code_hash(strat_cls)
     params_h = compute_params_hash(merged_params, timeframe=tf)
 

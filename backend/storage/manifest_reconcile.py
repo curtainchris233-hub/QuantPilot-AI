@@ -105,7 +105,7 @@ def reconcile_snapshots(store: Optional[Any] = None) -> Dict[str, Any]:
             if not files:
                 continue
             try:
-                rows = store._duckdb_select(files, columns=["dataset_version", "date"])
+                rows = store._polars_select(files, columns=["dataset_version", "date"])
             except Exception:  # pragma: no cover - unreadable partition reported as skipped
                 continue
             versions = sorted({str(r.get("dataset_version") or "") for r in rows if r.get("dataset_version")})
@@ -267,7 +267,7 @@ def register_orphan_live_partitions(
             if not files:
                 skipped.append({"partition": item["partition"], "reason": "PARTITION_FILES_MISSING"})
                 continue
-            rows = store._duckdb_select(files)
+            rows = store._polars_select(files)
             if not rows:
                 skipped.append({"partition": item["partition"], "reason": "EMPTY_PARTITION"})
                 continue

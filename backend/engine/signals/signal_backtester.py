@@ -9,7 +9,7 @@ Execution realism:
 - Charges the SAME round-trip fees and slippage as the backtest engine
   (`backtest.execution_model`): CN ~0.27%, US ~0.14%, HK ~0.68%, CRYPTO ~0.32%,
   never a flat 10 bps that understates HK by ~6.8x.
-- Computes forward `1D / 5D / 10D / 20D` hit rates, average & median returns,
+- Computes forward `1D / 3D / 5D / 10D / 20D` hit rates, average & median returns,
   profit factor, Maximum Favorable Excursion (MFE), Maximum Adverse Excursion (MAE),
   and a plain-language Chinese verdict ("有正期望优势 / 样本不足 / 暂不建议单独使用").
 """
@@ -30,7 +30,7 @@ from services.sample_policy import (
     sample_is_sufficient,
 )
 
-DEFAULT_HORIZONS: Tuple[int, ...] = (1, 5, 10, 20)
+DEFAULT_HORIZONS: Tuple[int, ...] = (1, 3, 5, 10, 20)
 #: Fallback only for callers that pass an explicit cost or an unknown symbol.
 #: Real runs use backtest.execution_model.round_trip_cost_ratio(symbol) so the
 #: signal verifier charges the same fees/slippage as the backtest engine.

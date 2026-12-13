@@ -71,7 +71,7 @@ def test_t4_01_us_equity_research_to_order_lifecycle(client, e2e_helpers):
     assert plan["stop_loss"] < plan["entry_price"] < plan["target_1"] < plan["target_2"]
     assert plan["risk_reward_ratio"] >= 2.0
 
-    # 7. Confirm simulated order twice with identical idempotency key
+    # 7. Legacy confirm-order endpoint is permanently retired (HTTP 410 Gone, zero ledger writes)
     shares = int(plan["suggested_shares"])
     entry = float(plan["entry_price"])
     order_payload = {
@@ -81,30 +81,23 @@ def test_t4_01_us_equity_research_to_order_lifecycle(client, e2e_helpers):
         "price": entry,
         "idempotency_key": "t4-01-nvda-order-001",
     }
+    pf_before = client.get("/api/signals/portfolio").json()
     o1 = client.post("/api/signals/confirm-order", json=order_payload)
-    assert o1.status_code == 200
-    o1_data = o1.json()
-    assert o1_data["status"] == "FILLED"
-    assert o1_data["duplicate"] is False
-    assert o1_data["cash_after"] < o1_data["cash_before"]
+    assert o1.status_code == 410
+    assert o1.json()["detail"]["code"] == "ENDPOINT_RETIRED"
 
     o2 = client.post("/api/signals/confirm-order", json=order_payload)
-    assert o2.status_code == 200
-    o2_data = o2.json()
-    assert o2_data["duplicate"] is True
-    assert o2_data["order_id"] == o1_data["order_id"]
-    assert o2_data["cash_after"] == pytest.approx(o1_data["cash_after"], abs=0.01)
+    assert o2.status_code == 410
+    assert o2.json()["detail"]["code"] == "ENDPOINT_RETIRED"
 
-    # 8. Verify portfolio reflects exact holding & cash deduction
+    # 8. Verify portfolio remains untouched (no legacy bypass fill written)
     pf_res = client.get("/api/signals/portfolio")
     assert pf_res.status_code == 200
     pf = pf_res.json()
     assert pf["account_available"] is True
-    assert pf["cash"] == pytest.approx(o1_data["cash_after"], abs=0.05)
-    nvda_hold = next((h for h in pf["holdings"] if h["symbol"] == "NVDA"), None)
-    assert nvda_hold is not None
-    assert nvda_hold["shares"] == shares
-    assert any(o["order_id"] == o1_data["order_id"] for o in pf["recent_orders"])
+    assert pf["cash"] == pytest.approx(pf_before["cash"], abs=0.01)
+    assert not any(h["symbol"] == "NVDA" for h in pf["holdings"])
+    assert len(pf["recent_orders"]) == len(pf_before["recent_orders"])
 
 
 def test_t4_02_multi_market_cross_border_portfolio_research(client):

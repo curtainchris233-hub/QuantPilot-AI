@@ -98,6 +98,12 @@ def _clean_env() -> Dict[str, str]:
     return out
 
 
+def _build_probe_command() -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--probe-backtest-runtime"]
+    return [*_PROBE_ARGS, _PROBE_CODE]
+
+
 def _probe_uncached() -> Dict[str, Any]:
     checked_at = datetime.now(timezone.utc).isoformat()
     base: Dict[str, Any] = {
@@ -111,7 +117,7 @@ def _probe_uncached() -> Dict[str, Any]:
     }
     try:
         proc = subprocess.run(
-            [*_PROBE_ARGS, _PROBE_CODE],
+            _build_probe_command(),
             cwd=tempfile.gettempdir(),
             env=_clean_env(),
             capture_output=True,

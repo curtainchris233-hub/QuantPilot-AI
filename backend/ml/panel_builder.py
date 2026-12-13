@@ -15,7 +15,8 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-import ta
+
+from quant_core import indicators as QI
 
 STOCK_FEATURE_COLS: List[str] = [
     "ret_1d",
@@ -115,26 +116,24 @@ def compute_single_symbol_features(df_sym: pd.DataFrame) -> pd.DataFrame:
     out["macd_hist_pct"] = hist / close.replace(0.0, np.nan)
 
     if n >= 20:
-        bb = ta.volatility.BollingerBands(close=close, window=20, window_dev=2)
-        bb_high = bb.bollinger_hband()
-        bb_low = bb.bollinger_lband()
+        bb = QI.bollinger_bands(close, length=20, mult=2.0)
+        bb_high = bb["upper"]
+        bb_low = bb["lower"]
         span = (bb_high - bb_low).replace(0.0, np.nan)
-        out["bb_width_pct"] = bb.bollinger_wband() / 100.0
+        out["bb_width_pct"] = bb["width"]
         out["bb_pos"] = ((close - bb_low) / span).clip(0.0, 1.0)
     else:
         out["bb_width_pct"] = 0.0
         out["bb_pos"] = 0.5
 
     if n >= 28:
-        adx_s = ta.trend.ADXIndicator(high=high, low=low, close=close, window=14).adx()
+        adx_s = QI.adx(out, length=14)["adx"]
         out["adx_14_norm"] = (adx_s / 100.0).clip(0.0, 1.0)
     else:
         out["adx_14_norm"] = 0.2
 
     if n >= 16:
-        stoch_s = ta.momentum.StochasticOscillator(
-            high=high, low=low, close=close, window=14, smooth_window=3
-        ).stoch()
+        stoch_s = QI.stochastic_k(out, length=14)
         out["stoch_k_norm"] = ((stoch_s - 50.0) / 50.0).clip(-1.0, 1.0)
     else:
         out["stoch_k_norm"] = 0.0
@@ -149,7 +148,7 @@ def compute_single_symbol_features(df_sym: pd.DataFrame) -> pd.DataFrame:
     out["vol_ratio_5_20"] = np.where(vol_20 > 0, (vol_5 / vol_20.replace(0.0, np.nan)).clip(0.1, 6.0), 1.0)
 
     if n >= 21 and float(vol.sum()) > 0:
-        obv = ta.volume.OnBalanceVolumeIndicator(close=close, volume=vol).on_balance_volume()
+        obv = QI.obv(out)
         vol_sum20 = vol.rolling(20, min_periods=5).sum().replace(0.0, np.nan)
         out["obv_slope_20d"] = ((obv - obv.shift(20)) / vol_sum20).clip(-1.0, 1.0)
     else:

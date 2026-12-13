@@ -10,6 +10,7 @@ import pandas as pd
 from backtest.execution_model import (
     ExecutionDiagnosticsTracker,
     compute_leg_execution,
+    next_open_entry,
     is_bar_suspended,
     is_limit_locked,
     resolve_intrabar_stop_and_target,
@@ -20,6 +21,7 @@ from backtest.gate import BacktestGate
 from quant_core.quality import validate_bars
 from backtest.metrics import BacktestMetricsCalculator
 from backtest.strategies import BaseStrategy, get_available_strategies
+from quant_core.markets import normalize_interval_token
 from strategy_lab.indicators import (
     normalize_market_code,
     periods_per_year_for,
@@ -115,11 +117,8 @@ def prepare_backtest_frame(
         now_utc=closed_bars_now_utc,
     )
     mkt_code = normalize_market_code(symbol)
-    iv_low = str(interval or "1d").strip().lower()
-    if iv_low in ("4h", "240m"):
-        periods_per_year = max(12, periods_per_year_for(mkt_code, "60m") // 4)
-    else:
-        periods_per_year = periods_per_year_for(mkt_code, interval)
+    norm_iv = normalize_interval_token(interval)
+    periods_per_year = periods_per_year_for(mkt_code, norm_iv)
 
     pre_bars = list(warmup_bars or [])
     combined_bars = pre_bars + eval_bars
@@ -228,6 +227,9 @@ class BacktestEngine:
         _prevalidated_gate: Optional[Any] = None,
         engine_mode: str = "accelerated",
         closed_bars_now_utc: Optional[datetime] = None,
+        holding_horizon_bars: Optional[int] = None,
+        allow_short: bool = False,
+        short_borrow_annual_rate: float = 0.02,
     ) -> Dict[str, Any]:
         eval_bars = (
             _prepared_slice["eval_bars"]
@@ -352,14 +354,30 @@ class BacktestEngine:
         cooldown_n = max(0, int(cooldown_bars or 0))
         partial_ratio = min(0.8, max(0.1, float(partial_tp_ratio or 0.5)))
         use_next_open = str(fill_mode or "next_open").lower() != "same_close"
+        horizon_n: Optional[int] = max(1, int(holding_horizon_bars)) if holding_horizon_bars is not None else None
+        short_enabled = bool(allow_short)
+        borrow_annual = max(0.0, float(short_borrow_annual_rate if short_borrow_annual_rate is not None else 0.02))
+        position_mode = "LONG_SHORT" if short_enabled else "LONG_ONLY"
+        short_research_note_zh = (
+            f"已启用多空双向回测（LONG_SHORT，显式 OPEN_LONG/CLOSE_LONG/OPEN_SHORT/CLOSE_SHORT 四态语义，假设年化融券费率 {borrow_annual * 100:.1f}%；实盘做空仍取决于券商真实可借券源与维持保证金）。"
+            if short_enabled
+            else "当前为纯多头回测模式（LONG_ONLY）：缺少真实融券/借券费率与保证金强平数据，所有空头/看空信号仅作平多或研究参考，不计入做空收益。"
+        )
+        long_open_action = "OPEN_LONG" if short_enabled else "BUY"
+        long_close_action = "CLOSE_LONG" if short_enabled else "SELL"
+        long_partial_action = "CLOSE_LONG_PARTIAL" if short_enabled else "SELL_PARTIAL"
 
         cash = float(initial_capital)
         shares = 0.0
+        position_side = "FLAT"  # FLAT | LONG | SHORT
         entry_price = 0.0
         entry_fee_remaining = 0.0
+        short_borrow_accrued = 0.0
         entry_date: Optional[str] = None
         entry_day_key: Optional[str] = None
+        entry_bar_idx: Optional[int] = None
         peak_since_entry = 0.0
+        trough_since_entry = 0.0
         partial_taken = False
         breakeven_stop_active = False
         cooldown_left = 0
@@ -368,6 +386,7 @@ class BacktestEngine:
 
         # Pending signal from bar `i - 1` close awaiting execution at bar `i` open
         pending_signal: int = 0
+        pending_exit_reason: str = "SIGNAL_EXIT"
 
         trades: List[Dict[str, Any]] = []
         equity_series: List[Dict[str, Any]] = []
@@ -447,7 +466,7 @@ class BacktestEngine:
             # Phase A (Bar Open): Execute pending signal from bar `i - 1` close
             # -----------------------------------------------------------------
             if use_next_open and pending_signal != 0 and not suspended:
-                if pending_signal == -1 and shares > 0:
+                if pending_signal == -1 and shares > 0 and position_side == "LONG":
                     can_sell_today = (not spec.t_plus_one) or (entry_day_key != cur_day_key)
                     sell_locked = is_limit_locked(bar_for_limit, prev_close, spec, "SELL") if has_price_limit else False
                     if can_sell_today and not sell_locked:
@@ -475,16 +494,19 @@ class BacktestEngine:
                             pnl = leg["notional"] - (filled_qty * entry_price) - alloc_entry_fee - leg["fee"]
                             pnl_pct = (pnl / max(filled_qty * entry_price, 1e-9)) * 100.0
                             cash += leg["notional"] - leg["fee"]
+                            exit_rsn = pending_exit_reason or "SIGNAL_EXIT"
+                            bars_held_val = int(i - entry_bar_idx) if entry_bar_idx is not None else None
                             trades.append(
                                 {
                                     "symbol": symbol,
                                     "round_trip_id": active_rt_id,
-                                    "action": "SELL_PARTIAL" if rem_qty > 0.0 else "SELL",
-                                    "side": "BUY_SELL",
-                                    "exit_reason": "SIGNAL_EXIT",
+                                    "action": long_partial_action if rem_qty > 0.0 else long_close_action,
+                                    "side": "LONG" if short_enabled else "BUY_SELL",
+                                    "exit_reason": exit_rsn,
                                     "date": cur_label,
                                     "entry_date": entry_date,
                                     "exit_date": cur_label,
+                                    "bars_held": bars_held_val,
                                     "entry_price": round(entry_price, 4),
                                     "exit_price": round(leg["fill_price"], 4),
                                     "price": round(leg["fill_price"], 4),
@@ -504,33 +526,216 @@ class BacktestEngine:
                                 pending_signal = -1
                             else:
                                 shares = 0.0
+                                position_side = "FLAT"
                                 entry_price = 0.0
                                 entry_fee_remaining = 0.0
                                 entry_date = None
                                 entry_day_key = None
+                                entry_bar_idx = None
                                 peak_since_entry = 0.0
+                                trough_since_entry = 0.0
                                 partial_taken = False
                                 breakeven_stop_active = False
                                 active_rt_id = None
                                 cooldown_left = cooldown_n
                                 pending_signal = 0
+                                pending_exit_reason = "SIGNAL_EXIT"
+
+                                # In explicit LONG_SHORT mode, a bearish SIGNAL_EXIT flips FLAT -> OPEN_SHORT
+                                if short_enabled and exit_rsn == "SIGNAL_EXIT" and cooldown_left == 0 and cash > 0:
+                                    short_locked = (
+                                        is_limit_locked(bar_for_limit, prev_close, spec, "SELL")
+                                        if has_price_limit
+                                        else False
+                                    )
+                                    if not short_locked:
+                                        est_s = max(slippage_pct, spec.base_slippage_pct) if realistic_costs else slippage_pct
+                                        raw_sq = round_buy_quantity(cash * 0.95 / max(open_p * (1.0 + est_s), 1e-9), spec)
+                                        if raw_sq > 0:
+                                            s_leg = compute_leg_execution(
+                                                side="SELL",
+                                                desired_qty=raw_sq,
+                                                raw_exec_price=open_p,
+                                                bar_volume=vol_p,
+                                                spec=spec,
+                                                realistic_costs=realistic_costs,
+                                                custom_commission=commission_per_trade * cost_multiplier,
+                                                custom_slippage_pct=slippage_pct * cost_multiplier,
+                                            )
+                                            exec_diag.record_leg("SELL", s_leg)
+                                            if s_leg["qty"] > 0 and s_leg["notional"] >= spec.min_notional:
+                                                round_trip_seq += 1
+                                                active_rt_id = round_trip_seq
+                                                cash += s_leg["notional"] - s_leg["fee"]
+                                                shares = float(s_leg["qty"])
+                                                position_side = "SHORT"
+                                                entry_price = float(s_leg["fill_price"])
+                                                entry_fee_remaining = float(s_leg["fee"])
+                                                short_borrow_accrued = 0.0
+                                                entry_date = cur_label
+                                                entry_day_key = cur_day_key
+                                                entry_bar_idx = i
+                                                peak_since_entry = entry_price
+                                                trough_since_entry = entry_price
+                                                partial_taken = False
+                                                breakeven_stop_active = False
+                                                trades.append(
+                                                    {
+                                                        "symbol": symbol,
+                                                        "round_trip_id": active_rt_id,
+                                                        "action": "OPEN_SHORT",
+                                                        "side": "SHORT",
+                                                        "date": cur_label,
+                                                        "price": round(entry_price, 4),
+                                                        "shares": round(shares, 6) if is_crypto else int(round(shares)),
+                                                        "amount": round(s_leg["notional"], 2),
+                                                        "commission": round(s_leg["fee"], 2),
+                                                        "slippage": round(s_leg["slippage_cost"], 2),
+                                                        "cash_after": round(cash, 2),
+                                                        "pnl": None,
+                                                        "pnl_pct": None,
+                                                    }
+                                                )
                         else:
                             blocked_fills_count += 1
                     else:
                         blocked_fills_count += 1
 
-                elif pending_signal == 1 and shares == 0 and cash > 0 and cooldown_left == 0:
-                    buy_locked = is_limit_locked(bar_for_limit, prev_close, spec, "BUY") if has_price_limit else False
-                    if not buy_locked:
-                        est_slip = max(slippage_pct, spec.base_slippage_pct) if realistic_costs else slippage_pct
-                        est_price = open_p * (1.0 + est_slip)
-                        target_alloc = cash * 0.95
-                        raw_qty = target_alloc / max(est_price, 1e-9)
-                        buy_qty = round_buy_quantity(raw_qty, spec)
-                        if buy_qty > 0:
-                            leg = compute_leg_execution(
-                                side="BUY",
-                                desired_qty=buy_qty,
+                elif short_enabled and pending_signal == 1 and shares > 0 and position_side == "SHORT":
+                    cover_locked = is_limit_locked(bar_for_limit, prev_close, spec, "BUY") if has_price_limit else False
+                    if not cover_locked:
+                        leg = compute_leg_execution(
+                            side="BUY",
+                            desired_qty=shares,
+                            raw_exec_price=open_p,
+                            bar_volume=vol_p,
+                            spec=spec,
+                            realistic_costs=realistic_costs,
+                            custom_commission=commission_per_trade * cost_multiplier,
+                            custom_slippage_pct=slippage_pct * cost_multiplier,
+                        )
+                        exec_diag.record_leg("BUY", leg)
+                        if leg["qty"] > 0:
+                            filled_qty = float(leg["qty"])
+                            rem_qty = max(0.0, shares - filled_qty)
+                            if rem_qty < (1e-8 if is_crypto else 0.5):
+                                rem_qty = 0.0
+                            frac = filled_qty / max(shares, 1e-12)
+                            alloc_entry_fee = entry_fee_remaining * frac if rem_qty > 0.0 else entry_fee_remaining
+                            alloc_borrow_fee = short_borrow_accrued * frac if rem_qty > 0.0 else short_borrow_accrued
+                            pnl = (filled_qty * entry_price) - leg["notional"] - alloc_entry_fee - leg["fee"] - alloc_borrow_fee
+                            pnl_pct = (pnl / max(filled_qty * entry_price, 1e-9)) * 100.0
+                            cash -= leg["notional"] + leg["fee"]
+                            exit_rsn = pending_exit_reason or "SIGNAL_EXIT"
+                            bars_held_val = int(i - entry_bar_idx) if entry_bar_idx is not None else None
+                            trades.append(
+                                {
+                                    "symbol": symbol,
+                                    "round_trip_id": active_rt_id,
+                                    "action": "CLOSE_SHORT_PARTIAL" if rem_qty > 0.0 else "CLOSE_SHORT",
+                                    "side": "SHORT",
+                                    "exit_reason": exit_rsn,
+                                    "date": cur_label,
+                                    "entry_date": entry_date,
+                                    "exit_date": cur_label,
+                                    "bars_held": bars_held_val,
+                                    "entry_price": round(entry_price, 4),
+                                    "exit_price": round(leg["fill_price"], 4),
+                                    "price": round(leg["fill_price"], 4),
+                                    "shares": round(filled_qty, 6) if is_crypto else int(round(filled_qty)),
+                                    "amount": round(leg["notional"], 2),
+                                    "pnl": round(pnl, 2),
+                                    "pnl_pct": round(pnl_pct, 2),
+                                    "commission": round(leg["fee"] + alloc_borrow_fee, 2),
+                                    "execution_fee": round(leg["fee"], 2),
+                                    "borrow_fee": round(alloc_borrow_fee, 2),
+                                    "slippage": round(leg["slippage_cost"], 2),
+                                    "cash_after": round(cash, 2),
+                                    "partial_fill": bool(rem_qty > 0.0 or leg.get("partial_fill", False)),
+                                }
+                            )
+                            if rem_qty > 0.0:
+                                shares = round(rem_qty, 8) if is_crypto else float(int(round(rem_qty)))
+                                entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
+                                short_borrow_accrued = max(0.0, short_borrow_accrued - alloc_borrow_fee)
+                                pending_signal = 1
+                            else:
+                                shares = 0.0
+                                position_side = "FLAT"
+                                entry_price = 0.0
+                                entry_fee_remaining = 0.0
+                                short_borrow_accrued = 0.0
+                                entry_date = None
+                                entry_day_key = None
+                                entry_bar_idx = None
+                                peak_since_entry = 0.0
+                                trough_since_entry = 0.0
+                                partial_taken = False
+                                breakeven_stop_active = False
+                                active_rt_id = None
+                                cooldown_left = cooldown_n
+                                pending_signal = 0
+                                pending_exit_reason = "SIGNAL_EXIT"
+
+                                # Flip FLAT -> OPEN_LONG when closed by bullish SIGNAL_EXIT
+                                if exit_rsn == "SIGNAL_EXIT" and cooldown_left == 0 and cash > 0:
+                                    b_leg = next_open_entry(
+                                        cash=cash, price=open_p, volume=vol_p, spec=spec,
+                                        realistic_costs=realistic_costs, commission=commission_per_trade,
+                                        slippage_pct=slippage_pct, cost_multiplier=cost_multiplier,
+                                    )
+                                    if b_leg is not None:
+                                        exec_diag.record_leg("BUY", b_leg)
+                                        if (
+                                            b_leg["qty"] > 0
+                                            and b_leg["notional"] >= spec.min_notional
+                                            and cash >= (b_leg["notional"] + b_leg["fee"])
+                                        ):
+                                            round_trip_seq += 1
+                                            active_rt_id = round_trip_seq
+                                            cash -= b_leg["notional"] + b_leg["fee"]
+                                            shares = float(b_leg["qty"])
+                                            position_side = "LONG"
+                                            entry_price = float(b_leg["fill_price"])
+                                            entry_fee_remaining = float(b_leg["fee"])
+                                            entry_date = cur_label
+                                            entry_day_key = cur_day_key
+                                            entry_bar_idx = i
+                                            peak_since_entry = entry_price
+                                            trough_since_entry = entry_price
+                                            partial_taken = False
+                                            breakeven_stop_active = False
+                                            trades.append(
+                                                {
+                                                    "symbol": symbol,
+                                                    "round_trip_id": active_rt_id,
+                                                    "action": long_open_action,
+                                                    "side": "LONG",
+                                                    "date": cur_label,
+                                                    "price": round(entry_price, 4),
+                                                    "shares": round(shares, 6) if is_crypto else int(round(shares)),
+                                                    "amount": round(b_leg["notional"], 2),
+                                                    "commission": round(b_leg["fee"], 2),
+                                                    "slippage": round(b_leg["slippage_cost"], 2),
+                                                    "cash_after": round(cash, 2),
+                                                    "pnl": None,
+                                                    "pnl_pct": None,
+                                                }
+                                            )
+                        else:
+                            blocked_fills_count += 1
+                    else:
+                        blocked_fills_count += 1
+
+                elif short_enabled and pending_signal == -1 and shares == 0 and position_side == "FLAT" and cash > 0 and cooldown_left == 0:
+                    short_locked = is_limit_locked(bar_for_limit, prev_close, spec, "SELL") if has_price_limit else False
+                    if not short_locked:
+                        est_s = max(slippage_pct, spec.base_slippage_pct) if realistic_costs else slippage_pct
+                        raw_sq = round_buy_quantity(cash * 0.95 / max(open_p * (1.0 + est_s), 1e-9), spec)
+                        if raw_sq > 0:
+                            s_leg = compute_leg_execution(
+                                side="SELL",
+                                desired_qty=raw_sq,
                                 raw_exec_price=open_p,
                                 bar_volume=vol_p,
                                 spec=spec,
@@ -538,20 +743,56 @@ class BacktestEngine:
                                 custom_commission=commission_per_trade * cost_multiplier,
                                 custom_slippage_pct=slippage_pct * cost_multiplier,
                             )
-                            # Re-check cash sufficiency with exact slippage + fee
-                            if leg["qty"] > 0 and (leg["notional"] + leg["fee"]) > cash:
-                                scale = (cash * 0.98) / max(leg["notional"] + leg["fee"], 1e-9)
-                                buy_qty = round_buy_quantity(leg["qty"] * scale, spec)
-                                leg = compute_leg_execution(
-                                    side="BUY",
-                                    desired_qty=buy_qty,
-                                    raw_exec_price=open_p,
-                                    bar_volume=vol_p,
-                                    spec=spec,
-                                    realistic_costs=realistic_costs,
-                                    custom_commission=commission_per_trade * cost_multiplier,
-                                    custom_slippage_pct=slippage_pct * cost_multiplier,
+                            exec_diag.record_leg("SELL", s_leg)
+                            if s_leg["qty"] > 0 and s_leg["notional"] >= spec.min_notional:
+                                round_trip_seq += 1
+                                active_rt_id = round_trip_seq
+                                cash += s_leg["notional"] - s_leg["fee"]
+                                shares = float(s_leg["qty"])
+                                position_side = "SHORT"
+                                entry_price = float(s_leg["fill_price"])
+                                entry_fee_remaining = float(s_leg["fee"])
+                                short_borrow_accrued = 0.0
+                                entry_date = cur_label
+                                entry_day_key = cur_day_key
+                                entry_bar_idx = i
+                                peak_since_entry = entry_price
+                                trough_since_entry = entry_price
+                                partial_taken = False
+                                breakeven_stop_active = False
+                                trades.append(
+                                    {
+                                        "symbol": symbol,
+                                        "round_trip_id": active_rt_id,
+                                        "action": "OPEN_SHORT",
+                                        "side": "SHORT",
+                                        "date": cur_label,
+                                        "price": round(entry_price, 4),
+                                        "shares": round(shares, 6) if is_crypto else int(round(shares)),
+                                        "amount": round(s_leg["notional"], 2),
+                                        "commission": round(s_leg["fee"], 2),
+                                        "slippage": round(s_leg["slippage_cost"], 2),
+                                        "cash_after": round(cash, 2),
+                                        "pnl": None,
+                                        "pnl_pct": None,
+                                    }
                                 )
+                        pending_signal = 0
+                        pending_exit_reason = "SIGNAL_EXIT"
+                    else:
+                        blocked_fills_count += 1
+                        pending_signal = 0
+                        pending_exit_reason = "SIGNAL_EXIT"
+
+                elif pending_signal == 1 and shares == 0 and position_side == "FLAT" and cash > 0 and cooldown_left == 0:
+                    buy_locked = is_limit_locked(bar_for_limit, prev_close, spec, "BUY") if has_price_limit else False
+                    if not buy_locked:
+                        leg = next_open_entry(
+                            cash=cash, price=open_p, volume=vol_p, spec=spec,
+                            realistic_costs=realistic_costs, commission=commission_per_trade,
+                            slippage_pct=slippage_pct, cost_multiplier=cost_multiplier,
+                        )
+                        if leg is not None:
                             exec_diag.record_leg("BUY", leg)
                             if (
                                 leg["qty"] > 0
@@ -562,38 +803,45 @@ class BacktestEngine:
                                 active_rt_id = round_trip_seq
                                 cash -= leg["notional"] + leg["fee"]
                                 shares = float(leg["qty"])
+                                position_side = "LONG"
                                 entry_price = float(leg["fill_price"])
                                 entry_fee_remaining = float(leg["fee"])
                                 entry_date = cur_label
                                 entry_day_key = cur_day_key
+                                entry_bar_idx = i
                                 peak_since_entry = entry_price
+                                trough_since_entry = entry_price
                                 partial_taken = False
                                 breakeven_stop_active = False
-                                trades.append(
-                                    {
-                                        "symbol": symbol,
-                                        "round_trip_id": active_rt_id,
-                                        "action": "BUY",
-                                        "date": cur_label,
-                                        "price": round(entry_price, 4),
-                                        "shares": round(shares, 6) if is_crypto else int(round(shares)),
-                                        "amount": round(leg["notional"], 2),
-                                        "commission": round(leg["fee"], 2),
-                                        "slippage": round(leg["slippage_cost"], 2),
-                                        "cash_after": round(cash, 2),
-                                        "pnl": None,
-                                        "pnl_pct": None,
-                                    }
-                                )
+                                trade_rec: Dict[str, Any] = {
+                                    "symbol": symbol,
+                                    "round_trip_id": active_rt_id,
+                                    "action": long_open_action,
+                                    "date": cur_label,
+                                    "price": round(entry_price, 4),
+                                    "shares": round(shares, 6) if is_crypto else int(round(shares)),
+                                    "amount": round(leg["notional"], 2),
+                                    "commission": round(leg["fee"], 2),
+                                    "slippage": round(leg["slippage_cost"], 2),
+                                    "cash_after": round(cash, 2),
+                                    "pnl": None,
+                                    "pnl_pct": None,
+                                }
+                                if short_enabled:
+                                    trade_rec["side"] = "LONG"
+                                trades.append(trade_rec)
                         pending_signal = 0
+                        pending_exit_reason = "SIGNAL_EXIT"
                     else:
                         blocked_fills_count += 1
                         pending_signal = 0  # Do not chase stale breakout days later if limit-up locked
+                        pending_exit_reason = "SIGNAL_EXIT"
 
             elif use_next_open and pending_signal != 0 and suspended:
                 blocked_fills_count += 1
-                if pending_signal == 1:
+                if (pending_signal == 1 and position_side == "FLAT") or (pending_signal == -1 and position_side == "FLAT"):
                     pending_signal = 0
+                    pending_exit_reason = "SIGNAL_EXIT"
 
             # -----------------------------------------------------------------
             # Phase B (Intrabar): Stop-first risk checks on held positions
@@ -601,6 +849,7 @@ class BacktestEngine:
             # -----------------------------------------------------------------
             can_exit_this_bar = (
                 shares > 0
+                and position_side == "LONG"
                 and not suspended
                 and ((not spec.t_plus_one) or (entry_day_key != cur_day_key))
             )
@@ -674,12 +923,13 @@ class BacktestEngine:
                             {
                                 "symbol": symbol,
                                 "round_trip_id": active_rt_id,
-                                "action": "SELL_PARTIAL" if rem_qty > 0.0 else "SELL",
-                                "side": "BUY_SELL",
+                                "action": long_partial_action if rem_qty > 0.0 else long_close_action,
+                                "side": "LONG" if short_enabled else "BUY_SELL",
                                 "exit_reason": active_stop_reason,
                                 "date": cur_label,
                                 "entry_date": entry_date,
                                 "exit_date": cur_label,
+                                "bars_held": int(i - entry_bar_idx) if entry_bar_idx is not None else None,
                                 "entry_price": round(entry_price, 4),
                                 "exit_price": round(leg["fill_price"], 4),
                                 "price": round(leg["fill_price"], 4),
@@ -699,16 +949,20 @@ class BacktestEngine:
                             pending_signal = -1
                         else:
                             shares = 0.0
+                            position_side = "FLAT"
                             entry_price = 0.0
                             entry_fee_remaining = 0.0
                             entry_date = None
                             entry_day_key = None
+                            entry_bar_idx = None
                             peak_since_entry = 0.0
+                            trough_since_entry = 0.0
                             partial_taken = False
                             breakeven_stop_active = False
                             active_rt_id = None
                             cooldown_left = cooldown_n
                             pending_signal = 0
+                            pending_exit_reason = "SIGNAL_EXIT"
                 else:
                     # Partial T1 check (only if stop was NOT touched on this bar)
                     if t1_eligible and t1_px is not None and high_p >= t1_px:
@@ -747,12 +1001,13 @@ class BacktestEngine:
                                     {
                                         "symbol": symbol,
                                         "round_trip_id": active_rt_id,
-                                        "action": "SELL_PARTIAL",
-                                        "side": "BUY_SELL",
+                                        "action": long_partial_action,
+                                        "side": "LONG" if short_enabled else "BUY_SELL",
                                         "exit_reason": "PARTIAL_TP_T1",
                                         "date": cur_label,
                                         "entry_date": entry_date,
                                         "exit_date": cur_label,
+                                        "bars_held": int(i - entry_bar_idx) if entry_bar_idx is not None else None,
                                         "entry_price": round(entry_price, 4),
                                         "exit_price": round(leg["fill_price"], 4),
                                         "price": round(leg["fill_price"], 4),
@@ -797,12 +1052,13 @@ class BacktestEngine:
                                 {
                                     "symbol": symbol,
                                     "round_trip_id": active_rt_id,
-                                    "action": "SELL_PARTIAL" if rem_qty > 0.0 else "SELL",
-                                    "side": "BUY_SELL",
+                                    "action": long_partial_action if rem_qty > 0.0 else long_close_action,
+                                    "side": "LONG" if short_enabled else "BUY_SELL",
                                     "exit_reason": "TAKE_PROFIT",
                                     "date": cur_label,
                                     "entry_date": entry_date,
                                     "exit_date": cur_label,
+                                    "bars_held": int(i - entry_bar_idx) if entry_bar_idx is not None else None,
                                     "entry_price": round(entry_price, 4),
                                     "exit_price": round(leg["fill_price"], 4),
                                     "price": round(leg["fill_price"], 4),
@@ -822,30 +1078,166 @@ class BacktestEngine:
                                 pending_signal = -1
                             else:
                                 shares = 0.0
+                                position_side = "FLAT"
                                 entry_price = 0.0
                                 entry_fee_remaining = 0.0
                                 entry_date = None
                                 entry_day_key = None
+                                entry_bar_idx = None
                                 peak_since_entry = 0.0
+                                trough_since_entry = 0.0
                                 partial_taken = False
                                 breakeven_stop_active = False
                                 active_rt_id = None
                                 cooldown_left = cooldown_n
                                 pending_signal = 0
+                                pending_exit_reason = "SIGNAL_EXIT"
 
-            # Update trailing peak at end of bar `i` for bar `i + 1`
+            # Phase B-Short (Intrabar): Conservative stop-first risk checks for SHORT positions
+            can_exit_short_bar = short_enabled and shares > 0 and position_side == "SHORT" and not suspended
+            short_cover_locked = (
+                is_limit_locked(bar_for_limit, prev_close, spec, "BUY")
+                if (can_exit_short_bar and has_price_limit)
+                else False
+            )
+            if can_exit_short_bar and not short_cover_locked:
+                s_stop_candidates: List[tuple[float, str]] = []
+                if stop_loss_pct:
+                    s_stop_candidates.append((entry_price * (1.0 + float(stop_loss_pct)), "STOP_LOSS"))
+                if breakeven_stop_active:
+                    s_stop_candidates.append((entry_price, "BREAKEVEN_STOP"))
+                if trailing_stop_pct and trough_since_entry > 0:
+                    s_stop_candidates.append((trough_since_entry * (1.0 + float(trailing_stop_pct)), "TRAILING_STOP"))
+
+                s_active_stop_px: Optional[float] = None
+                s_active_stop_reason: Optional[str] = None
+                if s_stop_candidates:
+                    # Lowest stop above price is the tightest protective stop for SHORT
+                    s_active_stop_px, s_active_stop_reason = min(s_stop_candidates, key=lambda x: x[0])
+
+                s_tp_px: Optional[float] = (
+                    entry_price * max(0.01, 1.0 - float(take_profit_pct)) if take_profit_pct else None
+                )
+                s_res = resolve_intrabar_stop_and_target(
+                    open_price=open_p,
+                    high_price=high_p,
+                    low_price=low_p,
+                    stop_price=s_active_stop_px,
+                    target_price=s_tp_px,
+                    partial_target_price=None,
+                    side="SHORT",
+                )
+                exec_diag.record_intrabar_resolution(s_res)
+                if s_res["outcome"] in ("STOP_FIRST", "TARGET_HIT") and s_res["raw_fill_price"] is not None:
+                    raw_cover_px = float(s_res["raw_fill_price"])
+                    cover_rsn = s_active_stop_reason if s_res["outcome"] == "STOP_FIRST" else "TAKE_PROFIT"
+                    c_leg = compute_leg_execution(
+                        side="BUY",
+                        desired_qty=shares,
+                        raw_exec_price=raw_cover_px,
+                        bar_volume=vol_p,
+                        spec=spec,
+                        realistic_costs=realistic_costs,
+                        custom_commission=commission_per_trade * cost_multiplier,
+                        custom_slippage_pct=slippage_pct * cost_multiplier,
+                    )
+                    exec_diag.record_leg("BUY", c_leg)
+                    if c_leg["qty"] > 0:
+                        filled_qty = float(c_leg["qty"])
+                        rem_qty = max(0.0, shares - filled_qty)
+                        if rem_qty < (1e-8 if is_crypto else 0.5):
+                            rem_qty = 0.0
+                        frac = filled_qty / max(shares, 1e-12)
+                        alloc_entry_fee = entry_fee_remaining * frac if rem_qty > 0.0 else entry_fee_remaining
+                        alloc_borrow_fee = short_borrow_accrued * frac if rem_qty > 0.0 else short_borrow_accrued
+                        pnl = (filled_qty * entry_price) - c_leg["notional"] - alloc_entry_fee - c_leg["fee"] - alloc_borrow_fee
+                        pnl_pct = (pnl / max(filled_qty * entry_price, 1e-9)) * 100.0
+                        cash -= c_leg["notional"] + c_leg["fee"]
+                        trades.append(
+                            {
+                                "symbol": symbol,
+                                "round_trip_id": active_rt_id,
+                                "action": "CLOSE_SHORT_PARTIAL" if rem_qty > 0.0 else "CLOSE_SHORT",
+                                "side": "SHORT",
+                                "exit_reason": cover_rsn,
+                                "date": cur_label,
+                                "entry_date": entry_date,
+                                "exit_date": cur_label,
+                                "bars_held": int(i - entry_bar_idx) if entry_bar_idx is not None else None,
+                                "entry_price": round(entry_price, 4),
+                                "exit_price": round(c_leg["fill_price"], 4),
+                                "price": round(c_leg["fill_price"], 4),
+                                "shares": round(filled_qty, 6) if is_crypto else int(round(filled_qty)),
+                                "amount": round(c_leg["notional"], 2),
+                                "pnl": round(pnl, 2),
+                                "pnl_pct": round(pnl_pct, 2),
+                                "commission": round(c_leg["fee"] + alloc_borrow_fee, 2),
+                                "execution_fee": round(c_leg["fee"], 2),
+                                "borrow_fee": round(alloc_borrow_fee, 2),
+                                "slippage": round(c_leg["slippage_cost"], 2),
+                                "cash_after": round(cash, 2),
+                                "partial_fill": bool(rem_qty > 0.0 or c_leg.get("partial_fill", False)),
+                            }
+                        )
+                        if rem_qty > 0.0:
+                            shares = round(rem_qty, 8) if is_crypto else float(int(round(rem_qty)))
+                            entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
+                            short_borrow_accrued = max(0.0, short_borrow_accrued - alloc_borrow_fee)
+                            pending_signal = 1
+                            pending_exit_reason = str(cover_rsn or "STOP_LOSS")
+                        else:
+                            shares = 0.0
+                            position_side = "FLAT"
+                            entry_price = 0.0
+                            entry_fee_remaining = 0.0
+                            short_borrow_accrued = 0.0
+                            entry_date = None
+                            entry_day_key = None
+                            entry_bar_idx = None
+                            peak_since_entry = 0.0
+                            trough_since_entry = 0.0
+                            partial_taken = False
+                            breakeven_stop_active = False
+                            active_rt_id = None
+                            cooldown_left = cooldown_n
+                            pending_signal = 0
+                            pending_exit_reason = "SIGNAL_EXIT"
+
+            # Update trailing peak / trough at end of bar `i` for bar `i + 1`
             if shares > 0:
-                peak_since_entry = max(peak_since_entry, high_p, close_p)
+                if position_side == "LONG":
+                    peak_since_entry = max(peak_since_entry, high_p, close_p)
+                elif position_side == "SHORT":
+                    trough_since_entry = min(trough_since_entry, low_p, close_p) if trough_since_entry > 0 else min(low_p, close_p)
 
             # -----------------------------------------------------------------
             # Phase C (Bar Close): Read causal signal `sig[i]` for bar `i + 1` open
             # -----------------------------------------------------------------
             sig = int(sig_arr[i]) if i < len(sig_arr) else 0
             if use_next_open:
-                if sig == 1 and shares == 0 and cooldown_left == 0:
-                    pending_signal = 1
-                elif sig == -1 and shares > 0:
-                    pending_signal = -1
+                horizon_due = bool(
+                    horizon_n is not None
+                    and shares > 0
+                    and entry_bar_idx is not None
+                    and ((i - entry_bar_idx) + 1 >= horizon_n)
+                )
+                if horizon_due:
+                    pending_signal = -1 if position_side == "LONG" else 1
+                    pending_exit_reason = "HOLDING_HORIZON_EXIT"
+                elif sig == 1:
+                    if position_side == "FLAT" and shares == 0 and cooldown_left == 0:
+                        pending_signal = 1
+                        pending_exit_reason = "SIGNAL_EXIT"
+                    elif short_enabled and position_side == "SHORT" and shares > 0:
+                        pending_signal = 1
+                        pending_exit_reason = "SIGNAL_EXIT"
+                elif sig == -1:
+                    if position_side == "LONG" and shares > 0:
+                        pending_signal = -1
+                        pending_exit_reason = "SIGNAL_EXIT"
+                    elif short_enabled and position_side == "FLAT" and shares == 0 and cooldown_left == 0:
+                        pending_signal = -1
+                        pending_exit_reason = "SIGNAL_EXIT"
             else:
                 # Explicit legacy comparison mode ONLY (`fill_mode="same_close"`)
                 if not suspended:
@@ -870,10 +1262,12 @@ class BacktestEngine:
                                 active_rt_id = round_trip_seq
                                 cash -= leg["notional"] + leg["fee"]
                                 shares = float(leg["qty"])
+                                position_side = "LONG"
                                 entry_price = float(leg["fill_price"])
                                 entry_fee_remaining = float(leg["fee"])
                                 entry_date = cur_label
                                 entry_day_key = cur_day_key
+                                entry_bar_idx = i
                                 peak_since_entry = entry_price
                                 trades.append(
                                     {
@@ -944,18 +1338,27 @@ class BacktestEngine:
                                 entry_fee_remaining = max(0.0, entry_fee_remaining - alloc_entry_fee)
                             else:
                                 shares = 0.0
+                                position_side = "FLAT"
                                 entry_price = 0.0
                                 entry_fee_remaining = 0.0
+                                entry_bar_idx = None
                                 active_rt_id = None
                                 cooldown_left = cooldown_n
 
-            # End-of-bar portfolio mark-to-market
-            port_val = cash + (shares * close_p)
+            # End-of-bar borrow fee accrual (SHORT only) & portfolio mark-to-market
+            if short_enabled and position_side == "SHORT" and shares > 0:
+                bar_borrow = (shares * close_p) * (borrow_annual / float(max(1, periods_per_year)))
+                cash -= bar_borrow
+                short_borrow_accrued += bar_borrow
+                pos_val = -shares * close_p
+            else:
+                pos_val = shares * close_p
+            port_val = cash + pos_val
             point: Dict[str, Any] = {
                 "date": cur_label,
                 "equity": round(port_val, 2),
                 "cash": round(cash, 2),
-                "position_value": round(shares * close_p, 2),
+                "position_value": round(pos_val, 2),
             }
 
             if benchmark_source == "INDEX_BARS":
@@ -969,6 +1372,7 @@ class BacktestEngine:
 
             equity_series.append(point)
 
+        norm_iv = normalize_interval_token(interval)
         metrics = BacktestMetricsCalculator.calculate(
             equity_series,
             trades,
@@ -979,6 +1383,9 @@ class BacktestEngine:
             periods_per_year=periods_per_year,
             n_trials=n_trials,
             trials_sharpe_std=trials_sharpe_std,
+            interval_label=norm_iv,
+            valuation_currency=spec.currency,
+            market_code=mkt_code,
         )
         metrics["open_position_at_end"] = shares > 0
         metrics["blocked_fills_count"] = blocked_fills_count
@@ -1018,9 +1425,16 @@ class BacktestEngine:
                 "partial_tp_pct": partial_tp_pct,
                 "partial_tp_ratio": partial_ratio if partial_tp_pct else None,
                 "closed_bars_only": closed_bars_only,
+                "holding_horizon_bars": horizon_n,
+                "position_mode": position_mode,
+                "allow_short": short_enabled,
+                "short_borrow_annual_rate": borrow_annual if short_enabled else None,
+                "short_research_note_zh": short_research_note_zh,
                 "blocked_fills_count": blocked_fills_count,
                 **exec_diag.to_dict(),
             },
+            "position_mode": position_mode,
+            "short_research_note_zh": short_research_note_zh,
             "ambiguous_bars_count": exec_diag.ambiguous_bars_count,
             "benchmark": {
                 "symbol": benchmark_label,

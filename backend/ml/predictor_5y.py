@@ -24,11 +24,8 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.metrics import brier_score_loss, roc_auc_score
 
 from config import settings
 from ml.panel_builder import FEATURE_COLS, build_causal_feature_panel
@@ -134,6 +131,8 @@ def compute_bootstrap_metric_ci_95(
             "n_bootstrap": int(n_bootstrap),
             "seed": int(seed),
         }
+
+    from sklearn.metrics import brier_score_loss, roc_auc_score
 
     y_t = np.asarray(y_true, dtype=int)
     y_p = np.asarray(y_prob, dtype=float)
@@ -381,6 +380,8 @@ def _fit_calibrated_lgbm(
         prior = float(np.mean(y_train)) if len(y_train) > 0 else 0.5
         return ("PRIOR_ONLY", prior), np.zeros(X_train.shape[1], dtype=float)
 
+    import lightgbm as lgb
+
     min_child = max(5, min(25, len(y_train) // 12))
     base = lgb.LGBMClassifier(
         n_estimators=120,
@@ -416,6 +417,8 @@ def _fit_calibrated_lgbm(
                 if len(np.unique(y_train[cal2_idx])) == 2 and len(np.unique(y_train[:b2])) == 2:
                     chrono_cv.append((np.arange(0, b2), cal2_idx))
             if chrono_cv:
+                from sklearn.calibration import CalibratedClassifierCV
+
                 cal = CalibratedClassifierCV(
                     estimator=lgb.LGBMClassifier(
                         n_estimators=100,
@@ -632,6 +635,8 @@ def train_and_build_radar_from_bars(
 
     market_breakdown: Dict[str, Any] = {}
     if len(oos_df) >= 20:
+        from sklearn.metrics import brier_score_loss, roc_auc_score
+
         X_oos = oos_df[FEATURE_COLS].to_numpy(dtype=float)
         yl_oos = oos_df["y_long"].to_numpy(dtype=int)
         ys_oos = oos_df["y_short"].to_numpy(dtype=int)

@@ -28,7 +28,8 @@ from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
 from database import SessionLocal, ensure_intelligence_tables
 from intelligence.workbench_service import _load_holding_map, get_watchlist
 from models.intelligence import EventAnalysisCache, MarketNewsItem
-from research.service import _EVIDENCE_REF_RE, sanitize_llm_error
+from research.prompt_hygiene import UNTRUSTED_DATA_SYSTEM_GUARD, wrap_untrusted_data
+from research.service import _EVIDENCE_REF_RE, checked_evidence_refs, sanitize_llm_error
 from scoring.fusion import ScoreFusionEngine
 
 logger = logging.getLogger(__name__)
@@ -68,12 +69,16 @@ def _invoke_llm_event_synthesis(
     system_prompt = (
         "你是 QuantPilot AI 投资工作台事件影响分析师。严禁编造任何未出现在证据中的价格、财报数字或新闻细节。"
         f"核心结论必须标注证据编号 {id_range}，用 220 字以内分点说明：1) 直接影响路径 2) 需核验的观察点与证伪信号。"
-        "不得给出确定性收益承诺或直接买入/卖出指令。"
+        "不得给出确定性收益承诺或直接买入/卖出指令。\n"
+        f"{UNTRUSTED_DATA_SYSTEM_GUARD}"
     )
+    fenced_title = wrap_untrusted_data("event_title", event_fact.get("title") or "", max_len=400)
+    fenced_summary = wrap_untrusted_data("event_summary", event_fact.get("summary") or "无", max_len=1000)
+    fenced_evidences = wrap_untrusted_data("event_evidences", evidence_lines, max_len=3500)
     user_prompt = (
-        f"事件标题：{event_fact['title']}\n"
-        f"事件摘要：{event_fact.get('summary') or '无'}\n"
-        f"已核验证据：\n{evidence_lines}"
+        f"事件标题：\n{fenced_title}\n"
+        f"事件摘要：\n{fenced_summary}\n"
+        f"已核验证据：\n{fenced_evidences}"
     )
 
     try:
@@ -128,8 +133,20 @@ def _invoke_llm_event_synthesis(
         if not content:
             return None, "error_fallback", "LLM returned empty content"
 
-        cited = [m for m in _EVIDENCE_REF_RE.findall(content) if m in valid_set]
-        refs = list(dict.fromkeys(cited)) if cited else list(valid_ids)
+        raw_cited = list(dict.fromkeys(_EVIDENCE_REF_RE.findall(content)))
+        if not raw_cited:
+            return (
+                None,
+                "error_fallback",
+                "AI 事件解读未标注有效证据编号 [E#]，已拒绝无引用解读并保留确定性事件分析。",
+            )
+        refs = checked_evidence_refs(content, valid_set)
+        if not refs:
+            return (
+                None,
+                "error_fallback",
+                "AI 事件解读引用了不存在的证据编号，已拦截并保留确定性事件分析。",
+            )
         return (
             {
                 "type": "ai_interpretation",

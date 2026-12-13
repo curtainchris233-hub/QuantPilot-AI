@@ -14,7 +14,9 @@ Translates Chanlun geometry (strokes, Zhongshu `[ZD, ZG]`, fractals, MACD, and
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from backtest.execution_model import resolve_intrabar_stop_and_target, round_trip_cost_ratio
 
 RULE_DISCLOSURE_ZH = (
     "规则口径：止损优先取结构低点/高点并加缓冲；结构风险不足时按收盘价 1% 计最小风险距离；"
@@ -558,12 +560,44 @@ def generate_structural_plan(
     }
 
 
+def _lookup_lower_tf_bars(
+    lower_tf_bars_by_bar: Optional[Mapping[Any, Sequence[Mapping[str, Any]]]],
+    bar: Mapping[str, Any],
+    offset: int,
+) -> Optional[Sequence[Mapping[str, Any]]]:
+    if not lower_tf_bars_by_bar:
+        return None
+    for key in (
+        bar.get("label"),
+        bar.get("date"),
+        bar.get("bar_start_utc"),
+        bar.get("time"),
+        str(offset),
+        offset,
+    ):
+        if key is not None and key in lower_tf_bars_by_bar:
+            return lower_tf_bars_by_bar[key]
+    return None
+
+
 def evaluate_replay_outcome(
     plan: Dict[str, Any],
     cutoff_bar: Dict[str, Any],
     future_bars: Sequence[Dict[str, Any]],
+    *,
+    lower_tf_bars_by_bar: Optional[Mapping[Any, Sequence[Mapping[str, Any]]]] = None,
+    parent_source_id: Optional[str] = None,
+    parent_adjustment: Optional[str] = None,
+    expected_sub_bar_count: Optional[int] = None,
+    cost_multiplier: float = 1.0,
 ) -> Dict[str, Any]:
-    """Evaluate what happened AFTER `cutoff_bar` against the structural plan generated at `T`."""
+    """Evaluate what happened strictly AFTER `cutoff_bar` against the structural plan generated at `T`.
+
+    Uses `resolve_intrabar_stop_and_target` (chronological gap-open fill, optional validated lower-TF
+    disambiguation, conservative stop-first fallback with explicit `factual_order`) and deducts
+    market-aware round-trip execution costs via `execution_model.round_trip_cost_ratio`.
+    Unfilled / invalidated-before-entry plans NEVER receive fabricated fill prices or PnL (A05).
+    """
     if not future_bars:
         return {
             "has_future": False,
@@ -572,7 +606,8 @@ def evaluate_replay_outcome(
             "summary": "当前已处于最新一根 K 线，后续无更多历史数据可验证。",
         }
 
-    direction = plan.get("direction")
+    symbol = str(plan.get("symbol") or "US_EQUITY").strip() or "US_EQUITY"
+    direction = str(plan.get("direction") or "").strip().upper()
     entry_zone = plan.get("entry_zone")
     stop_loss = plan.get("stop_loss")
     t1 = plan.get("target_1")
@@ -592,8 +627,20 @@ def evaluate_replay_outcome(
             "status": "NO_ACTIVE_TRADE_PLAN",
             "entry_triggered": False,
             "entry_fill_price": None,
+            "exit_fill_price": None,
             "outcome_bar_offset": None,
             "outcome_label": None,
+            "factual_order": "NONE",
+            "factual_order_zh": "未触发",
+            "ambiguous_bar": False,
+            "gap_fill": False,
+            "resolution_rule": "NO_ACTIVE_TRADE_PLAN",
+            "lower_tf_evidence_valid": False,
+            "lower_tf_reject_reason": None,
+            "gross_return_pct": None,
+            "round_trip_cost_pct": None,
+            "net_return_pct": None,
+            "cost_model": "backtest.execution_model",
             "forward_return_pct": forward_ret_pct,
             "max_up_pct": round(((max_high - ref_close) / ref_close) * 100.0, 2),
             "max_down_pct": round(((min_low - ref_close) / ref_close) * 100.0, 2),
@@ -605,98 +652,232 @@ def evaluate_replay_outcome(
         }
 
     z_low, z_high = float(entry_zone[0]), float(entry_zone[1])
-    entered = False
-    entry_price = ref_close
-    entry_offset = 0
+    if z_low > z_high:
+        z_low, z_high = z_high, z_low
+    sl_px = float(stop_loss)
+    t1_px = float(t1)
+    t2_px = float(t2) if t2 is not None else None
 
-    # Check if cutoff close is already inside entry_zone
-    if z_low <= ref_close <= z_high:
-        entered = True
-        entry_price = ref_close
-        entry_offset = 0
+    entered = False
+    invalidated_before_entry = False
+    entry_price: Optional[float] = None
+    entry_offset: Optional[int] = None
 
     outcome = "OPEN_AT_END"
     outcome_offset: Optional[int] = None
     outcome_label: Optional[str] = None
+    exit_fill_price: Optional[float] = None
+    factual_order = "NONE"
+    factual_order_zh = "未触发"
+    ambiguous_bar = False
+    gap_fill = False
+    resolution_rule = "NO_TRIGGER"
+    lower_tf_evidence_valid = False
+    lower_tf_reject_reason: Optional[str] = None
     mfe_pct = 0.0
     mae_pct = 0.0
 
     for offset, fb in enumerate(future_bars, start=1):
-        bh, bl = float(fb["high"]), float(fb["low"])
+        bo = float(fb["open"])
+        bh = float(fb["high"])
+        bl = float(fb["low"])
+        bc = float(fb["close"])
+        fb_label = str(fb.get("label") or fb.get("date") or offset)
+        sub_bars = _lookup_lower_tf_bars(lower_tf_bars_by_bar, fb, offset)
+
+        entered_this_bar = False
         if not entered:
+            # Strictly post-cutoff entry: check invalidation before entry first
+            if direction == "LONG":
+                if bo <= sl_px or (bl <= sl_px and bh < z_low):
+                    invalidated_before_entry = True
+                    outcome = "INVALIDATED_BEFORE_ENTRY"
+                    outcome_offset = offset
+                    outcome_label = fb_label
+                    resolution_rule = "INVALIDATED_BEFORE_ENTRY"
+                    break
+            else:
+                if bo >= sl_px or (bh >= sl_px and bl > z_high):
+                    invalidated_before_entry = True
+                    outcome = "INVALIDATED_BEFORE_ENTRY"
+                    outcome_offset = offset
+                    outcome_label = fb_label
+                    resolution_rule = "INVALIDATED_BEFORE_ENTRY"
+                    break
+
             if bl <= z_high and bh >= z_low:
                 entered = True
-                entry_price = round(min(max(float(fb["open"]), z_low), z_high), 4)
+                entered_this_bar = True
+                entry_price = round(min(max(bo, z_low), z_high), 6)
                 entry_offset = offset
             else:
                 continue
 
+        assert entry_price is not None
         if direction == "LONG":
             mfe_pct = max(mfe_pct, ((bh - entry_price) / entry_price) * 100.0)
             mae_pct = min(mae_pct, ((bl - entry_price) / entry_price) * 100.0)
-            # Conservative bar ordering: if both stop and target touched on the exact same candle, check stop first
-            if bl <= float(stop_loss):
-                outcome = "HIT_STOP_LOSS"
-                outcome_offset = offset
-                outcome_label = str(fb.get("label") or fb.get("date"))
-                break
-            if t2 is not None and bh >= float(t2):
-                outcome = "HIT_TARGET_2"
-                outcome_offset = offset
-                outcome_label = str(fb.get("label") or fb.get("date"))
-                break
-            if bh >= float(t1):
-                outcome = "HIT_TARGET_1"
-                outcome_offset = offset
-                outcome_label = str(fb.get("label") or fb.get("date"))
-                break
         else:
             mfe_pct = max(mfe_pct, ((entry_price - bl) / entry_price) * 100.0)
             mae_pct = min(mae_pct, ((entry_price - bh) / entry_price) * 100.0)
-            if bh >= float(stop_loss):
-                outcome = "HIT_STOP_LOSS"
-                outcome_offset = offset
-                outcome_label = str(fb.get("label") or fb.get("date"))
-                break
-            if t2 is not None and bl <= float(t2):
-                outcome = "HIT_TARGET_2"
-                outcome_offset = offset
-                outcome_label = str(fb.get("label") or fb.get("date"))
-                break
-            if bl <= float(t1):
-                outcome = "HIT_TARGET_1"
-                outcome_offset = offset
-                outcome_label = str(fb.get("label") or fb.get("date"))
-                break
 
-    if not entered:
+        # On the entry bar itself, anchor open to entry_price so pre-entry open outside zone
+        # cannot be miscredited as a post-entry gap-through-target.
+        eval_open = entry_price if entered_this_bar else bo
+        eval_high = bh
+        eval_low = bl
+        if entered_this_bar and not sub_bars:
+            if direction == "LONG" and bo > z_high and bc < t1_px:
+                # Bar opened above entry zone and dropped into zone; pre-entry open/high may precede fill
+                eval_high = max(entry_price, bc)
+            elif direction == "SHORT" and bo < z_low and bc > t1_px:
+                eval_low = min(entry_price, bc)
+
+        res = resolve_intrabar_stop_and_target(
+            open_price=eval_open,
+            high_price=eval_high,
+            low_price=eval_low,
+            close_price=bc,
+            stop_price=sl_px,
+            target_price=t1_px,
+            side=direction,
+            lower_tf_bars=sub_bars,
+            parent_symbol=symbol if sub_bars else None,
+            parent_source_id=parent_source_id if sub_bars else None,
+            parent_adjustment=parent_adjustment if sub_bars else None,
+            expected_sub_bar_count=expected_sub_bar_count if sub_bars else None,
+            parent_open=bo if sub_bars else None,
+            parent_high=bh if sub_bars else None,
+            parent_low=bl if sub_bars else None,
+            parent_close=bc if sub_bars else None,
+            parent_start_utc=fb.get("bar_start_utc") if sub_bars else None,
+            parent_end_utc=fb.get("bar_end_utc") if sub_bars else None,
+        )
+        if res["outcome"] == "NONE":
+            continue
+
+        factual_order = str(res["factual_order"])
+        factual_order_zh = str(res["factual_order_zh"])
+        ambiguous_bar = bool(res["ambiguous_bar"])
+        gap_fill = bool(res["gap_fill"])
+        resolution_rule = str(res["resolution_rule"])
+        lower_tf_evidence_valid = bool(res["lower_tf_evidence_valid"])
+        lower_tf_reject_reason = res.get("lower_tf_reject_reason")
+        outcome_offset = offset
+        outcome_label = fb_label
+
+        if res["outcome"] == "STOP_FIRST":
+            outcome = "HIT_STOP_LOSS"
+            exit_fill_price = float(res["raw_fill_price"]) if res["raw_fill_price"] is not None else sl_px
+            break
+
+        if res["outcome"] in ("TARGET_FIRST", "TARGET_HIT", "PARTIAL_TARGET"):
+            t2_hit = (
+                t2_px is not None
+                and ((direction == "LONG" and eval_high >= t2_px) or (direction == "SHORT" and eval_low <= t2_px))
+            )
+            if t2_hit and t2_px is not None:
+                res_t2 = resolve_intrabar_stop_and_target(
+                    open_price=eval_open,
+                    high_price=eval_high,
+                    low_price=eval_low,
+                    close_price=bc,
+                    stop_price=sl_px,
+                    target_price=t2_px,
+                    side=direction,
+                    lower_tf_bars=sub_bars,
+                    parent_symbol=symbol if sub_bars else None,
+                    parent_source_id=parent_source_id if sub_bars else None,
+                    parent_adjustment=parent_adjustment if sub_bars else None,
+                    expected_sub_bar_count=expected_sub_bar_count if sub_bars else None,
+                    parent_open=bo if sub_bars else None,
+                    parent_high=bh if sub_bars else None,
+                    parent_low=bl if sub_bars else None,
+                    parent_close=bc if sub_bars else None,
+                    parent_start_utc=fb.get("bar_start_utc") if sub_bars else None,
+                    parent_end_utc=fb.get("bar_end_utc") if sub_bars else None,
+                )
+                if res_t2["outcome"] in ("TARGET_FIRST", "TARGET_HIT"):
+                    outcome = "HIT_TARGET_2"
+                    exit_fill_price = (
+                        float(res_t2["raw_fill_price"]) if res_t2["raw_fill_price"] is not None else t2_px
+                    )
+                    gap_fill = bool(res_t2["gap_fill"])
+                    resolution_rule = str(res_t2["resolution_rule"])
+                    break
+            outcome = "HIT_TARGET_1"
+            exit_fill_price = float(res["raw_fill_price"]) if res["raw_fill_price"] is not None else t1_px
+            break
+
+    gross_return_pct: Optional[float] = None
+    round_trip_cost_pct: Optional[float] = None
+    net_return_pct: Optional[float] = None
+
+    if entered and entry_price is not None and entry_price > 0:
+        mark_exit = exit_fill_price if exit_fill_price is not None else end_close
+        raw_ret = ((mark_exit - entry_price) / entry_price) * 100.0
+        signed_gross = -raw_ret if direction == "SHORT" else raw_ret
+        cost_info = round_trip_cost_ratio(symbol, cost_multiplier=cost_multiplier, price=entry_price)
+        rt_cost_pct = float(cost_info.get("round_trip_pct") or 0.0) * 100.0
+        gross_return_pct = round(signed_gross, 4)
+        round_trip_cost_pct = round(rt_cost_pct, 4)
+        net_return_pct = round(signed_gross - rt_cost_pct, 4)
+
+    if invalidated_before_entry:
+        final_status = "INVALIDATED_BEFORE_ENTRY"
+        summary = (
+            f"第 +{outcome_offset} 根（{outcome_label}）在未触及入场区间 [{z_low:.2f}, {z_high:.2f}] "
+            f"前已跌破/突破失效位 {sl_px:.2f}，计划失效未成交（净收益不计入）。"
+        )
+    elif not entered:
+        final_status = "ENTRY_NOT_TRIGGERED"
         summary = f"后续 {len(future_bars)} 根 K 线价格未触及入场区间 [{z_low:.2f}, {z_high:.2f}]，计划未触发成交。"
     elif outcome in ("HIT_TARGET_1", "HIT_TARGET_2"):
+        final_status = outcome
         tgt_name = "第二止盈 T2" if outcome == "HIT_TARGET_2" else "第一止盈 T1"
         summary = (
-            f"第 +{entry_offset} 根进入入场带（参考均价 {entry_price:.2f}），"
-            f"第 +{outcome_offset} 根（{outcome_label}）成功先触达{tgt_name}！期间最大浮盈 +{mfe_pct:.2f}%。"
+            f"第 +{entry_offset} 根进入入场带（参考价 {entry_price:.2f}），"
+            f"第 +{outcome_offset} 根（{outcome_label}）先触达{tgt_name}（成交参考 {exit_fill_price:.2f}，"
+            f"扣费净收益 {net_return_pct:+.2f}%），期间最大浮盈 +{mfe_pct:.2f}%。"
         )
     elif outcome == "HIT_STOP_LOSS":
+        final_status = outcome
+        amb_note = "（同 K 线双触先后不明，按保守止损优先记账）" if ambiguous_bar else ""
+        gap_note = "（跳空开盘价成交）" if gap_fill else ""
         summary = (
             f"第 +{entry_offset} 根进入入场带（{entry_price:.2f}），"
-            f"第 +{outcome_offset} 根（{outcome_label}）先触及结构止损位 {stop_loss:.2f}，按纪律止损离场。"
+            f"第 +{outcome_offset} 根（{outcome_label}）触发止损{gap_note}{amb_note}"
+            f"（成交参考 {exit_fill_price:.2f}，扣费净收益 {net_return_pct:+.2f}%）。"
         )
     else:
+        final_status = "OPEN_AT_END"
         summary = (
             f"第 +{entry_offset} 根进入入场带（{entry_price:.2f}），"
-            f"截至最新 K 线尚未触及止盈或止损（期间最大浮盈 +{mfe_pct:.2f}% / 最大回撤 {mae_pct:.2f}%）。"
+            f"截至最新 K 线尚未触及止盈或止损（扣费浮盈 {net_return_pct:+.2f}%，"
+            f"最大浮盈 +{mfe_pct:.2f}% / 最大回撤 {mae_pct:.2f}%）。"
         )
 
     return {
         "has_future": True,
         "future_bars_count": len(future_bars),
-        "status": outcome if entered else "ENTRY_NOT_TRIGGERED",
+        "status": final_status,
         "entry_triggered": entered,
         "entry_bar_offset": entry_offset if entered else None,
-        "entry_fill_price": entry_price if entered else None,
+        "entry_fill_price": round(entry_price, 4) if entered and entry_price is not None else None,
+        "exit_fill_price": round(exit_fill_price, 4) if exit_fill_price is not None else None,
         "outcome_bar_offset": outcome_offset,
         "outcome_label": outcome_label,
+        "factual_order": factual_order,
+        "factual_order_zh": factual_order_zh,
+        "ambiguous_bar": ambiguous_bar,
+        "gap_fill": gap_fill,
+        "resolution_rule": resolution_rule,
+        "lower_tf_evidence_valid": lower_tf_evidence_valid,
+        "lower_tf_reject_reason": lower_tf_reject_reason,
+        "gross_return_pct": gross_return_pct,
+        "round_trip_cost_pct": round_trip_cost_pct,
+        "net_return_pct": net_return_pct,
+        "cost_model": "backtest.execution_model",
         "mfe_pct": round(mfe_pct, 2),
         "mae_pct": round(mae_pct, 2),
         "forward_return_pct": forward_ret_pct,

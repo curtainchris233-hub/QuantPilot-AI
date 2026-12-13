@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from quant_core import indicators as qind
 from strategy_lab.indicators import causal_atr, causal_rsi
 
 
@@ -63,27 +64,121 @@ def _bounded_zscore(s: pd.Series, window: int = 20, clip: float = 4.0) -> pd.Ser
 
 
 class MaTrendCrossStrategy(BaseStrategy):
-    """Moving Average Trend Cross Strategy with Secular Trend Filter."""
+    """Moving Average Trend Cross Strategy with Optional Secular Trend Filter (`ma_trend_cross`)."""
 
-    def __init__(self, fast_period: int = 10, slow_period: int = 30, trend_period: int = 100):
-        super().__init__("MA Trend Cross", {"fast": fast_period, "slow": slow_period, "trend": trend_period})
+    def __init__(
+        self,
+        fast_period: int = 10,
+        slow_period: int = 30,
+        trend_period: int = 100,
+        use_trend_filter: bool = True,
+    ):
+        super().__init__(
+            "MA Trend Cross",
+            {
+                "fast": fast_period,
+                "slow": slow_period,
+                "trend": trend_period,
+                "fast_period": fast_period,
+                "slow_period": slow_period,
+                "trend_period": trend_period,
+                "use_trend_filter": bool(use_trend_filter),
+            },
+        )
         self.fast_period = max(2, int(fast_period))
         self.slow_period = max(self.fast_period + 1, int(slow_period))
         self.trend_period = max(10, int(trend_period))
+        self.use_trend_filter = bool(use_trend_filter)
 
     def generate_signals(self, df: pd.DataFrame) -> pd.Series:
         closes = df["close"].astype(float)
-        ma_fast = closes.rolling(window=self.fast_period, min_periods=self.fast_period).mean()
-        ma_slow = closes.rolling(window=self.slow_period, min_periods=self.slow_period).mean()
+        ma_fast = qind.sma(closes, self.fast_period)
+        ma_slow = qind.sma(closes, self.slow_period)
         min_trend = min(self.trend_period, max(20, self.slow_period))
         ma_trend = closes.rolling(window=self.trend_period, min_periods=min_trend).mean()
 
         signals = pd.Series(0, index=df.index, dtype=int)
-        cross_up = (ma_fast > ma_slow) & (ma_fast.shift(1) <= ma_slow.shift(1)) & (closes > ma_trend)
+        base_cross_up = (ma_fast > ma_slow) & (ma_fast.shift(1) <= ma_slow.shift(1))
+        cross_up = base_cross_up & (closes > ma_trend) if self.use_trend_filter else base_cross_up
         cross_down = (ma_fast < ma_slow) & (ma_fast.shift(1) >= ma_slow.shift(1))
 
         signals[cross_up] = 1
         signals[cross_down] = -1
+        return signals
+
+
+class ShortTermMomentumStrategy(BaseStrategy):
+    """Short-Window 3/5-Bar Volatility-Normalized Momentum (`short_term_momentum`).
+
+    Uses Wilder ATR (`quant_core.indicators.atr`) for volatility scaling and supports
+    optional overnight-gap separation (`exclude_overnight_gap=True` sums intraday
+    open-to-close log returns only, isolating intraday drift from overnight jumps).
+    """
+
+    def __init__(
+        self,
+        mom_period: int = 5,
+        vol_window: int = 14,
+        entry_z: float = 0.65,
+        exit_z: float = -0.15,
+        exclude_overnight_gap: bool = False,
+        max_atr_pct: float = 0.08,
+        **_extra: Any,
+    ):
+        mp = max(2, min(15, int(round(float(mom_period)))))
+        vw = max(5, int(round(float(vol_window))))
+        ez = float(entry_z)
+        xz = float(exit_z)
+        excl_gap = bool(exclude_overnight_gap)
+        cap_atr = max(0.01, float(max_atr_pct))
+        super().__init__(
+            "Short-Term Volatility-Normalized Momentum",
+            {
+                "mom_period": mp,
+                "vol_window": vw,
+                "entry_z": ez,
+                "exit_z": xz,
+                "exclude_overnight_gap": excl_gap,
+                "max_atr_pct": cap_atr,
+            },
+        )
+        self.mom_period = mp
+        self.vol_window = vw
+        self.entry_z = ez
+        self.exit_z = xz
+        self.exclude_overnight_gap = excl_gap
+        self.max_atr_pct = cap_atr
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.Series:
+        closes = df["close"].astype(float).clip(lower=1e-9)
+        opens = df["open"].astype(float).clip(lower=1e-9)
+        atr_s = qind.atr(df, length=self.vol_window)
+        atr_pct = atr_s / closes.replace(0.0, np.nan)
+
+        if self.exclude_overnight_gap:
+            intraday_log_ret = np.log(closes / opens)
+            cum_mom = intraday_log_ret.rolling(self.mom_period, min_periods=self.mom_period).sum()
+        else:
+            cum_mom = np.log(closes).diff(self.mom_period)
+
+        vol_scale = atr_pct * math.sqrt(float(self.mom_period))
+        mom_arr = cum_mom.to_numpy(dtype=np.float64)
+        scale_arr = vol_scale.to_numpy(dtype=np.float64)
+        score_arr = np.full(len(closes), np.nan, dtype=np.float64)
+        valid_div = np.isfinite(mom_arr) & np.isfinite(scale_arr) & (scale_arr > 1e-9)
+        score_arr[valid_div] = mom_arr[valid_div] / scale_arr[valid_div]
+        mom_score = pd.Series(score_arr, index=df.index, dtype=float)
+
+        valid = mom_score.notna() & mom_score.shift(1).notna() & atr_pct.notna()
+        buy = valid & (mom_score >= self.entry_z) & (mom_score.shift(1) < self.entry_z) & (atr_pct <= self.max_atr_pct)
+        sell = valid & (
+            ((mom_score <= self.exit_z) & (mom_score.shift(1) > self.exit_z))
+            | (atr_pct > self.max_atr_pct * 1.5)
+        )
+
+        signals = pd.Series(0, index=df.index, dtype=int)
+        signals[buy] = 1
+        signals[sell] = -1
         return signals
 
 
@@ -324,40 +419,193 @@ class BreakoutMomentumStrategy(BaseStrategy):
 class VolatilitySqueezeBreakoutStrategy(BaseStrategy):
     """Bollinger-inside-Keltner Volatility Squeeze + Volume Surge Breakout (`squeeze_volatility_breakout`).
 
-    ATR 口径：Wilder（与全平台止损/仓位/评级同一口径）。此前这里用 SMA 平滑的 ATR，
-    同一个"波动率挤压"在同一份行情上会比其它链路晚/早 1–2 根触发。
+    ATR 口径：Wilder（与全平台止损/仓位/评级同一口径，来自 `quant_core.indicators.atr`）。
+    支持 `require_squeeze` 与 `require_volume_confirm` 消融对照参数。
     """
 
-    def __init__(self, squeeze_window: int = 20, kc_mult: float = 1.5, vol_mult: float = 1.15):
+    def __init__(
+        self,
+        squeeze_window: int = 20,
+        kc_mult: float = 1.5,
+        vol_mult: float = 1.15,
+        require_squeeze: bool = True,
+        require_volume_confirm: bool = True,
+    ):
         super().__init__(
             "BB-Keltner Volatility Squeeze Breakout",
-            {"squeeze_window": squeeze_window, "kc_mult": kc_mult, "vol_mult": vol_mult},
+            {
+                "squeeze_window": squeeze_window,
+                "kc_mult": kc_mult,
+                "vol_mult": vol_mult,
+                "require_squeeze": bool(require_squeeze),
+                "require_volume_confirm": bool(require_volume_confirm),
+            },
         )
         self.squeeze_window = max(8, int(squeeze_window))
         self.kc_mult = max(0.8, float(kc_mult))
         self.vol_mult = max(0.8, float(vol_mult))
+        self.require_squeeze = bool(require_squeeze)
+        self.require_volume_confirm = bool(require_volume_confirm)
 
     def generate_signals(self, df: pd.DataFrame) -> pd.Series:
         w = self.squeeze_window
         close = df["close"].astype(float)
         volume = pd.to_numeric(df.get("volume", 0.0), errors="coerce").fillna(0.0).astype(float)
 
-        mid = close.rolling(w, min_periods=w).mean()
+        mid = qind.sma(close, w)
         bb_std = close.rolling(w, min_periods=w).std(ddof=1)
-        atr = causal_atr(df, period=w)
+        atr = qind.atr(df, length=w)
 
         in_squeeze = (2.0 * bb_std) <= (self.kc_mult * atr * 1.10)
-        recent_squeeze = in_squeeze.shift(1).rolling(6, min_periods=1).max() > 0
+        recent_squeeze = (
+            in_squeeze.shift(1).rolling(6, min_periods=1).max() > 0
+            if self.require_squeeze
+            else pd.Series(True, index=df.index, dtype=bool)
+        )
         upper_trigger = mid + 1.55 * bb_std
-        vol_ma = volume.rolling(w, min_periods=w).mean()
+        vol_ma = qind.sma(volume, w)
 
         signals = pd.Series(0, index=df.index, dtype=int)
-        vol_ok = np.where(vol_ma > 0.0, volume >= vol_ma * self.vol_mult, True)
+        if self.require_volume_confirm:
+            vol_ok = pd.Series(np.where(vol_ma > 0.0, volume >= vol_ma * self.vol_mult, True), index=df.index, dtype=bool)
+        else:
+            vol_ok = pd.Series(True, index=df.index, dtype=bool)
         buy = recent_squeeze & (close > upper_trigger) & (close.shift(1) <= upper_trigger.shift(1)) & vol_ok
         sell = (close < mid) & (close.shift(1) >= mid.shift(1))
         signals[buy] = 1
         signals[sell] = -1
         return signals
+
+
+class PriceVolumeResonanceStrategy(BaseStrategy):
+    """Backtestable Price-Volume & Money-Flow Resonance Strategy (`price_volume_resonance`).
+
+    Mirrors the `momentum_resonance` entry thesis using the single canonical indicator source
+    (`quant_core.indicators`: SMA, Wilder RSI, CMF, Volume Ratio, Wilder ATR) and pairs it with
+    explicit causal exit rules (Wilder ATR stop/trailing stop, ATR target, momentum fade, and max hold bars).
+    """
+
+    def __init__(
+        self,
+        fast_ma: int = 20,
+        slow_ma: int = 50,
+        cmf_min: float = 0.03,
+        vol_ratio_min: float = 1.05,
+        rsi_min: float = 50.0,
+        rsi_max: float = 74.0,
+        atr_stop_mult: float = 2.0,
+        atr_target_mult: float = 3.5,
+        max_hold_bars: int = 20,
+        require_cmf: bool = True,
+        require_vol_confirm: bool = True,
+        **_extra: Any,
+    ):
+        fm = max(5, int(round(float(fast_ma))))
+        sm = max(fm + 5, int(round(float(slow_ma))))
+        cmf_lo = float(cmf_min)
+        vr_lo = max(0.5, float(vol_ratio_min))
+        r_lo = float(rsi_min)
+        r_hi = max(r_lo + 5.0, float(rsi_max))
+        stop_m = max(0.5, float(atr_stop_mult))
+        tgt_m = max(stop_m + 0.5, float(atr_target_mult))
+        hold_n = max(3, int(round(float(max_hold_bars))))
+        req_cmf = bool(require_cmf)
+        req_vol = bool(require_vol_confirm)
+        super().__init__(
+            "Price-Volume & Money-Flow Resonance",
+            {
+                "fast_ma": fm,
+                "slow_ma": sm,
+                "cmf_min": cmf_lo,
+                "vol_ratio_min": vr_lo,
+                "rsi_min": r_lo,
+                "rsi_max": r_hi,
+                "atr_stop_mult": stop_m,
+                "atr_target_mult": tgt_m,
+                "max_hold_bars": hold_n,
+                "require_cmf": req_cmf,
+                "require_vol_confirm": req_vol,
+            },
+        )
+        self.fast_ma = fm
+        self.slow_ma = sm
+        self.cmf_min = cmf_lo
+        self.vol_ratio_min = vr_lo
+        self.rsi_min = r_lo
+        self.rsi_max = r_hi
+        self.atr_stop_mult = stop_m
+        self.atr_target_mult = tgt_m
+        self.max_hold_bars = hold_n
+        self.require_cmf = req_cmf
+        self.require_vol_confirm = req_vol
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.Series:
+        n = len(df)
+        signals = pd.Series(0, index=df.index, dtype=int)
+        if n < max(self.slow_ma, 25):
+            return signals
+
+        close = df["close"].astype(float)
+        ma_fast = qind.sma(close, self.fast_ma).to_numpy(dtype=np.float64)
+        ma_slow = qind.sma(close, self.slow_ma).to_numpy(dtype=np.float64)
+        rsi_arr = qind.rsi(close, 14).to_numpy(dtype=np.float64)
+        cmf_arr = qind.cmf(df, 20).to_numpy(dtype=np.float64)
+        vr_arr = qind.volume_ratio(df, 5, 20).to_numpy(dtype=np.float64)
+        atr_arr = qind.atr(df, 14).to_numpy(dtype=np.float64)
+        pct5_arr = close.pct_change(5).to_numpy(dtype=np.float64)
+        c_arr = close.to_numpy(dtype=np.float64)
+
+        out = np.zeros(n, dtype=np.int64)
+        in_pos = False
+        entry_idx = -1
+        entry_ref = 0.0
+        entry_atr = 0.0
+        peak_close = 0.0
+        stop_lvl = 0.0
+
+        for i in range(n):
+            c = c_arr[i]
+            mf = ma_fast[i]
+            ms = ma_slow[i]
+            r = rsi_arr[i]
+            a = atr_arr[i]
+            p5 = pct5_arr[i]
+            if not (math.isfinite(c) and math.isfinite(mf) and math.isfinite(ms) and math.isfinite(r) and math.isfinite(a) and a > 0.0):
+                continue
+
+            cmf_v = cmf_arr[i]
+            vr_v = vr_arr[i]
+
+            if not in_pos:
+                if not math.isfinite(p5) or p5 <= 0.0:
+                    continue
+                if self.require_cmf and (not math.isfinite(cmf_v) or cmf_v < self.cmf_min):
+                    continue
+                if self.require_vol_confirm and (not math.isfinite(vr_v) or vr_v < self.vol_ratio_min):
+                    continue
+                if c > mf and mf > ms and self.rsi_min <= r <= self.rsi_max:
+                    out[i] = 1
+                    in_pos = True
+                    entry_idx = i
+                    entry_ref = c
+                    entry_atr = a
+                    peak_close = c
+                    stop_lvl = c - self.atr_stop_mult * a
+            else:
+                peak_close = max(peak_close, c)
+                if peak_close > entry_ref + entry_atr:
+                    stop_lvl = max(stop_lvl, peak_close - self.atr_stop_mult * a)
+                bars_held = i - entry_idx
+                target_hit = c >= entry_ref + self.atr_target_mult * entry_atr
+                stop_hit = c <= stop_lvl
+                fade_hit = (c < mf) or (self.require_cmf and math.isfinite(cmf_v) and cmf_v < -0.05 and r < 48.0)
+                time_hit = bars_held >= self.max_hold_bars
+                if stop_hit or target_hit or fade_hit or time_hit:
+                    out[i] = -1
+                    in_pos = False
+                    entry_idx = -1
+
+        return pd.Series(out, index=df.index, dtype=int)
 
 
 # =============================================================================
@@ -368,25 +616,41 @@ class VolatilitySqueezeBreakoutStrategy(BaseStrategy):
 class RsiReversionStrategy(BaseStrategy):
     """RSI Mean Reversion Strategy (`rsi_reversion`).
 
-    RSI 口径：Wilder（与信号库 `rsi_oversold_rebound`、评分与前端同一实现）。
-    此前这里用 SMA/Cutler 平滑，同一个 30 阈值在两套 RSI 上含义不同（实测同一根
-    K 线 29.04 vs 13.60），回测结论与站内信号因此无法互相印证。
+    RSI 口径：Wilder（与信号库 `rsi_oversold_rebound`、评分与前端同一实现，来自 `quant_core.indicators.rsi`）。
+    支持 `require_reclaim=True` 消融对照（等待 RSI 重新收复超卖线且收阳再入场，规避接飞刀）。
     """
 
-    def __init__(self, rsi_period: int = 14, oversold: float = 32.0, overbought: float = 65.0):
+    def __init__(
+        self,
+        rsi_period: int = 14,
+        oversold: float = 32.0,
+        overbought: float = 65.0,
+        require_reclaim: bool = False,
+    ):
         super().__init__(
             "RSI Mean Reversion",
-            {"rsi_period": rsi_period, "oversold": oversold, "overbought": overbought},
+            {
+                "rsi_period": rsi_period,
+                "oversold": oversold,
+                "overbought": overbought,
+                "require_reclaim": bool(require_reclaim),
+            },
         )
         self.rsi_period = max(2, int(rsi_period))
         self.oversold = float(oversold)
         self.overbought = float(overbought)
+        self.require_reclaim = bool(require_reclaim)
 
     def generate_signals(self, df: pd.DataFrame) -> pd.Series:
-        rsi = causal_rsi(df["close"], period=self.rsi_period)
+        closes = df["close"].astype(float)
+        opens = df["open"].astype(float)
+        rsi = qind.rsi(closes, length=self.rsi_period)
 
         signals = pd.Series(0, index=df.index, dtype=int)
-        buy_cond = (rsi < self.oversold) & (rsi.shift(1) >= self.oversold)
+        if self.require_reclaim:
+            buy_cond = (rsi > self.oversold) & (rsi.shift(1) <= self.oversold) & (closes > opens)
+        else:
+            buy_cond = (rsi < self.oversold) & (rsi.shift(1) >= self.oversold)
         sell_cond = (rsi > self.overbought) & (rsi.shift(1) <= self.overbought)
 
         signals[buy_cond] = 1
@@ -655,6 +919,306 @@ class ChanlunResonanceStrategy(ChanlunStructureStrategy):
         return out
 
 
+class StructureSweepReclaimStrategy(BaseStrategy):
+    """Strictly Causal Liquidity Sweep & Swing-Low Reclaim Strategy (`structure_sweep_reclaim`).
+
+    Market Structure Reversal family:
+    - Computes prior swing low strictly from `low[i - lookback : i]` (`.shift(1)`, NEVER
+      including bar `i` or any future bar `> i`).
+    - Triggers BUY (`+1`) when price sweeps below the prior swing low and closes back above it
+      (either on the same bar or within `reclaim_window` past bars), confirming failed breakdown.
+    - Exits (`-1`) strictly causally via structural/Wilder-ATR stop, trailing ATR stop,
+      structural/ATR target, or `max_hold_bars` cap.
+    """
+
+    def __init__(
+        self,
+        lookback: int = 10,
+        reclaim_window: int = 2,
+        atr_period: int = 14,
+        atr_stop_mult: float = 1.5,
+        atr_target_mult: float = 2.5,
+        max_hold_bars: int = 15,
+        require_bullish_close: bool = True,
+        **_extra: Any,
+    ):
+        lb = max(4, min(60, int(round(float(lookback)))))
+        rw = max(1, min(5, int(round(float(reclaim_window)))))
+        ap = max(5, int(round(float(atr_period))))
+        sm = max(0.5, float(atr_stop_mult))
+        tm = max(sm + 0.5, float(atr_target_mult))
+        mh = max(3, int(round(float(max_hold_bars))))
+        req_bull = bool(require_bullish_close)
+        super().__init__(
+            "Market Structure Sweep & Reclaim",
+            {
+                "lookback": lb,
+                "reclaim_window": rw,
+                "atr_period": ap,
+                "atr_stop_mult": sm,
+                "atr_target_mult": tm,
+                "max_hold_bars": mh,
+                "require_bullish_close": req_bull,
+            },
+        )
+        self.lookback = lb
+        self.reclaim_window = rw
+        self.atr_period = ap
+        self.atr_stop_mult = sm
+        self.atr_target_mult = tm
+        self.max_hold_bars = mh
+        self.require_bullish_close = req_bull
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.Series:
+        n = len(df)
+        signals = pd.Series(0, index=df.index, dtype=int)
+        if n <= max(self.lookback, self.atr_period) + 2:
+            return signals
+
+        opens = df["open"].astype(float).to_numpy(dtype=np.float64)
+        highs = df["high"].astype(float).to_numpy(dtype=np.float64)
+        lows = df["low"].astype(float).to_numpy(dtype=np.float64)
+        closes = df["close"].astype(float).to_numpy(dtype=np.float64)
+
+        # Strictly prior swing extrema: bar i compares against [i-lookback .. i-1] ONLY.
+        prior_swing_low = (
+            df["low"].astype(float).rolling(window=self.lookback, min_periods=self.lookback).min().shift(1).to_numpy(dtype=np.float64)
+        )
+        prior_swing_high = (
+            df["high"].astype(float).rolling(window=self.lookback, min_periods=self.lookback).max().shift(1).to_numpy(dtype=np.float64)
+        )
+        atr_arr = qind.atr(df, length=self.atr_period).to_numpy(dtype=np.float64)
+
+        out = np.zeros(n, dtype=np.int64)
+        in_pos = False
+        entry_idx = -1
+        entry_ref = 0.0
+        entry_atr = 0.0
+        stop_lvl = 0.0
+        target_lvl = 0.0
+
+        # Track most recent un-reclaimed breakdown sweep strictly in the past
+        pending_sweep_idx = -1
+        pending_sweep_level = np.nan
+        pending_sweep_extreme = np.nan
+
+        for i in range(n):
+            pl = prior_swing_low[i]
+            ph = prior_swing_high[i]
+            a = atr_arr[i]
+            o, h, l, c = opens[i], highs[i], lows[i], closes[i]
+            if not (math.isfinite(pl) and math.isfinite(ph) and math.isfinite(a) and a > 0.0 and math.isfinite(c)):
+                continue
+
+            if not in_pos:
+                reclaimed = False
+                sweep_extreme = l
+
+                # Case A: Same-bar sweep below prior swing low + close reclaim back above it
+                if l < pl and c > pl:
+                    reclaimed = True
+                    sweep_extreme = l
+                    pending_sweep_idx = -1
+                # Case B: Breakdown below prior swing low that has not yet reclaimed
+                elif l < pl and c <= pl:
+                    pending_sweep_idx = i
+                    pending_sweep_level = pl
+                    pending_sweep_extreme = l
+                # Case C: Reclaim within `reclaim_window - 1` bars after a past breakdown sweep
+                elif pending_sweep_idx >= 0:
+                    age = i - pending_sweep_idx
+                    if age <= self.reclaim_window - 1:
+                        pending_sweep_extreme = min(pending_sweep_extreme, l)
+                        if c > pending_sweep_level:
+                            reclaimed = True
+                            sweep_extreme = pending_sweep_extreme
+                            pending_sweep_idx = -1
+                    else:
+                        pending_sweep_idx = -1
+
+                bullish_ok = (c > o) if self.require_bullish_close else True
+                if reclaimed and bullish_ok:
+                    out[i] = 1
+                    in_pos = True
+                    entry_idx = i
+                    entry_ref = c
+                    entry_atr = a
+                    stop_lvl = min(sweep_extreme - 0.25 * a, c - self.atr_stop_mult * a)
+                    target_lvl = max(ph, c + self.atr_target_mult * a)
+            else:
+                if c > entry_ref + entry_atr:
+                    stop_lvl = max(stop_lvl, c - self.atr_stop_mult * a)
+                bars_held = i - entry_idx
+                if c <= stop_lvl or c >= target_lvl or bars_held >= self.max_hold_bars:
+                    out[i] = -1
+                    in_pos = False
+                    entry_idx = -1
+                    pending_sweep_idx = -1
+
+        return pd.Series(out, index=df.index, dtype=int)
+
+
+def _parse_utc_epoch(raw: Any) -> Optional[float]:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (int, float)) and math.isfinite(float(raw)):
+        return float(raw)
+    try:
+        ts = pd.Timestamp(str(raw).strip())
+        if pd.isna(ts):
+            return None
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("UTC")
+        else:
+            ts = ts.tz_convert("UTC")
+        return float(ts.timestamp())
+    except Exception:
+        return None
+
+
+class HierarchicalTimeframeConfirmStrategy(BaseStrategy):
+    """Strictly Causal Higher-Timeframe (`1d`) Trend Filter over Lower-Timeframe (`4h`/`60m`) Strategy.
+
+    Alignment rule (zero lookahead):
+    - When `available_at_utc` (or `bar_end_utc`) is present on BOTH daily bars and intraday bars,
+      each intraday bar `i` only reads the latest closed daily bar `j` with
+      `daily_available_at_utc[j] <= intraday_available_at_utc[i]`.
+    - Otherwise falls back conservatively to strictly prior calendar date
+      (`daily_date[j] < intraday_date[i][:10]`), guaranteeing same-day unclosed daily bars are NEVER read.
+    - Blocks BUY (`+1 -> 0`) when the causal prior closed daily trend is not bullish;
+      NEVER blocks risk exits (`-1`).
+    """
+
+    def __init__(
+        self,
+        base_strategy: BaseStrategy,
+        daily_bars: List[Dict[str, Any]],
+        *,
+        daily_trend_ma: int = 20,
+        daily_slow_ma: int = 50,
+    ):
+        super().__init__(
+            f"{base_strategy.name} [1d+4h Causal Confirm]",
+            {
+                **(getattr(base_strategy, "params", {}) or {}),
+                "daily_trend_ma": int(daily_trend_ma),
+                "daily_slow_ma": int(daily_slow_ma),
+                "timeframe_mode": "1d+4h",
+            },
+        )
+        self.base_strategy = base_strategy
+        self.daily_bars = [dict(b) for b in (daily_bars or [])]
+        self.daily_trend_ma = max(5, int(daily_trend_ma))
+        self.daily_slow_ma = max(self.daily_trend_ma + 5, int(daily_slow_ma))
+        self.last_alignment_stats: Dict[str, Any] = {}
+
+    def _compute_daily_regime(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
+        if not self.daily_bars:
+            empty_f = np.zeros(0, dtype=np.float64)
+            return empty_f, np.zeros(0, dtype="<U10"), np.zeros(0, dtype=bool), "NONE"
+
+        ddf = pd.DataFrame(self.daily_bars)
+        ddf["date_key"] = ddf["date"].astype(str).str.slice(0, 10)
+        ddf = ddf.sort_values("date_key").drop_duplicates(subset=["date_key"], keep="last").reset_index(drop=True)
+        closes = pd.to_numeric(ddf["close"], errors="coerce").astype(float)
+        ma_fast = qind.sma(closes, self.daily_trend_ma)
+        ma_slow = qind.sma(closes, self.daily_slow_ma)
+        # Warmup-honest causal trend regime: fail-closed (False) while ma_fast is NaN
+        bull = (closes > ma_fast) & (ma_slow.isna() | (ma_fast >= ma_slow))
+        bull_arr = bull.fillna(False).to_numpy(dtype=bool)
+        date_keys = ddf["date_key"].to_numpy(dtype="<U10")
+
+        avail_col = "available_at_utc" if "available_at_utc" in ddf.columns else ("bar_end_utc" if "bar_end_utc" in ddf.columns else None)
+        avail_epochs = np.full(len(ddf), np.nan, dtype=np.float64)
+        if avail_col is not None:
+            for idx, val in enumerate(ddf[avail_col].tolist()):
+                ep = _parse_utc_epoch(val)
+                if ep is not None:
+                    avail_epochs[idx] = ep
+        mode = "AVAILABLE_AT_UTC" if (len(ddf) > 0 and np.isfinite(avail_epochs).all()) else "STRICT_PRIOR_SESSION_DATE"
+        return avail_epochs, date_keys, bull_arr, mode
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.Series:
+        base_sig = self.base_strategy.generate_signals(df).fillna(0).astype(int)
+        if df.empty or not self.daily_bars:
+            self.last_alignment_stats = {
+                "alignment_mode": "NONE",
+                "daily_bars_count": len(self.daily_bars),
+                "intraday_bars_count": len(df),
+                "raw_buys": int((base_sig == 1).sum()),
+                "confirmed_buys": 0,
+                "filtered_buys": int((base_sig == 1).sum()),
+            }
+            out = base_sig.copy()
+            out[out == 1] = 0
+            return out
+
+        daily_epochs, daily_dates, daily_bull, daily_mode = self._compute_daily_regime()
+        n = len(df)
+
+        # Check whether intraday df also carries UTC availability timestamps
+        intra_avail_col = (
+            "available_at_utc"
+            if "available_at_utc" in df.columns
+            else ("bar_end_utc" if "bar_end_utc" in df.columns else None)
+        )
+        intra_epochs = np.full(n, np.nan, dtype=np.float64)
+        if daily_mode == "AVAILABLE_AT_UTC" and intra_avail_col is not None:
+            for idx, val in enumerate(df[intra_avail_col].tolist()):
+                ep = _parse_utc_epoch(val)
+                if ep is not None:
+                    intra_epochs[idx] = ep
+        use_utc = daily_mode == "AVAILABLE_AT_UTC" and np.isfinite(intra_epochs).all()
+
+        out_arr = base_sig.to_numpy(dtype=np.int64).copy()
+        raw_buys = int(np.sum(out_arr == 1))
+        confirmed_buys = 0
+        matched_bars = 0
+
+        if use_utc:
+            # Latest daily bar whose available_at_utc <= intraday bar's available_at_utc
+            positions = np.searchsorted(daily_epochs, intra_epochs, side="right") - 1
+            for i in range(n):
+                j = int(positions[i])
+                if j >= 0:
+                    matched_bars += 1
+                    is_bull = bool(daily_bull[j])
+                else:
+                    is_bull = False
+                if out_arr[i] == 1:
+                    if is_bull:
+                        confirmed_buys += 1
+                    else:
+                        out_arr[i] = 0
+        else:
+            # Strictly prior calendar date (`daily_date < intraday_date[:10]`) -> side="left" - 1
+            intra_dates = np.array([str(x)[:10] for x in df["date"].tolist()], dtype="<U10")
+            positions = np.searchsorted(daily_dates, intra_dates, side="left") - 1
+            for i in range(n):
+                j = int(positions[i])
+                if j >= 0:
+                    matched_bars += 1
+                    is_bull = bool(daily_bull[j])
+                else:
+                    is_bull = False
+                if out_arr[i] == 1:
+                    if is_bull:
+                        confirmed_buys += 1
+                    else:
+                        out_arr[i] = 0
+
+        self.last_alignment_stats = {
+            "alignment_mode": "AVAILABLE_AT_UTC" if use_utc else "STRICT_PRIOR_SESSION_DATE",
+            "daily_bars_count": int(len(daily_dates)),
+            "intraday_bars_count": n,
+            "matched_intraday_bars": matched_bars,
+            "raw_buys": raw_buys,
+            "confirmed_buys": confirmed_buys,
+            "filtered_buys": raw_buys - confirmed_buys,
+        }
+        return pd.Series(out_arr, index=df.index, dtype=int)
+
+
 # =============================================================================
 # Family 7: Point-in-Time Post-Earnings Announcement Drift (`PEAD_EVENT_DRIFT`)
 # =============================================================================
@@ -803,11 +1367,11 @@ class CryptoFundingLiquidityStrategy(BaseStrategy):
 STRATEGY_FAMILY_CATALOG: List[Dict[str, Any]] = [
     {
         "family_id": "TREND_MOMENTUM",
-        "name_zh": "趋势跟踪与波动率目标动量",
-        "primary_strategy_id": "tsmom_vol_target",
-        "strategy_ids": ["tsmom_vol_target", "ma_trend_cross"],
+        "name_zh": "趋势跟踪与动量（均线交叉 / 短期动量 / TSMOM）",
+        "primary_strategy_id": "ma_trend_cross",
+        "strategy_ids": ["ma_trend_cross", "short_term_momentum", "tsmom_vol_target"],
         "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
-        "economic_thesis": "机构资金信息渐进扩散与处置效应形成中期趋势，经实现波动率缩放可稳定跨周期风险敞口。",
+        "economic_thesis": "机构资金信息渐进扩散与处置效应形成趋势与短期动量，经趋势过滤或波动率归一化可稳定跨周期风险敞口。",
     },
     {
         "family_id": "MULTI_FACTOR_ROTATION",
@@ -827,27 +1391,27 @@ STRATEGY_FAMILY_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "family_id": "VOLATILITY_VOLUME_BREAKOUT",
-        "name_zh": "放量突破与波动率压缩突破",
+        "name_zh": "放量突破、波动率压缩突破与量价共振",
         "primary_strategy_id": "squeeze_volatility_breakout",
-        "strategy_ids": ["squeeze_volatility_breakout", "breakout_momentum"],
+        "strategy_ids": ["squeeze_volatility_breakout", "breakout_momentum", "price_volume_resonance"],
         "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
-        "economic_thesis": "布林带收窄入肯特纳通道表征多空筹码极度收敛，放量破上轨反映增量资金打破均衡。",
+        "economic_thesis": "布林带收窄入肯特纳通道表征多空筹码收敛，放量突破或量价资金流共振反映增量资金打破均衡。",
     },
     {
         "family_id": "MEAN_REVERSION_MULTI_TF",
         "name_zh": "均值回归与多周期共振",
-        "primary_strategy_id": "rsi_ema_confluence",
-        "strategy_ids": ["rsi_ema_confluence", "rsi_reversion"],
+        "primary_strategy_id": "rsi_reversion",
+        "strategy_ids": ["rsi_reversion", "rsi_ema_confluence"],
         "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
-        "economic_thesis": "短期非理性抛售超卖后，等待短期均线动量拐头共振再介入以规避单边下跌接飞刀。",
+        "economic_thesis": "短期非理性抛售超卖后产生流动性补偿回归，可与收复确认或 EMA 共振对照评估接飞刀风险。",
     },
     {
         "family_id": "CHANLUN_STRUCTURE",
-        "name_zh": "缠论中枢与背驰结构策略",
-        "primary_strategy_id": "chanlun_resonance",
-        "strategy_ids": ["chanlun_structure", "chanlun_resonance"],
+        "name_zh": "市场结构反转与缠论中枢策略",
+        "primary_strategy_id": "structure_sweep_reclaim",
+        "strategy_ids": ["structure_sweep_reclaim", "chanlun_resonance", "chanlun_structure"],
         "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
-        "economic_thesis": "严格按确认分型成笔（支持实用新笔与严格五K口径）识别中枢震荡突破及趋势/盘整背驰拐点。",
+        "economic_thesis": "严格因果识别流动性扫损收复（Sweep & Reclaim）与确认分型成笔/中枢背驰拐点，严禁未来函数重绘。",
     },
     {
         "family_id": "PEAD_EVENT_DRIFT",
@@ -868,6 +1432,65 @@ STRATEGY_FAMILY_CATALOG: List[Dict[str, Any]] = [
 ]
 
 
+# Canonical 6 Core Research Families (Manual §5.2): all executable, causal, multi-TF capable.
+CORE_6_RESEARCH_FAMILIES: List[Dict[str, Any]] = [
+    {
+        "family_id": "TREND_FOLLOWING",
+        "name_zh": "1. 趋势跟踪 (Trend Following)",
+        "primary_strategy_id": "ma_trend_cross",
+        "strategy_ids": ["ma_trend_cross"],
+        "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+        "supported_intervals": ["1d", "4h", "60m", "1d+4h"],
+        "economic_thesis": "快慢均线交叉配合可消融长期趋势过滤（use_trend_filter），验证趋势延续与震荡磨损边界。",
+    },
+    {
+        "family_id": "SHORT_TERM_MOMENTUM",
+        "name_zh": "2. 短期动量 (Short-Term Momentum)",
+        "primary_strategy_id": "short_term_momentum",
+        "strategy_ids": ["short_term_momentum", "tsmom_vol_target"],
+        "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+        "supported_intervals": ["1d", "4h", "60m", "1d+4h"],
+        "economic_thesis": "3/5 根短窗 Wilder ATR 归一化动量，支持剔除隔夜跳空（exclude_overnight_gap）对照短期动量来源。",
+    },
+    {
+        "family_id": "VOLATILITY_BREAKOUT",
+        "name_zh": "3. 波动率突破 (Volatility Breakout)",
+        "primary_strategy_id": "squeeze_volatility_breakout",
+        "strategy_ids": ["squeeze_volatility_breakout", "breakout_momentum"],
+        "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+        "supported_intervals": ["1d", "4h", "60m", "1d+4h"],
+        "economic_thesis": "布林-肯特纳波动率挤压后放量上破，支持挤压过滤与成交量确认双消融开关。",
+    },
+    {
+        "family_id": "MEAN_REVERSION",
+        "name_zh": "4. 均值回归 (Mean Reversion)",
+        "primary_strategy_id": "rsi_reversion",
+        "strategy_ids": ["rsi_reversion", "rsi_ema_confluence"],
+        "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+        "supported_intervals": ["1d", "4h", "60m", "1d+4h"],
+        "economic_thesis": "统一 Wilder RSI 超卖均值回归，支持收复确认（require_reclaim）与多指标共振对比。",
+    },
+    {
+        "family_id": "MARKET_STRUCTURE_REVERSAL",
+        "name_zh": "5. 市场结构反转 (Market Structure Reversal)",
+        "primary_strategy_id": "structure_sweep_reclaim",
+        "strategy_ids": ["structure_sweep_reclaim", "chanlun_structure", "chanlun_resonance"],
+        "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+        "supported_intervals": ["1d", "4h", "60m", "1d+4h"],
+        "economic_thesis": "严格因果前 N 根波段低点扫损后收盘收复（零未来偏移），配结构/Wilder ATR 止损止盈与持仓上限。",
+    },
+    {
+        "family_id": "PRICE_VOLUME_RESONANCE",
+        "name_zh": "6. 量价共振 (Price-Volume Resonance)",
+        "primary_strategy_id": "price_volume_resonance",
+        "strategy_ids": ["price_volume_resonance"],
+        "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+        "supported_intervals": ["1d", "4h", "60m", "1d+4h"],
+        "economic_thesis": "复现 momentum_resonance 均线/CMF/量比/RSI 多维共振入场，并补全 ATR 追踪止损、目标与最大持有期退出规则。",
+    },
+]
+
+
 def get_available_strategies() -> Dict[str, Any]:
     return {
         "tsmom_vol_target": {
@@ -875,6 +1498,7 @@ def get_available_strategies() -> Dict[str, Any]:
             "description": "Moskowitz 时序动量经实现波动率缩放，兼顾跨周期趋势捕捉与高波熔断降仓",
             "class": TimeSeriesMomentumVolTargetStrategy,
             "family": "TREND_MOMENTUM",
+            "research_family": "SHORT_TERM_MOMENTUM",
             "economic_rationale": "中期价格趋势经波动率归一化后具备跨市场显著持续性，波动率极值退出可截断崩盘尾部风险。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
@@ -889,23 +1513,57 @@ def get_available_strategies() -> Dict[str, Any]:
             },
             "default_params": {"mom_period": 20, "vol_window": 20, "entry_z": 0.55, "exit_z": -0.10},
         },
+        "short_term_momentum": {
+            "name": "Short-Term Momentum (3/5根短窗波动率动量)",
+            "description": "3/5 根短周期 Wilder ATR 归一化动量，支持剔除隔夜跳空消融以检验纯日内与隔夜动量贡献",
+            "class": ShortTermMomentumStrategy,
+            "family": "TREND_MOMENTUM",
+            "research_family": "SHORT_TERM_MOMENTUM",
+            "economic_rationale": "短周期价格冲击与事件后资金延续往往在 3–5 根窗口内释放，经 Wilder ATR 归一化并隔离高波尾部可衡量短期动量扣除真实摩擦后的净边际。",
+            "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+            "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
+            "risk_budget_pct": 1.0,
+            "execution_conditions": "短窗归一化动量上穿 entry_z 且 Wilder ATR% 低于上限，次根开盘成交。",
+            "invalidation_conditions": "短窗动量回落跌破 exit_z、波动率突破熔断上限或高换手摩擦侵蚀净期望。",
+            "param_bounds": {
+                "mom_period": [2, 15],
+                "vol_window": [5, 30],
+                "entry_z": [0.20, 2.00],
+                "exit_z": [-1.00, 0.30],
+                "max_atr_pct": [0.02, 0.20],
+            },
+            "default_params": {
+                "mom_period": 5,
+                "vol_window": 14,
+                "entry_z": 0.65,
+                "exit_z": -0.15,
+                "exclude_overnight_gap": False,
+                "max_atr_pct": 0.08,
+            },
+        },
         "ma_trend_cross": {
             "name": "MA Trend Cross (均线趋势策略)",
-            "description": "快慢双均线交叉结合长期趋势过滤，经典的稳健趋势跟踪模型",
+            "description": "快慢双均线交叉结合可消融长期趋势过滤（use_trend_filter），经典的稳健趋势跟踪模型",
             "class": MaTrendCrossStrategy,
             "family": "TREND_MOMENTUM",
+            "research_family": "TREND_FOLLOWING",
             "economic_rationale": "跟踪机构资金中期趋势形成与扩散过程，截断亏损、让趋势利润奔跑。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
             "risk_budget_pct": 1.25,
-            "execution_conditions": "快线上穿慢线且站稳长期趋势均线上方，次根 K 线开盘成交。",
+            "execution_conditions": "快线上穿慢线且站稳长期趋势均线上方（可消融），次根 K 线开盘成交。",
             "invalidation_conditions": "长期无趋势窄幅震荡市反复磨损导致成本后净期望转负。",
             "param_bounds": {
                 "fast_period": [5, 25],
                 "slow_period": [20, 60],
                 "trend_period": [60, 200],
             },
-            "default_params": {"fast_period": 10, "slow_period": 30, "trend_period": 100},
+            "default_params": {
+                "fast_period": 10,
+                "slow_period": 30,
+                "trend_period": 100,
+                "use_trend_filter": True,
+            },
         },
         "multi_factor_alpha_rotation": {
             "name": "Multi-Factor Alpha Rotation (四维因果因子合成轮动)",
@@ -964,27 +1622,35 @@ def get_available_strategies() -> Dict[str, Any]:
         },
         "squeeze_volatility_breakout": {
             "name": "BB-Keltner Squeeze Breakout (波动率压缩放量突破)",
-            "description": "布林带收敛于肯特纳通道后的放量突破释放，精准过滤盘整噪音",
+            "description": "布林带收敛于肯特纳通道后的放量突破释放，支持挤压与量能双消融检验",
             "class": VolatilitySqueezeBreakoutStrategy,
             "family": "VOLATILITY_VOLUME_BREAKOUT",
+            "research_family": "VOLATILITY_BREAKOUT",
             "economic_rationale": "低波动收敛期筹码换手充分，伴随成交量放大的通道突破往往启动新一轮波动率扩张行情。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
             "risk_budget_pct": 1.25,
-            "execution_conditions": "近 6 根内出现布林-肯特纳波动率挤压且放量上破上轨，次根开盘成交。",
+            "execution_conditions": "近 6 根内出现布林-肯特纳波动率挤压且放量上破上轨（均支持消融对照），次根开盘成交。",
             "invalidation_conditions": "收盘跌回中轨均线下方或假突破高滑点侵蚀净收益。",
             "param_bounds": {
                 "squeeze_window": [12, 30],
                 "kc_mult": [1.1, 2.2],
                 "vol_mult": [1.0, 1.8],
             },
-            "default_params": {"squeeze_window": 20, "kc_mult": 1.5, "vol_mult": 1.15},
+            "default_params": {
+                "squeeze_window": 20,
+                "kc_mult": 1.5,
+                "vol_mult": 1.15,
+                "require_squeeze": True,
+                "require_volume_confirm": True,
+            },
         },
         "breakout_momentum": {
             "name": "Breakout Momentum (唐奇安通道放量突破)",
             "description": "N日高点放量突破建仓，配合唐奇安下轨保护性平仓",
             "class": BreakoutMomentumStrategy,
             "family": "VOLATILITY_VOLUME_BREAKOUT",
+            "research_family": "VOLATILITY_BREAKOUT",
             "economic_rationale": "波动率收敛后的箱体上沿放量突破反映增量资金定价共识。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
@@ -997,11 +1663,49 @@ def get_available_strategies() -> Dict[str, Any]:
             },
             "default_params": {"breakout_period": 20, "exit_period": 10},
         },
+        "price_volume_resonance": {
+            "name": "Price-Volume Resonance (量价资金流共振完整闭环)",
+            "description": "复现 momentum_resonance 均线/CMF/量比/Wilder RSI 入场逻辑，补全 ATR 追踪止损、目标止盈与最大持有期退出",
+            "class": PriceVolumeResonanceStrategy,
+            "family": "VOLATILITY_VOLUME_BREAKOUT",
+            "research_family": "PRICE_VOLUME_RESONANCE",
+            "economic_rationale": "上升趋势中价格站稳快慢均线、资金流 CMF 转正且量比温和放大代表量价齐升，但必须配齐显式风控与时间退出才可完整回测验真。",
+            "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+            "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
+            "risk_budget_pct": 1.25,
+            "execution_conditions": "收盘 > 快线 > 慢线、CMF >= cmf_min、5/20量比达标、Wilder RSI 处于健康多头区且近 5 根为正，次根开盘成交。",
+            "invalidation_conditions": "触发 Wilder ATR 止损/追踪止损、收盘跌破快线、资金流与动能衰减或达到 max_hold_bars 自动平仓。",
+            "param_bounds": {
+                "fast_ma": [8, 35],
+                "slow_ma": [25, 120],
+                "cmf_min": [-0.05, 0.15],
+                "vol_ratio_min": [0.80, 1.60],
+                "rsi_min": [40.0, 60.0],
+                "rsi_max": [65.0, 85.0],
+                "atr_stop_mult": [1.0, 3.5],
+                "atr_target_mult": [2.0, 6.0],
+                "max_hold_bars": [5, 60],
+            },
+            "default_params": {
+                "fast_ma": 20,
+                "slow_ma": 50,
+                "cmf_min": 0.03,
+                "vol_ratio_min": 1.05,
+                "rsi_min": 50.0,
+                "rsi_max": 74.0,
+                "atr_stop_mult": 2.0,
+                "atr_target_mult": 3.5,
+                "max_hold_bars": 20,
+                "require_cmf": True,
+                "require_vol_confirm": True,
+            },
+        },
         "rsi_ema_confluence": {
             "name": "RSI + EMA Confluence (多周期超卖共振计分卡)",
             "description": "主条件 RSI 超卖/超买区（3分）+ 窗口内 EMA 均线金叉/死叉确认（2分），总分>=5 触发",
             "class": RsiEmaConfluenceStrategy,
             "family": "MEAN_REVERSION_MULTI_TF",
+            "research_family": "MEAN_REVERSION",
             "economic_rationale": "短期过度抛售后的均值回归需等待短期动量均线拐头确认，减少下跌中继接飞刀风险。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
@@ -1027,27 +1731,64 @@ def get_available_strategies() -> Dict[str, Any]:
         },
         "rsi_reversion": {
             "name": "RSI Mean Reversion (超买超卖均值回归)",
-            "description": "捕捉恐慌超卖反弹与高位止盈的震荡收敛策略",
+            "description": "统一 Wilder RSI 均值回归，支持收复确认（require_reclaim）对照",
             "class": RsiReversionStrategy,
             "family": "MEAN_REVERSION_MULTI_TF",
+            "research_family": "MEAN_REVERSION",
             "economic_rationale": "流动性冲击引发短期价格偏离均值后的流动性补偿反转。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
             "risk_budget_pct": 1.0,
-            "execution_conditions": "平盘安全因果 RSI 下穿超卖线后于次根开盘买入，上穿超买线卖出。",
+            "execution_conditions": "Wilder RSI 下穿超卖线（或收复超卖线）后于次根开盘买入，上穿超买线卖出。",
             "invalidation_conditions": "基本面恶化引发持续单边阴跌突破硬止损。",
             "param_bounds": {
                 "rsi_period": [7, 21],
                 "oversold": [22.0, 40.0],
                 "overbought": [60.0, 80.0],
             },
-            "default_params": {"rsi_period": 14, "oversold": 32.0, "overbought": 65.0},
+            "default_params": {
+                "rsi_period": 14,
+                "oversold": 32.0,
+                "overbought": 65.0,
+                "require_reclaim": False,
+            },
+        },
+        "structure_sweep_reclaim": {
+            "name": "Structure Sweep & Reclaim (流动性扫损收复反转)",
+            "description": "严格因果识别下破前 N 根波段低点后的收盘收复（零未来函数），配结构/Wilder ATR 止损止盈与持仓上限",
+            "class": StructureSweepReclaimStrategy,
+            "family": "CHANLUN_STRUCTURE",
+            "research_family": "MARKET_STRUCTURE_REVERSAL",
+            "economic_rationale": "止损单密集区被瞬时击穿后若收盘迅速收回前低之上，表明下破缺乏持续卖压、空头陷阱形成短期结构性反转机会。",
+            "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
+            "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
+            "risk_budget_pct": 1.0,
+            "execution_conditions": "严格取 [i-lookback : i] 前置波段低点，下探破低后于窗口内收盘重回前低之上，次根开盘成交。",
+            "invalidation_conditions": "收盘跌破扫损极低/ATR 结构止损、触及目标位或超过 max_hold_bars 自动平仓。",
+            "param_bounds": {
+                "lookback": [4, 40],
+                "reclaim_window": [1, 5],
+                "atr_period": [7, 21],
+                "atr_stop_mult": [0.8, 3.5],
+                "atr_target_mult": [1.2, 5.0],
+                "max_hold_bars": [3, 40],
+            },
+            "default_params": {
+                "lookback": 10,
+                "reclaim_window": 2,
+                "atr_period": 14,
+                "atr_stop_mult": 1.5,
+                "atr_target_mult": 2.5,
+                "max_hold_bars": 15,
+                "require_bullish_close": True,
+            },
         },
         "chanlun_structure": {
             "name": "Chanlun Structure (缠论 1B/2B/3B 与中枢突破)",
             "description": "严格零未来函数逐根推进：识别缠论确认分型/新笔/中枢与背驰买卖点，支持实用与严格五K口径",
             "class": ChanlunStructureStrategy,
             "family": "CHANLUN_STRUCTURE",
+            "research_family": "MARKET_STRUCTURE_REVERSAL",
             "economic_rationale": "利用中枢筹码密集成交区的动力学背驰与突破回踩结构，捕捉多空力量衰竭后的高赔率拐点。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
@@ -1070,6 +1811,7 @@ def get_available_strategies() -> Dict[str, Any]:
             "description": "缠论确认买卖点叠加中长期均线趋势过滤，统一回测、影子盘与机器人策略逻辑",
             "class": ChanlunResonanceStrategy,
             "family": "CHANLUN_STRUCTURE",
+            "research_family": "MARKET_STRUCTURE_REVERSAL",
             "economic_rationale": "在缠论微观结构买点基础上叠加中周期趋势均线过滤，规避单边下跌趋势中的逆势早抄底。",
             "applicable_markets": ["CN", "HK", "US", "CRYPTO"],
             "supported_intervals": ["1d", "4h", "240m", "60m", "1h"],
@@ -1127,11 +1869,10 @@ def get_available_strategies() -> Dict[str, Any]:
     }
 
 
-def list_strategy_families() -> List[Dict[str, Any]]:
-    """Return the 8 canonical strategy families enriched with their registered strategy specs."""
+def _enrich_family_entries(raw_families: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     catalog = get_available_strategies()
     out: List[Dict[str, Any]] = []
-    for fam in STRATEGY_FAMILY_CATALOG:
+    for fam in raw_families:
         members = []
         for sid in fam["strategy_ids"]:
             meta = catalog.get(sid)
@@ -1152,3 +1893,13 @@ def list_strategy_families() -> List[Dict[str, Any]]:
                 )
         out.append({**fam, "strategies": members})
     return out
+
+
+def list_strategy_families() -> List[Dict[str, Any]]:
+    """Return the 8 canonical strategy families enriched with their registered strategy specs."""
+    return _enrich_family_entries(STRATEGY_FAMILY_CATALOG)
+
+
+def list_core_research_families() -> List[Dict[str, Any]]:
+    """Return the 6 core research families (Manual §5.2) enriched with executable StrategySpecs."""
+    return _enrich_family_entries(CORE_6_RESEARCH_FAMILIES)

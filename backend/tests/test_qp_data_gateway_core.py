@@ -656,8 +656,9 @@ def test_60m_to_4h_accepts_session_close_labels_without_bridging_lunch() -> None
     assert result.bars[0]["time"] == int(datetime(2026, 12, 3, 9, 30, tzinfo=sh_tz).timestamp())
     assert result.bars[0]["bars_count"] == 4
 
-    # A seven-bar US session produces one complete 4h bar and one incomplete
-    # group.  It is honest partial output, never a synthetic six/eight-bar day.
+    # A seven-bar end-labeled US session (ending at 16:00, where the final bar is
+    # 15:30-16:00 = 30m, never blindly 16:00 - 1h = 15:00) produces both genuine
+    # session-aligned 4h buckets: 09:30-13:30 (240m) and 13:30-16:00 (150m clipped).
     ny_tz = ZoneInfo("America/New_York")
     us_close_labeled = [
         _hourly_bar(datetime(2026, 12, 3, 10, 30, tzinfo=ny_tz), 0),
@@ -674,9 +675,10 @@ def test_60m_to_4h_accepts_session_close_labels_without_bridging_lunch() -> None
         market="us_equity",
         now_utc=datetime(2026, 12, 3, 17, 0, tzinfo=ny_tz),
     )
-    assert us_result.status == STATUS_PARTIAL
-    assert len(us_result.bars) == 1
-    assert us_result.skipped
+    assert us_result.status == STATUS_OK
+    assert len(us_result.bars) == 2
+    assert [b["bar_minutes"] for b in us_result.bars] == [240, 150]
+    assert us_result.bars[1]["session_clipped"] is True
 
 
 def test_gateway_does_not_fall_back_unknown_market_to_us() -> None:

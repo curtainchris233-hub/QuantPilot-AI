@@ -81,6 +81,11 @@ def test_m5_desktop_package_manifest_and_electron_builder_contract():
     assert pkg.get("main") == "dist/main/index.js"
     all_deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
     assert "electron" in all_deps and "electron-builder" in all_deps
+    extra_resources = (pkg.get("build") or {}).get("extraResources") or []
+    assert any(
+        isinstance(entry, dict) and entry.get("to") == "frontend-dist"
+        for entry in extra_resources
+    ), "desktop/package.json must declare extraResources staging frontend/dist -> frontend-dist"
 
     builder_raw = builder_path.read_text(encoding="utf-8")
     builder_cfg = yaml.safe_load(builder_raw)
@@ -105,11 +110,16 @@ def test_m5_desktop_main_security_invariants_and_zero_cloud_secrets():
     for required_tok in (
         "requestSingleInstanceLock",
         "second-instance",
-        "ELECTRON_RUN_AS_NODE",
+        "registerSchemesAsPrivileged",
+        "protocol.handle",
+        "quantpilot.local",
+        "onBeforeSendHeaders",
+        "X-QuantPilot-Local-Token",
+        "QP_DESKTOP_FRONTEND_URL",
+        "frontend-dist",
+        "workspace-state.v2.json",
+        "MAX_SECONDARY_CHART_WINDOWS = 4",
         "127.0.0.1",
-        "server.js",
-        "BACKEND_URL",
-        "INTERNAL_API_BASE_URL",
         "nodeIntegration: false",
         "contextIsolation: true",
         "sandbox: true",
@@ -132,6 +142,10 @@ def test_m5_desktop_main_security_invariants_and_zero_cloud_secrets():
     ):
         assert required_tok in main_src, f"desktop/main missing required contract token {required_tok!r}"
 
+    # ADR-01: Next.js standalone Node subprocess must be completely retired from desktop/main
+    for retired_tok in ("ELECTRON_RUN_AS_NODE", "next-standalone", "startNextStandalone"):
+        assert retired_tok not in main_src, f"Retired Next.js subprocess token still present in desktop/main: {retired_tok}"
+
     assert re.search(r"auto_update_enabled['\"\s]*[:=]\s*false", main_src, re.IGNORECASE)
 
     # Single-instance lock must precede quit()
@@ -148,23 +162,8 @@ def test_m5_desktop_main_security_invariants_and_zero_cloud_secrets():
 def test_m5_stage_next_standalone_dry_run_and_bundle_hygiene_cli(tmp_path: Path):
     stage_script = DESKTOP_ROOT / "scripts" / "stage_next_standalone.mjs"
     hygiene_script = DESKTOP_ROOT / "scripts" / "verify_bundle_hygiene.mjs"
-    assert stage_script.is_file() and hygiene_script.is_file()
-
-    # Dry-run staging against real frontend if built, otherwise against synthetic standalone fixture
-    frontend_standalone = REPO_ROOT / "frontend" / ".next" / "standalone"
-    if frontend_standalone.is_dir():
-        proc = subprocess.run(
-            ["node", str(stage_script), "--dry-run", "--output-dir", str(tmp_path / "next_staged")],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
-        assert proc.returncode == 0, f"stage_next_standalone.mjs --dry-run failed: {proc.stderr}"
-        plan = json.loads(proc.stdout)
-        assert plan["dry_run"] is True
-        assert plan["server_entry"].endswith("server.js")
+    assert not stage_script.exists(), "Legacy stage_next_standalone.mjs must stay retired under ADR-01"
+    assert hygiene_script.is_file()
 
     hyg_proc = subprocess.run(
         ["node", str(hygiene_script)],
@@ -208,8 +207,9 @@ def test_m5_sidecar_entrypoint_self_check_and_loopback_enforcement():
     self_json = json.loads(self_proc.stdout.strip().splitlines()[-1])
     assert self_json["ok"] is True
     assert self_json["runtime_mode"] == "local_research"
-    for mod_name in ("fastapi", "uvicorn", "duckdb", "pyarrow", "polars", "numpy", "pandas", "exchange_calendars"):
+    for mod_name in ("fastapi", "uvicorn", "lxml", "pyarrow", "polars", "numpy", "pandas", "exchange_calendars", "cvxpy", "skfolio"):
         assert mod_name in self_json["modules"]
+    assert "duckdb" not in self_json["modules"]
 
     # Wildcard bind MUST be rejected before starting Uvicorn
     bad_host_proc = subprocess.run(
@@ -328,11 +328,12 @@ def test_m5_all_created_files_pass_security_scan_with_zero_hits():
     try:
         import scripts.security_scan as sc
 
+        excluded_dirs = {"node_modules", "dist", "resources", "release"}
         m5_files: List[Path] = [
             *sorted(
                 p
                 for p in DESKTOP_ROOT.rglob("*")
-                if p.is_file() and "node_modules" not in p.parts and "dist" not in p.parts
+                if p.is_file() and not (excluded_dirs & set(p.relative_to(DESKTOP_ROOT).parts))
             ),
             SPEC_PATH,
             SIDECAR_BUILDER_PATH,

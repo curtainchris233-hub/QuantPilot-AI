@@ -12,21 +12,24 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import httpx
 
 from config import resolve_llm_config
-from database import SessionLocal, ensure_trading_tables
-from models.trading import BrokerAccount, ExecutionOrder
+from database import SessionLocal
+from models.trading import BrokerAccount, ExecutionOrder, TradeJournalNote
 from research.service import sanitize_llm_error
 from services.sample_policy import (
     MIN_WIN_RATE_SAMPLES,
     rate_pct_if_sufficient,
     sample_is_sufficient,
 )
+from trading.execution_service import _classify_account_book, ensure_trading_tables
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +40,139 @@ ATTRIBUTION_LABELS: Dict[str, str] = {
     "SIGNAL_EXIT": "策略反向信号平仓",
     "KILL_SWITCH": "急停风控强平",
     "MANUAL_CLOSE": "人工主动平仓",
+    "UNATTRIBUTED": "未归因",
 }
+
+
+def _build_chart_deep_link(symbol: str, entry_at_iso: Optional[str]) -> str:
+    sym_enc = quote(str(symbol or "").strip().upper(), safe="")
+    if entry_at_iso:
+        return f"/stock/{sym_enc}?tab=chart&replay_cutoff_utc={quote(str(entry_at_iso), safe='')}"
+    return f"/stock/{sym_enc}?tab=chart"
+
+
+def _compute_roundtrip_mae_mfe(
+    symbol: str,
+    entry_price: float,
+    entry_dt: Optional[datetime],
+    exit_dt: Optional[datetime],
+    bars_cache: Dict[str, List[Dict[str, Any]]],
+    bars_override: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+) -> Tuple[Optional[float], Optional[float]]:
+    """Compute per-roundtrip MAE/MFE (%) from local historical bars; returns (None, None) when bars missing."""
+    if entry_price <= 0 or entry_dt is None or exit_dt is None:
+        return None, None
+    sym = str(symbol or "").strip().upper()
+    if sym not in bars_cache:
+        if bars_override is not None:
+            bars_cache[sym] = list(bars_override.get(sym, []))
+        else:
+            try:
+                from data_gateway.gateway import gateway
+
+                bars_cache[sym] = (
+                    gateway.get_historical_bars(sym, period="1y", interval="1d", closed_only=True)
+                    or []
+                )
+            except Exception:
+                bars_cache[sym] = []
+    bars = bars_cache.get(sym) or []
+    if not bars:
+        return None, None
+
+    start_day = entry_dt.strftime("%Y-%m-%d")
+    end_day = exit_dt.strftime("%Y-%m-%d")
+    if end_day < start_day:
+        start_day, end_day = end_day, start_day
+
+    lows: List[float] = []
+    highs: List[float] = []
+    for bar in bars:
+        d = str(bar.get("date") or bar.get("time") or bar.get("label") or "")[:10]
+        if len(d) != 10 or d < start_day or d > end_day:
+            continue
+        try:
+            lo = float(bar.get("low") or 0.0)
+            hi = float(bar.get("high") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(lo) and lo > 0:
+            lows.append(lo)
+        if math.isfinite(hi) and hi > 0:
+            highs.append(hi)
+
+    if not lows or not highs:
+        return None, None
+    min_low = min(lows)
+    max_high = max(highs)
+    mae_pct = round(min(0.0, ((min_low - entry_price) / entry_price) * 100.0), 2)
+    mfe_pct = round(max(0.0, ((max_high - entry_price) / entry_price) * 100.0), 2)
+    return mae_pct, mfe_pct
+
+
+def _serialize_journal_note(row: Optional[TradeJournalNote]) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    raw_tags = _parse_json(row.tags_json, [])
+    tags = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else []
+    return {
+        "id": int(row.id),
+        "order_id": int(row.order_id),
+        "reason_note": row.reason_note,
+        "deviation_note": row.deviation_note,
+        "next_rule_to_test": row.next_rule_to_test,
+        "tags": tags,
+        "created_at": _iso_utc(row.created_at),
+        "updated_at": _iso_utc(row.updated_at),
+    }
+
+
+def save_trade_journal_note(order_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Create or update post-trade review note WITHOUT mutating original frozen execution judgment."""
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        ord_row = db.query(ExecutionOrder).filter_by(id=int(order_id)).first()
+        if ord_row is None:
+            raise LookupError(f"未找到订单 #{order_id}，无法保存复盘笔记。")
+
+        note_row = db.query(TradeJournalNote).filter_by(order_id=int(order_id)).first()
+        if note_row is None:
+            note_row = TradeJournalNote(order_id=int(order_id))
+            db.add(note_row)
+
+        if "reason_note" in payload or "note" in payload:
+            raw_reason = payload.get("reason_note") if "reason_note" in payload else payload.get("note")
+            note_row.reason_note = str(raw_reason).strip()[:2000] if raw_reason not in (None, "") else None
+        if "deviation_note" in payload:
+            raw_dev = payload.get("deviation_note")
+            note_row.deviation_note = str(raw_dev).strip()[:2000] if raw_dev not in (None, "") else None
+        if "next_rule_to_test" in payload:
+            raw_next = payload.get("next_rule_to_test")
+            note_row.next_rule_to_test = str(raw_next).strip()[:2000] if raw_next not in (None, "") else None
+        if "tags" in payload:
+            raw_tags = payload.get("tags")
+            if isinstance(raw_tags, str):
+                tag_items = [t.strip()[:48] for t in raw_tags.replace("，", ",").split(",") if t.strip()]
+            elif isinstance(raw_tags, list):
+                tag_items = [str(t).strip()[:48] for t in raw_tags if str(t).strip()]
+            else:
+                tag_items = []
+            deduped_tags = list(dict.fromkeys(tag_items))[:12]
+            note_row.tags_json = json.dumps(deduped_tags, ensure_ascii=False)
+
+        db.commit()
+        db.refresh(note_row)
+        return {
+            "status": "SAVED",
+            "frozen_judgment_preserved": True,
+            "note": _serialize_journal_note(note_row),
+        }
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
 
 
 def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
@@ -87,8 +222,11 @@ def get_trade_journal(
     symbol: Optional[str] = None,
     limit: int = 100,
     base_currency: Optional[str] = None,
+    include_virtual: bool = False,
+    book: Optional[str] = None,
+    bars_override: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
-    """Build complete FIFO trade journal, realized slippage metrics, and multi-FX attribution breakdowns."""
+    """Build complete FIFO trade journal, PnL calendar, MAE/MFE, slippage audit & multi-FX attribution."""
     from services.fx_rates import (
         SUPPORTED_DISPLAY_CURRENCIES,
         cross_rate,
@@ -107,19 +245,45 @@ def get_trade_journal(
         cand = normalize_currency_code(base_currency, fallback="CNY")
         target_ccy = cand if cand in SUPPORTED_DISPLAY_CURRENCIES else "CNY"
 
+    book_norm = str(book or "").strip().lower() or None
+    want_virtual = bool(include_virtual or book_norm in ("all", "virtual_deployments"))
+    want_broker_orders = book_norm != "virtual_deployments"
+
     db = SessionLocal()
     try:
-        q = db.query(ExecutionOrder)
-        if account_id is not None:
-            q = q.filter(ExecutionOrder.account_id == int(account_id))
-        if strategy_id:
-            q = q.filter(ExecutionOrder.strategy_id == strategy_id.strip())
-        if symbol:
-            q = q.filter(ExecutionOrder.symbol == symbol.strip().upper())
+        all_accts = db.query(BrokerAccount).all()
+        acct_map = {a.id: a.name for a in all_accts}
+        acct_book_map = {a.id: _classify_account_book(a) for a in all_accts}
 
-        orders = q.order_by(ExecutionOrder.created_at.asc(), ExecutionOrder.id.asc()).all()
-        acct_map = {a.id: a.name for a in db.query(BrokerAccount).all()}
+        notes_by_order_id: Dict[int, Dict[str, Any]] = {}
+        try:
+            for n_row in db.query(TradeJournalNote).all():
+                ser = _serialize_journal_note(n_row)
+                if ser is not None:
+                    notes_by_order_id[int(n_row.order_id)] = ser
+        except Exception:
+            notes_by_order_id = {}
 
+        orders: List[ExecutionOrder] = []
+        if want_broker_orders:
+            q = db.query(ExecutionOrder)
+            if account_id is not None:
+                q = q.filter(ExecutionOrder.account_id == int(account_id))
+            if strategy_id:
+                q = q.filter(ExecutionOrder.strategy_id == strategy_id.strip())
+            if symbol:
+                q = q.filter(ExecutionOrder.symbol == symbol.strip().upper())
+            raw_orders = q.order_by(ExecutionOrder.created_at.asc(), ExecutionOrder.id.asc()).all()
+            if book_norm and book_norm != "all":
+                orders = [
+                    o
+                    for o in raw_orders
+                    if acct_book_map.get(o.account_id, ("local_paper", "本地模拟盘"))[0] == book_norm
+                ]
+            else:
+                orders = raw_orders
+
+        bars_cache: Dict[str, List[Dict[str, Any]]] = {}
         open_lots: Dict[Tuple[int, str], Deque[Dict[str, Any]]] = defaultdict(deque)
         roundtrips: List[Dict[str, Any]] = []
         slippage_samples: List[float] = []
@@ -151,6 +315,17 @@ def get_trade_journal(
 
             native_ccy = infer_native_currency(ord_row.symbol, ord_row.currency)
             ord_fx_rates = parse_fx_rates_anchor(getattr(ord_row, "fx_rates_json", None))
+            b_type, b_label_zh = acct_book_map.get(ord_row.account_id, ("local_paper", "本地模拟盘（虚拟资金）"))
+            ord_strat = str(ord_row.strategy_id or "").strip()
+            is_unlinked_manual = (
+                (not ord_strat or ord_strat in ("unattributed", "manual"))
+                and ord_row.bot_id is None
+                and (b_type == "manual_imported" or str(ord_row.source or "").upper() in ("MANUAL_CSV", "MANUAL_ENTRY"))
+            )
+            eff_strat_id = "unattributed" if is_unlinked_manual else (ord_strat or "manual")
+            strat_label_zh = "未归因" if eff_strat_id == "unattributed" else eff_strat_id
+            entry_snap = _parse_json(ord_row.entry_snapshot_json, None)
+            ord_note_rec = notes_by_order_id.get(int(ord_row.id))
 
             if has_fill or ord_row.status in ("VETO_BLOCKED", "RISK_REJECTED", "PARTIALLY_FILLED"):
                 recent_executions.append(
@@ -159,9 +334,12 @@ def get_trade_journal(
                         "client_order_id": ord_row.client_order_id,
                         "account_id": ord_row.account_id,
                         "account_name": acct_map.get(ord_row.account_id, f"账户 #{ord_row.account_id}"),
+                        "book_source": b_type,
+                        "book_label_zh": b_label_zh,
                         "symbol": ord_row.symbol,
                         "side": ord_row.side,
-                        "strategy_id": ord_row.strategy_id or "manual",
+                        "strategy_id": eff_strat_id,
+                        "strategy_label_zh": strat_label_zh,
                         "bot_id": ord_row.bot_id,
                         "source": ord_row.source,
                         "status": ord_row.status,
@@ -175,8 +353,11 @@ def get_trade_journal(
                         "currency": native_ccy,
                         "close_reason": ord_row.close_reason,
                         "reject_reason": ord_row.reject_reason,
+                        "note": ord_row.note,
+                        "review_note": ord_note_rec,
+                        "tags": (ord_note_rec.get("tags") if ord_note_rec else []),
                         "veto": _parse_json(ord_row.veto_json, None),
-                        "entry_snapshot": _parse_json(ord_row.entry_snapshot_json, None),
+                        "entry_snapshot": entry_snap,
                         "created_at": _iso_utc(ord_row.created_at),
                     }
                 )
@@ -204,14 +385,20 @@ def get_trade_journal(
                         "fee": fee,
                         "stop_loss_price": float(ord_row.stop_loss_price) if ord_row.stop_loss_price is not None else None,
                         "take_profit_price": float(ord_row.take_profit_price) if ord_row.take_profit_price is not None else None,
-                        "strategy_id": ord_row.strategy_id or "manual",
+                        "strategy_id": eff_strat_id,
+                        "strategy_label_zh": strat_label_zh,
+                        "is_unattributed": is_unlinked_manual,
+                        "book_source": b_type,
+                        "book_label_zh": b_label_zh,
+                        "source": ord_row.source,
                         "bot_id": ord_row.bot_id,
                         "currency": native_ccy,
                         "entry_fx_rates": ord_fx_rates,
                         "created_at": ord_row.created_at,
-                        "entry_snapshot": _parse_json(ord_row.entry_snapshot_json, None),
+                        "entry_snapshot": entry_snap,
                         "veto": _parse_json(ord_row.veto_json, None),
                         "entry_slippage_bps": slip_bps,
+                        "note": ord_row.note,
                     }
                 )
             elif ord_row.side == "SELL":
@@ -234,6 +421,18 @@ def get_trade_journal(
                         else 0.0
                     )
                     attrib = _infer_attribution(ord_row, lot, exec_price)
+                    rt_unattributed = bool(
+                        lot.get("is_unattributed")
+                        or (
+                            lot["strategy_id"] in ("unattributed", "manual")
+                            and not (lot["bot_id"] or ord_row.bot_id)
+                            and (
+                                lot.get("book_source") == "manual_imported"
+                                or str(lot.get("source") or "").upper() in ("MANUAL", "MANUAL_CSV", "MANUAL_ENTRY")
+                            )
+                        )
+                    )
+                    attrib_label_zh = "未归因" if rt_unattributed else ATTRIBUTION_LABELS.get(attrib, attrib)
                     avg_rt_slip = None
                     s_parts = [x for x in (lot.get("entry_slippage_bps"), slip_bps) if x is not None]
                     if s_parts:
@@ -260,16 +459,38 @@ def get_trade_journal(
                         eff_fx = 0.0
                         fx_basis = "NATIVE_CURRENCY"
 
+                    entry_iso = _iso_utc(lot["created_at"])
+                    exit_iso = _iso_utc(ord_row.created_at)
+                    mae_pct, mfe_pct = _compute_roundtrip_mae_mfe(
+                        ord_row.symbol,
+                        float(lot["entry_price"]),
+                        lot["created_at"],
+                        ord_row.created_at,
+                        bars_cache,
+                        bars_override=bars_override,
+                    )
+                    snap_dict = lot.get("entry_snapshot") if isinstance(lot.get("entry_snapshot"), dict) else {}
+                    review_note = notes_by_order_id.get(int(ord_row.id)) or notes_by_order_id.get(int(lot["order_id"]))
+                    rt_tags = list(review_note.get("tags") or []) if review_note else []
+                    rt_note_text = (
+                        review_note.get("reason_note")
+                        if (review_note and review_note.get("reason_note"))
+                        else (ord_row.note or lot.get("note"))
+                    )
+
                     roundtrips.append(
                         {
                             "entry_order_id": lot["order_id"],
                             "exit_order_id": ord_row.id,
                             "account_id": ord_row.account_id,
                             "account_name": acct_map.get(ord_row.account_id, f"账户 #{ord_row.account_id}"),
+                            "book_source": lot.get("book_source", b_type),
+                            "book_label_zh": lot.get("book_label_zh", b_label_zh),
                             "symbol": ord_row.symbol,
                             "currency": lot["currency"],
                             "display_currency": target_ccy or lot["currency"],
                             "strategy_id": lot["strategy_id"],
+                            "strategy_label_zh": lot.get("strategy_label_zh") or ("未归因" if rt_unattributed else lot["strategy_id"]),
                             "bot_id": lot["bot_id"] or ord_row.bot_id,
                             "quantity": round(matched, 6),
                             "entry_price": round(lot["entry_price"], 4),
@@ -283,14 +504,23 @@ def get_trade_journal(
                             "fx_basis": fx_basis,
                             "pnl_pct": round(pnl_pct, 2),
                             "fees": round(total_rt_fee, 4),
+                            "mae_pct": mae_pct,
+                            "mfe_pct": mfe_pct,
                             "entry_slippage_bps": lot.get("entry_slippage_bps"),
                             "exit_slippage_bps": slip_bps,
                             "avg_slippage_bps": avg_rt_slip,
                             "hold_hours": hold_hours,
-                            "attribution": attrib,
-                            "attribution_label": ATTRIBUTION_LABELS.get(attrib, attrib),
-                            "entry_at": _iso_utc(lot["created_at"]),
-                            "exit_at": _iso_utc(ord_row.created_at),
+                            "attribution": "UNATTRIBUTED" if rt_unattributed else attrib,
+                            "attribution_label": attrib_label_zh,
+                            "attribution_label_zh": attrib_label_zh,
+                            "note": rt_note_text,
+                            "review_note": review_note,
+                            "tags": rt_tags,
+                            "chart_deep_link": _build_chart_deep_link(ord_row.symbol, entry_iso),
+                            "scorecard_id": snap_dict.get("scorecard_id"),
+                            "signal_id": snap_dict.get("signal_id"),
+                            "entry_at": entry_iso,
+                            "exit_at": exit_iso,
                             "entry_snapshot": lot.get("entry_snapshot"),
                             "veto": lot.get("veto"),
                         }
@@ -300,10 +530,184 @@ def get_trade_journal(
                     if lot["qty"] <= 1e-9:
                         queue.popleft()
 
-        # Build cumulative realized PnL curve & breakdowns
+        # Optional: include strategy virtual deployment fills (`engine_virtual_orders`) clearly labeled by book source
+        if want_virtual and account_id is None:
+            try:
+                from models.engine_models import EngineDeployment, EngineVirtualOrder
+
+                dep_map = {int(d.id): d for d in db.query(EngineDeployment).all()}
+                vq = db.query(EngineVirtualOrder).filter(EngineVirtualOrder.status == "FILLED")
+                if symbol:
+                    vq = vq.filter(EngineVirtualOrder.symbol == symbol.strip().upper())
+                v_orders = vq.order_by(EngineVirtualOrder.filled_bar_date.asc(), EngineVirtualOrder.id.asc()).all()
+                v_lots: Dict[Tuple[int, str], Deque[Dict[str, Any]]] = defaultdict(deque)
+
+                def _vo_dt(vo: Any) -> datetime:
+                    raw_d = str(getattr(vo, "filled_bar_date", None) or getattr(vo, "signal_bar_date", None) or "")
+                    if len(raw_d) >= 10:
+                        try:
+                            return datetime.strptime(raw_d[:10], "%Y-%m-%d")
+                        except ValueError:
+                            pass
+                    return getattr(vo, "created_at", None) or datetime.now(timezone.utc).replace(tzinfo=None)
+
+                for vo in v_orders:
+                    dep = dep_map.get(int(vo.deployment_id))
+                    dep_name = dep.name_zh if dep else f"虚拟盘 #{vo.deployment_id}"
+                    v_strat = f"deployment:{vo.deployment_id}"
+                    if strategy_id and strategy_id.strip() != v_strat:
+                        continue
+                    v_qty = float(vo.filled_qty or 0.0)
+                    v_px = float(vo.fill_price or 0.0)
+                    v_fee = float(vo.fee or 0.0)
+                    if v_qty <= 0 or v_px <= 0:
+                        continue
+                    v_ccy = infer_native_currency(vo.symbol, None)
+                    v_dt = _vo_dt(vo)
+                    v_slip = float(vo.slippage_bps) if vo.slippage_bps is not None else None
+                    if v_slip is not None:
+                        slippage_samples.append(v_slip)
+                    filled_orders_count += 1
+                    total_fees += v_fee * cross_rate(v_ccy, target_ccy, spot_rates) if target_ccy else v_fee
+                    recent_executions.append(
+                        {
+                            "order_id": -int(vo.id),
+                            "client_order_id": vo.order_uid,
+                            "account_id": -int(vo.deployment_id),
+                            "account_name": dep_name,
+                            "book_source": "virtual_deployment",
+                            "book_label_zh": "策略部署虚拟盘",
+                            "symbol": vo.symbol,
+                            "side": vo.side,
+                            "strategy_id": v_strat,
+                            "strategy_label_zh": dep_name,
+                            "bot_id": None,
+                            "source": "VIRTUAL_DEPLOYMENT",
+                            "status": vo.status,
+                            "quantity": v_qty,
+                            "ordered_quantity": float(vo.desired_qty or v_qty),
+                            "filled_qty": v_qty,
+                            "reference_price": float(vo.reference_close_price or v_px),
+                            "filled_avg_price": v_px,
+                            "slippage_bps": v_slip,
+                            "fee": round(v_fee, 4),
+                            "currency": v_ccy,
+                            "close_reason": None,
+                            "reject_reason": None,
+                            "note": vo.reason_zh,
+                            "review_note": None,
+                            "tags": ["虚拟盘"],
+                            "veto": None,
+                            "entry_snapshot": None,
+                            "created_at": _iso_utc(v_dt),
+                        }
+                    )
+                    v_key = (int(vo.deployment_id), str(vo.symbol).upper())
+                    if str(vo.side).upper() == "BUY":
+                        v_lots[v_key].append(
+                            {
+                                "order_id": -int(vo.id),
+                                "qty": v_qty,
+                                "orig_qty": v_qty,
+                                "entry_price": v_px,
+                                "fee": v_fee,
+                                "currency": v_ccy,
+                                "created_at": v_dt,
+                                "signal_id": vo.signal_id,
+                                "slippage_bps": v_slip,
+                                "note": vo.reason_zh,
+                            }
+                        )
+                    elif str(vo.side).upper() == "SELL":
+                        rem = v_qty
+                        vq_lots = v_lots[v_key]
+                        while rem > 1e-9 and vq_lots:
+                            lot = vq_lots[0]
+                            matched = min(rem, lot["qty"])
+                            e_fee = lot["fee"] * (matched / max(lot["orig_qty"], 1e-9))
+                            x_fee = v_fee * (matched / max(v_qty, 1e-9))
+                            tot_fee = e_fee + x_fee
+                            net_pnl = (v_px - lot["entry_price"]) * matched - tot_fee
+                            pnl_pct = (net_pnl / max(lot["entry_price"] * matched, 1e-9)) * 100.0
+                            hold_h = round(max(0.0, (v_dt - lot["created_at"]).total_seconds() / 3600.0), 2)
+                            eff_pnl = (
+                                round(net_pnl * cross_rate(lot["currency"], target_ccy, spot_rates), 2)
+                                if target_ccy
+                                else round(net_pnl, 2)
+                            )
+                            e_iso = _iso_utc(lot["created_at"])
+                            x_iso = _iso_utc(v_dt)
+                            mae_p, mfe_p = _compute_roundtrip_mae_mfe(
+                                vo.symbol,
+                                float(lot["entry_price"]),
+                                lot["created_at"],
+                                v_dt,
+                                bars_cache,
+                                bars_override=bars_override,
+                            )
+                            s_parts = [x for x in (lot.get("slippage_bps"), v_slip) if x is not None]
+                            avg_s = round(sum(s_parts) / len(s_parts), 2) if s_parts else None
+                            roundtrips.append(
+                                {
+                                    "entry_order_id": lot["order_id"],
+                                    "exit_order_id": -int(vo.id),
+                                    "account_id": -int(vo.deployment_id),
+                                    "account_name": dep_name,
+                                    "book_source": "virtual_deployment",
+                                    "book_label_zh": "策略部署虚拟盘",
+                                    "symbol": vo.symbol,
+                                    "currency": lot["currency"],
+                                    "display_currency": target_ccy or lot["currency"],
+                                    "strategy_id": v_strat,
+                                    "strategy_label_zh": dep_name,
+                                    "bot_id": None,
+                                    "quantity": round(matched, 6),
+                                    "entry_price": round(lot["entry_price"], 4),
+                                    "exit_price": round(v_px, 4),
+                                    "stop_loss_price": None,
+                                    "take_profit_price": None,
+                                    "native_realized_pnl": round(net_pnl, 2),
+                                    "realized_pnl": eff_pnl,
+                                    "asset_alpha_pnl": eff_pnl,
+                                    "fx_translation_pnl": 0.0,
+                                    "fx_basis": "VIRTUAL_DEPLOYMENT",
+                                    "pnl_pct": round(pnl_pct, 2),
+                                    "fees": round(tot_fee, 4),
+                                    "mae_pct": mae_p,
+                                    "mfe_pct": mfe_p,
+                                    "entry_slippage_bps": lot.get("slippage_bps"),
+                                    "exit_slippage_bps": v_slip,
+                                    "avg_slippage_bps": avg_s,
+                                    "hold_hours": hold_h,
+                                    "attribution": "SIGNAL_EXIT",
+                                    "attribution_label": ATTRIBUTION_LABELS["SIGNAL_EXIT"],
+                                    "attribution_label_zh": ATTRIBUTION_LABELS["SIGNAL_EXIT"],
+                                    "note": vo.reason_zh or lot.get("note"),
+                                    "review_note": None,
+                                    "tags": ["虚拟盘"],
+                                    "chart_deep_link": _build_chart_deep_link(vo.symbol, e_iso),
+                                    "scorecard_id": None,
+                                    "signal_id": vo.signal_id or lot.get("signal_id"),
+                                    "entry_at": e_iso,
+                                    "exit_at": x_iso,
+                                    "entry_snapshot": None,
+                                    "veto": None,
+                                }
+                            )
+                            lot["qty"] -= matched
+                            rem -= matched
+                            if lot["qty"] <= 1e-9:
+                                vq_lots.popleft()
+            except Exception as exc:
+                logger.debug("Virtual deployment journal enrichment skipped: %s", exc)
+
+        roundtrips.sort(key=lambda r: (str(r.get("exit_at") or ""), int(r.get("exit_order_id") or 0)))
+
+        # Build cumulative realized PnL curve, daily PnL calendar & breakdowns
         cumulative = 0.0
         total_alpha = 0.0
         pnl_curve: List[Dict[str, Any]] = []
+        daily_cal: Dict[str, Dict[str, Any]] = {}
         strat_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         sym_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         attrib_agg: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -320,9 +724,31 @@ def get_trade_journal(
                     "cumulative_pnl": cumulative,
                 }
             )
+            exit_day = str(rt.get("exit_at") or "")[:10]
+            if len(exit_day) == 10:
+                cal_row = daily_cal.setdefault(
+                    exit_day,
+                    {
+                        "date": exit_day,
+                        "realized_pnl": 0.0,
+                        "fees": 0.0,
+                        "trade_count": 0,
+                        "win_count": 0,
+                        "loss_count": 0,
+                    },
+                )
+                cal_row["realized_pnl"] = round(cal_row["realized_pnl"] + float(rt["realized_pnl"]), 2)
+                cal_row["fees"] = round(cal_row["fees"] + float(rt.get("fees") or 0.0), 4)
+                cal_row["trade_count"] += 1
+                if float(rt["realized_pnl"]) > 0:
+                    cal_row["win_count"] += 1
+                elif float(rt["realized_pnl"]) < 0:
+                    cal_row["loss_count"] += 1
             strat_agg[rt["strategy_id"]].append(rt)
             sym_agg[rt["symbol"]].append(rt)
             attrib_agg[rt["attribution"]].append(rt)
+
+        daily_pnl_calendar = [daily_cal[d] for d in sorted(daily_cal.keys())]
 
         def _scorecard_metrics(pnl_pcts: List[float]) -> Dict[str, Any]:
             n_obs = len(pnl_pcts)
@@ -460,6 +886,7 @@ def get_trade_journal(
             "by_strategy": by_strategy,
             "by_symbol": by_symbol,
             "by_attribution": by_attribution,
+            "daily_pnl_calendar": daily_pnl_calendar,
             "pnl_curve": pnl_curve,
             "roundtrips": list(reversed(roundtrips))[:clamped],
             "recent_executions": list(reversed(recent_executions))[:clamped],

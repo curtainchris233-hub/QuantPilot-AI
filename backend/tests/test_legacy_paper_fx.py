@@ -70,13 +70,9 @@ def test_account_equity_converts_hkd_holding_to_usd(client):
     assert equity < 110_000.0
 
 
-def test_buy_hkd_deducts_base_currency_cash(client, monkeypatch):
+def test_buy_hkd_deducts_base_currency_cash(client):
+    """V-08: legacy confirm-order is retired (410 Gone) and must never mutate account cash or holdings."""
     _reset_account(100_000.0)
-    monkeypatch.setattr(
-        signals_api,
-        "_fresh_server_quote",
-        lambda symbol: {"price": 350.0, "source": "test", "age_minutes": 0.0},
-    )
 
     response = client.post(
         "/api/signals/confirm-order",
@@ -88,28 +84,17 @@ def test_buy_hkd_deducts_base_currency_cash(client, monkeypatch):
             "idempotency_key": "fx-accounting-test-1",
         },
     )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    notional_native = 100 * 350.0
-    slippage_native = notional_native * 0.0005
-    commission = 1.0
-    required_base = (notional_native + slippage_native) / 7.8 + commission
-    assert body["cash_after"] == pytest.approx(100_000.0 - required_base, abs=0.02)
-    assert body["cash_currency"] == "USD"
-    assert body["notional_base"] == pytest.approx(notional_native / 7.8, abs=0.02)
-    assert body["fx_rate_to_base"] == pytest.approx(1.0 / 7.8, abs=1e-8)
-    # 文案必须写清是港币，不能给港股标美元符号
-    assert "HKD" in body["message"]
-    assert "$" not in body["message"]
+    assert response.status_code == 410, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "ENDPOINT_RETIRED"
+    assert "execution_model.py" in detail["message"]
 
     db = database.SessionLocal()
     try:
-        holding = db.query(PortfolioHolding).filter_by(symbol="0700.HK").one()
-        assert holding.currency == "HKD"
-        assert holding.quantity == pytest.approx(100.0)
-        assert holding.market_value == pytest.approx(notional_native)
+        assert db.query(PortfolioHolding).filter_by(symbol="0700.HK").count() == 0
+        assert db.query(SimulatedOrder).count() == 0
         account = db.query(SimulatedAccount).first()
-        assert account.cash == pytest.approx(100_000.0 - required_base, abs=0.02)
+        assert account.cash == pytest.approx(100_000.0, abs=0.01)
     finally:
         db.close()
     _reset_account(100_000.0)

@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import func, or_
-from sqlalchemy.dialects import postgresql as pg_dialect
 from sqlalchemy.dialects import sqlite as sqlite_dialect
 
 from data_gateway.cache import (
@@ -34,11 +33,13 @@ from data_gateway.providers import (
     BarFetchResult,
     MARKET_BAR_PROVIDERS,
     MARKET_QUOTE_PROVIDERS,
+    cn_tencent_volume_multiplier,
     fetch_binance_public_bars,
     fetch_binance_public_quote,
     fetch_okx_public_bars,
     fetch_okx_public_quote,
-    fetch_stooq_bars,
+    # Stooq automated CSV fetching retired in QuantPilot 2.0 (ADR-05):
+    # 2026-12-13 live probes confirmed 0/5 symbols pass stooq.com's JS anti-bot browser gate.
     fetch_tencent_bars,
     fetch_tencent_rt_quote,
     fetch_tencent_valuation,
@@ -140,6 +141,73 @@ BENCHMARK_QUOTE_SYMBOLS: frozenset[str] = frozenset(
 _QUOTE_BATCH_EXECUTOR = ThreadPoolExecutor(max_workers=36, thread_name_prefix="qp-quote-batch")
 _BG_PERSIST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="qp-quote-persist")
 _HEALTH_DB_WRITE_THROTTLE_SEC = 30.0
+
+# ADR-05 / 2026-12-13 live probe: Stooq automated CSV download is permanently disabled from
+# active fallback chains because stooq.com intercepts automated HTTP requests with a JavaScript
+# browser-verification challenge (0/5 probes returned CSV data). Users can still import manually
+# downloaded Stooq archives via the local USER_IMPORTED CSV importer.
+RETIRED_AUTO_PROVIDERS: frozenset[str] = frozenset({"stooq"})
+
+
+def normalize_tencent_a_share_bars(
+    bars: Sequence[Dict[str, Any]],
+    ident: Dict[str, str],
+    *,
+    raw_unit: str = "lots",
+) -> List[Dict[str, Any]]:
+    """Convert Tencent A-share volume from lots (手) × 100 -> shares (股) idempotently.
+
+    Respects ``cn_tencent_volume_multiplier(ident)``:
+      - Regular A-shares (SH/SZ/BJ main, ChiNext, ETFs): ``100.0`` (lots -> shares)
+      - STAR Market equities (688xxx/689xxx): ``1.0`` (Tencent already reports shares)
+      - Non-A-share markets (HK/US): ``1.0`` (1:1 shares)
+
+    Bars already tagged ``volume_unit == "shares"`` are never multiplied a second time.
+    """
+    mult = float(cn_tencent_volume_multiplier(ident))
+    unit_hint = str(raw_unit or "lots").strip().lower()
+    normalized: List[Dict[str, Any]] = []
+    for raw_bar in bars:
+        bar = dict(raw_bar)
+        existing_unit = str(bar.get("volume_unit") or "").strip().lower()
+        vol = safe_float(bar.get("volume"))
+        if vol is not None and vol >= 0.0:
+            should_scale = (
+                mult != 1.0
+                and existing_unit != "shares"
+                and (existing_unit == "lots" or unit_hint == "lots")
+            )
+            if should_scale:
+                bar["volume"] = round(vol * mult, 8)
+            else:
+                bar["volume"] = vol
+        bar["volume_unit"] = "shares"
+        normalized.append(bar)
+    return normalized
+
+
+def detect_tencent_volume_unit_anomaly(
+    tencent_volume_shares: float,
+    reference_volume_shares: float,
+) -> bool:
+    """Return True if Tencent and reference volumes diverge by ~100x (lot/share unit mismatch)."""
+    tv = safe_float(tencent_volume_shares)
+    rv = safe_float(reference_volume_shares)
+    if tv is None or rv is None or tv <= 0.0 or rv <= 0.0:
+        return False
+    ratio = tv / rv
+    return ratio <= 0.02 or ratio >= 50.0
+
+
+def tag_fred_macro_compliance(payload: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Enforce ADR-05 FRED copyright & non-training compliance tags on any FRED macro output."""
+    if not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    out["copyright_class"] = "THIRD_PARTY_RESTRICTED"
+    out["ai_training_allowed"] = False
+    out["research_scope"] = "LOCAL_NON_TRAINING_ONLY"
+    return out
 
 
 def _contract_status_for_quality(quality_status: Any) -> str:
@@ -468,18 +536,14 @@ def _last_expected_trading_day(today_local: date) -> date:
 
 
 def _contract_interval(raw_interval: str) -> str:
-    """Map a user interval to the contract's token.
+    """Map a user interval to the contract's token (`60m`->`1h`, `240m`->`4h`, `1M`->`1mo`).
 
     `1M` (monthly) and `1m` (one minute) differ only by case, so the raw string must be
     inspected before lowercasing; otherwise monthly bars are judged as one-minute bars.
     """
-    raw = str(raw_interval or "1d").strip()
-    if raw in ("1M", "1MO", "1Mo"):
-        return "1mo"
-    low = raw.lower()
-    if low in ("1w", "1wk"):
-        return "1wk"
-    return low
+    from quant_core.markets import to_contract_interval
+
+    return to_contract_interval(raw_interval)
 
 
 def _is_bar_closed_for_market(bar_date_str: str, market: Optional[str], now_utc: Optional[datetime] = None) -> bool:
@@ -671,6 +735,8 @@ def _resample_bars(daily_bars: List[Dict[str, Any]], norm_interval: str) -> List
 def _get_dialect_insert(db):
     dialect_name = db.bind.dialect.name if db.bind is not None else engine.dialect.name
     if dialect_name == "postgresql":
+        from sqlalchemy.dialects import postgresql as pg_dialect
+
         return pg_dialect.insert
     if dialect_name == "sqlite":
         return sqlite_dialect.insert
@@ -738,7 +804,7 @@ class MarketDataGateway:
             "finnhub",
             "tencent",
             "tencent_rt",
-            "stooq",
+            # "stooq" permanently retired from active automated sources (live JS anti-bot block, ADR-05)
             "okx_public",
             "binance_public",
         ]
@@ -749,7 +815,7 @@ class MarketDataGateway:
                 "cboe_cdn",
                 "nasdaq_api",
                 "tencent",
-                "stooq",
+                # "stooq" removed: blocked by live JS anti-bot challenge (ADR-05)
                 "local_db_cache",
             ],
             "hk_equity": ["yahoo_v8", "tencent", "yfinance", "local_db_cache"],
@@ -798,10 +864,28 @@ class MarketDataGateway:
         return fetch_nasdaq_bars(ident, limit=limit)
 
     def _fetch_tencent_bars(self, ident: Dict[str, str], count: int = 520) -> BarFetchResult:
-        return fetch_tencent_bars(ident, count=count)
+        res = fetch_tencent_bars(ident, count=count)
+        mult = float(cn_tencent_volume_multiplier(ident))
+        # providers.fetch_tencent_bars already applies cn_tencent_volume_multiplier;
+        # normalize any bar explicitly marked in raw lots without double-scaling.
+        clean_bars = normalize_tencent_a_share_bars(res.bars, ident, raw_unit="shares")
+        meta = dict(res.meta or {})
+        meta["volume_unit"] = "shares"
+        meta["tencent_a_share_lot_multiplier"] = mult
+        return BarFetchResult(
+            bars=clean_bars,
+            source=res.source,
+            adjustment_mode=res.adjustment_mode,
+            meta=meta,
+        )
 
     def _fetch_stooq_bars(self, ident: Dict[str, str]) -> BarFetchResult:
-        return fetch_stooq_bars(ident)
+        # Deprecated / disabled (ADR-05): 2026-12-13 live probes confirmed Stooq blocks
+        # automated CSV requests with a JS browser-verification challenge (0/5 succeeded).
+        raise RuntimeError(
+            f"Stooq automatic bar fetch is disabled (live JS anti-bot block) for {ident.get('canonical', '')}; "
+            "download CSV manually and import as USER_IMPORTED instead."
+        )
 
     def _fetch_yahoo_v8_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_yahoo_v8_quote(ident)
@@ -859,7 +943,12 @@ class MarketDataGateway:
         return fetch_nyfed_sofr()
 
     def _fetch_fred_macro_indicators(self) -> Dict[str, Any]:
-        return fetch_fred_macro_indicators()
+        return tag_fred_macro_compliance(fetch_fred_macro_indicators()) or {
+            "available": False,
+            "copyright_class": "THIRD_PARTY_RESTRICTED",
+            "ai_training_allowed": False,
+            "research_scope": "LOCAL_NON_TRAINING_ONLY",
+        }
 
     def _fetch_polygon_quote(self, ident: Dict[str, str]) -> Dict[str, Any]:
         return fetch_polygon_quote(ident)
@@ -905,10 +994,15 @@ class MarketDataGateway:
 
     def _effective_bar_providers(self, market: str) -> Optional[List[str]]:
         if not self._is_toolkits_v2_profile():
-            return MARKET_BAR_PROVIDERS.get(market)
+            raw_chain = MARKET_BAR_PROVIDERS.get(market)
+            if raw_chain is None:
+                return None
+            # Exclude retired automated providers (e.g. stooq blocked by live JS anti-bot gate).
+            return [p for p in raw_chain if p not in RETIRED_AUTO_PROVIDERS]
         tier_d = self._allow_tier_d_providers()
         if market == "us_equity":
-            base = ["sina_us_daily", "cboe_cdn", "polygon", "alpha_vantage", "tencent", "stooq"]
+            # "stooq" permanently excluded (live JS anti-bot block, ADR-05).
+            base = ["sina_us_daily", "cboe_cdn", "polygon", "alpha_vantage", "tencent"]
             return base + (["yahoo_v8", "yfinance", "nasdaq_api"] if tier_d else [])
         if market == "hk_equity":
             base = ["tencent_hk_toolkit", "tencent"]
@@ -919,7 +1013,10 @@ class MarketDataGateway:
         if market == "crypto":
             base = ["okx_public", "binance_public"]
             return base + (["yahoo_v8", "yfinance"] if tier_d else [])
-        return MARKET_BAR_PROVIDERS.get(market)
+        raw_chain = MARKET_BAR_PROVIDERS.get(market)
+        if raw_chain is None:
+            return None
+        return [p for p in raw_chain if p not in RETIRED_AUTO_PROVIDERS]
 
     def _effective_quote_providers(self, market: str) -> Optional[List[str]]:
         if not self._is_toolkits_v2_profile():
@@ -962,11 +1059,20 @@ class MarketDataGateway:
         if prov_name == "tencent_hk_toolkit":
             return fetch_tencent_hk_bars(ident, interval="1d", count=tencent_count)
         if prov_name == "tencent_cn_toolkit":
-            return fetch_cn_tencent_kline(
+            cn_res = fetch_cn_tencent_kline(
                 ident,
                 interval="1d",
                 count=tencent_count,
                 adjust="" if prefer_raw else "qfq",
+            )
+            cn_meta = dict(cn_res.meta or {})
+            cn_meta["volume_unit"] = "shares"
+            cn_meta["tencent_a_share_lot_multiplier"] = float(cn_tencent_volume_multiplier(ident))
+            return BarFetchResult(
+                bars=normalize_tencent_a_share_bars(cn_res.bars, ident, raw_unit="shares"),
+                source=cn_res.source,
+                adjustment_mode=cn_res.adjustment_mode,
+                meta=cn_meta,
             )
         if prov_name == "yahoo_v8":
             if prefer_raw:
@@ -1065,7 +1171,8 @@ class MarketDataGateway:
         if prov_name in ("tencent", "tencent_rt"):
             return bool(ident.get("tencent"))
         if prov_name == "stooq":
-            return bool(ident.get("stooq"))
+            # Retired from automated fallback chains due to live JS anti-bot block (ADR-05).
+            return False
         if prov_name in ("okx_public", "binance_public"):
             return ident.get("market") == "crypto"
         if prov_name in ("yahoo_v8", "yfinance"):
@@ -2499,7 +2606,7 @@ class MarketDataGateway:
         (and one of them guessed wrong during the session). Stamping it here means the
         chart, the rating engine and the backtest all read the same boolean.
         """
-        raw_iv = (interval or "1d").strip().lower()
+        raw_iv = _contract_interval(interval)
         if raw_iv not in ("1d", "1wk", "1mo") or not bars:
             return bars
         try:
@@ -2527,7 +2634,8 @@ class MarketDataGateway:
         ident = resolve_symbol_identity(symbol)
         meta = resolve_bar_instrument_meta(symbol)
         canonical = ident["canonical"]
-        raw_iv = (interval or "1d").strip().lower()
+        raw_text = (interval or "1d").strip()
+        raw_iv = "1mo" if raw_text in ("1M", "1MO", "1Mo") else raw_text.lower()
 
         if raw_iv in ("1m", "5m", "15m", "30m", "60m", "1h", "4h", "240m"):
             if raw_iv in ("4h", "240m"):
@@ -3925,7 +4033,7 @@ class MarketDataGateway:
 
         macro_indicators: Optional[Dict[str, Any]] = None
         try:
-            macro_indicators = self._fetch_fred_macro_indicators()
+            macro_indicators = tag_fred_macro_compliance(self._fetch_fred_macro_indicators())
             if isinstance(macro_indicators, dict) and macro_indicators.get("available"):
                 sources_used.append(str(macro_indicators.get("source") or "fred_public_csv"))
         except Exception as exc:
@@ -3968,9 +4076,18 @@ class MarketDataGateway:
                 curve_signal = "NORMAL"
                 curve_label_zh = "正向陡峭（扩张常态）"
 
+        fred_present = bool(
+            isinstance(macro_indicators, dict)
+            and (
+                macro_indicators.get("available")
+                or any("fred" in str(src).lower() for src in sources_used)
+            )
+        )
         payload: Dict[str, Any] = {
             "available": has_data,
             "quality_status": QualityStatus.EOD if has_data else QualityStatus.UNAVAILABLE,
+            "copyright_class": "THIRD_PARTY_RESTRICTED" if fred_present else "PUBLIC_DOMAIN",
+            "ai_training_allowed": False if fred_present else True,
             "as_of_date": (yields_data.get("as_of_date") if yields_data else None)
             or (sofr_data.get("effective_date") if sofr_data else None)
             or (macro_indicators.get("cpi_as_of") if isinstance(macro_indicators, dict) else None),

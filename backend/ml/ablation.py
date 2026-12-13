@@ -22,7 +22,6 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import brier_score_loss, roc_auc_score
 
 from data_gateway.symbols import resolve_symbol_identity
 from ml.panel_builder import (
@@ -57,6 +56,8 @@ ORDERFLOW_FEATURE_LABELS_ZH: Dict[str, str] = {
 def _eval_oos_metrics(y_true: np.ndarray, probs: np.ndarray) -> Dict[str, Optional[float]]:
     if len(y_true) < 10:
         return {"roc_auc": None, "brier_score": None, "top_quantile_hit_rate": None}
+    from sklearn.metrics import brier_score_loss, roc_auc_score
+
     brier = float(brier_score_loss(y_true, probs))
     auc: Optional[float] = None
     if len(np.unique(y_true)) >= 2:

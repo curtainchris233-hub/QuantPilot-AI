@@ -33,9 +33,10 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from cryptography.fernet import Fernet, InvalidToken
+if TYPE_CHECKING:
+    from cryptography.fernet import Fernet
 
 import database
 from config import settings
@@ -57,6 +58,8 @@ def invalidate_resend_vault_cache() -> None:
 
 def _derive_serverless_fernet() -> Fernet:
     """Return a stateless Fernet instance safe across Vercel Serverless containers."""
+    from cryptography.fernet import Fernet
+
     seed = (
         os.environ.get("QUANTPILOT_MASTER_KEY", "").strip()
         or (settings.INTERNAL_SERVICE_SECRET or "").strip()
@@ -124,7 +127,13 @@ def load_decrypted_resend_vault() -> Dict[str, Any]:
                 if ciphertext.startswith("fernet:v1:")
                 else ciphertext.encode("ascii")
             )
-            decrypted_bytes = _derive_serverless_fernet().decrypt(token)
+            from cryptography.fernet import InvalidToken
+
+            try:
+                decrypted_bytes = _derive_serverless_fernet().decrypt(token)
+            except (InvalidToken, ValueError, TypeError) as exc:
+                logger.warning("Resend email vault decrypt skipped (key rotated or invalid): %s", exc)
+                return {}
             payload = json.loads(decrypted_bytes.decode("utf-8"))
             if not isinstance(payload, dict):
                 return {}
@@ -136,7 +145,7 @@ def load_decrypted_resend_vault() -> Dict[str, Any]:
             }
         finally:
             db.close()
-    except (InvalidToken, ValueError, TypeError) as exc:
+    except (ValueError, TypeError) as exc:
         logger.warning("Resend email vault decrypt skipped (key rotated or invalid): %s", exc)
         return {}
     except Exception as exc:

@@ -23,6 +23,12 @@ import numpy as np
 import pandas as pd
 
 from backtest.engine import BacktestEngine, _is_crypto_symbol
+from backtest.execution_model import (
+    EXECUTION_MODEL_VERSION,
+    MarketExecutionSpec,
+    compute_leg_execution,
+    resolve_market_execution_spec,
+)
 from backtest.metrics import BacktestMetricsCalculator
 
 ParkingMode = Literal["single", "rotation"]
@@ -118,6 +124,61 @@ def _align_parking_to_dates(
     return park_ret, bull, np.where(valid, closes, np.nan)
 
 
+def _align_parking_volumes(
+    target_dates: Sequence[str],
+    p_df: pd.DataFrame,
+) -> np.ndarray:
+    """Align causal bar volume of the parking asset onto `target_dates` via backward merge_asof."""
+    m = len(target_dates)
+    if m == 0 or p_df.empty or "volume" not in p_df.columns:
+        return np.zeros(m, dtype=float)
+    left = pd.DataFrame({"date_dt": pd.to_datetime(list(target_dates))})
+    right = p_df[["date_str", "volume"]].copy()
+    right["date_dt"] = pd.to_datetime(right["date_str"])
+    merged = pd.merge_asof(
+        left.sort_values("date_dt"),
+        right[["date_dt", "volume"]],
+        on="date_dt",
+        direction="backward",
+    )
+    vols = merged["volume"].fillna(0.0).to_numpy(dtype=float)
+    return np.where(np.isfinite(vols) & (vols > 0.0), vols, 0.0)
+
+
+def _compute_execution_leg_cost(
+    *,
+    side: str,
+    notional_value: float,
+    exec_price: float,
+    bar_volume: float,
+    spec: MarketExecutionSpec,
+    realistic_costs: bool = True,
+    custom_commission: Optional[float] = None,
+    custom_slippage_pct: Optional[float] = None,
+) -> float:
+    """Compute single-leg commission, statutory taxes, and slippage via unified `execution_model.py`."""
+    if not math.isfinite(notional_value) or notional_value <= 0.0:
+        return 0.0
+    px = float(exec_price) if (math.isfinite(exec_price) and exec_price > 0.0) else 100.0
+    qty = notional_value / px
+    leg = compute_leg_execution(
+        side=side,
+        desired_qty=qty,
+        raw_exec_price=px,
+        bar_volume=max(0.0, float(bar_volume or 0.0)),
+        spec=spec,
+        realistic_costs=realistic_costs,
+        custom_commission=(
+            float(custom_commission) if custom_commission is not None else spec.min_commission
+        ),
+        custom_slippage_pct=(
+            float(custom_slippage_pct) if custom_slippage_pct is not None else spec.base_slippage_pct
+        ),
+        enforce_volume_cap=False,
+    )
+    return float(leg["fee"]) + float(leg["slippage_cost"])
+
+
 def run_cash_parking_backtest(
     *,
     mode: ParkingMode = "single",
@@ -133,8 +194,10 @@ def run_cash_parking_backtest(
     rebalance_days: int = 10,
     risk_free_annual_pct: float = 0.0,
     initial_capital: float = 100000.0,
-    commission_per_trade: float = 1.0,
-    slippage_pct: float = 0.0005,
+    commission_per_trade: Optional[float] = None,
+    slippage_pct: Optional[float] = None,
+    realistic_costs: bool = True,
+    cost_multiplier: float = 1.0,
     stop_loss_pct: Optional[float] = 0.06,
     take_profit_pct: Optional[float] = 0.15,
     cooldown_bars: int = 0,
@@ -176,18 +239,27 @@ def run_cash_parking_backtest(
             initial_capital=initial_capital,
             commission_per_trade=commission_per_trade,
             slippage_pct=slippage_pct,
+            realistic_costs=realistic_costs,
+            cost_multiplier=cost_multiplier,
         )
 
     # --- Single-Satellite + SMA200 Cash-Parking ---
     sat_bars = list(bars or [])
+    sat_spec = resolve_market_execution_spec(symbol, cost_multiplier=cost_multiplier)
+    park_spec = resolve_market_execution_spec(parking_symbol, cost_multiplier=cost_multiplier)
+    eff_sat_comm = float(commission_per_trade) if commission_per_trade is not None else sat_spec.min_commission
+    eff_sat_slip = float(slippage_pct) if slippage_pct is not None else sat_spec.base_slippage_pct
+
     base_res = BacktestEngine.run_backtest(
         symbol=symbol,
         bars=sat_bars,
         strategy_id=strategy_id,
         strategy_params=strategy_params,
         initial_capital=initial_capital,
-        commission_per_trade=commission_per_trade,
-        slippage_pct=slippage_pct,
+        commission_per_trade=eff_sat_comm,
+        slippage_pct=eff_sat_slip,
+        realistic_costs=realistic_costs,
+        cost_multiplier=cost_multiplier,
         stop_loss_pct=stop_loss_pct,
         take_profit_pct=take_profit_pct,
         benchmark_bars=list(parking_bars or []) if parking_available else None,
@@ -208,6 +280,7 @@ def run_cash_parking_backtest(
     rf_daily = (1.0 + rf_annual / 100.0) ** (1.0 / periods_per_year) - 1.0
 
     park_ret, park_bull, park_closes = _align_parking_to_dates(dates, p_df)
+    park_vols = _align_parking_volumes(dates, p_df)
 
     # Extract causal daily unparked strategy return & end-of-day idle cash ratio
     unparked_eq = np.array([float(pt["equity"]) for pt in eq_base], dtype=float)
@@ -235,11 +308,31 @@ def run_cash_parking_backtest(
         use_etf_t = bool(idle_at_prev_close and parking_available and park_bull[t - 1])
 
         fee_drag = 0.0
-        # Charge switching friction on BOTH entry/exit of parked ETF AND liquidation of parked ETF into satellite
-        switches_t = int(use_etf_t != prev_parked) + int(use_etf_t and sat_active[t])
-        if switches_t > 0:
-            parking_switches += switches_t
-            fee_cost = switches_t * (parked_eq[t - 1] * float(slippage_pct) + float(commission_per_trade))
+        # Charge switching friction via unified `execution_model.py` on BOTH
+        # entry/exit of parked ETF AND liquidation of parked ETF into satellite.
+        switch_legs: List[str] = []
+        if use_etf_t and not prev_parked:
+            switch_legs.append("BUY")
+        elif (not use_etf_t) and prev_parked:
+            switch_legs.append("SELL")
+        if use_etf_t and sat_active[t]:
+            switch_legs.append("SELL")
+
+        if switch_legs:
+            parking_switches += len(switch_legs)
+            fee_cost = sum(
+                _compute_execution_leg_cost(
+                    side=leg_side,
+                    notional_value=float(parked_eq[t - 1]),
+                    exec_price=float(park_closes[t]),
+                    bar_volume=float(park_vols[t]),
+                    spec=park_spec,
+                    realistic_costs=realistic_costs,
+                    custom_commission=commission_per_trade,
+                    custom_slippage_pct=slippage_pct,
+                )
+                for leg_side in switch_legs
+            )
             switching_cost_total += fee_cost
             fee_drag = fee_cost / max(parked_eq[t - 1], 1e-9)
 
@@ -315,6 +408,7 @@ def run_cash_parking_backtest(
             "risk_free_annual_pct": rf_annual,
             "parking_switches": parking_switches,
             "switching_cost_total": round(switching_cost_total, 2),
+            "execution_model": EXECUTION_MODEL_VERSION,
         },
         "attribution": {
             "parked_total_return_pct": round(total_ret, 2),
@@ -348,8 +442,10 @@ def _run_rotation_cash_parking(
     rebalance_days: int,
     rf_annual: float,
     initial_capital: float,
-    commission_per_trade: float,
-    slippage_pct: float,
+    commission_per_trade: Optional[float],
+    slippage_pct: Optional[float],
+    realistic_costs: bool = True,
+    cost_multiplier: float = 1.0,
 ) -> Dict[str, Any]:
     """Causal Top-K Satellite Momentum Rotation with SMA200 Cash-Parking for unfilled slots."""
     cleaned: Dict[str, pd.DataFrame] = {}
@@ -390,6 +486,7 @@ def _run_rotation_cash_parking(
 
     # Align each satellite via backward merge_asof (zero future leakage)
     close_mat = np.full((len(syms), m), np.nan, dtype=float)
+    vol_mat = np.zeros((len(syms), m), dtype=float)
     ret_1d_mat = np.zeros((len(syms), m), dtype=float)
     score_mat = np.full((len(syms), m), -np.inf, dtype=float)
 
@@ -399,13 +496,15 @@ def _run_rotation_cash_parking(
         df_s["date_dt"] = pd.to_datetime(df_s["date_str"])
         merged = pd.merge_asof(
             base_dates_df,
-            df_s[["date_dt", "close"]],
+            df_s[["date_dt", "close", "volume"]],
             on="date_dt",
             direction="backward",
         )
         c_s = merged["close"].ffill()
         c_arr = c_s.to_numpy(dtype=float)
+        v_arr = merged["volume"].fillna(0.0).to_numpy(dtype=float)
         close_mat[idx_s] = c_arr
+        vol_mat[idx_s] = np.where(np.isfinite(v_arr) & (v_arr > 0.0), v_arr, 0.0)
         for t in range(1, m):
             if math.isfinite(c_arr[t]) and math.isfinite(c_arr[t - 1]) and c_arr[t - 1] > 0:
                 ret_1d_mat[idx_s, t] = (c_arr[t] / c_arr[t - 1]) - 1.0
@@ -418,7 +517,12 @@ def _run_rotation_cash_parking(
         score_mat[idx_s] = np.where(eligible, rk_score.fillna(-np.inf), -np.inf)
 
     park_ret, park_bull, park_closes = _align_parking_to_dates(all_dates, p_df)
+    park_vols = _align_parking_volumes(all_dates, p_df)
     parking_available = not p_df.empty
+    sat_specs: Dict[str, MarketExecutionSpec] = {
+        sym: resolve_market_execution_spec(sym, cost_multiplier=cost_multiplier) for sym in syms
+    }
+    park_spec = resolve_market_execution_spec(parking_symbol, cost_multiplier=cost_multiplier)
 
     parked_eq = np.zeros(m, dtype=float)
     unparked_eq = np.zeros(m, dtype=float)
@@ -438,7 +542,7 @@ def _run_rotation_cash_parking(
 
     warmup = 25
     for t in range(1, m):
-        turnover = 0.0
+        sat_deltas = np.zeros(len(syms), dtype=float)
         # Rebalance decision strictly at close of `t - 1`
         if (t - 1) >= warmup and ((t - 1 - warmup) % reb_step == 0):
             scores_prev = score_mat[:, t - 1]
@@ -448,7 +552,7 @@ def _run_rotation_cash_parking(
             slot_w = 1.0 / k_slots
             for idx_s in chosen:
                 new_w[idx_s] = slot_w
-            turnover = float(np.sum(np.abs(new_w - active_weights)))
+            sat_deltas = new_w - active_weights
             active_weights = new_w
             rebalance_log.append(
                 {
@@ -464,18 +568,60 @@ def _run_rotation_cash_parking(
         etf_w = idle_w if (idle_w > 1e-6 and parking_available and park_bull[t - 1]) else 0.0
         cash_w = max(0.0, idle_w - etf_w)
 
-        if abs(etf_w - prev_etf_w) > 1e-6:
+        sat_cost_parked = 0.0
+        sat_cost_unparked = 0.0
+        for idx_s, delta_w in enumerate(sat_deltas):
+            if abs(delta_w) <= 1e-9:
+                continue
+            leg_side = "BUY" if delta_w > 0 else "SELL"
+            s_spec = sat_specs[syms[idx_s]]
+            s_px = float(close_mat[idx_s, t])
+            s_vol = float(vol_mat[idx_s, t])
+            sat_cost_parked += _compute_execution_leg_cost(
+                side=leg_side,
+                notional_value=float(parked_eq[t - 1]) * abs(float(delta_w)),
+                exec_price=s_px,
+                bar_volume=s_vol,
+                spec=s_spec,
+                realistic_costs=realistic_costs,
+                custom_commission=commission_per_trade,
+                custom_slippage_pct=slippage_pct,
+            )
+            sat_cost_unparked += _compute_execution_leg_cost(
+                side=leg_side,
+                notional_value=float(unparked_eq[t - 1]) * abs(float(delta_w)),
+                exec_price=s_px,
+                bar_volume=s_vol,
+                spec=s_spec,
+                realistic_costs=realistic_costs,
+                custom_commission=commission_per_trade,
+                custom_slippage_pct=slippage_pct,
+            )
+
+        park_cost = 0.0
+        delta_etf = etf_w - prev_etf_w
+        if abs(delta_etf) > 1e-6:
             parking_switches += 1
-            turnover += abs(etf_w - prev_etf_w)
+            park_cost = _compute_execution_leg_cost(
+                side="BUY" if delta_etf > 0 else "SELL",
+                notional_value=float(parked_eq[t - 1]) * abs(float(delta_etf)),
+                exec_price=float(park_closes[t]),
+                bar_volume=float(park_vols[t]),
+                spec=park_spec,
+                realistic_costs=realistic_costs,
+                custom_commission=commission_per_trade,
+                custom_slippage_pct=slippage_pct,
+            )
         prev_etf_w = etf_w
 
-        fee_drag = turnover * float(slippage_pct)
-        if turnover > 1e-6:
-            switching_cost_total += parked_eq[t - 1] * fee_drag + float(commission_per_trade)
-            fee_drag += float(commission_per_trade) / max(parked_eq[t - 1], 1e-9)
+        total_cost_parked = sat_cost_parked + park_cost
+        if total_cost_parked > 0.0:
+            switching_cost_total += total_cost_parked
+        fee_drag = total_cost_parked / max(parked_eq[t - 1], 1e-9)
+        unparked_fee_drag = sat_cost_unparked / max(unparked_eq[t - 1], 1e-9)
 
         sat_ret_t = float(np.dot(active_weights, ret_1d_mat[:, t]))
-        r_unparked = sat_ret_t - (turnover * float(slippage_pct))
+        r_unparked = sat_ret_t - unparked_fee_drag
         r_parked = sat_ret_t + etf_w * float(park_ret[t]) + cash_w * rf_daily - fee_drag
 
         unparked_eq[t] = max(1.0, unparked_eq[t - 1] * (1.0 + r_unparked))
@@ -545,6 +691,7 @@ def _run_rotation_cash_parking(
             "risk_free_annual_pct": rf_annual,
             "parking_switches": parking_switches,
             "switching_cost_total": round(switching_cost_total, 2),
+            "execution_model": EXECUTION_MODEL_VERSION,
         },
         "attribution": {
             "parked_total_return_pct": round(total_ret, 2),

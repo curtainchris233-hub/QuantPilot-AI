@@ -1,0 +1,29 @@
+# QuantPilot AI 2.0 — Optional 2c / 2.5 GB VPS Caddy v2 Reverse Proxy
+# Strictly exposes HTTPS (TLS 1.3, port 443) and proxies ONLY to loopback FastAPI (127.0.0.1:18421).
+# Set VPS_DOMAIN in /etc/quantpilot-vps/caddy.env (chmod 600), e.g. VPS_DOMAIN=vps.example.com.
+
+{
+	auto_https disable_redirects
+}
+
+https://{$VPS_DOMAIN:vps.example.com}:443 {
+	tls {
+		protocols tls1.3
+	}
+
+	encode zstd gzip
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+
+	reverse_proxy 127.0.0.1:18421 {
+		header_up Host {upstream_hostport}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

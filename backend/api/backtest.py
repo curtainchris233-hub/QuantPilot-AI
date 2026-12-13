@@ -9,8 +9,10 @@ from backtest.closed_bars import select_closed_bars
 from backtest.engine import BacktestEngine
 from backtest.strategies import get_available_strategies
 from backtest.validator import run_batch_strategy_scan, run_walk_forward_validation
+from data_gateway.bar_validation import UnsupportedAggregationError
 from data_gateway.gateway import gateway
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
+from quant_core.markets import ALL_CANONICAL_INTERVALS, normalize_interval_token, to_contract_interval
 from config import settings
 from schemas.backtest import (
     BacktestRuntimeHealthResponse,
@@ -31,6 +33,71 @@ from backtest.runtime_health import (
 router = APIRouter(prefix="/api/backtest", tags=["Strategy & Backtest"])
 
 MAX_PERIOD = "10y"
+SUPPORTED_ANALYSIS_INTERVALS = frozenset({"1d", "4h", "60m", "1wk", "1mo"})
+
+
+def _normalize_backtest_interval(
+    raw_interval: Any,
+    *,
+    allowed: frozenset[str] = ALL_CANONICAL_INTERVALS,
+    endpoint_label: str = "回测",
+) -> str:
+    norm = normalize_interval_token(str(raw_interval) if raw_interval is not None else "1d")
+    if norm not in allowed:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "UNSUPPORTED_INTERVAL",
+                "message": f"{endpoint_label}暂不支持周期 {raw_interval!r}（规范化为 {norm}）；支持：{', '.join(sorted(allowed))}。",
+                "requested_interval": raw_interval,
+                "normalized_interval": norm,
+            },
+        )
+    return norm
+
+
+def _fetch_backtest_bars(
+    symbol: str,
+    *,
+    period: str,
+    interval: str,
+    source_id: Optional[str] = None,
+    adjustment: str = "raw",
+    closed_bars_only: bool = True,
+) -> List[Dict[str, Any]]:
+    if source_id:
+        from storage.local_market_store import local_market_store
+
+        snap = local_market_store.query_snapshot(
+            symbol,
+            interval=to_contract_interval(interval),
+            adjustment=adjustment,
+            source_id=source_id,
+            include_user_imported=True,
+        )
+        bars = list(snap["bars"]) if snap and snap.get("bars") else []
+    else:
+        try:
+            if interval == "1d":
+                bars = list(gateway.get_historical_bars(symbol, period=period) or [])
+            elif interval in ("1wk", "1mo"):
+                bars = list(gateway.get_historical_bars(symbol, period=period, interval=interval) or [])
+            else:
+                bars = list(gateway.get_bars(symbol, period=period, interval=interval, closed_only=closed_bars_only) or [])
+        except UnsupportedAggregationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "INTERVAL_UNAVAILABLE", "message": str(exc), "interval": interval},
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "INVALID_BAR_SERIES", "message": str(exc), "interval": interval},
+            ) from exc
+
+    if closed_bars_only and bars:
+        bars = select_closed_bars(bars, symbol=symbol, interval=interval)
+    return bars
 
 
 def _backtest_workflow(result_id: str, data_as_of: Optional[str], *, next_stage: str = "OUT_OF_SAMPLE_VALIDATION") -> Dict[str, Any]:
@@ -198,7 +265,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     params = payload.get("params", {}) or {}
     initial_capital = float(payload.get("initial_capital", 100000.0))
     period = payload.get("period", "1y")
-    interval = str(payload.get("interval") or "1d").strip().lower()
+    interval = _normalize_backtest_interval(payload.get("interval") or "1d", endpoint_label="策略回测")
     commission = float(payload.get("commission", 1.0))
     slippage = float(payload.get("slippage_pct", 0.0005))
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else None
@@ -208,6 +275,27 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
     partial_tp_ratio = float(payload.get("partial_tp_ratio") or 0.5)
     closed_bars_only = bool(payload.get("closed_bars_only", True))
+    raw_horizon = payload.get("holding_horizon_bars")
+    holding_horizon_bars: Optional[int] = None
+    if raw_horizon is not None and str(raw_horizon).strip() != "":
+        try:
+            holding_horizon_bars = int(raw_horizon)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_HORIZON", "message": "持有期 holding_horizon_bars 必须为正整数。"},
+            ) from exc
+        if holding_horizon_bars < 1 or holding_horizon_bars > 252:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_HORIZON", "message": "持有期 holding_horizon_bars 必须在 1 到 252 根之间。"},
+            )
+    allow_short = bool(payload.get("allow_short", False))
+    short_borrow_annual_rate = float(
+        payload.get("short_borrow_annual_rate")
+        if payload.get("short_borrow_annual_rate") is not None
+        else 0.02
+    )
 
     if initial_capital <= 0:
         raise HTTPException(
@@ -243,6 +331,8 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         "partial_tp_pct": partial_tp,
         "partial_tp_ratio": partial_tp_ratio,
         "closed_bars_only": closed_bars_only,
+        "holding_horizon_bars": holding_horizon_bars,
+        "allow_short": allow_short,
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -250,31 +340,19 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
     adjustment = str(payload.get("adjustment") or "raw").strip()
     if source_id:
         request_snapshot["source_id"] = source_id
-        from storage.local_market_store import local_market_store
-
-        snap = local_market_store.query_snapshot(
-            symbol,
-            interval=interval,
-            adjustment=adjustment,
-            source_id=source_id,
-            include_user_imported=True,
-        )
-        bars = list(snap["bars"]) if snap and snap.get("bars") else []
-    else:
-        if interval in ("1d", "1D", ""):
-            bars = gateway.get_historical_bars(symbol, period=period)
-        else:
-            bars = gateway.get_historical_bars(symbol, period=period, interval=interval)
-
-    if closed_bars_only and bars:
-        # 与 /api/jobs、参数网格等入口共用同一口径（backtest.closed_bars）：
-        # 无 provider 标记的日线按交易所日历判定，不再“丢最后一根”。
-        bars = select_closed_bars(bars, symbol=symbol, interval=interval)
+    bars = _fetch_backtest_bars(
+        symbol,
+        period=period,
+        interval=interval,
+        source_id=source_id,
+        adjustment=adjustment,
+        closed_bars_only=closed_bars_only,
+    )
 
     if not bars:
         raise HTTPException(
             status_code=400,
-            detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法回测。"},
+            detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的 {interval} 历史行情，无法回测。"},
         )
 
     benchmark_symbol = _resolve_benchmark_symbol(symbol, payload.get("benchmark_symbol"))
@@ -288,13 +366,23 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         benchmark_mode = "SELF_BUY_AND_HOLD"
     else:
         try:
-            benchmark_bars = gateway.get_historical_bars(benchmark_symbol, period=period) or []
+            benchmark_bars = _fetch_backtest_bars(
+                benchmark_symbol,
+                period=period,
+                interval=interval,
+                closed_bars_only=closed_bars_only,
+            )
         except Exception as e:  # pragma: no cover - upstream failure
             benchmark_error = str(e)
             benchmark_bars = []
-        if not benchmark_bars and benchmark_symbol == "000300.SH" and symbol != "510300.SH":
+        if not benchmark_bars and interval == "1d" and benchmark_symbol == "000300.SH" and symbol != "510300.SH":
             try:
-                alt_bars = gateway.get_historical_bars("510300.SH", period=period) or []
+                alt_bars = _fetch_backtest_bars(
+                    "510300.SH",
+                    period=period,
+                    interval=interval,
+                    closed_bars_only=closed_bars_only,
+                )
                 if alt_bars:
                     benchmark_symbol = "510300.SH"
                     benchmark_bars = alt_bars
@@ -302,7 +390,7 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
             except Exception:
                 pass
     if not benchmark_bars:
-        benchmark_error = benchmark_error or "指数基准行情不可用"
+        benchmark_error = benchmark_error or f"指数基准 {benchmark_symbol} 缺少 {interval} 同周期行情"
 
     cum_trials = 1
     if bool(getattr(request.state, "can_access_private_data", True)):
@@ -335,6 +423,9 @@ def run_backtest(request: Request, payload: Dict[str, Any] = Body(...)):
         closed_bars_only=closed_bars_only,
         max_bar_volume_pct=max_bar_volume_pct,
         n_trials=cum_trials,
+        holding_horizon_bars=holding_horizon_bars,
+        allow_short=allow_short,
+        short_borrow_annual_rate=short_borrow_annual_rate,
     )
 
     if not result["success"]:
@@ -420,7 +511,12 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)}) from exc
 
     strategy_id = str(payload.get("strategy_id") or "chanlun_structure")
-    period = str(payload.get("period") or "2y")
+    interval = _normalize_backtest_interval(
+        payload.get("interval") or "1d",
+        allowed=SUPPORTED_ANALYSIS_INTERVALS,
+        endpoint_label="滚动样本外检验",
+    )
+    period = str(payload.get("period") or ("6mo" if interval == "4h" else ("3mo" if interval == "60m" else "2y")))
     n_splits = int(payload.get("n_splits") or 3)
     closed_bars_only = bool(payload.get("closed_bars_only", True))
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06
@@ -429,19 +525,18 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
     trailing_stop = float(payload.get("trailing_stop_pct")) if payload.get("trailing_stop_pct") else None
     partial_tp = float(payload.get("partial_tp_pct")) if payload.get("partial_tp_pct") else None
 
-    bars = gateway.get_historical_bars(symbol, period=period)
-    if closed_bars_only and bars:
-        bars = select_closed_bars(bars, symbol=symbol)
+    bars = _fetch_backtest_bars(symbol, period=period, interval=interval, closed_bars_only=closed_bars_only)
     if not bars:
         raise HTTPException(
             status_code=400,
-            detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法执行样本外检验。"},
+            detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的 {interval} 历史行情，无法执行样本外检验。"},
         )
 
     params = payload.get("params") or {}
     res = run_walk_forward_validation(
         symbol=symbol,
         bars=bars,
+        interval=interval,
         strategy_id=strategy_id,
         strategy_params=params,
         initial_capital=float(payload.get("initial_capital") or 100000.0),
@@ -461,6 +556,7 @@ def api_walk_forward(request: Request, payload: Dict[str, Any] = Body(...)):
         strategy_id=strategy_id,
         experiment_type="WALK_FORWARD",
         symbol=symbol,
+        timeframe=interval,
         params=params,
         trial_count_added=1,
         oos_return_pct=wsum.get("avg_oos_return_pct"),
@@ -509,7 +605,12 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail={"code": "NO_SYMBOLS", "message": "未提供有效标的代码列表。"})
 
     strategy_id = str(payload.get("strategy_id") or "chanlun_structure")
-    period = str(payload.get("period") or "1y")
+    interval = _normalize_backtest_interval(
+        payload.get("interval") or "1d",
+        allowed=SUPPORTED_ANALYSIS_INTERVALS,
+        endpoint_label="批量策略验证",
+    )
+    period = str(payload.get("period") or ("6mo" if interval == "4h" else ("3mo" if interval == "60m" else "1y")))
     closed_bars_only = bool(payload.get("closed_bars_only", True))
     stop_loss = float(payload.get("stop_loss_pct")) if payload.get("stop_loss_pct") else 0.06
     take_profit = float(payload.get("take_profit_pct")) if payload.get("take_profit_pct") else 0.15
@@ -520,9 +621,8 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
     symbol_bars: Dict[str, List[Dict[str, Any]]] = {}
     for sym in cleaned_symbols:
         try:
-            fetched = gateway.get_historical_bars(sym, period=period) or []
-            symbol_bars[sym] = (
-                select_closed_bars(fetched, symbol=sym) if (closed_bars_only and fetched) else fetched
+            symbol_bars[sym] = _fetch_backtest_bars(
+                sym, period=period, interval=interval, closed_bars_only=closed_bars_only
             )
         except Exception:
             symbol_bars[sym] = []
@@ -530,6 +630,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
     params = payload.get("params") or {}
     res = run_batch_strategy_scan(
         symbol_bars=symbol_bars,
+        interval=interval,
         strategy_id=strategy_id,
         strategy_params=params,
         initial_capital=float(payload.get("initial_capital") or 100000.0),
@@ -547,6 +648,7 @@ def api_batch_validate(request: Request, payload: Dict[str, Any] = Body(...)):
         strategy_id=strategy_id,
         experiment_type="BATCH_SCAN",
         symbol=cleaned_symbols[0],
+        timeframe=interval,
         params=params,
         trial_count_added=max(1, len(cleaned_symbols)),
         status="EXPLORATORY",
@@ -573,6 +675,12 @@ def api_cash_parking_backtest(request: Request, payload: Dict[str, Any] = Body(.
             detail={"code": "INVALID_MODE", "message": "停泊模式必须为 single 或 rotation。"},
         )
 
+    if payload.get("interval") is not None:
+        _normalize_backtest_interval(
+            payload.get("interval"),
+            allowed=frozenset({"1d"}),
+            endpoint_label="底仓停泊回测",
+        )
     period = str(payload.get("period") or "2y").strip()
     initial_capital = float(payload.get("initial_capital") or 100000.0)
     if initial_capital <= 0:
@@ -749,15 +857,18 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
     except InvalidSymbolError as exc:
         raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
 
-    period = str(payload.get("period") or "2y").strip()
+    interval = _normalize_backtest_interval(
+        payload.get("interval") or "1d",
+        allowed=SUPPORTED_ANALYSIS_INTERVALS,
+        endpoint_label="参数高原热力图",
+    )
+    period = str(payload.get("period") or ("6mo" if interval == "4h" else ("3mo" if interval == "60m" else "2y"))).strip()
     closed_bars_only = bool(payload.get("closed_bars_only", True))
-    bars = gateway.get_historical_bars(symbol, period=period) or []
-    if closed_bars_only and bars:
-        bars = select_closed_bars(bars, symbol=symbol)
+    bars = _fetch_backtest_bars(symbol, period=period, interval=interval, closed_bars_only=closed_bars_only)
     if not bars:
         raise HTTPException(
             status_code=400,
-            detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的历史行情，无法生成参数高原热力图。"},
+            detail={"code": "NO_BARS", "message": f"未取得 {symbol} 的 {interval} 历史行情，无法生成参数高原热力图。"},
         )
 
     strat_id = str(payload.get("strategy_id") or "ma_trend_cross")
@@ -766,6 +877,7 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
         res = run_2d_param_heatmap(
             symbol=symbol,
             bars=bars,
+            interval=interval,
             strategy_id=strat_id,
             base_params=base_params,
             x_param=payload.get("x_param"),
@@ -789,6 +901,7 @@ def api_param_heatmap(request: Request, payload: Dict[str, Any] = Body(...)):
         strategy_id=strat_id,
         experiment_type="PARAM_GRID",
         symbol=symbol,
+        timeframe=interval,
         params=base_params,
         trial_count_added=max(1, int(res.get("valid_trials_count") or 1)),
         net_return_pct=rec.get("total_return_pct"),
@@ -830,16 +943,20 @@ def api_monte_carlo(payload: Dict[str, Any] = Body(...)):
             symbol = resolve_symbol_identity(symbol)["canonical"]
         except InvalidSymbolError as exc:
             raise HTTPException(status_code=400, detail={"code": "INVALID_SYMBOL", "message": str(exc)})
-        period = str(payload.get("period") or "2y").strip()
+        interval = _normalize_backtest_interval(
+            payload.get("interval") or "1d",
+            allowed=SUPPORTED_ANALYSIS_INTERVALS,
+            endpoint_label="蒙特卡洛压力测试",
+        )
+        period = str(payload.get("period") or ("6mo" if interval == "4h" else ("3mo" if interval == "60m" else "2y"))).strip()
         closed_bars_only = bool(payload.get("closed_bars_only", True))
-        bars = gateway.get_historical_bars(symbol, period=period) or []
-        if closed_bars_only and bars:
-            bars = select_closed_bars(bars, symbol=symbol)
+        bars = _fetch_backtest_bars(symbol, period=period, interval=interval, closed_bars_only=closed_bars_only)
         if not bars:
-            raise HTTPException(status_code=400, detail={"code": "NO_BARS", "message": f"未取得 {symbol} 历史行情。"})
+            raise HTTPException(status_code=400, detail={"code": "NO_BARS", "message": f"未取得 {symbol} {interval} 历史行情。"})
         bt = BacktestEngine.run_backtest(
             symbol=symbol,
             bars=bars,
+            interval=interval,
             strategy_id=strategy_id,
             strategy_params=payload.get("params") or {},
             initial_capital=initial_capital,

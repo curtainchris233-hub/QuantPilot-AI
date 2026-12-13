@@ -1,0 +1,33 @@
+[Unit]
+Description=QuantPilot AI 2.0 Optional 2c/2.5GB Single-Concurrency VPS Worker (No Live Trading)
+After=quantpilot-vps-api.service
+
+[Service]
+Type=simple
+User=quantpilot
+Group=quantpilot
+WorkingDirectory=/opt/quantpilot-vps
+EnvironmentFile=-/etc/quantpilot-vps/env
+Environment="RUNTIME_MODE=vps_worker"
+Environment="TRADING_LIVE_ENABLED=false"
+Environment="ENABLE_SCHEDULER=false"
+Environment="POLARS_MAX_THREADS=2"
+Environment="OMP_NUM_THREADS=1"
+Environment="OPENBLAS_NUM_THREADS=1"
+Environment="MKL_NUM_THREADS=1"
+ExecStart=/opt/quantpilot-vps/.venv/bin/python desktop/scripts/sidecar_entrypoint.py --job-worker --job-payload-json -
+Nice=10
+CPUQuota=150%
+MemoryHigh=1150M
+MemoryMax=1400M
+TasksMax=64
+OOMPolicy=kill
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/quantpilot-vps
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

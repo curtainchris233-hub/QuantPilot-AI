@@ -21,7 +21,8 @@ import hashlib
 import json
 import math
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -35,9 +36,11 @@ from backtest.robustness import (
 )
 from backtest.strategies import BaseStrategy, get_available_strategies
 from backtest.validator import run_cpcv_pbo_validation, run_walk_forward_validation
+from data_gateway.bar_contract import audit_bars
 from data_gateway.symbols import resolve_symbol_identity
 from database import SessionLocal, ensure_strategy_tables
 from models.strategy_registry import StrategyValidationReport, StrategyVersion
+from quant_core.markets import normalize_interval_token, to_contract_interval
 from strategy_lab.indicators import normalize_market_code, periods_per_year_for, risk_free_rate_for
 from strategy_lab.registry import (
     DEFAULT_FROZEN_THRESHOLDS,
@@ -48,6 +51,203 @@ from strategy_lab.registry import (
     serialize_strategy_version,
     serialize_validation_report,
 )
+
+ALLOWED_EXECUTION_ORIGINS = frozenset({"BACKFILL", "REPLAY", "FORWARD"})
+FORWARD_EXECUTION_ORIGIN = "FORWARD"
+REVOKED_NON_REPRODUCIBLE_STATUS = "REVOKED_NON_REPRODUCIBLE"
+VALIDATED_TRUST_STATES = frozenset({"VALIDATED", "SHADOW_RUNNING", "SHADOW_PASSED", "APPROVED_LIVE"})
+
+
+def compute_indicator_manifest_hash() -> str:
+    """Compute SHA-256 of the single-source Python indicator truth file (`quant_core/indicators.py`).
+
+    In frozen PyInstaller desktop bundles where `.py` sources are packaged inside `PYZ`, reads the
+    cryptographically verified `quant_core/indicators.py` SHA-256 from `strategy_code_manifest.json`
+    (failing closed if missing or tampered).
+    """
+    indicators_path = Path(__file__).resolve().parents[1] / "quant_core" / "indicators.py"
+    if indicators_path.is_file():
+        return hashlib.sha256(indicators_path.read_bytes()).hexdigest()
+
+    from strategy_lab.registry import load_verified_code_hash_manifest
+
+    manifest = load_verified_code_hash_manifest()
+    if manifest:
+        for entry in manifest.get("dependency_files") or ():
+            if isinstance(entry, Mapping) and entry.get("path") == "quant_core/indicators.py":
+                sha = str(entry.get("sha256") or "").strip().lower()
+                if len(sha) == 64:
+                    return sha
+    raise FileNotFoundError(
+        f"Missing single-source indicator truth file ({indicators_path}) and no verified "
+        "quant_core/indicators.py entry in strategy_code_manifest.json."
+    )
+
+
+def _extract_field(record: Any, *names: str) -> Any:
+    if isinstance(record, Mapping):
+        for name in names:
+            if name in record and record[name] is not None:
+                return record[name]
+        return None
+    for name in names:
+        val = getattr(record, name, None)
+        if val is not None:
+            return val
+    return None
+
+
+def is_forward_origin(origin: Any) -> bool:
+    """Return True strictly for `FORWARD` execution origins (Phase 0 V-03).
+
+    `BACKFILL`, `REPLAY`, missing, or unknown origins are strictly excluded from
+    Stage 11 forward shadow qualification.
+    """
+    return str(origin or "").strip().upper() == FORWARD_EXECUTION_ORIGIN
+
+
+def filter_forward_shadow_orders(orders: Sequence[Any]) -> Tuple[List[Any], List[Any]]:
+    """Partition shadow/paper orders into `(forward_orders, excluded_orders)` via `is_forward_origin`."""
+    forward: List[Any] = []
+    excluded: List[Any] = []
+    for order in orders or ():
+        origin = _extract_field(order, "execution_origin", "origin")
+        if is_forward_origin(origin):
+            forward.append(order)
+        else:
+            excluded.append(order)
+    return forward, excluded
+
+
+def evaluate_stage11_shadow_orders(
+    orders: Sequence[Any],
+    *,
+    elapsed_days: float = 0.0,
+    min_days: int = 14,
+    min_trades: int = 10,
+) -> Dict[str, Any]:
+    """Evaluate Stage 11 forward shadow order qualification, strictly excluding `BACKFILL` and `REPLAY`."""
+    forward_orders, excluded_orders = filter_forward_shadow_orders(orders)
+    backfill_excluded = sum(
+        1
+        for item in excluded_orders
+        if str(_extract_field(item, "execution_origin", "origin") or "").strip().upper() == "BACKFILL"
+    )
+    replay_excluded = sum(
+        1
+        for item in excluded_orders
+        if str(_extract_field(item, "execution_origin", "origin") or "").strip().upper() == "REPLAY"
+    )
+
+    has_trade_lifecycle_fields = any(
+        (_extract_field(item, "action") is not None or _extract_field(item, "pnl") is not None)
+        for item in forward_orders
+    )
+    if has_trade_lifecycle_fields:
+        closed_forward_trades = sum(
+            1
+            for item in forward_orders
+            if str(_extract_field(item, "action") or "").upper() in ("SELL_EXIT", "SELL_STOP")
+            and _extract_field(item, "pnl") is not None
+        )
+    else:
+        closed_forward_trades = len(forward_orders)
+
+    passed = bool(float(elapsed_days) >= float(min_days) and closed_forward_trades >= int(min_trades))
+    return {
+        "passed": passed,
+        "status": "PASS" if passed else "PENDING",
+        "forward_only_enforced": True,
+        "forward_orders_count": len(forward_orders),
+        "closed_forward_trades": closed_forward_trades,
+        "excluded_orders_count": len(excluded_orders),
+        "backfill_excluded_count": backfill_excluded,
+        "replay_excluded_count": replay_excluded,
+        "backfill_contaminated": bool(backfill_excluded > 0),
+        "elapsed_days": round(float(elapsed_days), 2),
+        "min_days": int(min_days),
+        "min_trades": int(min_trades),
+    }
+
+
+def evaluate_validation_integrity(
+    record: Any,
+    current_code_hash: str,
+    current_indicator_hash: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Verify code-hash and indicator-manifest-hash binding on a persisted validation record (Phase 0 V-01).
+
+    Any `VALIDATED` (or downstream trusted) record whose recorded `code_hash` or
+    `indicator_manifest_hash` does not match the current active hashes (such as legacy
+    pre-Wilder `rsi_reversion@v2`) is marked `REVOKED_NON_REPRODUCIBLE`.
+    """
+    raw_status = _extract_field(record, "lifecycle_state", "overall_status", "status")
+    original_status = str(raw_status or "").strip().upper()
+
+    validation_inputs = _extract_field(record, "validation_inputs")
+    if not isinstance(validation_inputs, Mapping):
+        validation_inputs = {}
+
+    rec_code = str(
+        _extract_field(record, "code_hash") or validation_inputs.get("code_hash") or ""
+    ).strip().lower()
+    rec_ind = str(
+        _extract_field(record, "indicator_manifest_hash", "indicator_hash")
+        or validation_inputs.get("indicator_manifest_hash")
+        or validation_inputs.get("indicator_hash")
+        or ""
+    ).strip().lower()
+
+    cur_code = str(current_code_hash or "").strip().lower()
+    cur_ind = str(
+        current_indicator_hash
+        if current_indicator_hash is not None
+        else compute_indicator_manifest_hash()
+    ).strip().lower()
+
+    code_matched = bool(rec_code and cur_code and rec_code == cur_code)
+    indicator_matched = bool(rec_ind and cur_ind and rec_ind == cur_ind)
+
+    mismatch_reasons: List[str] = []
+    if not rec_code:
+        mismatch_reasons.append("MISSING_CODE_HASH")
+    elif not code_matched:
+        mismatch_reasons.append("CODE_HASH_MISMATCH")
+    if not rec_ind:
+        mismatch_reasons.append("MISSING_INDICATOR_MANIFEST_HASH")
+    elif not indicator_matched:
+        mismatch_reasons.append("INDICATOR_MANIFEST_HASH_MISMATCH")
+
+    reproducible = code_matched and indicator_matched
+    revoked = bool(original_status in VALIDATED_TRUST_STATES and not reproducible)
+    if revoked:
+        effective_status = REVOKED_NON_REPRODUCIBLE_STATUS
+        reason_zh = (
+            f"历史验证记录（原状态 {original_status}）与当前代码或指标真源哈希不匹配"
+            f"（{', '.join(mismatch_reasons)}），已降级为 {REVOKED_NON_REPRODUCIBLE_STATUS}。"
+        )
+    elif reproducible:
+        effective_status = original_status or "VALIDATED"
+        reason_zh = "代码哈希与指标真源哈希均与当前运行环境一致，验证结论可复现。"
+    else:
+        effective_status = original_status or REVOKED_NON_REPRODUCIBLE_STATUS
+        reason_zh = f"验证记录哈希未对齐（{', '.join(mismatch_reasons)}），不可作为有效验证结论。"
+
+    return {
+        "reproducible": reproducible,
+        "revoked": revoked,
+        "original_status": original_status or None,
+        "effective_status": effective_status,
+        "status": effective_status,
+        "code_hash_matched": code_matched,
+        "indicator_hash_matched": indicator_matched,
+        "recorded_code_hash": rec_code or None,
+        "current_code_hash": cur_code or None,
+        "recorded_indicator_hash": rec_ind or None,
+        "current_indicator_hash": cur_ind or None,
+        "mismatch_reasons": mismatch_reasons,
+        "reason_zh": reason_zh,
+    }
 
 
 def _clean_bars_to_df(bars: Sequence[Dict[str, Any]], mkt: str, interval: str) -> pd.DataFrame:
@@ -224,7 +424,9 @@ def run_12_stage_validation(
     ident = resolve_symbol_identity(symbol)
     canon_sym = ident["canonical"]
     mkt = normalize_market_code(canon_sym, ident.get("market"))
-    tf = str(interval or "1d").strip().lower()
+    tf = normalize_interval_token(interval)
+    if tf not in {"1d", "4h", "60m"}:
+        raise ValueError(f"12 阶验证暂不支持周期 {interval!r}（规范化为 {tf}），当前仅支持 1d / 4h / 60m。")
     ppy = periods_per_year_for(mkt, tf)
     rf = risk_free_rate_for(mkt)
 
@@ -250,9 +452,15 @@ def run_12_stage_validation(
         }
     )
     thresholds = dict(ver_info.get("frozen_thresholds") or DEFAULT_FROZEN_THRESHOLDS)
-    min_oos_trades = int(
-        thresholds["min_oos_trades_60m"] if tf == "60m" else thresholds["min_oos_trades_1d"]
-    )
+    if tf == "60m":
+        min_oos_trades = int(thresholds.get("min_oos_trades_60m", 30))
+        min_bars_req = 320
+    elif tf == "4h":
+        min_oos_trades = int(thresholds.get("min_oos_trades_4h", 25))
+        min_bars_req = 240
+    else:
+        min_oos_trades = int(thresholds.get("min_oos_trades_1d", 20))
+        min_bars_req = 200
 
     # Select closed bars only — single contract (`backtest.closed_bars`), no drop-last fallback.
     from backtest.closed_bars import select_closed_bars
@@ -268,8 +476,30 @@ def run_12_stage_validation(
     # =========================================================================
     # STAGE 1: Data Quality & Point-in-Time (PIT) Availability Check
     # =========================================================================
-    min_bars_req = 320 if tf == "60m" else 200
     n_bars = len(closed_bars)
+    contract_audit = audit_bars(
+        closed_bars,
+        interval=to_contract_interval(tf),
+        symbol=canon_sym,
+        market=ident.get("market") or "",
+        require_closed_flag=False,
+    )
+    hard_contract_errors = [
+        issue
+        for issue in contract_audit.get("issues") or []
+        if issue.get("severity") == "error"
+        and issue.get("code") in {
+            "INTERVAL_MISMATCH",
+            "OHLC_INVALID",
+            "NON_POSITIVE_PRICE",
+            "NEGATIVE_VOLUME",
+            "DUPLICATE_TIMESTAMP",
+            "UNSORTED",
+            "MISSING_FIELD",
+            "TIME_UNPARSEABLE",
+        }
+    ]
+    interval_mismatch = any(issue.get("code") == "INTERVAL_MISMATCH" for issue in hard_contract_errors)
     dates_seq = [str(b.get("date") or b.get("label") or b.get("time") or "") for b in closed_bars]
     monotonic = all(dates_seq[i] <= dates_seq[i + 1] for i in range(max(0, len(dates_seq) - 1)))
     zero_vol_count = sum(1 for b in closed_bars if float(b.get("volume") or 0.0) <= 0.0)
@@ -291,6 +521,7 @@ def run_12_stage_validation(
     )
     s1_pass = (
         mkt_applicable
+        and not hard_contract_errors
         and n_bars >= min_bars_req
         and monotonic
         and (mkt == "CRYPTO" or zero_vol_ratio <= 0.20)
@@ -298,6 +529,10 @@ def run_12_stage_validation(
     )
     if not mkt_applicable:
         failure_reasons.append("STAGE_1_MARKET_NOT_APPLICABLE")
+    elif interval_mismatch:
+        failure_reasons.append("STAGE_1_INTERVAL_MISMATCH")
+    elif hard_contract_errors:
+        failure_reasons.append("STAGE_1_BAR_CONTRACT_FAILED")
     elif not s1_pass:
         failure_reasons.append("STAGE_1_DATA_QUALITY_FAILED")
     stages.append(
@@ -309,17 +544,27 @@ def run_12_stage_validation(
             (
                 f"市场适用性拦截：策略 {strategy_id} 仅适用于 {allowed_mkts}，不支持当前 {mkt} 市场标的 {canon_sym}！"
                 if not mkt_applicable
-                else f"闭合 K 线 {n_bars} 根（要求 ≥{min_bars_req}），时序单调={monotonic}，"
-                f"停牌/零量占比 {zero_vol_ratio * 100:.1f}%，未复权异常跳变 {extreme_jumps} 处。{survivorship_note}。"
+                else (
+                    f"周期契约拦截：请求验证周期 {tf}，但输入 K 线实际频率不匹配（"
+                    + "; ".join(i["detail"] for i in hard_contract_errors[:2])
+                    + "）。"
+                    if hard_contract_errors
+                    else f"闭合 K 线 {n_bars} 根（周期 {tf}，要求 ≥{min_bars_req}），时序单调={monotonic}，"
+                    f"停牌/零量占比 {zero_vol_ratio * 100:.1f}%，未复权异常跳变 {extreme_jumps} 处。{survivorship_note}。"
+                )
             ),
             {
                 "closed_bars": n_bars,
+                "interval": tf,
                 "min_bars_required": min_bars_req,
+                "min_oos_trades_required": min_oos_trades,
+                "periods_per_year": ppy,
                 "market_applicable": mkt_applicable,
                 "allowed_markets": allowed_mkts,
                 "monotonic_timestamps": monotonic,
                 "zero_volume_ratio": zero_vol_ratio,
                 "unadjusted_jump_anomalies": extreme_jumps,
+                "bar_contract_errors": [i["code"] for i in hard_contract_errors],
                 "survivorship_disclosure": survivorship_note,
             },
         )
@@ -356,8 +601,8 @@ def run_12_stage_validation(
         )
     )
 
-    # Short-circuit into honest failure report if market inapplicable, data too short, or leaky override
-    if not mkt_applicable or n_bars < 140 or strategy_cls_override is not None:
+    # Short-circuit into honest failure report if market inapplicable, bar contract violated, data too short, or leaky override
+    if not mkt_applicable or bool(hard_contract_errors) or n_bars < 140 or strategy_cls_override is not None:
         for idx_rest, (k_rest, n_rest) in enumerate(
             [
                 ("REALISTIC_MARKET_BACKTEST", "真实市场规则历史回测"),
@@ -544,6 +789,7 @@ def run_12_stage_validation(
     wfo_res = run_walk_forward_validation(
         symbol=canon_sym,
         bars=dev_bars,
+        interval=tf,
         strategy_id=strategy_id,
         strategy_params=strategy_params,
         initial_capital=initial_capital,
@@ -554,6 +800,7 @@ def run_12_stage_validation(
         cooldown_bars=cooldown_bars,
         n_splits=3,
         embargo_bars=3,
+        closed_bars_only=False,
     )
     wfo_sum = wfo_res.get("summary") or {}
     wfo_oos_trades = int(wfo_sum.get("total_oos_trades") or 0)
@@ -602,6 +849,7 @@ def run_12_stage_validation(
     grid_res = run_2d_param_heatmap(
         symbol=canon_sym,
         bars=dev_bars,
+        interval=tf,
         strategy_id=strategy_id,
         base_params=strategy_params,
         initial_capital=initial_capital,
@@ -610,6 +858,7 @@ def run_12_stage_validation(
         stop_loss_pct=stop_loss_pct,
         take_profit_pct=take_profit_pct,
         cooldown_bars=cooldown_bars,
+        closed_bars_only=False,
     )
     grid_trials = max(1, int(grid_res.get("valid_trials_count") or 1))
     # Permanently log all parameter grid trials into `strategy_experiments` BEFORE Stage 10 DSR!
@@ -845,7 +1094,43 @@ def run_12_stage_validation(
     db = SessionLocal()
     try:
         ver_row = db.query(StrategyVersion).filter_by(id=ver_info["id"]).first()
-        shadow_gate = inspect_shadow_gate_for_version(ver_row, db) if ver_row else {"passed": False, "status": "PENDING", "reason_zh": "未注册版本"}
+        shadow_gate = (
+            inspect_shadow_gate_for_version(ver_row, db)
+            if ver_row
+            else {"passed": False, "status": "PENDING", "reason_zh": "未注册版本"}
+        )
+        # V-03: strictly enforce forward-only origin on any shadow trades carrying `execution_origin`
+        excluded_non_forward = 0
+        if ver_row is not None and ver_row.linked_shadow_session_id:
+            from models.shadow import ShadowTrade
+
+            sess_trades = (
+                db.query(ShadowTrade)
+                .filter_by(session_id=ver_row.linked_shadow_session_id)
+                .all()
+            )
+            tagged_trades = [t for t in sess_trades if getattr(t, "execution_origin", None) is not None]
+            if tagged_trades:
+                _, excluded_list = filter_forward_shadow_orders(tagged_trades)
+                excluded_non_forward = len(excluded_list)
+                if excluded_non_forward > 0:
+                    s11_eval = evaluate_stage11_shadow_orders(
+                        tagged_trades,
+                        elapsed_days=float(shadow_gate.get("elapsed_days") or 0.0),
+                        min_days=int(shadow_gate.get("min_days") or 14),
+                        min_trades=int(shadow_gate.get("min_trades") or 10),
+                    )
+                    shadow_gate["closed_trades"] = s11_eval["closed_forward_trades"]
+                    if not s11_eval["passed"]:
+                        shadow_gate["passed"] = False
+                        if shadow_gate.get("status") == "PASS":
+                            shadow_gate["status"] = "PENDING"
+                        shadow_gate["reason_zh"] = (
+                            f"已严格排除 {excluded_non_forward} 笔非 FORWARD（BACKFILL/REPLAY）成交，"
+                            f"仅剩 {s11_eval['closed_forward_trades']}/{s11_eval['min_trades']} 笔前向闭环成交。"
+                        )
+        shadow_gate["forward_origin_only"] = True
+        shadow_gate["excluded_non_forward_orders"] = excluded_non_forward
     finally:
         db.close()
 
@@ -914,15 +1199,22 @@ def run_12_stage_validation(
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     inputs = {
-        "code_hash": ver_info["code_hash"], "params_hash": ver_info["params_hash"],
-        "symbol": canon_sym, "bars_sha256": digest_bars(closed_bars),
-        "from": dates_seq[0], "through": dates_seq[-1],
+        "code_hash": ver_info["code_hash"],
+        "indicator_manifest_hash": compute_indicator_manifest_hash(),
+        "params_hash": ver_info["params_hash"],
+        "symbol": canon_sym,
+        "bars_sha256": digest_bars(closed_bars),
+        "from": dates_seq[0],
+        "through": dates_seq[-1],
         "benchmark_symbol": benchmark_symbol,
         "benchmark_sha256": digest_bars(benchmark_bars) if benchmark_bars else None,
         "execution": {
-            "initial_capital": initial_capital, "commission_per_trade": commission_per_trade,
-            "slippage_pct": slippage_pct, "stop_loss_pct": stop_loss_pct,
-            "take_profit_pct": take_profit_pct, "cooldown_bars": cooldown_bars,
+            "initial_capital": initial_capital,
+            "commission_per_trade": commission_per_trade,
+            "slippage_pct": slippage_pct,
+            "stop_loss_pct": stop_loss_pct,
+            "take_profit_pct": take_profit_pct,
+            "cooldown_bars": cooldown_bars,
         },
     }
     stages[0]["metrics"]["validation_inputs"] = inputs

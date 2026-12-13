@@ -19,6 +19,7 @@ Enforces non-negotiable data-honesty & security invariants:
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import math
 import re
@@ -27,13 +28,21 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-import httpx
-
 from config import resolve_llm_config
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import resolve_symbol_identity
 from decision.matrix import DecisionMatrixEngine
+from research.prompt_hygiene import (
+    UNTRUSTED_DATA_SYSTEM_GUARD,
+    sanitize_untrusted_text,
+    wrap_untrusted_data,
+)
+from scoring.financial_semantics import (
+    PE_MISSING,
+    PE_STATUS_LABELS_ZH,
+    classify_pe,
+)
 from scoring.fusion import ScoreFusionEngine, _market_benchmark_symbol
 from research.roles import derive_research_roles
 from scoring.indicators import compute_technical_indicators
@@ -141,14 +150,19 @@ def _call_llm_synthesis(
     system_content = (
         "你是 QuantPilot AI 机构级投研分析师。严禁编造任何未在证据列表中出现的财务、估值或行情数字。"
         f"所有引用的核心结论必须标注 {id_range} 证据编号，并清晰区分【事实】【推断】【证伪条件】。"
-        f"禁止给出确定性收益承诺或直接买入指令。{risk_cage}"
+        f"禁止给出确定性收益承诺或直接买入指令。{risk_cage}\n"
+        f"{UNTRUSTED_DATA_SYSTEM_GUARD}"
     )
+    safe_canonical = sanitize_untrusted_text(canonical, max_len=32)
+    fenced_facts = wrap_untrusted_data("research_evidences", prompt_facts, max_len=4000)
     user_content = (
-        f"请严格基于以下已核验实盘证据，为 {canonical} 撰写 260 字以内的核心投研解读：\n"
-        f"{prompt_facts}"
+        f"请严格基于以下已核验实盘证据，为 {safe_canonical} 撰写 260 字以内的核心投研解读：\n"
+        f"{fenced_facts}"
     )
 
     try:
+        import httpx
+
         if provider == "anthropic":
             resp = httpx.post(
                 f"{base_url}/messages",
@@ -398,8 +412,28 @@ def clear_research_cache() -> None:
         _RESEARCH_CACHE.clear()
 
 
-def _research_cache_key(canonical: str, as_of_utc: Optional[str]) -> str:
-    return f"{canonical}|{(as_of_utc or '').strip()}"
+def _llm_config_fingerprint(llm_cfg: Optional[Dict[str, Any]] = None) -> str:
+    """Stable hash of non-secret LLM routing config + key presence (never leaks raw secret)."""
+    cfg = llm_cfg if isinstance(llm_cfg, dict) else resolve_llm_config()
+    raw = "|".join(
+        [
+            "1" if cfg.get("configured") else "0",
+            str(cfg.get("provider") or ""),
+            str(cfg.get("model") or ""),
+            str(cfg.get("base_url") or "").rstrip("/"),
+            "1" if cfg.get("api_key") else "0",
+        ]
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _research_cache_key(
+    canonical: str,
+    as_of_utc: Optional[str],
+    llm_fingerprint: Optional[str] = None,
+) -> str:
+    fp = llm_fingerprint if llm_fingerprint is not None else _llm_config_fingerprint()
+    return f"{canonical}|{(as_of_utc or '').strip()}|{fp}"
 
 
 def _research_cache_get(key: str) -> Optional[tuple[Dict[str, Any], float]]:
@@ -457,7 +491,11 @@ def generate_research_brief(
     # 历史切点（as_of_utc）不缓存：PIT 请求的全部意义就是"按当时可见的数据重算"，
     # 上游一旦失败或补齐，缓存会把错误的历史结论再端出去 2 分钟。宁可慢，不可错。
     is_pit_request = bool(str(as_of_utc or "").strip())
-    key = _research_cache_key(ident["canonical"], as_of_utc)
+    key = _research_cache_key(
+        ident["canonical"],
+        as_of_utc,
+        llm_fingerprint=_llm_config_fingerprint(),
+    )
     if not is_pit_request and not force_refresh:
         cached = _research_cache_get(key)
         if cached is not None:
@@ -474,6 +512,369 @@ def generate_research_brief(
         return result
     _research_cache_put(key, payload, stored_at)
     return _with_cache_meta(payload, hit=False, stored_at=stored_at)
+
+
+def _fmt_pe_display(comparable_pe: Optional[float], pe_status: str) -> str:
+    """Format comparable PE safely; never display negative/zero PE as a valid multiple."""
+    if comparable_pe is not None and comparable_pe > 0:
+        return f"{comparable_pe:.2f}x"
+    if pe_status == PE_MISSING:
+        return "数据暂缺"
+    return PE_STATUS_LABELS_ZH.get(pe_status, "不适用")
+
+
+def _extract_sec_evidence_meta(
+    fund: Dict[str, Any],
+    fact_keys: tuple[str, ...],
+    trace_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Extract SEC EDGAR filing provenance & metric formula onto an evidence item when present."""
+    if not isinstance(fund, dict):
+        return {}
+    facts_prov = fund.get("facts_provenance") if isinstance(fund.get("facts_provenance"), dict) else {}
+    periods = fund.get("periods") if isinstance(fund.get("periods"), dict) else {}
+    annual_periods = periods.get("annual") if isinstance(periods.get("annual"), list) else []
+    latest_period = annual_periods[0] if annual_periods and isinstance(annual_periods[0], dict) else {}
+    latest_period_facts = latest_period.get("facts") if isinstance(latest_period.get("facts"), dict) else {}
+    sec_filing = fund.get("sec_filing") if isinstance(fund.get("sec_filing"), dict) else {}
+    traces = fund.get("metric_traces") if isinstance(fund.get("metric_traces"), dict) else {}
+
+    fact_node: Dict[str, Any] = {}
+    for key in fact_keys:
+        if isinstance(facts_prov.get(key), dict):
+            fact_node = facts_prov[key]
+            break
+        if isinstance(latest_period_facts.get(key), dict):
+            fact_node = latest_period_facts[key]
+            break
+
+    trace_node = traces.get(trace_key) if (trace_key and isinstance(traces.get(trace_key), dict)) else {}
+
+    cik = fund.get("cik") or sec_filing.get("cik")
+    form = fact_node.get("form") or sec_filing.get("form") or latest_period.get("form")
+    accn = fact_node.get("accn") or sec_filing.get("accession_number") or latest_period.get("accn")
+    filing_date = fact_node.get("filed") or sec_filing.get("filing_date") or latest_period.get("filed")
+    report_period = fact_node.get("end") or sec_filing.get("report_period") or latest_period.get("end")
+    url = fact_node.get("sec_url") or sec_filing.get("url") or latest_period.get("sec_url")
+    xbrl_tag = fact_node.get("xbrl_tag") or sec_filing.get("xbrl_tag")
+    currency = (
+        fact_node.get("currency")
+        or trace_node.get("currency")
+        or sec_filing.get("currency")
+        or fund.get("reporting_currency")
+    )
+    formula = trace_node.get("formula")
+
+    meta: Dict[str, Any] = {}
+    for k, v in (
+        ("cik", cik),
+        ("form", form),
+        ("accession_number", accn),
+        ("filing_date", filing_date),
+        ("report_period", report_period),
+        ("url", url),
+        ("xbrl_tag", xbrl_tag),
+        ("currency", currency),
+        ("formula", formula),
+    ):
+        if v is not None and str(v).strip() != "":
+            meta[k] = v
+    return meta
+
+
+def _filter_bars_as_of(bars: List[Dict[str, Any]], as_of_utc: Optional[str]) -> List[Dict[str, Any]]:
+    if not bars or not as_of_utc:
+        return list(bars)
+    cutoff_date = str(as_of_utc)[:10]
+    return [b for b in bars if isinstance(b, dict) and str(b.get("date") or "")[:10] <= cutoff_date]
+
+
+def _percentile_stats(series: List[float], current_value: float) -> Dict[str, Any]:
+    ordered = sorted(series)
+    n = len(ordered)
+    rank = sum(1 for x in ordered if x <= current_value) / n * 100.0
+
+    def _q(p: float) -> float:
+        idx = min(n - 1, max(0, int(round((n - 1) * p))))
+        return round(ordered[idx], 2)
+
+    return {
+        "current": round(current_value, 2),
+        "percentile": round(rank, 1),
+        "min": round(ordered[0], 2),
+        "p25": _q(0.25),
+        "median": _q(0.50),
+        "p75": _q(0.75),
+        "max": round(ordered[-1], 2),
+    }
+
+
+def _compute_valuation_percentiles(
+    bars: List[Dict[str, Any]],
+    *,
+    current_price: float,
+    fund: Dict[str, Any],
+    resolved_pe_ttm: Optional[float],
+    resolved_market_cap: Optional[float],
+    market: str,
+    symbol: str,
+    as_of_utc: Optional[str] = None,
+    min_bars: int = 60,
+) -> Dict[str, Any]:
+    """Compute honest historical PE/PS valuation percentiles from closed bars + fundamentals.
+
+    NEVER fabricates percentiles when history or positive trailing denominators are insufficient.
+    """
+    is_crypto = market == "crypto" or str(fund.get("asset_class") or "").lower() == "crypto"
+    if is_crypto:
+        return {
+            "applicable": False,
+            "pe_percentile": None,
+            "ps_percentile": None,
+            "pe_band": None,
+            "ps_band": None,
+            "sample_bars": 0,
+            "methodology": None,
+            "insufficient_history_reason": "加密现货资产不适用公司估值分位。",
+        }
+
+    pit_bars = _filter_bars_as_of(bars, as_of_utc)
+    try:
+        from data_gateway.closed_bars import select_closed_bars
+
+        closed_bars = select_closed_bars(pit_bars, symbol=symbol, interval="1d") if not as_of_utc else pit_bars
+    except Exception:
+        closed_bars = pit_bars
+
+    dated_closes: List[tuple[str, float]] = []
+    for b in closed_bars:
+        if not isinstance(b, dict):
+            continue
+        d_str = str(b.get("date") or "")[:10]
+        c_val = _finite(b.get("close"))
+        if len(d_str) == 10 and c_val is not None and c_val > 0:
+            dated_closes.append((d_str, c_val))
+    dated_closes.sort(key=lambda item: item[0])
+
+    if len(dated_closes) < min_bars:
+        return {
+            "applicable": True,
+            "pe_percentile": None,
+            "ps_percentile": None,
+            "pe_band": None,
+            "ps_band": None,
+            "sample_bars": len(dated_closes),
+            "methodology": None,
+            "insufficient_history_reason": (
+                f"历史已收盘 K 线样本不足（当前 {len(dated_closes)} 根，至少需要 {min_bars} 根），无法计算可信历史估值分位。"
+            ),
+        }
+
+    periods = fund.get("periods") if isinstance(fund.get("periods"), dict) else {}
+    annual_periods = [
+        p for p in (periods.get("annual") or []) if isinstance(p, dict)
+    ]
+
+    # Check if multi-period PIT EPS/RPS history is available
+    eps_periods: List[tuple[str, float]] = []
+    rps_periods: List[tuple[str, float]] = []
+    for p in annual_periods:
+        filed = str(p.get("filed") or p.get("end") or "")[:10]
+        shares = _finite(p.get("diluted_shares"))
+        ni = _finite(p.get("net_income"))
+        rev = _finite(p.get("revenue"))
+        if len(filed) == 10 and shares is not None and shares > 0:
+            if ni is not None and ni > 0:
+                eps_periods.append((filed, ni / shares))
+            if rev is not None and rev > 0:
+                rps_periods.append((filed, rev / shares))
+    eps_periods.sort(key=lambda x: x[0])
+    rps_periods.sort(key=lambda x: x[0])
+
+    pe_band: Optional[Dict[str, Any]] = None
+    ps_band: Optional[Dict[str, Any]] = None
+    methodology_parts: List[str] = []
+
+    if resolved_pe_ttm is not None and resolved_pe_ttm > 0 and current_price > 0:
+        if len(eps_periods) >= 2:
+            pe_series: List[float] = []
+            for d_str, close_val in dated_closes:
+                active_eps = None
+                for f_date, eps_val in eps_periods:
+                    if f_date <= d_str:
+                        active_eps = eps_val
+                if active_eps is not None and active_eps > 0:
+                    pe_series.append(close_val / active_eps)
+            if len(pe_series) >= min_bars:
+                pe_band = _percentile_stats(pe_series, resolved_pe_ttm)
+                pe_band["methodology"] = "pit_multi_period_eps"
+                pe_band["basis_note_zh"] = "基于本地已收盘 K 线与分期已披露稀释 EPS 重建的历史 PE 分位"
+                methodology_parts.append("pit_multi_period_eps")
+        if pe_band is None:
+            pe_series = [resolved_pe_ttm * (c / current_price) for _, c in dated_closes]
+            pe_band = _percentile_stats(pe_series, resolved_pe_ttm)
+            pe_band["methodology"] = "price_implied_over_current_ttm_eps"
+            pe_band["basis_note_zh"] = "基于近窗已收盘价格相对当前 TTM EPS 隐含的 PE 区间分位（未含历史 EPS 变动）"
+            methodology_parts.append("price_implied_over_current_ttm_eps")
+
+    ps_val = _finite(fund.get("ps_ttm"))
+    if (ps_val is None or ps_val <= 0) and resolved_market_cap is not None and resolved_market_cap > 0:
+        tot_rev = _finite(fund.get("total_revenue"))
+        if tot_rev is not None and tot_rev > 0:
+            ps_val = round(resolved_market_cap / tot_rev, 4)
+
+    if ps_val is not None and ps_val > 0 and current_price > 0:
+        if len(rps_periods) >= 2:
+            ps_series: List[float] = []
+            for d_str, close_val in dated_closes:
+                active_rps = None
+                for f_date, rps_val in rps_periods:
+                    if f_date <= d_str:
+                        active_rps = rps_val
+                if active_rps is not None and active_rps > 0:
+                    ps_series.append(close_val / active_rps)
+            if len(ps_series) >= min_bars:
+                ps_band = _percentile_stats(ps_series, ps_val)
+                ps_band["methodology"] = "pit_multi_period_rps"
+                ps_band["basis_note_zh"] = "基于本地已收盘 K 线与分期已披露每股营收重建的历史 PS 分位"
+                methodology_parts.append("pit_multi_period_rps")
+        if ps_band is None:
+            ps_series = [ps_val * (c / current_price) for _, c in dated_closes]
+            ps_band = _percentile_stats(ps_series, ps_val)
+            ps_band["methodology"] = "price_implied_over_current_ttm_rps"
+            ps_band["basis_note_zh"] = "基于近窗已收盘价格相对当前 TTM 营收隐含的 PS 区间分位（未含历史营收变动）"
+            methodology_parts.append("price_implied_over_current_ttm_rps")
+
+    if pe_band is None and ps_band is None:
+        return {
+            "applicable": True,
+            "pe_percentile": None,
+            "ps_percentile": None,
+            "pe_band": None,
+            "ps_band": None,
+            "sample_bars": len(dated_closes),
+            "lookback_start": dated_closes[0][0],
+            "lookback_end": dated_closes[-1][0],
+            "methodology": None,
+            "insufficient_history_reason": "当前缺少有效正值 PE(TTM) 或 PS(TTM)（例如亏损或基本面缺失），无法计算历史估值分位。",
+        }
+
+    return {
+        "applicable": True,
+        "pe_percentile": pe_band["percentile"] if pe_band else None,
+        "ps_percentile": ps_band["percentile"] if ps_band else None,
+        "pe_band": pe_band,
+        "ps_band": ps_band,
+        "sample_bars": len(dated_closes),
+        "lookback_start": dated_closes[0][0],
+        "lookback_end": dated_closes[-1][0],
+        "methodology": "+".join(dict.fromkeys(methodology_parts)),
+        "insufficient_history_reason": None,
+    }
+
+
+def _build_deterministic_bear_case(
+    *,
+    is_crypto: bool,
+    resolved_pe_ttm: Optional[float],
+    resolved_peg: Optional[float],
+    fund: Dict[str, Any],
+    indicators: Dict[str, Any],
+    risk_lock: Dict[str, Any],
+    rsk_score: float,
+    unavailable_metrics: List[str],
+    dig_str: str,
+) -> List[Dict[str, Any]]:
+    """Deterministic bear-case / risk arguments strictly grounded in [E1]..[E6] (offline-ready)."""
+    items: List[Dict[str, Any]] = []
+    if risk_lock.get("active"):
+        items.append(
+            {
+                "category": "硬风控锁定",
+                "severity": "CRITICAL",
+                "point": f"硬风控锁定生效：{'；'.join(risk_lock.get('reasons') or [])} [E5]",
+                "evidence_refs": ["E5"],
+            }
+        )
+    if not is_crypto:
+        if resolved_pe_ttm is not None and resolved_pe_ttm >= 35.0:
+            items.append(
+                {
+                    "category": "高估值压缩风险",
+                    "severity": "HIGH",
+                    "point": f"PE(TTM) 为 {resolved_pe_ttm:.1f}x，25x 消化年限 {dig_str}，增长稍有不及预期即面临估值下修 [E3]",
+                    "evidence_refs": ["E3"],
+                }
+            )
+        elif resolved_peg is not None and resolved_peg >= 2.0:
+            items.append(
+                {
+                    "category": "成长溢价透支",
+                    "severity": "MEDIUM",
+                    "point": f"PEG 达 {resolved_peg:.2f}，当前价格已透支较高盈利增长预期 [E3]",
+                    "evidence_refs": ["E3"],
+                }
+            )
+        fcf = _finite(fund.get("free_cash_flow"))
+        if fcf is not None and fcf < 0:
+            items.append(
+                {
+                    "category": "自由现金流为负",
+                    "severity": "HIGH",
+                    "point": f"自由现金流为负（{fcf:,.0f}），扩张依赖外部融资或现金消耗 [E2]",
+                    "evidence_refs": ["E2"],
+                }
+            )
+        d2e = _finite(fund.get("debt_to_equity"))
+        if d2e is not None and d2e >= 120.0:
+            items.append(
+                {
+                    "category": "财务杠杆偏高",
+                    "severity": "MEDIUM",
+                    "point": f"资产负债比(D/E) 达 {d2e:.1f}%，利率波动与再融资成本压力需警惕 [E4]",
+                    "evidence_refs": ["E4"],
+                }
+            )
+        rev_g = _finite(fund.get("revenue_growth_yoy"))
+        if rev_g is not None and rev_g < 0:
+            items.append(
+                {
+                    "category": "营收同比萎缩",
+                    "severity": "HIGH",
+                    "point": f"营业收入同比增速 {_fmt_pct(rev_g, signed=True)}，基本面景气度承压 [E3]",
+                    "evidence_refs": ["E3"],
+                }
+            )
+    mdd = _finite(indicators.get("max_drawdown_252d"))
+    vol = _finite(indicators.get("annual_volatility_60d"))
+    if mdd is not None and abs(mdd) >= 0.18:
+        items.append(
+            {
+                "category": "深度历史回撤",
+                "severity": "HIGH" if abs(mdd) >= 0.30 else "MEDIUM",
+                "point": f"近 252 日最大回撤 {_fmt_pct(mdd)}，60 日年化波动率 {_fmt_pct(vol)} [E5]",
+                "evidence_refs": ["E5"],
+            }
+        )
+    if unavailable_metrics:
+        items.append(
+            {
+                "category": "数据覆盖盲区",
+                "severity": "MEDIUM",
+                "point": f"共 {len(unavailable_metrics)} 项指标暂缺（如 {', '.join(unavailable_metrics[:3])}），决策置信度受限 [E5][E6]",
+                "evidence_refs": ["E5", "E6"],
+            }
+        )
+    if not items:
+        items.append(
+            {
+                "category": "常规风险约束",
+                "severity": "MEDIUM",
+                "point": f"当前综合风险评分 {rsk_score:.1f}/100，仍须严格遵守止损与仓位纪律 [E5][E6]",
+                "evidence_refs": ["E5", "E6"],
+            }
+        )
+    return items[:6]
 
 
 def _build_research_brief(
@@ -510,6 +911,9 @@ def _build_research_brief(
         logger.warning("Bars fetch failed during research brief for %s: %s", canonical, exc)
         bars, bar_prov = [], {"source": "unavailable", "quality_status": QualityStatus.UNAVAILABLE}
 
+    if has_as_of_cutoff:
+        bars = _filter_bars_as_of(bars, normalized_as_of)
+
     bench_sym = _market_benchmark_symbol(market)
     bench_bars: List[Dict[str, Any]] = []
     if canonical != bench_sym:
@@ -517,6 +921,8 @@ def _build_research_brief(
             bench_bars, _ = gateway.get_bars_with_provenance(
                 bench_sym, period="1y", interval="1d", force_refresh=False
             )
+            if has_as_of_cutoff:
+                bench_bars = _filter_bars_as_of(bench_bars, normalized_as_of)
         except Exception:
             bench_bars = []
 
@@ -584,22 +990,41 @@ def _build_research_brief(
         or fund.get("as_of_utc")
         or fund_prov.get("as_of_utc")
     )
-    resolved_pe_ttm = (
+    raw_pe_candidate = (
         fund.get("pe_ttm")
         if (fund.get("pe_ttm") is not None or block_live_valuation)
         else quote.get("pe_ratio")
     )
+    asset_cls = fund.get("asset_class") or ("crypto" if market == "crypto" else "equity")
+    pe_status, resolved_pe_ttm = classify_pe(
+        raw_pe_candidate,
+        net_income=fund.get("net_income"),
+        asset_class=asset_cls,
+    )
+    raw_fpe = _finite(fund.get("forward_pe"))
+    resolved_forward_pe = raw_fpe if (raw_fpe is not None and raw_fpe > 0) else None
+    raw_peg = _finite(fund.get("peg_ratio"))
+    resolved_peg = raw_peg if (raw_peg is not None and raw_peg > 0) else None
     resolved_market_cap = (
         fund.get("market_cap")
         if (fund.get("market_cap") is not None or block_live_valuation)
         else quote.get("market_cap")
     )
     fund_src = str(fund_prov.get("source") or "unavailable")
-    fund_as_of = str(fund_prov.get("fetched_at") or generated_at)
+    fund_as_of = str(
+        fund.get("disclosed_at_utc")
+        or fund.get("available_at_utc")
+        or fund_prov.get("fetched_at")
+        or generated_at
+    )
     quote_src = str(quote.get("source") or "unknown")
     quote_as_of = str(quote.get("updated_at") or generated_at)
     bar_src = str((bar_prov or {}).get("source") or quote_src)
-    bar_as_of = str((bar_prov or {}).get("fetched_at") or indicators.get("last_date") or generated_at)
+    bar_as_of = str(
+        (indicators.get("last_date") or normalized_as_of)
+        if has_as_of_cutoff
+        else ((bar_prov or {}).get("fetched_at") or indicators.get("last_date") or generated_at)
+    )
 
     currency = str(quote.get("currency") or currency)
     name = str(quote.get("name") or canonical)
@@ -623,14 +1048,25 @@ def _build_research_brief(
     research_roles = derive_research_roles(
         score_res=score_res,
         indicators={**indicators, "close": score_res.get("price")},
-        digestion={**digestion, "pe_ttm": (score_res.get("fundamentals_summary") or {}).get("pe_ttm")},
+        digestion={**digestion, "pe_ttm": resolved_pe_ttm},
         fundamentals=fund,
     )
     inv_bd = (score_res.get("breakdown") or {}).get("investment") or {}
     rsk_bd = (score_res.get("breakdown") or {}).get("risk") or {}
     dq = score_res.get("data_quality") or {}
 
-    fin_ccy = str(fund.get("financial_currency") or currency)
+    fin_ccy = str(fund.get("reporting_currency") or fund.get("financial_currency") or currency)
+    valuation_percentiles = _compute_valuation_percentiles(
+        bars,
+        current_price=price,
+        fund=fund,
+        resolved_pe_ttm=resolved_pe_ttm,
+        resolved_market_cap=_finite(resolved_market_cap),
+        market=market,
+        symbol=canonical,
+        as_of_utc=normalized_as_of,
+    )
+    pe_display = _fmt_pe_display(resolved_pe_ttm, pe_status)
 
     # 2. Deterministic Evidence Chain [E1]..[E6] (AI-8)
     vix_level = dq.get("vix_level")
@@ -639,6 +1075,22 @@ def _build_research_brief(
     earns_str = f"{int(earns_days)} 天后" if isinstance(earns_days, int) and not isinstance(earns_days, bool) else "数据暂缺"
     dig_years = digestion.get("digestion_years")
     dig_str = f"{dig_years:.2f} 年" if _finite(dig_years) is not None else "不可测算"
+
+    e2_sec = _extract_sec_evidence_meta(
+        fund,
+        ("gross_profit", "operating_income", "net_income", "operating_cash_flow"),
+        trace_key="gross_margin",
+    )
+    e3_sec = _extract_sec_evidence_meta(
+        fund,
+        ("total_revenue", "net_income"),
+        trace_key="revenue_growth_yoy",
+    )
+    e4_sec = _extract_sec_evidence_meta(
+        fund,
+        ("shareholders_equity", "long_term_debt", "total_liabilities", "total_assets"),
+        trace_key="debt_to_equity",
+    )
 
     evidences: List[Dict[str, Any]] = [
         {
@@ -654,11 +1106,17 @@ def _build_research_brief(
             ),
             "source": f"{quote_src} / {bar_src}",
             "as_of": quote_as_of,
+            "currency": currency,
         },
         {
             "id": "E2",
             "category": "Profitability & Cash Flow",
-            "observations": {"free_cash_flow": _finite(fund.get("free_cash_flow"))},
+            "observations": {
+                "free_cash_flow": _finite(fund.get("free_cash_flow")),
+                "gross_margin": _finite(fund.get("gross_margin")),
+                "operating_margin": _finite(fund.get("operating_margin")),
+                "roe": _finite(fund.get("roe")),
+            },
             "fact": (
                 f"毛利率 {_fmt_pct(fund.get('gross_margin'))}，"
                 f"营业利润率 {_fmt_pct(fund.get('operating_margin'))}，"
@@ -668,26 +1126,39 @@ def _build_research_brief(
             ),
             "source": fund_src,
             "as_of": fund_as_of,
+            "currency": fin_ccy,
+            **e2_sec,
         },
         {
             "id": "E3",
             "category": "Growth, Valuation & Digestion",
-            "observations": {"pe_ttm": _finite(resolved_pe_ttm), "peg_ratio": _finite(fund.get("peg_ratio"))},
+            "observations": {
+                "pe_ttm": _finite(resolved_pe_ttm),
+                "pe_ttm_status": pe_status,
+                "peg_ratio": _finite(resolved_peg),
+                "revenue_growth_yoy": _finite(fund.get("revenue_growth_yoy")),
+                "earnings_growth_yoy": _finite(fund.get("earnings_growth_yoy")),
+            },
             "fact": (
                 f"营收同比 {_fmt_pct(fund.get('revenue_growth_yoy'), signed=True)}，"
                 f"利润同比 {_fmt_pct(fund.get('earnings_growth_yoy'), signed=True)}，"
-                f"PE(TTM) {_fmt_num(resolved_pe_ttm, 'x')}，"
-                f"Forward PE {_fmt_num(fund.get('forward_pe'), 'x')}，"
-                f"PEG {_fmt_num(fund.get('peg_ratio'))}，"
+                f"PE(TTM) {pe_display}，"
+                f"Forward PE {_fmt_num(resolved_forward_pe, 'x')}，"
+                f"PEG {_fmt_num(resolved_peg)}，"
                 f"25x PE 估值消化年限 {dig_str}"
             ),
             "source": fund_src,
             "as_of": fund_as_of,
+            "currency": fin_ccy,
+            **e3_sec,
         },
         {
             "id": "E4",
             "category": "Financial Health & Profile",
-            "observations": {"debt_to_equity": _finite(fund.get("debt_to_equity"))},
+            "observations": {
+                "debt_to_equity": _finite(fund.get("debt_to_equity")),
+                "current_ratio": _finite(fund.get("current_ratio")),
+            },
             "fact": (
                 f"行业 {fund.get('sector') or '未披露'} / {fund.get('industry') or '未披露'}，"
                 f"市值 {_fmt_mcap(resolved_market_cap, currency)}，"
@@ -696,10 +1167,17 @@ def _build_research_brief(
             ),
             "source": fund_src,
             "as_of": fund_as_of,
+            "currency": fin_ccy,
+            **e4_sec,
         },
         {
             "id": "E5",
             "category": "Risk, Drawdown, Earnings & VIX",
+            "observations": {
+                "next_earnings_days": earns_days if isinstance(earns_days, int) and not isinstance(earns_days, bool) else None,
+                "beta": _finite(fund.get("beta")),
+                "risk_score": _finite(rsk_score),
+            },
             "fact": (
                 f"60日年化波动率 {_fmt_pct(indicators.get('annual_volatility_60d'))}，"
                 f"252日最大回撤 {_fmt_pct(indicators.get('max_drawdown_252d'))}，"
@@ -720,7 +1198,7 @@ def _build_research_brief(
                 f"时机={consensus.get('timing_modifier', 0.0):+.2f}"
             ),
             "source": f"QuantPilot 3D Fusion Engine / {consensus.get('source', 'Builtin Jury')}",
-            "as_of": generated_at,
+            "as_of": normalized_as_of if has_as_of_cutoff else generated_at,
         },
     ]
 
@@ -801,8 +1279,8 @@ def _build_research_brief(
             "title": "估值水平与安全边际",
             "type": "fact",
             "content": (
-                f"PE(TTM) {_fmt_num(resolved_pe_ttm, 'x')}，"
-                f"Forward PE {_fmt_num(fund.get('forward_pe'), 'x')}，PEG {_fmt_num(fund.get('peg_ratio'))}，"
+                f"PE(TTM) {pe_display}，"
+                f"Forward PE {_fmt_num(resolved_forward_pe, 'x')}，PEG {_fmt_num(resolved_peg)}，"
                 f"锚定 25x PE 消化年限 {dig_str} [E3]；估值风险子分 {_fmt_num(rsk_bd.get('valuation_risk'), digits=1)}/100 [E5]。"
             ),
             "evidence_refs": ["E3", "E5"],
@@ -1027,6 +1505,26 @@ def _build_research_brief(
         "falsification_summary": falsification_conditions[:3],
     }
 
+    bear_case = _build_deterministic_bear_case(
+        is_crypto=is_crypto,
+        resolved_pe_ttm=resolved_pe_ttm,
+        resolved_peg=resolved_peg,
+        fund=fund,
+        indicators=indicators,
+        risk_lock=risk_lock,
+        rsk_score=rsk_score,
+        unavailable_metrics=unavailable_metrics,
+        dig_str=dig_str,
+    )
+    fundamentals_snapshot: Dict[str, Any] = {
+        **fund,
+        "pe_ttm": resolved_pe_ttm,
+        "pe_ttm_status": pe_status,
+        "forward_pe": resolved_forward_pe,
+        "peg_ratio": resolved_peg,
+        "market_cap": _finite(resolved_market_cap),
+    }
+
     return {
         "symbol": canonical,
         "canonical_symbol": canonical,
@@ -1051,6 +1549,12 @@ def _build_research_brief(
         "facts": facts,
         "inferences": inferences,
         "falsification_conditions": falsification_conditions,
+        "bear_case": bear_case,
+        "peer_context": peer_context,
+        "periods": fund.get("periods") if isinstance(fund.get("periods"), dict) else {"annual": [], "quarterly": []},
+        "metric_traces": fund.get("metric_traces") if isinstance(fund.get("metric_traces"), dict) else {},
+        "valuation_percentiles": valuation_percentiles,
+        "fundamentals_snapshot": fundamentals_snapshot,
         "ai_interpretation": ai_interpretation,
         "risk_lock": risk_lock,
         "crash_halt": crash_halt,

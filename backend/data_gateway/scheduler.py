@@ -1,13 +1,38 @@
+from __future__ import annotations
+
 import logging
 from contextlib import contextmanager
+from typing import Any
 
-from apscheduler.schedulers.background import BackgroundScheduler
 from config import settings
-from data_gateway.gateway import gateway
 
 logger = logging.getLogger(__name__)
 
-scheduler = BackgroundScheduler()
+_scheduler: Any = None
+
+
+def _get_scheduler() -> Any:
+    global _scheduler
+    existing = globals().get("scheduler")
+    if existing is not None:
+        return existing
+    if _scheduler is None:
+        from apscheduler.schedulers.background import BackgroundScheduler
+
+        _scheduler = BackgroundScheduler()
+    globals()["scheduler"] = _scheduler
+    return _scheduler
+
+
+def __getattr__(name: str) -> Any:
+    if name == "scheduler":
+        return _get_scheduler()
+    if name == "gateway":
+        from data_gateway.gateway import gateway as gw
+
+        globals()["gateway"] = gw
+        return gw
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 MARKET_SYNC_LEASE_NAME = "worker:market_sync"
 MARKET_SYNC_LEASE_TTL_SECONDS = 900
@@ -79,11 +104,14 @@ def _run_market_sync_body():
     try:
         # Sync top indices and configured universe
         from runtime_config import get_runtime_config
+        gw = globals().get("gateway")
+        if gw is None:
+            from data_gateway.gateway import gateway as gw
         universe = list(get_runtime_config().get("default_universe") or settings.DEFAULT_UNIVERSE)
         for symbol in universe:
             try:
-                q = gateway.get_quote(symbol, force_refresh=True) or {}
-                gateway.get_historical_bars(symbol, period="3mo")
+                q = gw.get_quote(symbol, force_refresh=True) or {}
+                gw.get_historical_bars(symbol, period="3mo")
                 if q.get("quality_status") == "UNAVAILABLE":
                     sync_errors += 1
             except Exception as e:
@@ -230,8 +258,9 @@ def universe_scan_job(*, now=None):
 
 
 def start_scheduler():
-    if not scheduler.running:
-        scheduler.add_job(
+    sched = _get_scheduler()
+    if not sched.running:
+        sched.add_job(
             sync_market_data_job,
             "interval",
             minutes=settings.DATA_CACHE_TTL_MINUTES,
@@ -240,14 +269,14 @@ def start_scheduler():
             max_instances=1,
             coalesce=True,
         )
-        scheduler.add_job(
+        sched.add_job(
             shadow_autopilot_job,
             "interval",
             minutes=max(30, int(settings.DATA_CACHE_TTL_MINUTES or 15) * 2),
             id="shadow_autopilot_cycle",
             replace_existing=True,
         )
-        scheduler.add_job(
+        sched.add_job(
             daily_report_scheduler_tick,
             "interval",
             seconds=60,
@@ -255,7 +284,7 @@ def start_scheduler():
             replace_existing=True,
         )
         if bool(getattr(settings, "UNIVERSE_SCAN_ENABLED", True)):
-            scheduler.add_job(
+            sched.add_job(
                 universe_scan_job,
                 "interval",
                 minutes=max(30, int(getattr(settings, "UNIVERSE_SCAN_INTERVAL_MINUTES", 240) or 240)),
@@ -264,12 +293,14 @@ def start_scheduler():
                 max_instances=1,
                 coalesce=True,
             )
-        scheduler.start()
+        sched.start()
         logger.info(
             "Market data, shadow autopilot, daily report & universe scan background scheduler started."
         )
 
+
 def stop_scheduler():
-    if scheduler.running:
-        scheduler.shutdown()
+    sched = globals().get("scheduler") or _scheduler
+    if sched is not None and sched.running:
+        sched.shutdown()
         logger.info("Market data scheduler stopped.")

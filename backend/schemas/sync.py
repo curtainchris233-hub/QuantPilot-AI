@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import Field
+from config import settings
 from schemas.common import FlexibleSchema
 
 
 class SyncHandshakeRequest(FlexibleSchema):
-    client_version: str = Field(default="4.5.0", min_length=1, max_length=64)
+    client_version: str = Field(default=settings.APP_VERSION, min_length=1, max_length=64)
     schema_version: str = Field(default="1.1", min_length=1, max_length=32)
     runtime_mode: Optional[str] = Field(default=None, max_length=32)
     client_id: Optional[str] = Field(default=None, max_length=128)

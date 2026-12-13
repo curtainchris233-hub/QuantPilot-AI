@@ -95,10 +95,10 @@ def test_deployment_risk_gate_rejects_unreliable_prices(closure_env):
 def test_deployment_risk_gate_rejects_concentration(closure_env):
     db, dep, gate = _seed_policy_and_deployment()
     try:
-        # 65% single-name exposure > deployment ceiling 40% -> hard reject.
+        # 65% single-name exposure > global RiskPolicy ceiling 20% (no silent override) -> hard reject.
         result = _gate(db, dep, gate, quantity=650.0)
         assert result["allowed"] is False
-        assert "超过上限 40.00%" in result["reason"]
+        assert "超过上限 20.00%" in result["reason"]
     finally:
         db.close()
 

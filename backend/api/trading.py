@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -19,6 +20,8 @@ from schemas.trading import (
     DexPretradeCheckResponse,
     ExecutionOrdersListResponse,
     KillSwitchResponse,
+    ManualLedgerImportResponse,
+    ManualLedgerReconcileResponse,
     OnchainAssetMutationResponse,
     OnchainAssetsListResponse,
     OrderCancelResponse,
@@ -35,6 +38,7 @@ from schemas.trading import (
     StrategyApprovalMutationResponse,
     StrategyApprovalsListResponse,
     StrategyPositionsListResponse,
+    TradeJournalNoteResponse,
     TradeJournalResponse,
     TradeJournalReviewResponse,
     TradeLawsEvaluationResponse,
@@ -49,11 +53,14 @@ from trading.execution_service import (
     cancel_execution_order,
     confirm_pending_order,
     create_broker_account,
+    create_manual_ledger_account,
     delete_broker_account,
     get_aggregated_portfolio,
     get_risk_policy,
+    import_manual_ledger_csv,
     list_broker_accounts,
     list_execution_orders,
+    reconcile_manual_ledger_account,
     set_kill_switch,
     submit_order_intent,
     sync_broker_account,
@@ -85,6 +92,64 @@ def api_create_account(payload: Dict[str, Any] = Body(...)):
         return {"status": "CREATED", "account": create_broker_account(payload)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "INVALID_ACCOUNT", "message": str(exc)}) from exc
+
+
+@router.post(
+    "/accounts/manual",
+    response_model=BrokerAccountMutationResponse,
+    response_model_exclude_unset=True,
+)
+def api_create_manual_account(payload: Dict[str, Any] = Body(default={})):
+    try:
+        return {"status": "CREATED", "account": create_manual_ledger_account(payload or {})}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_MANUAL_ACCOUNT", "message": str(exc)}) from exc
+
+
+@router.post(
+    "/accounts/{account_id}/import-csv",
+    response_model=ManualLedgerImportResponse,
+    response_model_exclude_unset=True,
+)
+def api_import_manual_csv(account_id: int, payload: Dict[str, Any] = Body(...)):
+    try:
+        return import_manual_ledger_csv(account_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_CSV_IMPORT", "message": str(exc)}) from exc
+
+
+@router.get(
+    "/accounts/{account_id}/reconcile",
+    response_model=ManualLedgerReconcileResponse,
+    response_model_exclude_unset=True,
+)
+def api_reconcile_manual_account_get(
+    account_id: int,
+    mark_prices_json: Optional[str] = Query(default=None, description="Optional JSON map of symbol->mark price"),
+    fetch_market_prices: bool = Query(default=True),
+):
+    mark_prices: Optional[Dict[str, Optional[float]]] = None
+    if mark_prices_json:
+        try:
+            parsed = json.loads(mark_prices_json)
+            if isinstance(parsed, dict):
+                mark_prices = parsed
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_MARK_PRICES", "message": f"mark_prices_json 解析失败：{exc}"},
+            ) from exc
+    try:
+        return reconcile_manual_ledger_account(
+            account_id,
+            mark_prices=mark_prices,
+            persist_snapshot=False,
+            fetch_market_prices=fetch_market_prices,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
 
 
 @router.patch(
@@ -158,6 +223,7 @@ def api_portfolio_overview():
 def api_portfolio_diagnostics(
     request: Request,
     base_currency: str = Query(default="CNY", description="Display currency: CNY, USD, or HKD"),
+    target_vol_pct: float = Query(default=12.0, ge=2.0, le=60.0),
 ):
     from trading.portfolio_diagnostics import compute_portfolio_diagnostics
 
@@ -165,6 +231,7 @@ def api_portfolio_diagnostics(
     return compute_portfolio_diagnostics(
         base_currency=base_currency,
         public_only=public_only,
+        target_vol_pct=target_vol_pct,
     )
 
 
@@ -183,11 +250,16 @@ def api_custom_portfolio_diagnostics(payload: Dict[str, Any] = Body(...)):
             status_code=400,
             detail={"code": "INVALID_BASKET", "message": "自定义组合诊断至少需提供 2 只标的（items）。"},
         )
+    target_vol_raw = payload.get("target_vol_pct")
+    target_vol_pct = float(target_vol_raw) if target_vol_raw not in (None, "") else 12.0
+    constraints = payload.get("constraints") if isinstance(payload.get("constraints"), dict) else None
     try:
         return compute_portfolio_diagnostics(
             base_currency=base_ccy,
             custom_items=items,
             public_only=True,
+            target_vol_pct=target_vol_pct,
+            constraints=constraints,
         )
     except (InvalidSymbolError, ValueError) as exc:
         raise HTTPException(
@@ -545,6 +617,8 @@ def api_get_trade_journal(
     strategy_id: Optional[str] = Query(default=None),
     symbol: Optional[str] = Query(default=None),
     base_currency: Optional[str] = Query(default=None, description="Display currency: CNY | USD | HKD"),
+    include_virtual: bool = Query(default=False),
+    book: Optional[str] = Query(default=None, description="Book filter: all | local_paper | manual_imported | read_only_external | virtual_deployments"),
     limit: int = Query(default=100, ge=1, le=200),
 ):
     from trading.journal import get_trade_journal
@@ -554,7 +628,44 @@ def api_get_trade_journal(
         symbol=symbol,
         limit=limit,
         base_currency=base_currency,
+        include_virtual=include_virtual,
+        book=book,
     )
+
+
+@router.patch(
+    "/journal/notes/{order_id}",
+    response_model=TradeJournalNoteResponse,
+    response_model_exclude_unset=True,
+)
+def api_patch_journal_note(order_id: int, payload: Dict[str, Any] = Body(...)):
+    from trading.journal import save_trade_journal_note
+
+    try:
+        return save_trade_journal_note(order_id, payload or {})
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_NOTE", "message": str(exc)}) from exc
+
+
+@router.post(
+    "/journal/notes",
+    response_model=TradeJournalNoteResponse,
+    response_model_exclude_unset=True,
+)
+def api_post_journal_note(payload: Dict[str, Any] = Body(...)):
+    from trading.journal import save_trade_journal_note
+
+    raw_oid = payload.get("order_id") if isinstance(payload, dict) else None
+    if raw_oid in (None, ""):
+        raise HTTPException(status_code=400, detail={"code": "INVALID_NOTE", "message": "缺少 order_id。"})
+    try:
+        return save_trade_journal_note(int(raw_oid), payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_NOTE", "message": str(exc)}) from exc
 
 
 @router.post(

@@ -467,14 +467,20 @@ if __name__ == "__main__":
 '''
 
 
+def _build_sandbox_command(driver_path: str, backend_dir: str) -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--run-sandbox-driver", driver_path, backend_dir]
+    return [sys.executable, "-I", driver_path, backend_dir]
+
+
 def _run_subprocess_task(payload: Dict[str, Any], timeout_sec: float = DEFAULT_SANDBOX_TIMEOUT_SEC) -> Dict[str, Any]:
-    backend_dir = str(Path(__file__).resolve().parents[1])
+    backend_dir = str(Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])))
     with tempfile.NamedTemporaryFile("w", suffix=".py", encoding="utf-8", delete=False) as tf:
         tf.write(_SUBPROCESS_DRIVER)
         driver_path = tf.name
     try:
         proc = subprocess.run(
-            [sys.executable, "-I", driver_path, backend_dir],
+            _build_sandbox_command(driver_path, backend_dir),
             input=json.dumps(payload, ensure_ascii=False),
             text=True,
             capture_output=True,
