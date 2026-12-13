@@ -206,3 +206,10 @@ cd frontend && npx tsc --noEmit && npm run build
 - 正式运行逐成员检查冻结股票池的新鲜度；任一成员缺失或陈旧时，整批信号降为研究观察，并在结果与信号详情中披露具体标的、最新 K 线和滞后天数。
 - 条件提醒触发去重键纳入实际参数、规则代码哈希、扫描范围和成员指纹；显式升级规则后，同一根闭合 K 线可以生成一条新版本身份的独立审计记录，完全相同的规则重跑仍保持幂等。
 - 已通过策略准入、部署、正式信号、异步任务、价格改写和提醒版本升级的针对性回归测试；OpenAPI 与 TypeScript 客户端已重新生成并零漂移。
+
+## 2026-12-13 · 本地优先桌面版（Stages 1–8 · Apple Silicon `arm64`）阶段收口
+
+- **周期、日历与年化修复（Stage 1）**：统一 `normalize_interval_token` / `to_contract_interval`（区分 `1M` 月线与 `1m` 分钟、`4h == 240m`、`1h == 60m`），`strategy_lab` / `backtest` / `jobs` 严格按请求周期取数与拒绝非法周期（422）；`bar_validation` 接入 `market_calendar` 处理感恩节休市、提前收市（210m 截短段）与夏令时；回测年化统一采用实际交易日历段数与日度净值 `DAILY_EQUITY` 对比指标；冻结态 `strategy_code_manifest.json` 支持 PyInstaller 离线 SHA-256 代码哈希校验且全链路版本统一 `4.6.0`。
+- **原生安装包与冻结态修复（Stages 2 & 8）**：移除 `metrics.py` 对 `quantstats`/`matplotlib` 的依赖消除冻结态 60 秒字体扫描阻塞；修复 `electron-builder.yml` 保留 `next-standalone/node_modules`；为冻结侧车新增 `--probe-backtest-runtime` 与 `--run-sandbox-driver` 解决 `sys.executable -c/-I` 故障；在 `quantpilot_local.spec` 补齐 `cvxpy`/`skfolio` 打包数据并在 `--self-check` 强校验。实机挂载 `QuantPilot-AI-4.6.0-mac-arm64-INTERNAL_TEST_BUILD.dmg` 独立安装验收通过（5 轮冷启动 2.46s–3.08s，30 次缓存切标中位 10.4ms，离线重启全部数据与账本完整保留）。
+- **日常研究、策略、机会、投研与组合复盘（Stages 3–7）**：完成 `/screener` 状态持久化、`/stock/[symbol]` 防竞态切换与回放/记分卡联动、键盘快捷键；补齐 6 大核心策略家族（新增 `short_term_momentum`、`structure_sweep_reclaim`、`price_volume_resonance`）、1/3/5 交易日持有期与 `1d/4h/1d+4h` 因果对比及显式多空状态；修复 `GET /api/trend/watchlist/summary` 只读零提醒（A09）、扩展 1/3/5/12 根纯方向与 1–5 交易日记分卡（A10）及低周期证据/跳空开盘同根裁定（A03/A04/A05）；升级 SEC EDGAR 多期多币种与按事实 PIT 还原（A11）、申报级 `evidence_refs` 与 `<untrusted_data>` 防注入；新增 `manual_imported` 分账与 CSV 幂等导入对账（A06）、分红拆股/外部现金流 TWR 剔除、`LocalPaperAdapter` 费率统一至 `execution_model.py`、四套组合配置对比、复盘盈亏日历/MAE-MFE/回图锚点与诚实「仅本机运行」状态提示。
+- **契约与校验**：OpenAPI 零漂移（311 操作 / 308 Schema）、安全与外发扫描 0 告警、指标单真源/评分档位/文案/noqa 预算全过、前端 289 项单测 + 34/34 布局合同 + 70 项 Playwright E2E（含 28 次 axe 0 serious）全过，视觉回归 11/15 通过（4 项 `/trading` 与 `/settings` 诚实状态横幅差异保留原基线待审）。
