@@ -449,3 +449,99 @@ class V2A09OpportunityListResponse(FlexibleSchema):
     scanned_symbols: List[str] = Field(default_factory=list)
     opportunities: List[V2A09OpportunityItem] = Field(default_factory=list)
     scorecard: V2DualTrackScorecardSummary
+
+
+# =============================================================================
+# 7. 12-Stage Scientific Verification Schemas (`/api/v2/strategies/verify-12stage`)
+# =============================================================================
+
+
+class V2TwelveStageVerifyRequest(BaseModel):
+    """Request payload for real 12-stage scientific strategy verification."""
+
+    strategy_id: str = Field(default="F1_VWAP_CMF_PROXY", min_length=1, max_length=128)
+    mode: Literal["universe", "single_symbol"] = Field(
+        default="universe",
+        description="`universe` runs pooled equal-weight 12-stage across cached local symbols; `single_symbol` runs single-ticker 12-stage.",
+    )
+    symbol: str = Field(default="SPY", min_length=1, max_length=32)
+    symbols: Optional[List[str]] = Field(
+        default=None,
+        description="Optional explicit symbol universe; defaults to all cached US symbols in LocalMarketStore.",
+    )
+    interval: str = Field(default="1d", min_length=1, max_length=16)
+    adjustment: str = Field(default="raw", min_length=1, max_length=16)
+    initial_capital: float = Field(default=100_000.0, gt=0.0)
+    persist: bool = Field(
+        default=False,
+        description="False = dry-run preview (preserves one-shot sealed holdout); True = official sealed audit persisted to SQLite.",
+    )
+    include_user_imported: bool = Field(default=True)
+
+
+class V2TwelveStageItem(FlexibleSchema):
+    stage_num: int
+    key: str
+    name_zh: str
+    status: Literal["PASS", "FAIL", "WARN", "PENDING"]
+    summary_zh: str
+    metrics: Dict[str, Any] = Field(default_factory=dict)
+
+
+class V2TwelveStageSymbolSummary(FlexibleSchema):
+    symbol: str
+    bars_count: int
+    dev_return_pct: Optional[float] = None
+    oos_return_pct: Optional[float] = None
+    oos_2x_return_pct: Optional[float] = None
+    oos_trades: int = 0
+
+
+class V2TwelveStageVerifyResponse(FlexibleSchema):
+    schema_version: str = "quantpilot.twelve_stage_verify/v2"
+    mode: Literal["universe", "single_symbol"]
+    persisted: bool
+    report_id: Optional[int] = None
+    strategy_id: str
+    db_strategy_id: str
+    strategy_title: str
+    symbol_or_universe: str
+    symbols_evaluated: List[str] = Field(default_factory=list)
+    market: str = "US"
+    timeframe: str = "1d"
+    overall_status: str
+    recommendation: str
+    recommendation_zh: str
+    core_10_passed: bool
+    passed_stages_count: int
+    total_stages: int = 12
+    cumulative_trials_used: int = 1
+    net_return_pct: Optional[float] = None
+    is_sharpe: Optional[float] = None
+    oos_return_pct: Optional[float] = None
+    oos_sharpe: Optional[float] = None
+    dsr_pct: Optional[float] = None
+    pbo: Optional[float] = None
+    stress_1x_return_pct: Optional[float] = None
+    stress_2x_return_pct: Optional[float] = None
+    stress_3x_return_pct: Optional[float] = None
+    wf_folds_passed: int = 0
+    wf_folds_total: int = 0
+    total_trades_n: int = 0
+    oos_trades_n: int = 0
+    mc_p95_max_dd_pct: Optional[float] = None
+    execution_model_version: str
+    indicator_manifest_hash: str
+    dataset_sha256: str
+    frozen_thresholds: Dict[str, Any] = Field(default_factory=dict)
+    failure_reasons: List[str] = Field(default_factory=list)
+    stages: List[V2TwelveStageItem] = Field(default_factory=list)
+    symbol_breakdown: List[V2TwelveStageSymbolSummary] = Field(default_factory=list)
+    as_of_utc: str
+
+
+class V2TwelveStageLatestResponse(FlexibleSchema):
+    schema_version: str = "quantpilot.twelve_stage_latest/v2"
+    found: bool
+    strategy_id: str
+    report: Optional[V2TwelveStageVerifyResponse] = None

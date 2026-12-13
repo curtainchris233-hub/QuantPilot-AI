@@ -454,6 +454,11 @@ export interface StrategyComparisonRecord {
   data_tier: string;
   lifecycle_stage: string;
   validation_badge: string;
+  evidence_source?: "LIVE_12STAGE_DB" | "BASELINE_ESTIMATE";
+  latest_12stage_passed_count?: number | null;
+  latest_core_10_passed?: boolean;
+  latest_dsr_pct?: number | null;
+  latest_pbo?: number | null;
   db_mapped_strategy_ids: string[];
   data_honesty_disclosure: string;
   sample: SamplePillar;
@@ -1456,6 +1461,89 @@ export interface V2A09OpportunityListResponse {
   scorecard: V2DualTrackScorecardSummary;
 }
 
+// 12-Stage Scientific Verification (`/api/v2/strategies/verify-12stage`)
+export type V2TwelveStageStatus = "PASS" | "FAIL" | "WARN" | "PENDING";
+
+export interface V2TwelveStageVerifyRequest {
+  strategy_id: string;
+  mode: "universe" | "single_symbol";
+  symbol?: string;
+  symbols?: string[] | null;
+  interval?: string;
+  adjustment?: string;
+  initial_capital?: number;
+  persist: boolean;
+  include_user_imported?: boolean;
+}
+
+export interface V2TwelveStageItem {
+  stage_num: number;
+  key: string;
+  name_zh: string;
+  status: V2TwelveStageStatus;
+  summary_zh: string;
+  metrics: Record<string, unknown>;
+}
+
+export interface V2TwelveStageSymbolSummary {
+  symbol: string;
+  bars_count: number;
+  dev_return_pct?: number | null;
+  oos_return_pct?: number | null;
+  oos_2x_return_pct?: number | null;
+  oos_trades: number;
+}
+
+export interface V2TwelveStageVerifyResponse {
+  schema_version: string;
+  mode: "universe" | "single_symbol";
+  persisted: boolean;
+  report_id: number | null;
+  strategy_id: string;
+  db_strategy_id: string;
+  strategy_title: string;
+  symbol_or_universe: string;
+  symbols_evaluated: string[];
+  market: string;
+  timeframe: string;
+  overall_status: string;
+  recommendation: string;
+  recommendation_zh: string;
+  core_10_passed: boolean;
+  passed_stages_count: number;
+  total_stages: number;
+  cumulative_trials_used: number;
+  net_return_pct: number | null;
+  is_sharpe: number | null;
+  oos_return_pct: number | null;
+  oos_sharpe: number | null;
+  dsr_pct: number | null;
+  pbo: number | null;
+  stress_1x_return_pct: number | null;
+  stress_2x_return_pct: number | null;
+  stress_3x_return_pct: number | null;
+  wf_folds_passed: number;
+  wf_folds_total: number;
+  total_trades_n: number;
+  oos_trades_n: number;
+  mc_p95_max_dd_pct: number | null;
+  execution_model_version: string;
+  indicator_manifest_hash: string;
+  dataset_sha256: string;
+  frozen_thresholds: Record<string, unknown>;
+  failure_reasons: string[];
+  stages: V2TwelveStageItem[];
+  symbol_breakdown: V2TwelveStageSymbolSummary[];
+  as_of_utc: string;
+}
+
+export interface V2TwelveStageLatestResponse {
+  schema_version: string;
+  found: boolean;
+  strategy_id: string;
+  report: V2TwelveStageVerifyResponse | null;
+}
+
 // ============================================================================
 // Optional 2c / 2.5 GB VPS Plugin Status & Quota Admission (v2_vps.py)
 // ============================================================================
@@ -2078,6 +2166,27 @@ export function runStrategyPlateau(
     body: req,
     cacheable: false,
   });
+}
+
+export function runTwelveStageVerification(
+  req: V2TwelveStageVerifyRequest,
+): Promise<ApiResult<V2TwelveStageVerifyResponse>> {
+  return requestV2<V2TwelveStageVerifyResponse>("/api/v2/strategies/verify-12stage", {
+    method: "POST",
+    body: req,
+    cacheable: false,
+  });
+}
+
+export function fetchLatestTwelveStageReport(
+  strategyId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<V2TwelveStageLatestResponse>> {
+  const qs = buildQueryString({ strategy_id: strategyId.trim() });
+  return requestV2<V2TwelveStageLatestResponse>(
+    `/api/v2/strategies/verify-12stage/latest${qs}`,
+    { signal },
+  );
 }
 
 export function fetchA09Opportunities(

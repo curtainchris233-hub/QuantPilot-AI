@@ -10,13 +10,16 @@ import {
   computeAnnualizedCagrPct,
   formatFactorDecaySummary,
   formatPlateauVerdictZh,
+  formatTwelveStageStatusZh,
   formatVerdictMeta,
   isSurvivorshipBiased,
   isVifCollinearityBlocked,
   MORTALITY_REASON_CODE_OPTIONS,
   NL_STRATEGY_PRESETS,
+  summarizeTwelveStageBadge,
   toggleCompareSelection,
   toggleFactorSelection,
+  VALIDATION_BADGE_LABELS,
   type WorkshopDraft,
 } from "@/pages/StrategyPage";
 import {
@@ -48,6 +51,8 @@ import {
   ApiV2Error,
   extractRestoreDryRunRejection,
   extractVpsQuotaRejection,
+  fetchLatestTwelveStageReport,
+  runTwelveStageVerification,
   type V2DiscoveryInstrumentItem,
 } from "@/lib/apiV2";
 
@@ -438,6 +443,77 @@ describe("StrategyPage — Polars Factor Lab gates & Mortality Cascade helpers",
       stop: "135.20",
       target: "164.40",
       rightTab: "plan",
+    });
+  });
+
+  it("formats 12-stage statuses, summarizes sealed/preview badges, and exports typed apiV2 helpers", () => {
+    expect(typeof runTwelveStageVerification).toBe("function");
+    expect(typeof fetchLatestTwelveStageReport).toBe("function");
+    expect(VALIDATION_BADGE_LABELS.CORE_10_PASSED_SHADOW_PENDING).toBe("S1-10 通过·待前向");
+
+    expect(formatTwelveStageStatusZh("PASS")).toEqual({
+      label: "通过",
+      pillClass: "status-pill-ok",
+    });
+    expect(formatTwelveStageStatusZh("FAIL")).toEqual({
+      label: "未通过",
+      pillClass: "status-pill-err",
+    });
+    expect(formatTwelveStageStatusZh("WARN")).toEqual({
+      label: "警告",
+      pillClass: "status-pill-warn",
+    });
+    expect(formatTwelveStageStatusZh("PENDING")).toEqual({
+      label: "待前向",
+      pillClass: "status-pill-neutral",
+    });
+
+    expect(summarizeTwelveStageBadge(null)).toEqual({
+      label: "尚未验证",
+      pillClass: "status-pill-neutral",
+      sealTag: "待运行 S1–S12",
+    });
+
+    expect(
+      summarizeTwelveStageBadge({
+        overall_status: "VALIDATED",
+        core_10_passed: true,
+        passed_stages_count: 10,
+        total_stages: 12,
+        persisted: true,
+      }),
+    ).toEqual({
+      label: "S1-10 通过·待前向 (10/12)",
+      pillClass: "status-pill-ok",
+      sealTag: "已密封入库",
+    });
+
+    expect(
+      summarizeTwelveStageBadge({
+        overall_status: "REJECTED_PREVIEW",
+        core_10_passed: false,
+        passed_stages_count: 6,
+        total_stages: 12,
+        persisted: false,
+      }),
+    ).toEqual({
+      label: "未过核心门禁 (6/12)",
+      pillClass: "status-pill-err",
+      sealTag: "预演未拆封",
+    });
+
+    expect(
+      summarizeTwelveStageBadge({
+        overall_status: "HOLDOUT_CONTAMINATED",
+        core_10_passed: false,
+        passed_stages_count: 8,
+        total_stages: 12,
+        persisted: true,
+      }),
+    ).toEqual({
+      label: "保留集污染 (8/12)",
+      pillClass: "status-pill-err",
+      sealTag: "已密封入库",
     });
   });
 });

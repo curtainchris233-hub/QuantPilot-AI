@@ -48,6 +48,7 @@ from backtest.execution_model import (
     resolve_market_execution_spec,
     round_trip_cost_ratio,
 )
+from backtest.strategies import get_available_strategies
 from data_gateway.closed_bars import select_closed_bars
 from data_gateway.symbols import InvalidSymbolError
 from factor_lab.polars_engine import evaluate_local_parquet_factors
@@ -79,16 +80,21 @@ from schemas.v2_quant import (
     V2NlDraftResponse,
     V2PlateauRequest,
     V2PlateauResponse,
+    V2TwelveStageLatestResponse,
+    V2TwelveStageVerifyRequest,
+    V2TwelveStageVerifyResponse,
 )
 from sqlalchemy import inspect as sa_inspect, text as sa_text
 from storage.local_market_store import InvalidSnapshotQueryError, local_market_store
 from strategy_lab.indicators import normalize_market_code, periods_per_year_for, risk_free_rate_for
 from strategy_lab.registry import DEFAULT_FROZEN_THRESHOLDS, compute_strategy_code_hash
+from strategy_lab.universe_verifier import run_universe_12_stage_validation
 from strategy_lab.verifier import (
     REVOKED_NON_REPRODUCIBLE_STATUS,
     compute_indicator_manifest_hash,
     evaluate_stage11_shadow_orders,
     evaluate_validation_integrity,
+    run_12_stage_validation,
 )
 from strategy_spec.nl_drafter import draft_strategy_spec_from_nl
 from strategy_spec.schema_v2 import (
@@ -210,6 +216,11 @@ class StrategyComparisonRecord(BaseModel):
     data_tier: str
     lifecycle_stage: str
     validation_badge: str
+    evidence_source: Literal["LIVE_12STAGE_DB", "BASELINE_ESTIMATE"] = "BASELINE_ESTIMATE"
+    latest_12stage_passed_count: Optional[int] = None
+    latest_core_10_passed: bool = False
+    latest_dsr_pct: Optional[float] = None
+    latest_pbo: Optional[float] = None
     db_mapped_strategy_ids: List[str]
     data_honesty_disclosure: str
     sample: SamplePillar
@@ -827,7 +838,7 @@ def _compute_cost_pillar_via_execution_model(
         if (db_stress_2x_return_pct is not None and float(db_stress_2x_return_pct) <= net_1x)
         else round(gross - drag_2x_pct, 2)
     )
-    net_3x = round(gross - drag_3x_pct, 2)
+    net_3x = min(net_2x, round(gross - drag_3x_pct, 2))
     cost_drag = round(gross - net_1x, 2)
 
     denom_r = max(1e-6, float(avg_risk_pct) * max(1, n_trades))
@@ -995,14 +1006,48 @@ def _read_db_strategy_snapshot() -> Dict[str, Any]:
         for tr in shadow_trades:
             trades_by_sess.setdefault(int(tr.session_id), []).append(tr)
 
+        latest_val_by_ver_id: Dict[int, StrategyValidationReport] = {}
+        for val_row in validations:
+            vid = int(val_row.strategy_version_id)
+            if vid not in latest_val_by_ver_id:
+                latest_val_by_ver_id[vid] = val_row
+
+        def _extract_val_inputs(val_row: Optional[StrategyValidationReport]) -> Dict[str, Any]:
+            if val_row is None or not val_row.stages_json:
+                return {}
+            try:
+                st_list = json.loads(val_row.stages_json)
+                if st_list and isinstance(st_list[0], dict):
+                    vi = (st_list[0].get("metrics") or {}).get("validation_inputs")
+                    if isinstance(vi, dict):
+                        return vi
+            except Exception:
+                return {}
+            return {}
+
+        catalog = get_available_strategies()
+
+        def _resolve_current_code_hash(sid: Optional[str]) -> str:
+            if not sid:
+                return ""
+            meta = catalog.get(str(sid))
+            if not isinstance(meta, dict) or "class" not in meta:
+                return ""
+            try:
+                return compute_strategy_code_hash(meta["class"])
+            except Exception:
+                return ""
+
         revoked_versions: List[Dict[str, Any]] = []
         for ver in versions:
-            try:
-                cur_code = compute_strategy_code_hash(ver.strategy_id)
-            except Exception:
-                cur_code = ""
+            cur_code = _resolve_current_code_hash(ver.strategy_id)
+            val_inputs = _extract_val_inputs(latest_val_by_ver_id.get(int(ver.id)))
             integrity = evaluate_validation_integrity(
-                ver,
+                {
+                    "lifecycle_state": ver.lifecycle_state,
+                    "code_hash": ver.code_hash,
+                    "validation_inputs": val_inputs,
+                },
                 current_code_hash=cur_code,
                 current_indicator_hash=cur_ind_hash,
             )
@@ -1092,12 +1137,31 @@ def _build_comparison_registry_payload(
         if latest_val is not None and bool(latest_val.core_10_passed):
             ver_obj = version_by_id.get(int(latest_val.strategy_version_id))
             if ver_obj is not None and int(ver_obj.id) not in revoked_version_ids:
+                meta_cur = get_available_strategies().get(str(ver_obj.strategy_id or ""))
                 try:
-                    cur_code = compute_strategy_code_hash(ver_obj.strategy_id)
+                    cur_code = (
+                        compute_strategy_code_hash(meta_cur["class"])
+                        if isinstance(meta_cur, dict) and "class" in meta_cur
+                        else ""
+                    )
                 except Exception:
                     cur_code = ""
+                val_inputs_latest: Dict[str, Any] = {}
+                if latest_val.stages_json:
+                    try:
+                        st0 = json.loads(latest_val.stages_json)
+                        if st0 and isinstance(st0[0], dict):
+                            vi0 = (st0[0].get("metrics") or {}).get("validation_inputs")
+                            if isinstance(vi0, dict):
+                                val_inputs_latest = vi0
+                    except Exception:
+                        val_inputs_latest = {}
                 integ = evaluate_validation_integrity(
-                    ver_obj,
+                    {
+                        "lifecycle_state": ver_obj.lifecycle_state,
+                        "code_hash": ver_obj.code_hash,
+                        "validation_inputs": val_inputs_latest,
+                    },
                     current_code_hash=cur_code,
                     current_indicator_hash=cur_ind_hash,
                 )
@@ -1112,39 +1176,118 @@ def _build_comparison_registry_payload(
         db_net_ret = None
         db_stress_2x = None
         db_pbo = None
+        db_dsr_pct = None
         db_passed_stages = None
+        db_core_10_passed = False
+        live_meta: Dict[str, Any] = {}
         if latest_val is not None and int(latest_val.strategy_version_id) not in revoked_version_ids:
             db_oos_sharpe = _safe_float(latest_val.oos_sharpe, 3)
             db_net_ret = _safe_float(latest_val.oos_return_pct, 2)
             db_stress_2x = _safe_float(latest_val.stress_2x_return_pct, 2)
             db_pbo = _safe_float(latest_val.pbo, 4)
+            db_dsr_pct = _safe_float(latest_val.dsr_pct, 2)
             db_passed_stages = int(latest_val.passed_stages_count or 0)
+            db_core_10_passed = bool(latest_val.core_10_passed)
+            if latest_val.regime_summary_json:
+                try:
+                    parsed_reg = json.loads(latest_val.regime_summary_json)
+                    if isinstance(parsed_reg, dict) and isinstance(parsed_reg.get("regime_6"), dict):
+                        live_meta = parsed_reg
+                except Exception:
+                    live_meta = {}
 
-        is_sharpe = float(cfg["baseline_is_sharpe"])
-        oos_sharpe = float(cfg["baseline_oos_sharpe"])
-        oos_decay_ratio = round(oos_sharpe / is_sharpe, 4) if is_sharpe > 0 else None
-        oos_decay_pct = round((1.0 - (oos_sharpe / is_sharpe)) * 100.0, 2) if is_sharpe > 0 else None
-
-        cost_pillar = _compute_cost_pillar_via_execution_model(
-            ref_symbol=cfg["ref_symbol"],
-            gross_return_pct=cfg["baseline_gross_return_pct"],
-            trade_count=int(cfg["baseline_trades_n"]),
-            avg_risk_pct=float(cfg["baseline_avg_risk_pct"]),
-            db_net_return_pct=db_net_ret,
-            db_stress_2x_return_pct=db_stress_2x,
+        has_live_universe_report = bool(live_meta)
+        evidence_source: Literal["LIVE_12STAGE_DB", "BASELINE_ESTIMATE"] = (
+            "LIVE_12STAGE_DB" if has_live_universe_report else "BASELINE_ESTIMATE"
         )
 
-        parquet_sha = db_state["latest_parquet_sha256"] or hashlib.sha256(
-            f"{cfg['universe']}|{cfg['timeframe']}|{cfg['date_range']}".encode("utf-8")
-        ).hexdigest()
+        if has_live_universe_report:
+            live_is_sh = _safe_float(live_meta.get("is_sharpe"), 3)
+            is_sharpe = live_is_sh if live_is_sh is not None else float(cfg["baseline_is_sharpe"])
+            oos_sharpe = db_oos_sharpe if db_oos_sharpe is not None else float(cfg["baseline_oos_sharpe"])
+            if is_sharpe > 0.0:
+                oos_decay_ratio = round(oos_sharpe / is_sharpe, 4)
+                oos_decay_pct = round((1.0 - (oos_sharpe / is_sharpe)) * 100.0, 2)
+            else:
+                oos_decay_ratio = 0.0
+                oos_decay_pct = 0.0
+            live_total_trades = max(1, int(live_meta.get("total_trades_n") or cfg["baseline_trades_n"]))
+            live_oos_trades = max(1, int(live_meta.get("oos_trades_n") or cfg["baseline_oos_trades_n"]))
+            live_sym_cnt = max(1, int(live_meta.get("symbols_count") or cfg["symbol_count"]))
+            live_date_range = str(live_meta.get("date_range") or cfg["date_range"])
+            live_wf_passed = int(live_meta.get("wf_folds_passed") or 0)
+            live_wf_total = max(live_wf_passed, int(live_meta.get("wf_folds_total") or 3))
+            live_mc_dd = _safe_float(live_meta.get("mc_p95_max_dd_pct"), 2)
+            if live_mc_dd is None:
+                live_mc_dd = float(cfg["baseline_mc_p95_dd_pct"])
+            live_sha = str(live_meta.get("dataset_sha256") or "")
+            parquet_sha = (
+                live_sha
+                if len(live_sha) == 64
+                else (
+                    db_state["latest_parquet_sha256"]
+                    or hashlib.sha256(f"{cfg['universe']}|{cfg['timeframe']}|{live_date_range}".encode("utf-8")).hexdigest()
+                )
+            )
+            live_universe_name = str(latest_val.symbol or cfg["universe"]) if latest_val is not None else cfg["universe"]
+            # Keep 1x and 2x strictly aligned on the same Sealed Holdout window when positive;
+            # divide pooled trade count by `live_sym_cnt` so equal-weight sleeve cost drag matches portfolio scale.
+            aligned_oos_1x = db_net_ret if (db_net_ret is not None and db_net_ret > 0.0) else None
+            per_sleeve_trades = max(1, round((live_oos_trades if aligned_oos_1x is not None else live_total_trades) / max(1, live_sym_cnt)))
+            cost_pillar = _compute_cost_pillar_via_execution_model(
+                ref_symbol=cfg["ref_symbol"],
+                gross_return_pct=None if aligned_oos_1x is not None else cfg["baseline_gross_return_pct"],
+                trade_count=per_sleeve_trades,
+                avg_risk_pct=float(cfg["baseline_avg_risk_pct"]),
+                db_net_return_pct=aligned_oos_1x,
+                db_stress_2x_return_pct=db_stress_2x if aligned_oos_1x is not None else None,
+            )
+            raw_r6 = live_meta.get("regime_6") or {}
+            live_matrix: Dict[str, Tuple[int, Optional[float], Optional[float]]] = {}
+            for rk in CANONICAL_REGIME_KEYS:
+                c_obj = raw_r6.get(rk) if isinstance(raw_r6, dict) else None
+                if isinstance(c_obj, dict):
+                    live_matrix[rk] = (
+                        int(c_obj.get("n") or 0),
+                        _safe_float(c_obj.get("oos_sharpe"), 3),
+                        _safe_float(c_obj.get("expectancy_r"), 3),
+                    )
+                else:
+                    live_matrix[rk] = (0, None, None)
+            regime_pillar = _build_regime_pillar(live_matrix)
+        else:
+            is_sharpe = float(cfg["baseline_is_sharpe"])
+            oos_sharpe = float(cfg["baseline_oos_sharpe"])
+            oos_decay_ratio = round(oos_sharpe / is_sharpe, 4) if is_sharpe > 0 else None
+            oos_decay_pct = round((1.0 - (oos_sharpe / is_sharpe)) * 100.0, 2) if is_sharpe > 0 else None
+            live_total_trades = int(cfg["baseline_trades_n"])
+            live_oos_trades = int(cfg["baseline_oos_trades_n"])
+            live_sym_cnt = int(cfg["symbol_count"])
+            live_date_range = str(cfg["date_range"])
+            live_wf_passed = int(cfg["baseline_wf_passed"])
+            live_wf_total = int(cfg["baseline_wf_total"])
+            live_mc_dd = float(cfg["baseline_mc_p95_dd_pct"])
+            live_universe_name = str(cfg["universe"])
+            parquet_sha = db_state["latest_parquet_sha256"] or hashlib.sha256(
+                f"{cfg['universe']}|{cfg['timeframe']}|{cfg['date_range']}".encode("utf-8")
+            ).hexdigest()
+            cost_pillar = _compute_cost_pillar_via_execution_model(
+                ref_symbol=cfg["ref_symbol"],
+                gross_return_pct=cfg["baseline_gross_return_pct"],
+                trade_count=live_total_trades,
+                avg_risk_pct=float(cfg["baseline_avg_risk_pct"]),
+                db_net_return_pct=db_net_ret,
+                db_stress_2x_return_pct=db_stress_2x,
+            )
+            regime_pillar = _build_regime_pillar(cfg["regime_matrix"])
 
         sample_pillar = SamplePillar(
-            universe=cfg["universe"],
-            symbol_count=int(cfg["symbol_count"]),
+            universe=live_universe_name,
+            symbol_count=live_sym_cnt,
             timeframe=cfg["timeframe"],
-            date_range=cfg["date_range"],
-            total_trades_n=int(cfg["baseline_trades_n"]),
-            oos_trades_n=int(cfg["baseline_oos_trades_n"]),
+            date_range=live_date_range,
+            total_trades_n=live_total_trades,
+            oos_trades_n=live_oos_trades,
             parquet_snapshot_sha256=str(parquet_sha),
             pit_grade=cfg["pit_grade"],
         )
@@ -1154,14 +1297,12 @@ def _build_comparison_registry_payload(
             oos_sharpe=oos_sharpe,
             oos_decay_pct=oos_decay_pct,
             oos_decay_ratio=oos_decay_ratio,
-            wf_folds_passed=int(cfg["baseline_wf_passed"]),
-            wf_folds_total=int(cfg["baseline_wf_total"]),
-            mc_p95_max_dd_pct=float(cfg["baseline_mc_p95_dd_pct"]),
+            wf_folds_passed=live_wf_passed,
+            wf_folds_total=live_wf_total,
+            mc_p95_max_dd_pct=live_mc_dd,
             n_trials=n_trials,
             validated=is_truly_validated,
         )
-
-        regime_pillar = _build_regime_pillar(cfg["regime_matrix"])
 
         # Mechanized retention verdict strictly enforcing §9.2:
         # NEVER RETAIN without full 12-stage validation + >=14d & >=10 FORWARD trades.
@@ -1170,6 +1311,14 @@ def _build_comparison_registry_payload(
             verdict_reason = "已通过全部 12 阶段验证及 S11 前向影子盘门禁（>=14 交易日且 >=10 笔严格归因成交）。"
             lifecycle_stage = "ACTIVE_CHAMPION"
             val_badge = "VALIDATED_CHAMPION"
+        elif db_core_10_passed and latest_val is not None:
+            verdict = "WATCH"
+            verdict_reason = (
+                f"已通过实测 S1–S10 全部核心科学验证（{db_passed_stages}/12，DSR={db_dsr_pct or 0:.1f}%）；"
+                f"当前等待 S11 前向影子盘门禁（{forward_trades_n}/10 笔、{forward_days}/14 交易日）。"
+            )
+            lifecycle_stage = "SHADOW_CANDIDATE"
+            val_badge = "CORE_10_PASSED_SHADOW_PENDING"
         elif (
             (db_pbo is not None and db_pbo > 0.60)
             or (db_passed_stages is not None and db_passed_stages <= 3 and latest_val is not None)
@@ -1193,10 +1342,16 @@ def _build_comparison_registry_payload(
                 if has_revoked_legacy
                 else ""
             )
-            verdict_reason = (
-                f"当前处于 Phase 0 诚实基线，前向严格归因样本 {forward_trades_n}/10 笔、"
-                f"{forward_days}/14 交易日，未满 S11 门禁，仅限 SHADOW_VIRTUAL / RESEARCH_OBSERVE{extra_note}。"
-            )
+            if has_live_universe_report and db_passed_stages is not None:
+                verdict_reason = (
+                    f"已完成实测 12 阶段验证（通过 {db_passed_stages}/12，DSR={db_dsr_pct or 0:.1f}%，PBO={db_pbo if db_pbo is not None else '—'}）；"
+                    f"前向严格归因样本 {forward_trades_n}/10 笔、{forward_days}/14 交易日，仅限研究与影子观测{extra_note}。"
+                )
+            else:
+                verdict_reason = (
+                    f"当前处于 Phase 0 诚实基线，前向严格归因样本 {forward_trades_n}/10 笔、"
+                    f"{forward_days}/14 交易日，未满 S11 门禁，仅限 SHADOW_VIRTUAL / RESEARCH_OBSERVE{extra_note}。"
+                )
             lifecycle_stage = "RESEARCH_BACKTEST"
             val_badge = "UNVALIDATED_RESEARCH_CANDIDATE"
 
@@ -1219,6 +1374,11 @@ def _build_comparison_registry_payload(
             data_tier=cfg["data_tier"],
             lifecycle_stage=lifecycle_stage,
             validation_badge=val_badge,
+            evidence_source=evidence_source,
+            latest_12stage_passed_count=db_passed_stages,
+            latest_core_10_passed=db_core_10_passed,
+            latest_dsr_pct=db_dsr_pct,
+            latest_pbo=db_pbo,
             db_mapped_strategy_ids=list(aliases),
             data_honesty_disclosure=cfg["data_honesty_disclosure"],
             sample=sample_pillar,
@@ -1302,9 +1462,14 @@ def _generate_canonical_signals(
         sq = qind.ttm_squeeze(df, bb_len=20, bb_mult=2.0, kc_len=20, kc_mult=1.5)
         donch = qind.donchian_channel(df, length=15)
         ema_20 = qind.ema(closes, length=20)
+        ema_50 = qind.ema(closes, length=50)
         vr = qind.volume_ratio(df, short_win=1, long_win=20)
         recent_sq = sq["squeeze_on"].rolling(6, min_periods=1).max().shift(1).fillna(0.0) > 0.0
-        entry = (sq["squeeze_release"] | (recent_sq & (closes > donch["upper"]))) & (vr >= 1.05)
+        entry = (
+            (closes >= ema_50)
+            & (sq["squeeze_release"] | (recent_sq & (closes > donch["upper"])))
+            & (vr >= 1.05)
+        )
         exit_sig = closes < ema_20
     elif strategy_id == "C1_RSI_ZSCORE_MR":
         sma_50 = qind.sma(closes, length=50)
@@ -3918,4 +4083,296 @@ def list_v2_a09_opportunities(
         "scanned_symbols": scanned_ok,
         "opportunities": filtered,
         "scorecard": scorecard,
+    }
+
+
+# =============================================================================
+# 7. Real 12-Stage Scientific Verification API (`/verify-12stage`)
+# =============================================================================
+
+
+def _discover_universe_us_symbols(explicit: Optional[Sequence[str]], *, interval: str, max_symbols: int = 30) -> List[str]:
+    if explicit:
+        cleaned = [str(s or "").strip().upper() for s in explicit if str(s or "").strip()]
+        return list(dict.fromkeys(cleaned))[:max_symbols]
+    db = database.SessionLocal()
+    try:
+        rows = (
+            db.query(ParquetSnapshotManifest)
+            .filter(
+                ParquetSnapshotManifest.is_latest.is_(True),
+                ParquetSnapshotManifest.market == "US",
+                ParquetSnapshotManifest.interval == interval,
+            )
+            .order_by(ParquetSnapshotManifest.symbol.asc())
+            .all()
+        )
+        syms = [str(r.symbol).strip().upper() for r in rows if r.symbol and int(r.row_count or 0) >= 150]
+        return list(dict.fromkeys(syms))[:max_symbols]
+    finally:
+        db.close()
+
+
+def _serialize_db_validation_to_v2(
+    *,
+    canonical_strategy_id: str,
+    cfg: Mapping[str, Any],
+    row: StrategyValidationReport,
+) -> Dict[str, Any]:
+    stages_raw = json.loads(row.stages_json or "[]") if row.stages_json else []
+    thresholds_raw = json.loads(row.frozen_thresholds_json or "{}") if row.frozen_thresholds_json else dict(DEFAULT_FROZEN_THRESHOLDS)
+    reg_raw = json.loads(row.regime_summary_json or "{}") if row.regime_summary_json else {}
+    is_universe = str(row.symbol or "").startswith("UNIVERSE:")
+    val_inputs = (
+        (stages_raw[0].get("metrics") or {}).get("validation_inputs")
+        if stages_raw and isinstance(stages_raw[0], dict)
+        else {}
+    ) or {}
+    ds_sha = str(
+        reg_raw.get("dataset_sha256")
+        or val_inputs.get("dataset_sha256")
+        or val_inputs.get("bars_sha256")
+        or hashlib.sha256(f"{row.id}|{row.strategy_id}|{row.symbol}".encode("utf-8")).hexdigest()
+    )
+    ind_sha = str(val_inputs.get("indicator_manifest_hash") or compute_indicator_manifest_hash())
+    s8_metrics = next(
+        (st.get("metrics") or {} for st in stages_raw if isinstance(st, dict) and st.get("stage_num") == 8),
+        {},
+    )
+    s5_metrics = next(
+        (st.get("metrics") or {} for st in stages_raw if isinstance(st, dict) and st.get("stage_num") == 5),
+        {},
+    )
+    s3_metrics = next(
+        (st.get("metrics") or {} for st in stages_raw if isinstance(st, dict) and st.get("stage_num") == 3),
+        {},
+    )
+    failure_reasons = [
+        f"STAGE_{st.get('stage_num')}_{st.get('key')}"
+        for st in stages_raw
+        if isinstance(st, dict) and int(st.get("stage_num") or 0) <= 10 and st.get("status") == "FAIL"
+    ]
+    created_iso = (
+        row.created_at.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+        if row.created_at is not None
+        else datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    )
+    return {
+        "schema_version": "quantpilot.twelve_stage_verify/v2",
+        "mode": "universe" if is_universe else "single_symbol",
+        "persisted": True,
+        "report_id": int(row.id),
+        "strategy_id": canonical_strategy_id,
+        "db_strategy_id": str(row.strategy_id),
+        "strategy_title": cfg["spec"].title,
+        "symbol_or_universe": str(row.symbol),
+        "symbols_evaluated": [],
+        "market": str(row.market or "US"),
+        "timeframe": str(row.timeframe or "1d"),
+        "overall_status": str(row.overall_status),
+        "recommendation": str(row.recommendation or "CONTINUE_RESEARCH"),
+        "recommendation_zh": str(row.recommendation_zh or ""),
+        "core_10_passed": bool(row.core_10_passed),
+        "passed_stages_count": int(row.passed_stages_count or 0),
+        "total_stages": 12,
+        "cumulative_trials_used": int(row.cumulative_trials_used or 1),
+        "net_return_pct": _safe_float(row.net_return_pct, 2),
+        "is_sharpe": _safe_float(reg_raw.get("is_sharpe") or s3_metrics.get("is_sharpe"), 3),
+        "oos_return_pct": _safe_float(row.oos_return_pct, 2),
+        "oos_sharpe": _safe_float(row.oos_sharpe, 3),
+        "dsr_pct": _safe_float(row.dsr_pct, 2),
+        "pbo": _safe_float(row.pbo, 4),
+        "stress_1x_return_pct": _safe_float((s8_metrics.get("1x") or {}).get("return_pct"), 2),
+        "stress_2x_return_pct": _safe_float(row.stress_2x_return_pct, 2),
+        "stress_3x_return_pct": _safe_float((s8_metrics.get("3x") or {}).get("return_pct"), 2),
+        "wf_folds_passed": int(reg_raw.get("wf_folds_passed") or s5_metrics.get("positive_oos_folds") or 0),
+        "wf_folds_total": int(reg_raw.get("wf_folds_total") or s5_metrics.get("folds_count") or 0),
+        "total_trades_n": int(reg_raw.get("total_trades_n") or s3_metrics.get("trade_count") or 0),
+        "oos_trades_n": int(reg_raw.get("oos_trades_n") or s5_metrics.get("combined_oos_trades") or 0),
+        "mc_p95_max_dd_pct": _safe_float(reg_raw.get("mc_p95_max_dd_pct"), 2),
+        "execution_model_version": EXECUTION_MODEL_VERSION,
+        "indicator_manifest_hash": ind_sha,
+        "dataset_sha256": ds_sha,
+        "frozen_thresholds": thresholds_raw,
+        "failure_reasons": failure_reasons,
+        "stages": stages_raw,
+        "symbol_breakdown": [],
+        "as_of_utc": created_iso,
+    }
+
+
+@router.post("/verify-12stage", response_model=V2TwelveStageVerifyResponse)
+def verify_v2_strategy_12stage(req: V2TwelveStageVerifyRequest) -> Dict[str, Any]:
+    """Execute the non-bypassable 12-stage institutional strategy verification pipeline on local Parquet data."""
+    cfg = CANONICAL_STRATEGIES.get(req.strategy_id)
+    if cfg is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "UNKNOWN_CANONICAL_STRATEGY",
+                "message": f"Unknown canonical strategy_id {req.strategy_id!r}; allowed: {list(CANONICAL_ORDER)}",
+            },
+        )
+    spec: StrategySpecV2 = cfg["spec"]
+    db_strategy_id = str(cfg["db_aliases"][0])
+    audit = compile_and_audit_spec(spec)
+    snap_hash = audit.snapshot_hash or hashlib.sha256(req.strategy_id.encode("utf-8")).hexdigest()
+    norm_tf = to_contract_interval(normalize_interval_token(req.interval))
+
+    if req.mode == "universe":
+        target_syms = _discover_universe_us_symbols(req.symbols, interval=norm_tf)
+        loaded: Dict[str, Tuple[pd.DataFrame, List[str], List[Dict[str, Any]], str]] = {}
+        for sym in target_syms:
+            try:
+                res = _load_closed_bars_for_symbol(
+                    sym,
+                    interval=norm_tf,
+                    adjustment=req.adjustment,
+                    include_user_imported=req.include_user_imported,
+                )
+            except Exception:
+                res = None
+            if res is not None and len(res[0]) >= 140:
+                loaded[sym] = res
+        if len(loaded) < 3:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "INSUFFICIENT_UNIVERSE_PARQUET_DATA",
+                    "message": (
+                        f"本地 Parquet 湖中满足 {norm_tf} 周期（≥140 根闭合 K 线）的标的仅 {len(loaded)} 只，组合池 12 阶验证至少需要 3 只。"
+                    ),
+                },
+            )
+        return run_universe_12_stage_validation(
+            canonical_strategy_id=req.strategy_id,
+            db_strategy_id=db_strategy_id,
+            strategy_title=spec.title,
+            spec_snapshot_hash=snap_hash,
+            signal_fn=lambda df: _generate_canonical_signals(req.strategy_id, df),
+            simulate_fn=_simulate_causal_next_open,
+            loaded_symbols=loaded,
+            benchmark_symbol="SPY",
+            interval=norm_tf,
+            initial_capital=req.initial_capital,
+            persist=bool(req.persist),
+        )
+
+    # Single-symbol 12-stage validation routed to canonical `run_12_stage_validation`
+    loaded_one = _load_closed_bars_for_symbol(
+        req.symbol,
+        interval=norm_tf,
+        adjustment=req.adjustment,
+        include_user_imported=req.include_user_imported,
+    )
+    if loaded_one is None or len(loaded_one[2]) < 140:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INSUFFICIENT_SYMBOL_PARQUET_DATA",
+                "message": f"标的 {req.symbol} 本地闭合 K 线不足 140 根，无法运行 12 阶验证。",
+            },
+        )
+    _, _, closed_bars, used_tf = loaded_one
+    bench_loaded = _load_closed_bars_for_symbol("SPY", interval=used_tf, adjustment=req.adjustment, include_user_imported=True)
+    bench_bars = bench_loaded[2] if bench_loaded is not None else None
+    raw_res = run_12_stage_validation(
+        symbol=req.symbol,
+        bars=closed_bars,
+        strategy_id=db_strategy_id,
+        interval=used_tf,
+        initial_capital=req.initial_capital,
+        stop_loss_pct=None,
+        take_profit_pct=None,
+        benchmark_bars=bench_bars,
+        benchmark_symbol="SPY" if bench_bars else None,
+    )
+    stages_list = raw_res.get("stages") or []
+    s1_inputs = ((stages_list[0].get("metrics") or {}).get("validation_inputs") if stages_list else {}) or {}
+    s3_m = (stages_list[2].get("metrics") if len(stages_list) >= 3 else {}) or {}
+    s5_m = (stages_list[4].get("metrics") if len(stages_list) >= 5 else {}) or {}
+    s8_m = (stages_list[7].get("metrics") if len(stages_list) >= 8 else {}) or {}
+    s9_mc = ((stages_list[8].get("metrics") or {}).get("trade_monte_carlo_summary") if len(stages_list) >= 9 else {}) or {}
+    return {
+        "schema_version": "quantpilot.twelve_stage_verify/v2",
+        "mode": "single_symbol",
+        "persisted": True,
+        "report_id": raw_res.get("id"),
+        "strategy_id": req.strategy_id,
+        "db_strategy_id": db_strategy_id,
+        "strategy_title": spec.title,
+        "symbol_or_universe": str(raw_res.get("symbol") or req.symbol),
+        "symbols_evaluated": [str(raw_res.get("symbol") or req.symbol)],
+        "market": str(raw_res.get("market") or normalize_market_code(req.symbol)),
+        "timeframe": used_tf,
+        "overall_status": str(raw_res.get("overall_status") or "REJECTED"),
+        "recommendation": str(raw_res.get("recommendation") or "CONTINUE_RESEARCH"),
+        "recommendation_zh": str(raw_res.get("recommendation_zh") or ""),
+        "core_10_passed": bool(raw_res.get("core_10_passed")),
+        "passed_stages_count": int(raw_res.get("passed_stages_count") or 0),
+        "total_stages": 12,
+        "cumulative_trials_used": int(raw_res.get("cumulative_trials_used") or 1),
+        "net_return_pct": _safe_float(raw_res.get("net_return_pct"), 2),
+        "is_sharpe": _safe_float(s3_m.get("sharpe_ratio"), 3),
+        "oos_return_pct": _safe_float(raw_res.get("oos_return_pct"), 2),
+        "oos_sharpe": _safe_float(raw_res.get("oos_sharpe"), 3),
+        "dsr_pct": _safe_float(raw_res.get("dsr_pct"), 2),
+        "pbo": _safe_float(raw_res.get("pbo"), 4),
+        "stress_1x_return_pct": _safe_float((s8_m.get("1x") or {}).get("return_pct"), 2),
+        "stress_2x_return_pct": _safe_float(raw_res.get("stress_2x_return_pct"), 2),
+        "stress_3x_return_pct": _safe_float((s8_m.get("3x") or {}).get("return_pct"), 2),
+        "wf_folds_passed": int(s5_m.get("positive_oos_folds") or 0),
+        "wf_folds_total": int(s5_m.get("folds_count") or 0),
+        "total_trades_n": int(s3_m.get("trade_count") or 0),
+        "oos_trades_n": int(s5_m.get("combined_oos_trades") or 0),
+        "mc_p95_max_dd_pct": _safe_float(s9_mc.get("p95_max_dd_pct") or s9_mc.get("p95_max_drawdown_pct"), 2),
+        "execution_model_version": EXECUTION_MODEL_VERSION,
+        "indicator_manifest_hash": str(s1_inputs.get("indicator_manifest_hash") or compute_indicator_manifest_hash()),
+        "dataset_sha256": str(s1_inputs.get("bars_sha256") or ""),
+        "frozen_thresholds": dict(raw_res.get("frozen_thresholds") or DEFAULT_FROZEN_THRESHOLDS),
+        "failure_reasons": list(raw_res.get("failure_reasons") or []),
+        "stages": stages_list,
+        "symbol_breakdown": [],
+        "as_of_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+@router.get("/verify-12stage/latest", response_model=V2TwelveStageLatestResponse)
+def get_latest_v2_12stage_report(
+    strategy_id: str = Query(..., min_length=1, max_length=128),
+) -> Dict[str, Any]:
+    """Return the latest non-revoked persisted 12-stage scientific verification report for a strategy."""
+    cfg = CANONICAL_STRATEGIES.get(strategy_id)
+    if cfg is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "UNKNOWN_CANONICAL_STRATEGY",
+                "message": f"Unknown canonical strategy_id {strategy_id!r}; allowed: {list(CANONICAL_ORDER)}",
+            },
+        )
+    aliases = tuple(cfg["db_aliases"])
+    db_state = _read_db_strategy_snapshot()
+    revoked_ids = {int(item["version"].id) for item in db_state["revoked_versions"]}
+    matching = [
+        v
+        for v in db_state["validations"]
+        if str(v.strategy_id or "") in aliases and int(v.strategy_version_id) not in revoked_ids
+    ]
+    if not matching:
+        return {
+            "schema_version": "quantpilot.twelve_stage_latest/v2",
+            "found": False,
+            "strategy_id": strategy_id,
+            "report": None,
+        }
+    return {
+        "schema_version": "quantpilot.twelve_stage_latest/v2",
+        "found": True,
+        "strategy_id": strategy_id,
+        "report": _serialize_db_validation_to_v2(
+            canonical_strategy_id=strategy_id,
+            cfg=cfg,
+            row=matching[0],
+        ),
     }

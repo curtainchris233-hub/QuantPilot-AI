@@ -22261,6 +22261,15 @@
             "title": "Db Mapped Strategy Ids",
             "type": "array"
           },
+          "evidence_source": {
+            "default": "BASELINE_ESTIMATE",
+            "enum": [
+              "LIVE_12STAGE_DB",
+              "BASELINE_ESTIMATE"
+            ],
+            "title": "Evidence Source",
+            "type": "string"
+          },
           "family": {
             "title": "Family",
             "type": "string"
@@ -22275,6 +22284,44 @@
           "is_core_family": {
             "title": "Is Core Family",
             "type": "boolean"
+          },
+          "latest_12stage_passed_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest 12Stage Passed Count"
+          },
+          "latest_core_10_passed": {
+            "default": false,
+            "title": "Latest Core 10 Passed",
+            "type": "boolean"
+          },
+          "latest_dsr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Dsr Pct"
+          },
+          "latest_pbo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Pbo"
           },
           "lifecycle_stage": {
             "title": "Lifecycle Stage",
@@ -34081,6 +34128,506 @@
           "frozen_judgment_preserved"
         ],
         "title": "V2TradeJournalNoteUpdateResponse",
+        "type": "object"
+      },
+      "V2TwelveStageItem": {
+        "additionalProperties": true,
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "title": "Metrics",
+            "type": "object"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          },
+          "stage_num": {
+            "title": "Stage Num",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "WARN",
+              "PENDING"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary_zh": {
+            "title": "Summary Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_num",
+          "key",
+          "name_zh",
+          "status",
+          "summary_zh"
+        ],
+        "title": "V2TwelveStageItem",
+        "type": "object"
+      },
+      "V2TwelveStageLatestResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2TwelveStageVerifyResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema_version": {
+            "default": "quantpilot.twelve_stage_latest/v2",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "found",
+          "strategy_id"
+        ],
+        "title": "V2TwelveStageLatestResponse",
+        "type": "object"
+      },
+      "V2TwelveStageSymbolSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "bars_count": {
+            "title": "Bars Count",
+            "type": "integer"
+          },
+          "dev_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev Return Pct"
+          },
+          "oos_2x_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos 2X Return Pct"
+          },
+          "oos_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos Return Pct"
+          },
+          "oos_trades": {
+            "default": 0,
+            "title": "Oos Trades",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "bars_count"
+        ],
+        "title": "V2TwelveStageSymbolSummary",
+        "type": "object"
+      },
+      "V2TwelveStageVerifyRequest": {
+        "description": "Request payload for real 12-stage scientific strategy verification.",
+        "properties": {
+          "adjustment": {
+            "default": "raw",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Adjustment",
+            "type": "string"
+          },
+          "include_user_imported": {
+            "default": true,
+            "title": "Include User Imported",
+            "type": "boolean"
+          },
+          "initial_capital": {
+            "default": 100000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Capital",
+            "type": "number"
+          },
+          "interval": {
+            "default": "1d",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Interval",
+            "type": "string"
+          },
+          "mode": {
+            "default": "universe",
+            "description": "`universe` runs pooled equal-weight 12-stage across cached local symbols; `single_symbol` runs single-ticker 12-stage.",
+            "enum": [
+              "universe",
+              "single_symbol"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "persist": {
+            "default": false,
+            "description": "False = dry-run preview (preserves one-shot sealed holdout); True = official sealed audit persisted to SQLite.",
+            "title": "Persist",
+            "type": "boolean"
+          },
+          "strategy_id": {
+            "default": "F1_VWAP_CMF_PROXY",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "symbol": {
+            "default": "SPY",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit symbol universe; defaults to all cached US symbols in LocalMarketStore.",
+            "title": "Symbols"
+          }
+        },
+        "title": "V2TwelveStageVerifyRequest",
+        "type": "object"
+      },
+      "V2TwelveStageVerifyResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "core_10_passed": {
+            "title": "Core 10 Passed",
+            "type": "boolean"
+          },
+          "cumulative_trials_used": {
+            "default": 1,
+            "title": "Cumulative Trials Used",
+            "type": "integer"
+          },
+          "dataset_sha256": {
+            "title": "Dataset Sha256",
+            "type": "string"
+          },
+          "db_strategy_id": {
+            "title": "Db Strategy Id",
+            "type": "string"
+          },
+          "dsr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dsr Pct"
+          },
+          "execution_model_version": {
+            "title": "Execution Model Version",
+            "type": "string"
+          },
+          "failure_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failure Reasons",
+            "type": "array"
+          },
+          "frozen_thresholds": {
+            "additionalProperties": true,
+            "title": "Frozen Thresholds",
+            "type": "object"
+          },
+          "indicator_manifest_hash": {
+            "title": "Indicator Manifest Hash",
+            "type": "string"
+          },
+          "is_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Sharpe"
+          },
+          "market": {
+            "default": "US",
+            "title": "Market",
+            "type": "string"
+          },
+          "mc_p95_max_dd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mc P95 Max Dd Pct"
+          },
+          "mode": {
+            "enum": [
+              "universe",
+              "single_symbol"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "net_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Return Pct"
+          },
+          "oos_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos Return Pct"
+          },
+          "oos_sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oos Sharpe"
+          },
+          "oos_trades_n": {
+            "default": 0,
+            "title": "Oos Trades N",
+            "type": "integer"
+          },
+          "overall_status": {
+            "title": "Overall Status",
+            "type": "string"
+          },
+          "passed_stages_count": {
+            "title": "Passed Stages Count",
+            "type": "integer"
+          },
+          "pbo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pbo"
+          },
+          "persisted": {
+            "title": "Persisted",
+            "type": "boolean"
+          },
+          "recommendation": {
+            "title": "Recommendation",
+            "type": "string"
+          },
+          "recommendation_zh": {
+            "title": "Recommendation Zh",
+            "type": "string"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Id"
+          },
+          "schema_version": {
+            "default": "quantpilot.twelve_stage_verify/v2",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/V2TwelveStageItem"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_title": {
+            "title": "Strategy Title",
+            "type": "string"
+          },
+          "stress_1x_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stress 1X Return Pct"
+          },
+          "stress_2x_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stress 2X Return Pct"
+          },
+          "stress_3x_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stress 3X Return Pct"
+          },
+          "symbol_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/V2TwelveStageSymbolSummary"
+            },
+            "title": "Symbol Breakdown",
+            "type": "array"
+          },
+          "symbol_or_universe": {
+            "title": "Symbol Or Universe",
+            "type": "string"
+          },
+          "symbols_evaluated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols Evaluated",
+            "type": "array"
+          },
+          "timeframe": {
+            "default": "1d",
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "total_stages": {
+            "default": 12,
+            "title": "Total Stages",
+            "type": "integer"
+          },
+          "total_trades_n": {
+            "default": 0,
+            "title": "Total Trades N",
+            "type": "integer"
+          },
+          "wf_folds_passed": {
+            "default": 0,
+            "title": "Wf Folds Passed",
+            "type": "integer"
+          },
+          "wf_folds_total": {
+            "default": 0,
+            "title": "Wf Folds Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "persisted",
+          "strategy_id",
+          "db_strategy_id",
+          "strategy_title",
+          "symbol_or_universe",
+          "overall_status",
+          "recommendation",
+          "recommendation_zh",
+          "core_10_passed",
+          "passed_stages_count",
+          "execution_model_version",
+          "indicator_manifest_hash",
+          "dataset_sha256",
+          "as_of_utc"
+        ],
+        "title": "V2TwelveStageVerifyResponse",
         "type": "object"
       },
       "V2ValidateSpecResponse": {
@@ -53179,6 +53726,93 @@
           }
         },
         "summary": "Validate Strategy Spec",
+        "tags": [
+          "v2-strategies"
+        ]
+      }
+    },
+    "/api/v2/strategies/verify-12stage": {
+      "post": {
+        "description": "Execute the non-bypassable 12-stage institutional strategy verification pipeline on local Parquet data.",
+        "operationId": "verify_v2_strategy_12stage_api_v2_strategies_verify_12stage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V2TwelveStageVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2TwelveStageVerifyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify V2 Strategy 12Stage",
+        "tags": [
+          "v2-strategies"
+        ]
+      }
+    },
+    "/api/v2/strategies/verify-12stage/latest": {
+      "get": {
+        "description": "Return the latest non-revoked persisted 12-stage scientific verification report for a strategy.",
+        "operationId": "get_latest_v2_12stage_report_api_v2_strategies_verify_12stage_latest_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2TwelveStageLatestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Latest V2 12Stage Report",
         "tags": [
           "v2-strategies"
         ]

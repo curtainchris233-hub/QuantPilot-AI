@@ -3271,10 +3271,15 @@ export interface components {
       data_honesty_disclosure: string;
       data_tier: string;
       db_mapped_strategy_ids: Array<string>;
+      evidence_source?: "LIVE_12STAGE_DB" | "BASELINE_ESTIMATE";
       family: string;
       family_code: string;
       forward_paper: components["schemas"]["ForwardPaperPillar"];
       is_core_family: boolean;
+      latest_12stage_passed_count?: number | null;
+      latest_core_10_passed?: boolean;
+      latest_dsr_pct?: number | null;
+      latest_pbo?: number | null;
       lifecycle_stage: string;
       oos: components["schemas"]["OosPillar"];
       regime_adaptability: components["schemas"]["RegimeAdaptabilityPillar"];
@@ -5227,6 +5232,85 @@ export interface components {
       status: string;
       [key: string]: unknown;
     };
+    V2TwelveStageItem: {
+      key: string;
+      metrics?: Record<string, unknown>;
+      name_zh: string;
+      stage_num: number;
+      status: "PASS" | "FAIL" | "WARN" | "PENDING";
+      summary_zh: string;
+      [key: string]: unknown;
+    };
+    V2TwelveStageLatestResponse: {
+      found: boolean;
+      report?: components["schemas"]["V2TwelveStageVerifyResponse"] | null;
+      schema_version?: string;
+      strategy_id: string;
+      [key: string]: unknown;
+    };
+    V2TwelveStageSymbolSummary: {
+      bars_count: number;
+      dev_return_pct?: number | null;
+      oos_2x_return_pct?: number | null;
+      oos_return_pct?: number | null;
+      oos_trades?: number;
+      symbol: string;
+      [key: string]: unknown;
+    };
+    V2TwelveStageVerifyRequest: {
+      adjustment?: string;
+      include_user_imported?: boolean;
+      initial_capital?: number;
+      interval?: string;
+      mode?: "universe" | "single_symbol";
+      persist?: boolean;
+      strategy_id?: string;
+      symbol?: string;
+      symbols?: Array<string> | null;
+    };
+    V2TwelveStageVerifyResponse: {
+      as_of_utc: string;
+      core_10_passed: boolean;
+      cumulative_trials_used?: number;
+      dataset_sha256: string;
+      db_strategy_id: string;
+      dsr_pct?: number | null;
+      execution_model_version: string;
+      failure_reasons?: Array<string>;
+      frozen_thresholds?: Record<string, unknown>;
+      indicator_manifest_hash: string;
+      is_sharpe?: number | null;
+      market?: string;
+      mc_p95_max_dd_pct?: number | null;
+      mode: "universe" | "single_symbol";
+      net_return_pct?: number | null;
+      oos_return_pct?: number | null;
+      oos_sharpe?: number | null;
+      oos_trades_n?: number;
+      overall_status: string;
+      passed_stages_count: number;
+      pbo?: number | null;
+      persisted: boolean;
+      recommendation: string;
+      recommendation_zh: string;
+      report_id?: number | null;
+      schema_version?: string;
+      stages?: Array<components["schemas"]["V2TwelveStageItem"]>;
+      strategy_id: string;
+      strategy_title: string;
+      stress_1x_return_pct?: number | null;
+      stress_2x_return_pct?: number | null;
+      stress_3x_return_pct?: number | null;
+      symbol_breakdown?: Array<components["schemas"]["V2TwelveStageSymbolSummary"]>;
+      symbol_or_universe: string;
+      symbols_evaluated?: Array<string>;
+      timeframe?: string;
+      total_stages?: number;
+      total_trades_n?: number;
+      wf_folds_passed?: number;
+      wf_folds_total?: number;
+      [key: string]: unknown;
+    };
     V2ValidateSpecResponse: {
       compiled_ir?: components["schemas"]["V2CompiledStrategyIR"] | null;
       effective_lifecycle_stage: string;
@@ -5987,6 +6071,11 @@ export type V2TodayDeltaItem = components["schemas"]["V2TodayDeltaItem"];
 export type V2TradeJournalEntry = components["schemas"]["V2TradeJournalEntry"];
 export type V2TradeJournalNote = components["schemas"]["V2TradeJournalNote"];
 export type V2TradeJournalNoteUpdateResponse = components["schemas"]["V2TradeJournalNoteUpdateResponse"];
+export type V2TwelveStageItem = components["schemas"]["V2TwelveStageItem"];
+export type V2TwelveStageLatestResponse = components["schemas"]["V2TwelveStageLatestResponse"];
+export type V2TwelveStageSymbolSummary = components["schemas"]["V2TwelveStageSymbolSummary"];
+export type V2TwelveStageVerifyRequest = components["schemas"]["V2TwelveStageVerifyRequest"];
+export type V2TwelveStageVerifyResponse = components["schemas"]["V2TwelveStageVerifyResponse"];
 export type V2ValidateSpecResponse = components["schemas"]["V2ValidateSpecResponse"];
 export type V2VpsAdmissionResponse = components["schemas"]["V2VpsAdmissionResponse"];
 export type V2VpsQuotaLimits = components["schemas"]["V2VpsQuotaLimits"];
@@ -10089,6 +10178,28 @@ export interface operations {
       };
     };
   };
+  get_latest_v2_12stage_report_api_v2_strategies_verify_12stage_latest_get: {
+    parameters: {
+      path?: never;
+      query: {
+        strategy_id: string;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2TwelveStageLatestResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   get_llm_settings_api_settings_llm_get: {
     parameters: {
       path?: never;
@@ -13544,6 +13655,30 @@ export interface operations {
       };
     };
   };
+  verify_v2_strategy_12stage_api_v2_strategies_verify_12stage_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2TwelveStageVerifyRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2TwelveStageVerifyResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   workbench_add_symbol_to_group_api_workbench_watchlist_groups__group_id__items_post: {
     parameters: {
       path: {
@@ -14809,6 +14944,12 @@ export interface paths {
   };
   "/api/v2/strategies/validate-spec": {
     post: operations["validate_strategy_spec_api_v2_strategies_validate_spec_post"];
+  };
+  "/api/v2/strategies/verify-12stage": {
+    post: operations["verify_v2_strategy_12stage_api_v2_strategies_verify_12stage_post"];
+  };
+  "/api/v2/strategies/verify-12stage/latest": {
+    get: operations["get_latest_v2_12stage_report_api_v2_strategies_verify_12stage_latest_get"];
   };
   "/api/v2/today/brief": {
     get: operations["get_today_brief_api_v2_today_brief_get"];
