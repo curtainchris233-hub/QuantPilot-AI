@@ -21,9 +21,16 @@ class ResearchBriefResponse(FlexibleSchema):
     llm_provider: Optional[str] = None
     llm_model: Optional[str] = None
     llm_status: Optional[str] = None
+    llm_error: Optional[str] = None
     facts: List[Dict[str, Any]] = []
     inferences: List[Dict[str, Any]] = []
     falsification_conditions: List[Any] = []
+    evidences: List[Dict[str, Any]] = []
+    metric_traces: Optional[Dict[str, Any]] = None
+    periods: Optional[Dict[str, Any]] = None
+    valuation_percentiles: Optional[Dict[str, Any]] = None
+    peer_context: Optional[str] = None
+    bear_case: List[Dict[str, Any]] = []
     #: 研究立场与策略账本的一致性（五态 + 正式/观察区分 + 人话解释）。
     signal_consistency: Optional[Dict[str, Any]] = None
     #: 六维研究角色（独立判断 + 冲突清单）。
@@ -47,5 +54,6 @@ class ThesisStressTestResponse(FlexibleSchema):
     devils_advocate: Any = None
     pre_mortem_scenarios: List[Dict[str, Any]] = []
     veto_snapshot: Optional[Dict[str, Any]] = None
+    ai_adversarial_debate: Optional[Dict[str, Any]] = None
     llm_status: Optional[str] = None
     llm_error: Optional[str] = None

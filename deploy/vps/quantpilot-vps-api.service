@@ -1,0 +1,29 @@
+[Unit]
+Description=QuantPilot AI 2.0 Optional 2c/2.5GB VPS Control Plane API (Loopback Only, No Live Trading)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=quantpilot
+Group=quantpilot
+WorkingDirectory=/opt/quantpilot-vps
+EnvironmentFile=-/etc/quantpilot-vps/env
+Environment="RUNTIME_MODE=vps_worker"
+Environment="TRADING_LIVE_ENABLED=false"
+Environment="ENABLE_SCHEDULER=false"
+Environment="POLARS_MAX_THREADS=1"
+Environment="OMP_NUM_THREADS=1"
+ExecStart=/opt/quantpilot-vps/.venv/bin/uvicorn main:app --app-dir backend --host 127.0.0.1 --port 18421 --workers 1
+MemoryHigh=260M
+MemoryMax=320M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/quantpilot-vps
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

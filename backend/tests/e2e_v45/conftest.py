@@ -2,8 +2,8 @@
 
 Design & Isolation Guarantees:
 - Interacts with the backend strictly through FastAPI `TestClient(main.app)`,
-  documented CLI scripts (`subprocess.run`), real Node 22 execution of Next.js BFF
-  and Electron Preload, and cached TypeScript AST / YAML / JSON artifact checks.
+  documented CLI scripts (`subprocess.run`), real Node 22 execution of Electron
+  `securityPolicy.ts` / Preload, and cached TypeScript AST / YAML / JSON artifact checks.
 - Mocks ONLY external outbound wire boundaries (`httpx`, `requests`, `urllib`,
   `yfinance`, `redis`, `APScheduler` background threads, and external sockets via
   `OFFLINE_E2E_GUARD`). Internal QuantPilot modules are NEVER mocked out.
@@ -2723,40 +2723,47 @@ def extract_benchmark_metrics(payload: Dict[str, Any]) -> Dict[str, Dict[str, An
     return {}
 
 
-_BFF_RUNNER_JS = r"""
+_DESKTOP_HEADER_INJECTION_RUNNER_JS = r"""
 const fs = require("fs");
 const path = require("path");
-const http = require("http");
 const Module = require("module");
 
 const payload = JSON.parse(process.argv[1]);
 const repoRoot = payload.repoRoot;
-const frontendRoot = path.join(repoRoot, "frontend");
-const ts = require(path.join(frontendRoot, "node_modules/typescript"));
-const { NextRequest } = require(path.join(frontendRoot, "node_modules/next/server"));
+const ts = require(path.join(repoRoot, "frontend/node_modules/typescript"));
 
 const origResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, parent, isMain, options) {
-  if (request.startsWith("@/")) {
-    const base = path.join(frontendRoot, "src", request.slice(2));
-    for (const ext of ["", ".ts", ".tsx", ".js", "/index.ts", "/index.tsx"]) {
-      if (fs.existsSync(base + ext) && fs.statSync(base + ext).isFile()) return base + ext;
+  if (parent && parent.filename && (request.startsWith("./") || request.startsWith("../"))) {
+    const baseDir = path.dirname(parent.filename);
+    const direct = path.resolve(baseDir, request);
+    if (!fs.existsSync(direct)) {
+      const extMap = {
+        ".js": [".ts", ".tsx"],
+        ".mjs": [".mts", ".ts"],
+        ".cjs": [".cts", ".ts"],
+      };
+      const reqExt = path.extname(request);
+      if (extMap[reqExt]) {
+        const stem = direct.slice(0, -reqExt.length);
+        for (const altExt of extMap[reqExt]) {
+          if (fs.existsSync(stem + altExt) && fs.statSync(stem + altExt).isFile()) {
+            return stem + altExt;
+          }
+        }
+      }
     }
   }
-  const extraOpts = (!request.startsWith(".") && !path.isAbsolute(request))
-    ? { ...options, paths: [...(options?.paths || []), path.join(frontendRoot, "node_modules")] }
-    : options;
-  return origResolve.call(this, request, parent, isMain, extraOpts);
+  return origResolve.call(this, request, parent, isMain, options);
 };
 
-for (const ext of [".ts", ".tsx"]) {
+for (const ext of [".ts", ".tsx", ".mts", ".cts", ".mjs"]) {
   Module._extensions[ext] = function (mod, filename) {
     const src = fs.readFileSync(filename, "utf8");
     const out = ts.transpileModule(src, {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
         target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.ReactJSX,
         esModuleInterop: true,
       },
       fileName: filename,
@@ -2765,100 +2772,82 @@ for (const ext of [".ts", ".tsx"]) {
   };
 }
 
-(async () => {
-  let capturedUpstream = null;
-  let server = null;
-  if (payload.mockUpstream) {
-    server = http.createServer((req, res) => {
-      const chunks = [];
-      req.on("data", (c) => chunks.push(c));
-      req.on("end", () => {
-        capturedUpstream = {
-          method: req.method,
-          url: req.url,
-          headers: req.headers,
-          body: Buffer.concat(chunks).toString("utf8"),
-        };
-        const status = payload.mockUpstream.status || 200;
-        const respHeaders = {
-          "content-type": "application/json",
-          ...(payload.mockUpstream.headers || {}),
-        };
-        res.writeHead(status, respHeaders);
-        res.end(JSON.stringify(payload.mockUpstream.body ?? { ok: true }));
-      });
-    });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = server.address().port;
-    process.env.BACKEND_URL = `http://127.0.0.1:${port}`;
-  }
+const sp = require(path.join(repoRoot, "desktop/main/securityPolicy.ts"));
 
-  for (const [k, v] of Object.entries(payload.env || {})) {
-    if (v === null) delete process.env[k];
-    else process.env[k] = String(v);
-  }
+let capturedFilter = null;
+let capturedHandler = null;
+const mockSession = {
+  webRequest: {
+    onBeforeSendHeaders(filter, fn) {
+      capturedFilter = filter;
+      capturedHandler = fn;
+    },
+  },
+};
 
-  try {
-    const route = require(path.join(frontendRoot, "src/app/api/qp/[...path]/route.ts"));
-    const handler = route[payload.method.toUpperCase()];
-    const reqInit = { method: payload.method.toUpperCase(), headers: payload.headers || {} };
-    if (payload.body !== undefined && payload.body !== null) {
-      reqInit.body = typeof payload.body === "string" ? payload.body : JSON.stringify(payload.body);
-    }
-    const req = new NextRequest(payload.url, reqInit);
-    const resp = await handler(req, { params: Promise.resolve({ path: payload.pathSegments }) });
-    const text = await resp.text();
-    let json = null;
-    try { json = JSON.parse(text); } catch (_err) { json = null; }
-    const headersObj = {};
-    resp.headers.forEach((v, k) => { headersObj[k.toLowerCase()] = v; });
-    console.log(JSON.stringify({
-      status: resp.status,
-      headers: headersObj,
-      text,
-      json,
-      capturedUpstream,
-    }));
-  } finally {
-    if (server) server.close();
-  }
-})();
+sp.attachLocalApiHeaderInjection(mockSession, {
+  backendPort: payload.backendPort,
+  localSessionToken: payload.localSessionToken,
+  uiOrigin: payload.uiOrigin,
+});
+
+let result = null;
+capturedHandler(
+  {
+    url: payload.url,
+    requestHeaders: payload.requestHeaders || {},
+    referrer: payload.referrer || "",
+  },
+  (res) => {
+    result = res;
+  },
+);
+
+const lowerHeaders = {};
+for (const [k, v] of Object.entries((result && result.requestHeaders) || {})) {
+  lowerHeaders[k.toLowerCase()] = v;
+}
+
+console.log(JSON.stringify({
+  filter: capturedFilter,
+  requestHeaders: (result && result.requestHeaders) || {},
+  lowerHeaders,
+  appProtocolOrigin: sp.APP_PROTOCOL_ORIGIN,
+  privilegedScheme: sp.PRIVILEGED_APP_SCHEME,
+}));
 """
 
 
-def invoke_bff_route(
-    path_segments: Sequence[str],
+def inspect_desktop_header_injection(
     *,
-    method: str = "GET",
-    query: str = "",
-    headers: Optional[Dict[str, str]] = None,
-    body: Any = None,
-    env: Optional[Dict[str, Optional[str]]] = None,
-    mock_upstream: Optional[Dict[str, Any]] = None,
+    url: str,
+    local_token: str,
+    backend_port: int = 48123,
+    ui_origin: str = "app://quantpilot.local",
+    request_headers: Optional[Dict[str, str]] = None,
+    referrer: str = "",
 ) -> Dict[str, Any]:
-    seg_part = "/".join(path_segments)
-    url = f"http://127.0.0.1:3000/api/qp/{seg_part}{('?' + query.lstrip('?')) if query else ''}"
+    """Execute real Electron desktop/main/securityPolicy.ts attachLocalApiHeaderInjection via Node."""
     arg = json.dumps(
         {
             "repoRoot": str(REPO_ROOT),
-            "method": method,
             "url": url,
-            "pathSegments": list(path_segments),
-            "headers": headers or {},
-            "body": body,
-            "env": env or {},
-            "mockUpstream": mock_upstream,
+            "localSessionToken": local_token,
+            "backendPort": backend_port,
+            "uiOrigin": ui_origin,
+            "requestHeaders": request_headers or {},
+            "referrer": referrer,
         }
     )
     proc = subprocess.run(
-        [NODE_BIN, "-e", _BFF_RUNNER_JS, arg],
+        [NODE_BIN, "-e", _DESKTOP_HEADER_INJECTION_RUNNER_JS, arg],
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
         timeout=25.0,
         check=False,
     )
-    assert proc.returncode == 0, f"Next.js BFF execution failed: {proc.stderr}"
+    assert proc.returncode == 0, f"Desktop securityPolicy header injection execution failed: {proc.stderr}"
     lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
     return json.loads(lines[-1])
 
@@ -3015,7 +3004,12 @@ const importedPackages = new Set();
 const objectProps = {};
 
 function resolveLocal(spec, fromFile) {
-  if (skipLibApi && (spec === "@/lib/api" || spec.endsWith("/lib/api"))) return null;
+  if (
+    skipLibApi &&
+    (spec === "@/lib/api" || spec.endsWith("/lib/api") || spec === "@/lib/apiV2" || spec.endsWith("/lib/apiV2"))
+  ) {
+    return null;
+  }
   let base = null;
   if (spec.startsWith("@/")) base = path.join(root, "src", spec.slice(2));
   else if (spec.startsWith(".")) base = path.resolve(path.dirname(fromFile), spec);
@@ -3060,6 +3054,9 @@ while (queue.length) {
       }
     } else if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       stringLiterals.add(node.text);
+    } else if (ts.isJsxText(node)) {
+      const trimmed = node.text.trim();
+      if (trimmed) stringLiterals.add(trimmed);
     } else if (ts.isTemplateSpan(node)) {
       if (node.parent && ts.isTemplateExpression(node.parent)) {
         stringLiterals.add(node.parent.head.text);
@@ -3548,7 +3545,7 @@ def v45_helpers() -> types.SimpleNamespace:
         configure_llm_env=configure_llm_env,
         run_repo_python_script=run_repo_python_script,
         extract_benchmark_metrics=extract_benchmark_metrics,
-        invoke_bff_route=invoke_bff_route,
+        inspect_desktop_header_injection=inspect_desktop_header_injection,
         inspect_desktop_preload=inspect_desktop_preload,
         inspect_ts_closure=inspect_ts_closure,
         compile_ts_file=compile_ts_file,

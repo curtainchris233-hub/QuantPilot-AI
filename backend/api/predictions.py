@@ -8,12 +8,6 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
-from ml.predictor_5y import (
-    DEFAULT_RADAR_UNIVERSE,
-    get_cached_radar_snapshot,
-    get_symbol_prediction_and_projection,
-    train_and_snapshot_5y_radar,
-)
 from schemas.predictions import (
     OrderflowAblationResponse,
     PredictionsRadarResponse,
@@ -54,6 +48,8 @@ def get_predictions_radar(
     ),
 ) -> Dict[str, Any]:
     """Return multi-asset 5Y calibrated LightGBM leaderboard, OOS ROC-AUC/Brier scorecard & feature importance."""
+    from ml.predictor_5y import get_cached_radar_snapshot
+
     return get_cached_radar_snapshot(reanchor_live=reanchor_live)
 
 
@@ -74,6 +70,8 @@ def trigger_predictions_training(
             status_code=400,
             detail={"code": "INVALID_PERIOD", "message": "period must be one of: 1y, 2y, 3y, 5y"},
         )
+
+    from ml.predictor_5y import DEFAULT_RADAR_UNIVERSE, train_and_snapshot_5y_radar
 
     symbols = req.symbols or list(DEFAULT_RADAR_UNIVERSE)
     cleaned: List[str] = []
@@ -142,6 +140,8 @@ def get_symbol_prediction(
             status_code=400,
             detail={"code": "INVALID_SYMBOL", "message": str(exc)},
         )
+
+    from ml.predictor_5y import get_symbol_prediction_and_projection
 
     effective_reanchor = refresh_live if refresh_live is not None else reanchor_live
     return get_symbol_prediction_and_projection(symbol, reanchor_live=effective_reanchor)

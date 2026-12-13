@@ -203,7 +203,16 @@ def test_all_8_strategy_families_causality_presets_pit_columns_and_2d_plateaus()
     assert {f["family_id"] for f in families} == expected_family_ids
 
     catalog = get_available_strategies()
-    assert len(catalog) == 13
+    assert len(catalog) == 16
+    for core_sid in (
+        "ma_trend_cross",
+        "short_term_momentum",
+        "squeeze_volatility_breakout",
+        "rsi_reversion",
+        "structure_sweep_reclaim",
+        "price_volume_resonance",
+    ):
+        assert core_sid in catalog
 
     bars = _make_synthetic_bars(200, seed=77, include_pit_cols=True)
     for sid, spec in catalog.items():

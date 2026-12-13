@@ -1,18 +1,65 @@
 import { contextBridge, ipcRenderer } from "electron";
-import {
-  ALLOWED_CHART_INTERVALS,
-  ALLOWED_EXPORT_FORMATS,
-  IPC_CHANNELS,
-  type AllowedChartInterval,
-  type AllowedExportFormat,
-  type CloudTokenSetOptions,
-  type QuantPilotDesktopBridge,
-  type SaveExportFilePayload,
+import type {
+  AllowedChartInterval,
+  AllowedExportFormat,
+  CloudTokenSetOptions,
+  QuantPilotDesktopBridge,
+  SaveExportFilePayload,
 } from "./channels";
+
+/**
+ * Electron 35 sandboxed preload scripts (`sandbox: true`) cannot dynamically load
+ * relative local modules at runtime. Keep all allowlisted runtime constants self-contained
+ * here and cross-checked against `preload/channels.ts` in `desktop/tests/desktop_shell.node.mjs`.
+ */
+const IPC_CHANNELS = Object.freeze({
+  GET_RUNTIME_INFO: "quantpilot:get-runtime-info",
+  GET_WINDOW_STATE: "quantpilot:get-window-state",
+  OPEN_SECONDARY_CHART_WINDOW: "quantpilot:open-secondary-chart-window",
+  EXPORT_DIAGNOSTICS_FILE: "quantpilot:export-diagnostics-file",
+  SELECT_DATASET_FILE: "quantpilot:select-dataset-file",
+  SAVE_EXPORT_FILE: "quantpilot:save-export-file",
+  CLOUD_TOKEN_GET_STATUS: "quantpilot:cloud-token:get-status",
+  CLOUD_TOKEN_SET: "quantpilot:cloud-token:set",
+  CLOUD_TOKEN_CLEAR: "quantpilot:cloud-token:clear",
+} as const);
+
+const ALLOWED_CHART_INTERVALS = Object.freeze([
+  "1d",
+  "4h",
+  "240m",
+  "1h",
+  "60m",
+  "15m",
+  "1wk",
+  "1mo",
+] as const);
+
+const ALLOWED_EXPORT_FORMATS = Object.freeze(["csv", "parquet", "json"] as const);
+
+const V2_IPC_CHANNELS = Object.freeze({
+  GET_WORKSPACE_STATE: "quantpilot:get-workspace-state",
+  SAVE_WORKSPACE_STATE: "quantpilot:save-workspace-state",
+  MENU_ACTION: "quantpilot:menu-action",
+} as const);
 
 const SYMBOL_PATTERN = /^[A-Za-z0-9._-]{1,24}$/;
 const MAX_EXPORT_PAYLOAD_CHARS = 32 * 1024 * 1024; // 32 MiB ceiling for IPC export payload
+const MAX_WORKSPACE_STATE_CHARS = 512 * 1024; // 512 KiB safety ceiling for workspace state JSON
 const MAX_TOKEN_LENGTH = 8192;
+
+export interface DesktopMenuActionEvent {
+  readonly action: string;
+  readonly route?: string;
+  readonly accelerator?: string;
+}
+
+export interface QuantPilotDesktopBridgeV2 extends QuantPilotDesktopBridge {
+  getWorkspaceState(): Promise<unknown>;
+  saveWorkspaceState(state: Record<string, unknown>): Promise<unknown>;
+  openSubWindow(symbol: string, interval?: string): Promise<unknown>;
+  onMenuAction(listener: (event: DesktopMenuActionEvent) => void): () => void;
+}
 
 function assertValidSymbol(symbol: unknown): string {
   if (typeof symbol !== "string") {
@@ -76,6 +123,17 @@ function assertValidExportPayload(payload: unknown): SaveExportFilePayload {
   return sanitized;
 }
 
+function assertValidWorkspaceStatePatch(state: unknown): Record<string, unknown> {
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    throw new TypeError("INVALID_WORKSPACE_STATE: state must be a plain object");
+  }
+  const serialized = JSON.stringify(state);
+  if (serialized.length > MAX_WORKSPACE_STATE_CHARS) {
+    throw new RangeError("WORKSPACE_STATE_TOO_LARGE");
+  }
+  return JSON.parse(serialized) as Record<string, unknown>;
+}
+
 function assertValidCloudToken(token: unknown): string {
   if (typeof token !== "string") {
     throw new TypeError("INVALID_CLOUD_TOKEN: token must be a string");
@@ -125,14 +183,29 @@ const cloudTokenStore = Object.freeze({
   },
 });
 
-const quantpilotDesktop: QuantPilotDesktopBridge = Object.freeze({
+const quantpilotDesktop: QuantPilotDesktopBridgeV2 = Object.freeze({
   getRuntimeInfo(): Promise<unknown> {
     return ipcRenderer.invoke(IPC_CHANNELS.GET_RUNTIME_INFO);
   },
   getWindowState(): Promise<unknown> {
     return ipcRenderer.invoke(IPC_CHANNELS.GET_WINDOW_STATE);
   },
+  getWorkspaceState(): Promise<unknown> {
+    return ipcRenderer.invoke(V2_IPC_CHANNELS.GET_WORKSPACE_STATE);
+  },
+  saveWorkspaceState(state: Record<string, unknown>): Promise<unknown> {
+    const safePatch = assertValidWorkspaceStatePatch(state);
+    return ipcRenderer.invoke(V2_IPC_CHANNELS.SAVE_WORKSPACE_STATE, safePatch);
+  },
   openSecondaryChartWindow(symbol: string, interval?: string): Promise<unknown> {
+    const validSymbol = assertValidSymbol(symbol);
+    const validInterval = assertValidInterval(interval);
+    return ipcRenderer.invoke(IPC_CHANNELS.OPEN_SECONDARY_CHART_WINDOW, {
+      symbol: validSymbol,
+      interval: validInterval,
+    });
+  },
+  openSubWindow(symbol: string, interval?: string): Promise<unknown> {
     const validSymbol = assertValidSymbol(symbol);
     const validInterval = assertValidInterval(interval);
     return ipcRenderer.invoke(IPC_CHANNELS.OPEN_SECONDARY_CHART_WINDOW, {
@@ -149,6 +222,26 @@ const quantpilotDesktop: QuantPilotDesktopBridge = Object.freeze({
   saveExportFile(payload: SaveExportFilePayload): Promise<unknown> {
     const validPayload = assertValidExportPayload(payload);
     return ipcRenderer.invoke(IPC_CHANNELS.SAVE_EXPORT_FILE, validPayload);
+  },
+  onMenuAction(listener: (event: DesktopMenuActionEvent) => void): () => void {
+    if (typeof listener !== "function") {
+      throw new TypeError("INVALID_MENU_LISTENER: listener must be a function");
+    }
+    const wrapped = (_ipcEvent: unknown, rawPayload: unknown) => {
+      if (!rawPayload || typeof rawPayload !== "object") return;
+      const obj = rawPayload as Record<string, unknown>;
+      if (typeof obj.action !== "string" || !obj.action) return;
+      const sanitized: DesktopMenuActionEvent = Object.freeze({
+        action: obj.action,
+        ...(typeof obj.route === "string" ? { route: obj.route } : {}),
+        ...(typeof obj.accelerator === "string" ? { accelerator: obj.accelerator } : {}),
+      });
+      listener(sanitized);
+    };
+    ipcRenderer.on(V2_IPC_CHANNELS.MENU_ACTION, wrapped);
+    return () => {
+      ipcRenderer.removeListener(V2_IPC_CHANNELS.MENU_ACTION, wrapped);
+    };
   },
   cloudTokenStore,
 });

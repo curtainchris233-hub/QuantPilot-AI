@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -26,20 +28,29 @@ def test_no_stale_root_vercel_json_conflicting_with_frontend_root():
 
 
 def test_frontend_vercel_json_is_valid_and_never_runs_cd_frontend():
-    fe_vercel = REPO_ROOT / "frontend" / "vercel.json"
-    assert fe_vercel.is_file(), "Missing `frontend/vercel.json`"
-    data = json.loads(fe_vercel.read_text(encoding="utf-8"))
-    assert data.get("framework") == "nextjs"
-
-    for key in ("installCommand", "buildCommand", "devCommand"):
-        cmd = str(data.get(key) or "")
-        assert "cd frontend" not in cmd, f"frontend/vercel.json `{key}` must not contain `cd frontend`: {cmd}"
-
-    install_cmd = str(data.get("installCommand") or "")
-    assert "npm ci" in install_cmd, "frontend/vercel.json should install cleanly from package-lock.json via `npm ci`"
-    assert "outputDirectory" not in data or not str(data["outputDirectory"]).startswith("frontend/"), (
-        "frontend/vercel.json outputDirectory must not prefix `frontend/` when Root Directory is `frontend`"
+    # QuantPilot AI 2.0 permanently retired 1.x Vercel/Next.js SaaS deployment in favor of a
+    # local-first Vite 6 + React 19 static SPA bundled into the Electron 35 desktop shell.
+    assert not (REPO_ROOT / "frontend" / "vercel.json").exists(), (
+        "Retired 1.x `frontend/vercel.json` must NOT be reintroduced in QuantPilot AI 2.0"
     )
+    assert not (REPO_ROOT / "frontend" / "next.config.mjs").exists(), (
+        "Retired 1.x `frontend/next.config.mjs` must NOT be reintroduced in QuantPilot AI 2.0"
+    )
+    assert not (REPO_ROOT / "frontend" / "src" / "app").exists(), (
+        "Retired 1.x Next.js App Router directory `frontend/src/app` must NOT exist in 2.0"
+    )
+
+    vite_cfg = (REPO_ROOT / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+    assert 'base: "./"' in vite_cfg
+    assert 'outDir: "dist"' in vite_cfg
+    assert 'host: "127.0.0.1"' in vite_cfg
+
+    pkg = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    scripts = pkg.get("scripts") or {}
+    assert scripts.get("build") == "vite build"
+    assert "cd frontend" not in json.dumps(scripts)
+    assert "next" not in (pkg.get("dependencies") or {})
+    assert "vite" in (pkg.get("devDependencies") or {})
 
 
 def test_frontend_package_json_and_lockfile_are_in_sync_with_pinned_node22():
@@ -77,19 +88,23 @@ def test_deploy_vercel_script_checks_new_public_routes_and_verifies_rollback():
 
 
 def test_frontend_vercel_crons_are_hobby_plan_daily_compliant():
-    fe_vercel = REPO_ROOT / "frontend" / "vercel.json"
-    data = json.loads(fe_vercel.read_text(encoding="utf-8"))
-    crons = data.get("crons") or []
-    assert len(crons) >= 1, "Expected daily `/api/cron/autopilot` cron in frontend/vercel.json"
-    for item in crons:
-        path = str(item.get("path") or "")
-        sched = str(item.get("schedule") or "").strip()
-        assert path.startswith("/api/"), f"Cron path must start with /api/: {path}"
-        parts = sched.split()
-        assert len(parts) == 5, f"Invalid 5-field cron expression: {sched}"
-        # Vercel Hobby requires fixed minute and fixed hour (no `*`, `/`, or `,` in minute/hour)
-        for idx, label in ((0, "minute"), (1, "hour")):
-            assert parts[idx].isdigit(), (
-                f"Vercel Hobby requires once-daily fixed {label} in frontend/vercel.json cron, got `{sched}`"
-            )
+    # QuantPilot AI 2.0 retired 1.x Vercel Hobby crons and cloud cron GitHub workflows;
+    # `.github/workflows/` must contain strictly `ci.yml` and `desktop_packaging.yml`.
+    assert not (REPO_ROOT / "frontend" / "vercel.json").exists()
+    assert not (REPO_ROOT / "frontend" / "src" / "app" / "api" / "cron").exists()
+
+    wf_dir = REPO_ROOT / ".github" / "workflows"
+    assert not (wf_dir / "quant_worker.yml").exists()
+    assert not (wf_dir / "cron-daily-pipeline.yml").exists()
+    wf_files = sorted(p.name for p in wf_dir.glob("*.yml"))
+    assert wf_files == ["ci.yml", "desktop_packaging.yml"], (
+        f"QuantPilot AI 2.0 must retain only ci.yml and desktop_packaging.yml, found: {wf_files}"
+    )
+
+    ci_doc = yaml.safe_load((wf_dir / "ci.yml").read_text(encoding="utf-8"))
+    pkg_doc = yaml.safe_load((wf_dir / "desktop_packaging.yml").read_text(encoding="utf-8"))
+    assert isinstance(ci_doc, dict) and "jobs" in ci_doc
+    assert isinstance(pkg_doc, dict) and "jobs" in pkg_doc
+    ci_triggers = ci_doc.get("on") or ci_doc.get(True) or {}
+    assert "schedule" not in ci_triggers, "ci.yml must not reintroduce cloud cron schedules"
 

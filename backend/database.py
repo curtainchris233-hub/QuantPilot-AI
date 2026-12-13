@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 import hashlib
+import importlib
 import logging
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import threading
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import create_engine, event, inspect, text
@@ -447,6 +448,174 @@ def run_sqlite_migration_with_backup(
         if backup_path is not None and sqlite_path is not None:
             restore_sqlite_backup(backup_path, sqlite_path, engine_to_dispose=eng)
         raise
+
+
+ALEMBIC_HEAD_REVISION = "0001_qp20_baseline"
+ALEMBIC_SQLITE_USER_VERSION = 200
+
+_ORM_MODEL_MODULES: Tuple[str, ...] = (
+    "models.market",
+    "models.market_manifest",
+    "models.local_job",
+    "models.sync",
+    "models.direction_scorecard",
+    "models.score",
+    "models.setting",
+    "models.signal",
+    "models.signal_ledger",
+    "models.trade",
+    "models.intelligence",
+    "models.trend",
+    "models.trading",
+    "models.shadow",
+    "models.bot",
+    "models.alerts",
+    "models.alert",
+    "models.monitor",
+    "models.strategy_registry",
+    "models.onchain",
+    "models.engine_models",
+    "models.service_connection",
+    "sentinel.lease_lock",
+    "services.tv_webhook",
+)
+
+
+def register_all_orm_models() -> None:
+    """Import all ORM model modules so Base.metadata contains every QuantPilot table."""
+    for mod_name in _ORM_MODEL_MODULES:
+        importlib.import_module(mod_name)
+
+
+def _resolve_alembic_database_url(db_url: Optional[str] = None) -> str:
+    """Resolve target DB URL for Alembic respecting explicit arg > env > userData > active engine."""
+    cleaned = str(db_url or "").strip()
+    if cleaned:
+        return _normalize_database_url(cleaned)
+
+    env_db = os.environ.get("DATABASE_URL", "").strip()
+    if env_db and not _is_default_repo_sqlite_url(env_db):
+        return _normalize_database_url(env_db)
+
+    if resolve_user_data_dir() is not None:
+        return _normalize_database_url(sqlite_url_for_path(get_sqlite_db_path(ensure_dirs=True)))
+
+    if env_db:
+        return _normalize_database_url(env_db)
+
+    active_url = str(getattr(engine, "url", "") or "").strip()
+    if active_url:
+        return _normalize_database_url(active_url)
+
+    return _normalize_database_url(settings.DATABASE_URL)
+
+
+def _resolve_sqlite_path_from_url(db_url: str) -> Optional[Path]:
+    cleaned = str(db_url or "").strip()
+    if not cleaned.lower().startswith("sqlite:///"):
+        return None
+    raw_path = cleaned[len("sqlite:///") :].split("?", 1)[0].strip()
+    if not raw_path or raw_path == ":memory:" or raw_path.startswith("file::memory:"):
+        return None
+    candidate = Path(raw_path).expanduser()
+    if not candidate.is_absolute():
+        candidate = (BASE_DIR / candidate).resolve()
+    else:
+        candidate = candidate.resolve()
+    return candidate
+
+
+def _inspect_sqlite_alembic_state(sqlite_path: Path) -> Tuple[int, Optional[str]]:
+    """Read (PRAGMA user_version, alembic_version.version_num) via lightweight sqlite3 connect."""
+    conn = sqlite3.connect(str(sqlite_path), timeout=5.0)
+    try:
+        uv_row = conn.execute("PRAGMA user_version").fetchone()
+        user_ver = int(uv_row[0]) if uv_row and uv_row[0] is not None else 0
+        tbl_row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version' LIMIT 1"
+        ).fetchone()
+        head_rev: Optional[str] = None
+        if tbl_row is not None:
+            av_row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+            if av_row and av_row[0]:
+                head_rev = str(av_row[0]).strip()
+        return user_ver, head_rev
+    finally:
+        conn.close()
+
+
+def run_alembic_upgrade_safe(
+    db_url: Optional[str] = None,
+    *,
+    backup_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Run Alembic linear upgrade to head with PRAGMA user_version fast-path & WAL-safe backup (ADR-04).
+
+    - Fast-path (< 2 ms): when an existing SQLite file already has
+      ``PRAGMA user_version >= 200`` and ``alembic_version == head``, skips
+      Alembic invocation completely.
+    - Pre-migration backup: before migrating an existing non-empty SQLite file,
+      takes a WAL-safe ``sqlite3.backup()`` snapshot + SHA-256 digest and rolls
+      back atomically if Alembic raises.
+    """
+    target_url = _resolve_alembic_database_url(db_url)
+    sqlite_path = _resolve_sqlite_path_from_url(target_url)
+
+    # Fast-path: check PRAGMA user_version + alembic_version before importing Alembic
+    if sqlite_path is not None and sqlite_path.is_file() and sqlite_path.stat().st_size > 0:
+        try:
+            current_uv, current_rev = _inspect_sqlite_alembic_state(sqlite_path)
+            if current_uv >= ALEMBIC_SQLITE_USER_VERSION and current_rev == ALEMBIC_HEAD_REVISION:
+                return {
+                    "upgraded": False,
+                    "fast_path": True,
+                    "user_version": current_uv,
+                    "head_revision": current_rev,
+                    "backup_path": None,
+                    "backup_sha256": None,
+                }
+        except sqlite3.Error as exc:
+            logger.debug("SQLite Alembic fast-path probe skipped: %s", exc)
+
+    backup_path: Optional[Path] = None
+    backup_sha256: Optional[str] = None
+    if sqlite_path is not None:
+        sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        if sqlite_path.is_file() and sqlite_path.stat().st_size > 0:
+            backup_path = backup_sqlite_before_migration(sqlite_path, backup_dir=backup_dir)
+            backup_sha256 = _sha256_file(backup_path)
+
+    from alembic import command as alembic_command
+    from alembic.config import Config as AlembicConfig
+
+    alembic_ini = BASE_DIR / "alembic.ini"
+    alembic_dir = BASE_DIR / "alembic"
+    cfg = AlembicConfig(str(alembic_ini))
+    cfg.set_main_option("script_location", str(alembic_dir))
+    cfg.set_main_option("sqlalchemy.url", target_url.replace("%", "%%"))
+    cfg.attributes["database_url"] = target_url
+    cfg.attributes["skip_logging_config"] = True
+
+    try:
+        alembic_command.upgrade(cfg, "head")
+    except Exception:
+        if backup_path is not None and sqlite_path is not None:
+            restore_sqlite_backup(backup_path, sqlite_path)
+        raise
+
+    final_uv = ALEMBIC_SQLITE_USER_VERSION
+    final_rev: Optional[str] = ALEMBIC_HEAD_REVISION
+    if sqlite_path is not None and sqlite_path.is_file():
+        final_uv, final_rev = _inspect_sqlite_alembic_state(sqlite_path)
+
+    return {
+        "upgraded": True,
+        "fast_path": False,
+        "user_version": final_uv,
+        "head_revision": final_rev,
+        "backup_path": str(backup_path) if backup_path is not None else None,
+        "backup_sha256": backup_sha256,
+    }
 
 
 # Columns added after the initial release. SQLite/PostgreSQL tables created

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Required by Electron 35 (V8 JavaScript engine JIT compilation) under Hardened Runtime -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- Required by Electron 35 V8 & PyInstaller Python sidecar ctypes/libffi runtime -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <!-- Required to load bundled signed native .dylib/.so extensions inside python-sidecar/_internal -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+  <!-- Required for outbound HTTPS data adapters and loopback client requests -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <!-- Required for local loopback (127.0.0.1) FastAPI sidecar HTTP server binding -->
+  <key>com.apple.security.network.server</key>
+  <true/>
+</dict>
+</plist>

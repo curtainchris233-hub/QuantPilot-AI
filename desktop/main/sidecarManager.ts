@@ -7,19 +7,32 @@ import {
   buildSanitizedChildEnv,
   type UserDataLayout,
 } from "./runtimeConfig";
-import { redactSensitiveString } from "./securityPolicy";
+import {
+  APP_PROTOCOL_ORIGIN,
+  LOCAL_SESSION_TOKEN_HEADER,
+  isAllowedDevFrontendUrl,
+  redactSensitiveString,
+} from "./securityPolicy";
+
+export type DesktopUiMode = "vite_app_protocol" | "dev_server";
+
+export interface DesktopUiTarget {
+  readonly mode: DesktopUiMode;
+  readonly uiOrigin: string;
+  readonly frontendDistDir: string | null;
+}
 
 export interface SidecarStartOptions {
   readonly appRoot: string;
   readonly resourcesPath: string;
   readonly isPackaged: boolean;
   readonly pythonPort: number;
-  readonly uiPort: number;
+  readonly uiPort?: number;
   readonly localSessionToken: string;
   readonly userDataLayout: UserDataLayout;
-  readonly nodeExecutable?: string;
+  readonly frontendUrlOverride?: string | null;
+  readonly frontendDistDirOverride?: string | null;
   readonly pythonCommandOverride?: { command: string; args: string[]; cwd: string };
-  readonly nextCommandOverride?: { command: string; args: string[]; cwd: string };
   readonly startupTimeoutMs?: number;
   readonly healthPollIntervalMs?: number;
 }
@@ -61,6 +74,81 @@ function appendRedactedLog(logFile: string, prefix: string, rawChunk: string, se
 }
 
 /**
+ * Resolve built Vite 6 SPA static asset directory (`resources/frontend-dist` when packaged,
+ * or `desktop/resources/frontend-dist` / `frontend/dist` in local dev runs).
+ */
+export function resolveViteFrontendDistDir(options: {
+  appRoot: string;
+  resourcesPath: string;
+  isPackaged: boolean;
+}): string | null {
+  const repoRoot = path.resolve(options.appRoot, "..");
+  const candidateDirs = options.isPackaged
+    ? [path.join(options.resourcesPath, "frontend-dist")]
+    : [
+        path.join(options.appRoot, "resources", "frontend-dist"),
+        path.join(repoRoot, "frontend", "dist"),
+      ];
+
+  for (const dir of candidateDirs) {
+    const indexHtml = path.join(dir, "index.html");
+    if (fs.existsSync(indexHtml) && fs.statSync(indexHtml).isFile()) {
+      return path.resolve(dir);
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve desktop frontend target per QuantPilot AI 2.0 ADR-01:
+ * - If `QP_DESKTOP_FRONTEND_URL` is explicitly passed in dev mode, allow strictly loopback URL for Vite HMR.
+ * - Otherwise serve built Vite static assets directly via privileged `app://quantpilot.local` (0 Node UI subprocess).
+ */
+export function resolveDesktopUiTarget(options: {
+  appRoot: string;
+  resourcesPath: string;
+  isPackaged: boolean;
+  frontendUrlOverride?: string | null;
+  frontendDistDirOverride?: string | null;
+}): DesktopUiTarget {
+  const rawOverride = typeof options.frontendUrlOverride === "string" ? options.frontendUrlOverride.trim() : "";
+  if (rawOverride) {
+    if (options.isPackaged) {
+      throw new Error(
+        "DEV_FRONTEND_URL_FORBIDDEN_IN_PACKAGED_BUILD: QP_DESKTOP_FRONTEND_URL is disabled in packaged builds",
+      );
+    }
+    const safeDevOrigin = isAllowedDevFrontendUrl(rawOverride);
+    if (!safeDevOrigin) {
+      throw new Error(
+        `INVALID_FRONTEND_URL: QP_DESKTOP_FRONTEND_URL must target http://127.0.0.1:<port> or http://localhost:<port>, got '${rawOverride}'`,
+      );
+    }
+    return Object.freeze({
+      mode: "dev_server",
+      uiOrigin: safeDevOrigin,
+      frontendDistDir: null,
+    });
+  }
+
+  const distDir =
+    options.frontendDistDirOverride &&
+    fs.existsSync(path.join(options.frontendDistDirOverride, "index.html"))
+      ? path.resolve(options.frontendDistDirOverride)
+      : resolveViteFrontendDistDir({
+          appRoot: options.appRoot,
+          resourcesPath: options.resourcesPath,
+          isPackaged: options.isPackaged,
+        });
+
+  return Object.freeze({
+    mode: "vite_app_protocol",
+    uiOrigin: APP_PROTOCOL_ORIGIN,
+    frontendDistDir: distDir,
+  });
+}
+
+/**
  * Resolve the executable command for the local Python research sidecar.
  * Packaged builds execute the PyInstaller one-dir `quantpilot-local-api` bundle;
  * unpacked dev runs fall back to `backend/.venv` running `desktop/scripts/sidecar_entrypoint.py`.
@@ -71,8 +159,10 @@ export function resolvePythonSidecarCommand(options: {
   isPackaged: boolean;
   pythonPort: number;
   userDataDir: string;
+  parentPid?: number;
 }): { command: string; args: string[]; cwd: string } {
   const exeName = process.platform === "win32" ? "quantpilot-local-api.exe" : "quantpilot-local-api";
+  const parentPid = options.parentPid ?? process.pid;
 
   if (options.isPackaged) {
     const sidecarDir = path.join(options.resourcesPath, "python-sidecar");
@@ -89,6 +179,8 @@ export function resolvePythonSidecarCommand(options: {
         String(options.pythonPort),
         "--user-data-dir",
         options.userDataDir,
+        "--parent-pid",
+        String(parentPid),
       ],
       cwd: sidecarDir,
     };
@@ -117,41 +209,11 @@ export function resolvePythonSidecarCommand(options: {
       String(options.pythonPort),
       "--user-data-dir",
       options.userDataDir,
+      "--parent-pid",
+      String(parentPid),
     ],
     cwd: backendDir,
   };
-}
-
-/**
- * Resolve Next.js standalone `server.js` entrypoint for packaged or dev mode.
- */
-export function resolveNextStandaloneServer(options: {
-  appRoot: string;
-  resourcesPath: string;
-  isPackaged: boolean;
-}): { serverScript: string; cwd: string } {
-  const repoRoot = path.resolve(options.appRoot, "..");
-  const candidateRoots = options.isPackaged
-    ? [path.join(options.resourcesPath, "next-standalone")]
-    : [
-        path.join(options.appRoot, "resources", "next-standalone"),
-        path.join(repoRoot, "frontend", ".next", "standalone"),
-      ];
-
-  for (const root of candidateRoots) {
-    const flatServer = path.join(root, "server.js");
-    if (fs.existsSync(flatServer)) {
-      return { serverScript: flatServer, cwd: root };
-    }
-    const nestedServer = path.join(root, "frontend", "server.js");
-    if (fs.existsSync(nestedServer)) {
-      return { serverScript: nestedServer, cwd: path.dirname(nestedServer) };
-    }
-  }
-
-  throw new Error(
-    `MISSING_NEXT_STANDALONE: unable to locate Next.js standalone server.js in ${candidateRoots.join(", ")}`,
-  );
 }
 
 /**
@@ -236,12 +298,15 @@ export async function terminateChildProcess(
 }
 
 /**
- * Supervises the local Python research sidecar and Next.js standalone server on strictly loopback ports.
+ * Supervises the local Python research sidecar strictly on 127.0.0.1.
+ * Per QuantPilot AI 2.0 ADR-01, the UI is served directly via Electron's privileged
+ * `app://quantpilot.local` protocol (or an explicit dev Vite server via `QP_DESKTOP_FRONTEND_URL`)
+ * with zero Node.js UI server subprocess.
  */
 export class SidecarManager {
   private readonly options: SidecarStartOptions;
+  private readonly uiTarget: DesktopUiTarget;
   private pythonProc: ChildProcess | null = null;
-  private nextProc: ChildProcess | null = null;
   private backendReady: boolean = false;
   private uiReady: boolean = false;
   private stopPromise: Promise<StopChildrenReport> | null = null;
@@ -250,14 +315,29 @@ export class SidecarManager {
 
   constructor(options: SidecarStartOptions) {
     this.options = options;
+    this.uiTarget = resolveDesktopUiTarget({
+      appRoot: options.appRoot,
+      resourcesPath: options.resourcesPath,
+      isPackaged: options.isPackaged,
+      frontendUrlOverride: options.frontendUrlOverride,
+      frontendDistDirOverride: options.frontendDistDirOverride,
+    });
   }
 
   get pythonOrigin(): string {
     return `http://${LOOPBACK_HOST}:${this.options.pythonPort}`;
   }
 
+  get uiMode(): DesktopUiMode {
+    return this.uiTarget.mode;
+  }
+
   get uiOrigin(): string {
-    return `http://${LOOPBACK_HOST}:${this.options.uiPort}`;
+    return this.uiTarget.uiOrigin;
+  }
+
+  get frontendDistDir(): string | null {
+    return this.uiTarget.frontendDistDir;
   }
 
   isBackendReady(): boolean {
@@ -272,10 +352,10 @@ export class SidecarManager {
     return this.lastStartupError;
   }
 
-  getChildPids(): { pythonPid: number | null; nextPid: number | null } {
+  getChildPids(): { pythonPid: number | null; nextPid: null } {
     return {
       pythonPid: this.pythonProc?.pid ?? null,
-      nextPid: this.nextProc?.pid ?? null,
+      nextPid: null,
     };
   }
 
@@ -290,21 +370,6 @@ export class SidecarManager {
       LOCAL_SESSION_TOKEN: this.options.localSessionToken,
       PYTHONUTF8: "1",
       PYTHONIOENCODING: "utf-8",
-    });
-  }
-
-  buildNextStandaloneEnv(): NodeJS.ProcessEnv {
-    return buildSanitizedChildEnv(process.env, {
-      ELECTRON_RUN_AS_NODE: "1",
-      NODE_ENV: "production",
-      HOSTNAME: LOOPBACK_HOST,
-      PORT: String(this.options.uiPort),
-      RUNTIME_MODE: RUNTIME_MODE_LOCAL_RESEARCH,
-      BACKEND_URL: this.pythonOrigin,
-      INTERNAL_API_BASE_URL: this.pythonOrigin,
-      LOCAL_SESSION_TOKEN: this.options.localSessionToken,
-      QUANTPILOT_USER_DATA_DIR: this.options.userDataLayout.root,
-      NEXT_TELEMETRY_DISABLED: "1",
     });
   }
 
@@ -341,6 +406,21 @@ export class SidecarManager {
     });
   }
 
+  verifyFrontendAssetsReady(): void {
+    if (this.uiTarget.mode === "dev_server") {
+      this.uiReady = true;
+      return;
+    }
+    if (!this.uiTarget.frontendDistDir || !fs.existsSync(path.join(this.uiTarget.frontendDistDir, "index.html"))) {
+      const msg =
+        "MISSING_FRONTEND_DIST: unable to locate built Vite SPA assets (resources/frontend-dist/index.html or frontend/dist/index.html). " +
+        "Build the Vite frontend or set QP_DESKTOP_FRONTEND_URL for local dev HMR.";
+      this.lastStartupError = msg;
+      throw new Error(msg);
+    }
+    this.uiReady = true;
+  }
+
   async startPythonSidecar(): Promise<void> {
     const spec =
       this.options.pythonCommandOverride ??
@@ -350,6 +430,7 @@ export class SidecarManager {
         isPackaged: this.options.isPackaged,
         pythonPort: this.options.pythonPort,
         userDataDir: this.options.userDataLayout.root,
+        parentPid: process.pid,
       });
 
     const child = spawn(spec.command, spec.args, {
@@ -400,80 +481,10 @@ export class SidecarManager {
     throw new Error(msg);
   }
 
-  async startNextStandalone(): Promise<void> {
-    let command: string;
-    let args: string[];
-    let cwd: string;
-
-    if (this.options.nextCommandOverride) {
-      command = this.options.nextCommandOverride.command;
-      args = this.options.nextCommandOverride.args;
-      cwd = this.options.nextCommandOverride.cwd;
-    } else {
-      const resolved = resolveNextStandaloneServer({
-        appRoot: this.options.appRoot,
-        resourcesPath: this.options.resourcesPath,
-        isPackaged: this.options.isPackaged,
-      });
-      command = this.options.nodeExecutable || process.execPath;
-      args = [resolved.serverScript];
-      cwd = resolved.cwd;
-    }
-
-    const child = spawn(command, args, {
-      cwd,
-      env: this.buildNextStandaloneEnv(),
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: process.platform !== "win32",
-      windowsHide: true,
-    });
-    this.nextProc = child;
-    this.attachProcessLogging(child, "next-standalone");
-
-    let earlyExitDetail: string | null = null;
-    child.once("exit", (code, signal) => {
-      this.uiReady = false;
-      earlyExitDetail = `Next standalone UI server exited prematurely (code=${String(code)}, signal=${String(signal)})`;
-    });
-
-    const timeoutMs = this.options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
-    const pollMs = this.options.healthPollIntervalMs ?? DEFAULT_HEALTH_POLL_INTERVAL_MS;
-    const deadline = Date.now() + timeoutMs;
-
-    while (Date.now() < deadline) {
-      if (earlyExitDetail) {
-        this.lastStartupError = earlyExitDetail;
-        throw new Error(earlyExitDetail);
-      }
-      try {
-        const resp = await this.fetchWithTrackedAbort(
-          `${this.uiOrigin}/api/qp/session`,
-          { method: "GET", headers: { Origin: this.uiOrigin } },
-          2_000,
-        );
-        if (resp.status === 200) {
-          const body = (await resp.json().catch(() => ({}))) as { runtime_mode?: string };
-          if (body.runtime_mode === RUNTIME_MODE_LOCAL_RESEARCH) {
-            this.uiReady = true;
-            return;
-          }
-          this.lastStartupError = `Next standalone session returned unexpected runtime_mode: ${JSON.stringify(body)}`;
-        }
-      } catch (err) {
-        this.lastStartupError = err instanceof Error ? err.message : String(err);
-      }
-      await sleep(pollMs);
-    }
-
-    const msg = `NEXT_STANDALONE_TIMEOUT: local UI server did not become ready within ${timeoutMs}ms (${this.lastStartupError ?? "no response"})`;
-    this.lastStartupError = msg;
-    throw new Error(msg);
-  }
-
   async startAll(): Promise<void> {
     try {
+      this.verifyFrontendAssetsReady();
       await this.startPythonSidecar();
-      await this.startNextStandalone();
     } catch (err) {
       await this.stopAllChildren();
       throw err;
@@ -493,7 +504,7 @@ export class SidecarManager {
           {
             method: "GET",
             headers: {
-              "X-QuantPilot-Local-Token": this.options.localSessionToken,
+              [LOCAL_SESSION_TOKEN_HEADER]: this.options.localSessionToken,
               Origin: this.uiOrigin,
             },
           },
@@ -533,7 +544,7 @@ export class SidecarManager {
           {
             method: "POST",
             headers: {
-              "X-QuantPilot-Local-Token": this.options.localSessionToken,
+              [LOCAL_SESSION_TOKEN_HEADER]: this.options.localSessionToken,
               Origin: this.uiOrigin,
             },
           },
@@ -554,7 +565,7 @@ export class SidecarManager {
    */
   async fetchLocalDiagnostics(): Promise<Record<string, unknown>> {
     const headers = {
-      "X-QuantPilot-Local-Token": this.options.localSessionToken,
+      [LOCAL_SESSION_TOKEN_HEADER]: this.options.localSessionToken,
       Origin: this.uiOrigin,
     };
     for (const endpoint of ["/api/settings/diagnostics/export", "/api/settings/health"]) {
@@ -576,13 +587,15 @@ export class SidecarManager {
       source_endpoint: "unavailable",
       payload: {
         backend_ready: this.backendReady,
+        ui_mode: this.uiMode,
         last_startup_error: this.lastStartupError,
       },
     };
   }
 
   /**
-   * Idempotently stop Next standalone first, then Python sidecar, ensuring zero orphan processes.
+   * Idempotently stop the Python sidecar, ensuring zero orphan processes.
+   * `nextStopped` is always `true` under ADR-01 (zero Next.js subprocess spawned).
    */
   async stopAllChildren(graceTimeoutMs: number = DEFAULT_GRACE_SHUTDOWN_MS): Promise<StopChildrenReport> {
     if (this.stopPromise) {
@@ -591,8 +604,6 @@ export class SidecarManager {
 
     this.stopPromise = (async () => {
       this.abortPendingRequests();
-      const nextResult = await terminateChildProcess(this.nextProc, graceTimeoutMs);
-      this.nextProc = null;
       this.uiReady = false;
 
       const pyResult = await terminateChildProcess(this.pythonProc, graceTimeoutMs);
@@ -600,9 +611,9 @@ export class SidecarManager {
       this.backendReady = false;
 
       return {
-        nextStopped: nextResult.stopped,
+        nextStopped: true,
         pythonStopped: pyResult.stopped,
-        forcedKillCount: (nextResult.forcedKill ? 1 : 0) + (pyResult.forcedKill ? 1 : 0),
+        forcedKillCount: pyResult.forcedKill ? 1 : 0,
       };
     })();
 

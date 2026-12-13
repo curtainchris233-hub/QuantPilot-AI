@@ -28,8 +28,6 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional, Sequence, Set
 from urllib.parse import quote_plus
 
-import httpx
-
 from data_gateway.gateway import gateway
 from data_gateway.quality import QualityStatus
 from data_gateway.symbols import InvalidSymbolError, resolve_symbol_identity
@@ -529,6 +527,8 @@ def _fetch_yahoo_rss_news(yahoo_symbols: Sequence[str], known_symbols: Set[str])
     all_hk = all(str(s).upper().endswith(".HK") for s in yahoo_symbols)
     region_qs = "region=HK&lang=zh-Hant-HK" if all_hk else "region=US&lang=en-US"
     def_mkt = "hk_equity" if all_hk else "us_equity"
+    import httpx
+
     url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={quote_plus(joined)}&{region_qs}"
     resp = httpx.get(url, headers=_NEWS_HTTP_HEADERS, timeout=6.0, follow_redirects=True)
     if resp.status_code != 200:
@@ -560,6 +560,8 @@ def _fetch_cn_hk_rss_news(known_symbols: Set[str]) -> List[Dict[str, Any]]:
             "macro",
         ),
     ]
+    import httpx
+
     collected: List[Dict[str, Any]] = []
     errors: List[str] = []
     for feed_url, src_name, market_tag in feeds:

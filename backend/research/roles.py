@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional
 
+from scoring.financial_semantics import PE_STATUS_LABELS_ZH, classify_pe
+
 
 # ---------------------------------------------------------------------------
 # 六维研究角色（确定性）：基本面 / 估值 / 趋势 / 量价 / 事件 / 波动
@@ -33,17 +35,26 @@ def _band(
     thresholds: List[tuple[float, float]],
     *,
     higher_is_better: bool = True,
+    positive_only: bool = False,
+    min_value: Optional[float] = None,
 ) -> Optional[float]:
-    """按阈值给 0..1 分；value 缺失返回 None。
+    """按阈值给 0..1 分；value 缺失或不满足有效性下限时返回 None。
 
     - higher_is_better=True：阈值从高到低，返回第一个"value >= threshold"的分；
-    - higher_is_better=False：阈值从低到高，返回第一个"value <= threshold"的分（越低越好）。
+    - higher_is_better=False：阈值从低到高，返回第一个"value <= threshold"的分（越低越好）；
+    - positive_only=True：value <= 0 返回 None（防止亏损负 PE 被误判为低估值看多）。
     """
+    if value is None or isinstance(value, bool):
+        return None
     try:
         number = float(value)
     except (TypeError, ValueError):
         return None
     if not math.isfinite(number):
+        return None
+    if positive_only and number <= 0.0:
+        return None
+    if min_value is not None and number < min_value:
         return None
     if higher_is_better:
         for threshold, score in thresholds:
@@ -135,25 +146,55 @@ def derive_research_roles(
         )
     )
 
-    # 2) 估值与成长预期
-    pe = inv_inputs.get("pe_ttm", digestion.get("pe_ttm"))
-    peg = digestion.get("peg", inv_inputs.get("peg_ratio"))
+    # 2) 估值与成长预期（亏损/零利润/非正 PE 严禁按低估值看多评分！）
+    raw_pe = inv_inputs.get("pe_ttm", digestion.get("pe_ttm"))
+    pe_status, pe = classify_pe(
+        raw_pe,
+        net_income=(fundamentals or {}).get("net_income"),
+        asset_class=(fundamentals or {}).get("asset_class"),
+    )
+    raw_peg = digestion.get("peg", inv_inputs.get("peg_ratio"))
+    peg_band = _band(raw_peg, [(1.0, 1.0), (2.0, 0.5)], higher_is_better=False, positive_only=True)
     digestion_years = digestion.get("digestion_years")
     val_checks = {
-        "PE(TTM)": _band(pe, [(15.0, 1.0), (25.0, 0.25), (40.0, 0.0)], higher_is_better=False),
-        "PEG": _band(peg, [(1.0, 1.0), (2.0, 0.5)], higher_is_better=False),
-        "估值消化年限": _band(digestion_years, [(1.0, 1.0), (3.0, 0.5)], higher_is_better=False),
+        "PE(TTM)": _band(
+            pe,
+            [(15.0, 1.0), (25.0, 0.25), (40.0, 0.0)],
+            higher_is_better=False,
+            positive_only=True,
+        ),
+        "PEG": peg_band,
+        "估值消化年限": _band(
+            digestion_years,
+            [(1.0, 1.0), (3.0, 0.5)],
+            higher_is_better=False,
+            min_value=0.0,
+        ),
     }
     val_missing = [name for name, value in val_checks.items() if value is None]
     val_points = []
     if pe is not None:
         val_points.append(f"PE(TTM) {float(pe):.1f}x")
-    if peg is not None:
-        val_points.append(f"PEG {float(peg):.2f}")
+    elif raw_pe is not None:
+        val_points.append(f"PE(TTM) {PE_STATUS_LABELS_ZH.get(pe_status, '不适用')}")
+    if peg_band is not None and raw_peg is not None:
+        val_points.append(f"PEG {float(raw_peg):.2f}")
     if digestion.get("status"):
         val_points.append(f"估值消化状态 {digestion.get('status')}")
+    val_note = (
+        f"PE(TTM) {PE_STATUS_LABELS_ZH.get(pe_status, '不适用')}，已排除在低估值打分之外。"
+        if (raw_pe is not None and pe is None)
+        else None
+    )
     roles.append(
-        _role_entry("valuation", _avg(list(val_checks.values())), val_points, val_missing, ["E3"])
+        _role_entry(
+            "valuation",
+            _avg(list(val_checks.values())),
+            val_points,
+            val_missing,
+            ["E3"],
+            note_zh=val_note,
+        )
     )
 
     # 3) 趋势与价格结构

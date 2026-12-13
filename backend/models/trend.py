@@ -37,6 +37,7 @@ class TrendAlertEvent(Base):
     prev_state_label = Column(String(128), nullable=True)
     new_state_label = Column(String(128), nullable=False)
     fingerprint = Column(String(64), nullable=False)
+    dedupe_key = Column(String(192), nullable=True, unique=True, index=True)
     is_read = Column(Boolean, nullable=False, default=False, index=True)
     webhook_sent = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, nullable=False, default=_utc_now_naive, index=True)

@@ -87,14 +87,22 @@ def test_t4_w01_clean_desktop_cold_boot_cjk_userdata_security_boundary_and_clean
         "LOCAL_ADMIN_FORBIDDEN",
     )
 
-    bff_sess = v45_helpers.invoke_bff_route(
-        ["session"],
-        method="GET",
-        env={"RUNTIME_MODE": "local_research", "LOCAL_SESSION_TOKEN": tok, "INTERNAL_SERVICE_SECRET": None},
+    hdrs = v45_helpers.inspect_desktop_header_injection(
+        url="http://127.0.0.1:48123/api/settings/health",
+        local_token=tok,
+        backend_port=48123,
+        request_headers={"Origin": "app://quantpilot.local"},
     )
-    assert bff_sess["status"] == 200
-    assert bff_sess["json"]["role"] == "local_owner"
-    assert bff_sess["json"]["can_execute_live"] is False
+    assert hdrs["requestHeaders"].get("X-QuantPilot-Local-Token") == tok
+
+    sess_resp = c_auth.get("/api/settings/health", headers={"Origin": "app://quantpilot.local"})
+    assert sess_resp.status_code == 200, sess_resp.text
+    sess_auth = sess_resp.json().get("auth_context") or {}
+    sess_caps = sess_auth.get("capabilities") or {}
+    assert sess_auth.get("viewer_role") == "local_owner"
+    assert sess_auth.get("access_tier") == "LOCAL_RESEARCH"
+    assert sess_caps.get("can_execute_live") is False
+    assert sess_caps.get("can_submit_live_order") is False
 
     # Step 4: Research loop + reopen durability + zero install-dir writes
     assert c_auth.post("/api/workbench/watchlist/items", json={"symbol": "NVDA", "note": "冷启动验证"}).status_code == 200
@@ -138,11 +146,13 @@ def test_t4_w02_warm_cache_instant_chart_rapid_5_market_switch_and_10000_bar_win
     assert btc_q["canonical_symbol"] == "BTC-USDT" and btc_q["currency"] == "USDT"
     assert nvda_q["canonical_symbol"] == "NVDA" and nvda_q["currency"] == "USD"
 
-    # Step 3: Incremental 2,000-bar chart windowing + Glacier 4 modes + secondary window IPC
+    # Step 3: Lightweight Charts v5 zero-teardown updates & logical viewport windowing + secondary window IPC
     c_ast = v45_helpers.inspect_ts_closure(
-        "frontend", "src/components/CandlestickChart.tsx", exclude_type_only=True, skip_lib_api=True
+        "frontend", "src/components/QuantChartEngine.tsx", exclude_type_only=True, skip_lib_api=True
     )
-    assert "update" in c_ast["calls"] and 2000 in c_ast["numbers"]
+    assert "lightweight-charts" in c_ast["packages"]
+    assert "setData" in c_ast["calls"] and "applyOptions" in c_ast["calls"]
+    assert "setVisibleLogicalRange" in c_ast["calls"] and "subscribeVisibleLogicalRangeChange" in c_ast["calls"]
     preload = v45_helpers.inspect_desktop_preload()
     assert preload["shape"]["openSecondaryChartWindow"] == "function"
 
@@ -715,18 +725,38 @@ def test_t4_w13_openapi_contract_evolution_frontend_9_routes_390px_mobile_and_ci
     assert v45_helpers.run_repo_python_script("scripts/generate_ts_client.py", ["--openapi", str(oa_tmp), "--out", str(ts_tmp)]).returncode == 0
     assert v45_helpers.run_repo_python_script("scripts/check_openapi_sync.py").returncode == 0
 
+    # QuantPilot AI 2.0 (ADR-14/15): Vite 6 + React 19 `6+1` canonical workspaces + router + shell
     for page_rel in (
-        "src/app/page.tsx",
-        "src/app/predictions/page.tsx",
-        "src/app/trend/page.tsx",
-        "src/app/research/page.tsx",
-        "src/app/screener/page.tsx",
-        "src/app/strategy/page.tsx",
-        "src/app/signals/page.tsx",
-        "src/app/trading/page.tsx",
-        "src/app/settings/page.tsx",
+        "src/App.tsx",
+        "src/lib/router.tsx",
+        "src/components/AppShell.tsx",
+        "src/pages/TodayPage.tsx",
+        "src/pages/MarketPage.tsx",
+        "src/pages/ResearchPage.tsx",
+        "src/pages/StrategyPage.tsx",
+        "src/pages/PortfolioPage.tsx",
+        "src/pages/SettingsPage.tsx",
     ):
-        assert (v45_helpers.REPO_ROOT / "frontend" / page_rel).is_file(), f"Missing route {page_rel}"
+        assert (v45_helpers.REPO_ROOT / "frontend" / page_rel).is_file(), f"Missing 2.0 module {page_rel}"
+
+    router_cl = v45_helpers.inspect_ts_closure("frontend", "src/lib/router.tsx")
+    router_strings = set(router_cl["strings"])
+    for route_tok in (
+        "/",
+        "/market",
+        "/stock",
+        "/strategy",
+        "/opportunities",
+        "/portfolio",
+        "/settings",
+        "/screener",
+        "/signals",
+        "/trading",
+        "/trend",
+        "/research",
+        "/predictions",
+    ):
+        assert route_tok in router_strings, f"router.tsx missing canonical/redirect route {route_tok!r}"
 
     assert (v45_helpers.REPO_ROOT / "frontend" / "vitest.config.ts").is_file()
     assert (v45_helpers.REPO_ROOT / "frontend" / "playwright.config.ts").is_file()
@@ -754,8 +784,10 @@ def test_t4_w14_upgrade_migration_backup_restore_drill_and_honest_a01_a48_pilot_
         "scripts/generate_sbom.py", ["--out", str(tmp_path / "w14_sbom.json")]
     ).returncode == 0
 
-    bench_doc = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
-    acc_doc = v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    bench_archived = v45_helpers.REPO_ROOT / "docs" / "archive" / "V45_BASELINE_AND_BENCHMARKS.md"
+    acc_archived = v45_helpers.REPO_ROOT / "docs" / "archive" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    bench_doc = bench_archived if bench_archived.is_file() else (v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md")
+    acc_doc = acc_archived if acc_archived.is_file() else (v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md")
     assert bench_doc.is_file() and acc_doc.is_file()
     acc_txt = acc_doc.read_text(encoding="utf-8")
     for idx in range(1, 49):

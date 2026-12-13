@@ -57,9 +57,11 @@ from engine.builtin_portfolio_adapters import (
 from engine.portfolio_backtester import (
     _apply_dsl_param_overrides,
     _apply_portfolio_constraints,
+    _clamp_weights_pct_to_policy,
     _collect_v2_intents_by_date,
     _is_causal_rebalance_day,
     prepare_portfolio_data,
+    resolve_portfolio_constraint_spec,
     run_portfolio_backtest,
 )
 from quant_core.portfolio import NORMALIZATION_MODEL
@@ -171,14 +173,12 @@ def _deployment_risk_policy(
             "symbol_whitelist": [],
         }
     policy = _serialize_policy(row)
+    # Stop-loss is enforced by the deployment's daily ATR stop overlay rather than a
+    # per-order stop instruction, while global RiskPolicy upper limits
+    # (`max_position_pct`, `max_gross_exposure_pct`, drawdown, kill-switch) are
+    # preserved verbatim and never silently loosened (QuantPilot 2.0 Phase 0 V-07).
     policy["require_stop_loss"] = False
-    # Deployment virtual books are concentrated by construction (target weights can be
-    # 25–40%); the live-account 20% cap would reject every rebalance and break backtest/
-    # shadow parity. Use a deployment ceiling while still enforcing concentration:
-    # >40% single-name new exposure is rejected; cash-parking ETF is exempt up to 100%.
-    is_parking = bool(cash_parking_symbol and str(symbol or "").upper() == str(cash_parking_symbol).upper())
-    policy["max_position_pct"] = 100.0 if is_parking else max(float(policy.get("max_position_pct") or 20.0), 40.0)
-    policy["max_gross_exposure_pct"] = 100.0
+    _ = (symbol, cash_parking_symbol)
     return policy
 
 
@@ -2142,8 +2142,18 @@ def step_deployment(
             reason_by_sym: Dict[str, str] = {}
             risk_stop_syms: set[str] = set()
             parking_sym_cfg = overlay_cfg.cash_parking_symbol
-            eff_max_single_w = max(
-                0.05, min(1.0, float(runtime_max_single_weight))
+            active_risk_policy = _deployment_risk_policy(db)
+            policy_max_pos_pct = max(
+                1.0,
+                min(100.0, float(active_risk_policy.get("max_position_pct") or 20.0)),
+            )
+            policy_max_gross_pct = max(
+                1.0,
+                min(100.0, float(active_risk_policy.get("max_gross_exposure_pct") or 95.0)),
+            )
+            eff_max_single_w = min(
+                max(0.05, min(1.0, float(runtime_max_single_weight))),
+                policy_max_pos_pct / 100.0,
             )
 
             regime_scale, regime_note_zh = compute_regime_scale(
@@ -2224,6 +2234,37 @@ def step_deployment(
                     desired_weights_pct = cur_map
 
             if desired_weights_pct is not None:
+                dep_constraint_spec, _ = resolve_portfolio_constraint_spec(
+                    max_single_weight=eff_max_single_w,
+                    symbols=symbols,
+                    specs_by_symbol=specs,
+                    params=frozen_params,
+                    max_gross_exposure=min(
+                        policy_max_gross_pct / 100.0,
+                        float(frozen_params.get("max_gross_exposure") or 1.0)
+                        if isinstance(frozen_params, Mapping)
+                        else 1.0,
+                    ),
+                )
+                dep_current_weights = {
+                    s_h: (float(pr.market_value) / max(cur_eq, 1e-9))
+                    for s_h, pr in pos_rows.items()
+                    if pr.quantity > 1e-9
+                }
+                dep_prices = {
+                    s_p: float(bar_lookup[s_p][dk]["close"])
+                    for s_p in (set(desired_weights_pct.keys()) | set(dep_current_weights.keys()))
+                    if s_p in bar_lookup and dk in bar_lookup[s_p] and bar_lookup[s_p][dk]["close"] > 0
+                }
+                use_turnover_state = (
+                    dep_constraint_spec.max_turnover is not None
+                    or dep_constraint_spec.min_trade_threshold > 0.0
+                )
+                use_unit_rounding = (
+                    dep_constraint_spec.lot_size > 0.0
+                    or dep_constraint_spec.min_notional > 0.0
+                    or dep_constraint_spec.min_qty > 0.0
+                )
                 constrained = _apply_portfolio_constraints(
                     dk,
                     {
@@ -2231,6 +2272,10 @@ def step_deployment(
                         for symbol, weight in desired_weights_pct.items()
                     },
                     eff_max_single_w,
+                    portfolio_spec=dep_constraint_spec,
+                    equity=cur_eq if use_unit_rounding else None,
+                    prices=(dep_prices or None) if use_unit_rounding else None,
+                    current_weights=dep_current_weights if use_turnover_state else None,
                 )
                 desired_weights_pct = {
                     symbol: round(weight * 100.0, 2)
@@ -2255,6 +2300,11 @@ def step_deployment(
                 )
                 if park_sym and park_rsn:
                     reason_by_sym[park_sym] = park_rsn
+                desired_weights_pct = _clamp_weights_pct_to_policy(
+                    desired_weights_pct,
+                    max_position_pct=policy_max_pos_pct,
+                    max_gross_exposure_pct=policy_max_gross_pct,
+                )
 
             # Fixed stop-loss evidence is executable only where the runtime owns a position.
             if runtime_stop_loss_pct is not None and pos_rows:
@@ -2357,6 +2407,11 @@ def step_deployment(
                         )
                         if park_sym2 and park_rsn2:
                             reason_by_sym[park_sym2] = park_rsn2
+                    desired_weights_pct = _clamp_weights_pct_to_policy(
+                        desired_weights_pct,
+                        max_position_pct=policy_max_pos_pct,
+                        max_gross_exposure_pct=policy_max_gross_pct,
+                    )
 
             if desired_weights_pct is not None:
                 # Baseline current target weights per symbol (from virtual position or active signal)
@@ -2963,6 +3018,16 @@ def replay_deployment_parity(
             finally:
                 db_clean.close()
 
+    db_pol = database.SessionLocal()
+    try:
+        parity_risk_policy = _deployment_risk_policy(db_pol)
+    finally:
+        db_pol.close()
+    parity_max_pos_pct = float(parity_risk_policy.get("max_position_pct") or 20.0)
+    parity_max_gross_pct = float(parity_risk_policy.get("max_gross_exposure_pct") or 95.0)
+    parity_halve_dd_pct = float(parity_risk_policy.get("halve_drawdown_pct") or 5.0)
+    parity_max_dd_pct = float(parity_risk_policy.get("max_total_drawdown_pct") or 10.0)
+
     bt_res = run_portfolio_backtest(
         kind=ver_kind,
         source_code=ver_source,
@@ -2973,6 +3038,10 @@ def replay_deployment_parity(
         initial_capital=init_cap,
         realistic_costs=realistic_costs,
         risk_overlay=overlay_cfg.to_dict(),
+        policy_max_position_pct=parity_max_pos_pct,
+        policy_max_gross_exposure_pct=parity_max_gross_pct,
+        policy_halve_drawdown_pct=parity_halve_dd_pct,
+        policy_max_total_drawdown_pct=parity_max_dd_pct,
         start_date=win_start,
         end_date=win_end,
         warmup_bars=0,

@@ -57,11 +57,13 @@ def resolve_expected_local_token() -> str:
 
 
 def is_valid_loopback_origin(origin: Optional[str]) -> bool:
-    """Return True iff Origin is absent (None) or strictly http://127.0.0.1(:port) / http://localhost(:port)."""
+    """Return True iff Origin is absent (None), exact Electron app://quantpilot.local, or http://127.0.0.1(:port) / http://localhost(:port)."""
     if origin is None:
         return True
     if not isinstance(origin, str) or origin != origin.strip():
         return False
+    if origin == "app://quantpilot.local":
+        return True
     m = _LOOPBACK_ORIGIN_RE.match(origin)
     if not m:
         return False
@@ -155,6 +157,18 @@ LOCAL_PAPER_SCOPED_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
     }
 )
 
+# Manual / CSV research ledger routes allowed in `local_research` ONLY for `manual_imported`
+# accounts (strictly isolated from live brokers okx/binance/longbridge/ibkr and cloud admin).
+LOCAL_MANUAL_LEDGER_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/trading/accounts/manual"),
+        ("POST", "/api/trading/accounts/{account_id}/import-csv"),
+        ("GET", "/api/trading/accounts/{account_id}/reconcile"),
+        ("PATCH", "/api/trading/journal/notes/{order_id}"),
+        ("POST", "/api/trading/journal/notes"),
+    }
+)
+
 LOCAL_ADMIN_FORBIDDEN_ROUTES: FrozenSet[Tuple[str, str]] = frozenset(
     {
         # Broker accounts, vault mutations, live risk-policy & unlock-live
@@ -205,6 +219,31 @@ def is_local_paper_account(account: Any) -> bool:
     broker = str(getattr(account, "broker", "") or "").strip().lower()
     env = str(getattr(account, "environment", "") or "").strip().upper()
     return broker == "local_paper" and env == "PAPER"
+
+
+def is_manual_imported_account(account: Any) -> bool:
+    """Return True iff `account` is strictly a local manual/CSV imported ledger book."""
+    if account is None:
+        return False
+    broker = str(getattr(account, "broker", "") or "").strip().lower()
+    env = str(getattr(account, "environment", "") or "").strip().upper()
+    access_mode = str(getattr(account, "access_mode", "") or "").strip().upper()
+    return broker == "manual_imported" and env in ("MANUAL", "PAPER") and access_mode == "MANUAL_LEDGER"
+
+
+def is_local_research_book_account(account: Any) -> bool:
+    """Return True iff `account` is either local_paper or manual_imported (never an external/live broker)."""
+    return is_local_paper_account(account) or is_manual_imported_account(account)
+
+
+def enforce_manual_imported_account_scope(account: Any) -> None:
+    """Block manual/CSV ledger writes targeting non-`manual_imported` / LIVE / external broker accounts."""
+    if not is_manual_imported_account(account):
+        raise QuantPilotHttpError(
+            status_code=403,
+            code="LOCAL_ADMIN_FORBIDDEN",
+            detail="LOCAL_ADMIN_FORBIDDEN",
+        )
 
 
 def enforce_local_paper_account_scope(account: Any) -> None:

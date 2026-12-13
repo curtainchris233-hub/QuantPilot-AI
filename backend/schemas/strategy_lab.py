@@ -102,6 +102,21 @@ class FamilyArenaRunResponse(FlexibleSchema):
     leaderboard: List[Dict[str, Any]] = []
 
 
+class StrategyHorizonCompareResponse(FlexibleSchema):
+    symbol: Optional[str] = None
+    strategy_id: Optional[str] = None
+    interval: Optional[str] = None
+    horizons: List[Dict[str, Any]] = []
+    bars_evaluated: Optional[int] = None
+
+
+class StrategyTimeframeCompareResponse(FlexibleSchema):
+    symbol: Optional[str] = None
+    strategy_id: Optional[str] = None
+    timeframes: List[Dict[str, Any]] = []
+    honesty_statement_zh: Optional[str] = None
+
+
 class RdSandboxSpecResponse(FlexibleSchema):
     sandbox: Dict[str, Any] = {}
     frozen_thresholds: Dict[str, Any] = {}

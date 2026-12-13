@@ -1,36 +1,36 @@
-"""W2: the legacy edge engine's exported surface may only shrink (Q06 retirement ratchet).
+"""W2 / Phase 0 retirement lock: the legacy Cloudflare Edge JS quant engine is retired.
 
-Every exported function is a production code path that keeps the duplicate JS math alive,
-so adding one must fail CI rather than quietly re-expand the engine.
+QuantPilot AI 2.0 eliminates the duplicate JS quantitative engine
+(`frontend/cloudflare-quant-engine.mjs`) and edge worker
+(`frontend/cloudflare-edge-worker.mjs`), achieving zero exemptions in
+`scripts/indicator_singletons_baseline.json`. These assertions act as a
+permanent non-regression gate preventing re-introduction of duplicate edge math.
 """
 
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SURFACE = ROOT / "scripts" / "legacy_engine_surface.json"
 ENGINE = ROOT / "frontend" / "cloudflare-quant-engine.mjs"
+EDGE_WORKER = ROOT / "frontend" / "cloudflare-edge-worker.mjs"
+SINGLETON_BASELINE = ROOT / "scripts" / "indicator_singletons_baseline.json"
 
 
-def _exported() -> list[str]:
-    source = ENGINE.read_text(encoding="utf-8")
-    return sorted(re.findall(r"^export (?:async )?function ([A-Za-z0-9_]+)", source, flags=re.M))
+def test_legacy_edge_engine_is_retired():
+    assert not ENGINE.exists(), (
+        "旧 Cloudflare 边缘 JS 量化引擎已于 QuantPilot AI 2.0 Phase 0 退役，"
+        "严禁重新引入 frontend/cloudflare-quant-engine.mjs。"
+    )
+    assert not EDGE_WORKER.exists(), (
+        "旧 Cloudflare Edge Worker 已于 QuantPilot AI 2.0 Phase 0 退役，"
+        "严禁重新引入 frontend/cloudflare-edge-worker.mjs。"
+    )
 
 
-def test_legacy_engine_does_not_grow():
-    baseline = json.loads(SURFACE.read_text(encoding="utf-8"))
-    frozen = set(baseline["names"])
-    current = set(_exported())
-    added = sorted(current - frozen)
-    assert not added, "旧 JS 引擎新增了导出函数，等于扩大重复实现：" + ", ".join(added)
-
-
-def test_retirement_inventory_matches_the_real_file():
-    baseline = json.loads(SURFACE.read_text(encoding="utf-8"))
-    assert baseline["file"] == "frontend/cloudflare-quant-engine.mjs"
-    assert baseline["exported_functions"] == len(baseline["names"])
-    # 文件行数只作为规模指标记录，允许减少（清退）不允许显著增加。
-    assert len(ENGINE.read_text(encoding="utf-8").splitlines()) <= baseline["lines"] + 50
+def test_indicator_singletons_baseline_has_zero_exemptions():
+    baseline = json.loads(SINGLETON_BASELINE.read_text(encoding="utf-8"))
+    assert baseline == {}, (
+        f"指标唯一真源基线必须保持 0 豁免项，当前残留：{baseline}"
+    )

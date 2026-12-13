@@ -45,6 +45,11 @@ def _build_csv_bytes(bars: List[Dict[str, Any]]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def _resolve_v45_dossier(repo_root: Path, filename: str) -> Path:
+    archived = repo_root / "docs" / "archive" / filename
+    return archived if archived.is_file() else repo_root / "docs" / filename
+
+
 # ===========================================================================
 # Feature F01: Electron + Next Standalone + Bundled Python Prototype (5 tests)
 # ===========================================================================
@@ -77,48 +82,54 @@ def test_t1_f01_01_desktop_package_manifest_and_electron_builder_contract(v45_he
 
 @pytest.mark.tier1
 def test_t1_f01_02_next_standalone_config_and_static_asset_staging_contract(v45_helpers):
-    next_cfg = v45_helpers.REPO_ROOT / "frontend" / "next.config.mjs"
-    assert next_cfg.is_file()
-    proc = subprocess.run(
-        [
-            v45_helpers.NODE_BIN,
-            "--input-type=module",
-            "-e",
-            f"import cfg from {json.dumps(next_cfg.as_uri())}; console.log(JSON.stringify(cfg));",
-        ],
-        cwd=str(v45_helpers.REPO_ROOT),
-        capture_output=True,
-        text=True,
-        timeout=15.0,
-        check=False,
+    # QuantPilot AI 2.0 (ADR-01): Next.js standalone is physically retired; Vite 6 SPA static build
+    # is staged into desktop/resources/frontend-dist and served via privileged app://quantpilot.local.
+    assert not (v45_helpers.REPO_ROOT / "frontend" / "next.config.mjs").exists(), (
+        "Legacy frontend/next.config.mjs must stay physically retired in QuantPilot AI 2.0"
     )
-    assert proc.returncode == 0, proc.stderr
-    parsed_next = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert parsed_next.get("output") == "standalone"
+    vite_cfg = v45_helpers.REPO_ROOT / "frontend" / "vite.config.ts"
+    assert vite_cfg.is_file(), f"Missing Vite 6 SPA config: {vite_cfg}"
+    comp = v45_helpers.compile_ts_file(vite_cfg)
+    assert comp["diagnostics"] == [], f"vite.config.ts failed TypeScript diagnostics: {comp['diagnostics']}"
+    vite_src = vite_cfg.read_text(encoding="utf-8")
+    for req_tok in ('base: "./"', 'outDir: "dist"', "lightweight-charts", "@tanstack/react-query"):
+        assert req_tok in vite_src, f"frontend/vite.config.ts missing required 2.0 token {req_tok!r}"
 
     desktop_root = v45_helpers.REPO_ROOT / "desktop"
-    assert desktop_root.is_dir(), "Missing M5 desktop/ directory for Next standalone staging verification"
-    skip_dirs = {"node_modules", ".next", "dist", "out", "release", ".git", "__pycache__"}
-    desktop_text = "\n".join(
-        p.read_text(encoding="utf-8", errors="replace")
-        for p in sorted(desktop_root.rglob("*"))
-        if p.is_file()
-        and skip_dirs.isdisjoint(p.relative_to(desktop_root).parts)
-        and p.suffix in (".ts", ".js", ".mjs", ".cjs", ".json", ".yml")
-    )
-    assert "standalone" in desktop_text
-    assert "public" in desktop_text and "static" in desktop_text, (
-        "Desktop staging must copy both frontend/public and frontend/.next/static into standalone layout"
-    )
+    assert desktop_root.is_dir(), "Missing desktop/ directory for Vite frontend-dist staging verification"
+    desktop_pkg = (desktop_root / "package.json").read_text(encoding="utf-8")
+    builder_yml = (desktop_root / "build" / "electron-builder.yml").read_text(encoding="utf-8")
+    hygiene_src = (desktop_root / "scripts" / "verify_bundle_hygiene.mjs").read_text(encoding="utf-8")
+    sec_src = (desktop_root / "main" / "securityPolicy.ts").read_text(encoding="utf-8")
+
+    assert "frontend-dist" in desktop_pkg and "stage:frontend" in desktop_pkg
+    assert "resources/frontend-dist" in builder_yml and "frontend-dist" in builder_yml
+    assert "verifyFrontendDistLayout" in hygiene_src and "forbidden_next_server_entry" in hygiene_src
+    assert "PRIVILEGED_APP_SCHEME" in sec_src and "createAppProtocolHandler" in sec_src
+    assert "app://" in sec_src or "quantpilot.local" in sec_src
 
 
 @pytest.mark.tier1
 def test_t1_f01_03_electron_main_spawns_next_via_electron_run_as_node_loopback(v45_helpers):
+    # QuantPilot AI 2.0 (ADR-01): zero Node/Next.js subprocess (no ELECTRON_RUN_AS_NODE);
+    # Electron main serves Vite SPA via privileged app://quantpilot.local, injects X-QuantPilot-Local-Token
+    # via onBeforeSendHeaders, and supervises ONLY the Python research sidecar strictly on 127.0.0.1.
     main_src = v45_helpers.read_desktop_sources("main")
-    assert "ELECTRON_RUN_AS_NODE" in main_src, "Electron main must spawn Next standalone with ELECTRON_RUN_AS_NODE=1"
-    assert "127.0.0.1" in main_src, "Electron main must bind Next standalone and Python sidecar strictly to 127.0.0.1"
-    assert "server.js" in main_src
-    assert "BACKEND_URL" in main_src or "INTERNAL_API_BASE_URL" in main_src
+    assert "ELECTRON_RUN_AS_NODE" not in main_src, (
+        "QuantPilot AI 2.0 desktop/main must NOT spawn a legacy Next.js ELECTRON_RUN_AS_NODE subprocess"
+    )
+    assert "127.0.0.1" in main_src, "Electron main must bind Python sidecar strictly to 127.0.0.1"
+    for req_tok in (
+        "PRIVILEGED_APP_SCHEME",
+        "quantpilot.local",
+        "createAppProtocolHandler",
+        "attachLocalApiHeaderInjection",
+        "onBeforeSendHeaders",
+        "X-QuantPilot-Local-Token",
+        "LOCAL_SESSION_TOKEN",
+        "quantpilot-local-api",
+    ):
+        assert req_tok in main_src, f"desktop/main missing required 2.0 security/sidecar token {req_tok!r}"
 
 
 @pytest.mark.tier1
@@ -140,7 +151,7 @@ def test_t1_f01_04_pyinstaller_onedir_sidecar_spec_and_scientific_wheels(v45_hel
     builder_src = (v45_helpers.REPO_ROOT / "scripts" / "build_python_sidecar.py").read_text(encoding="utf-8")
     reqs_src = (v45_helpers.REPO_ROOT / "backend" / "requirements.txt").read_text(encoding="utf-8")
     combined_packaging = f"{spec_src}\n{builder_src}\n{reqs_src}".lower()
-    for pkg_name in ("fastapi", "uvicorn", "numpy", "pandas", "pyarrow", "duckdb"):
+    for pkg_name in ("fastapi", "uvicorn", "numpy", "pandas", "pyarrow", "polars"):
         assert pkg_name in combined_packaging, f"Sidecar spec/builder/requirements missing required package {pkg_name}"
 
 
@@ -560,24 +571,48 @@ def test_t1_f05_01_runtime_mode_hyphen_normalization_and_scheduler_disabled(tmp_
 def test_t1_f05_02_session_endpoint_reports_local_owner_and_live_execution_disabled(
     local_research_client, domain_workspace, v45_helpers
 ):
-    bff = v45_helpers.invoke_bff_route(
-        ["session"],
-        method="GET",
-        env={
-            "RUNTIME_MODE": "local_research",
-            "LOCAL_SESSION_TOKEN": domain_workspace.local_token,
-            "INTERNAL_SERVICE_SECRET": None,
-        },
+    # Verify Electron main securityPolicy.ts transparently injects X-QuantPilot-Local-Token
+    # for app://quantpilot.local and strips/withholds it for untrusted origins.
+    trusted_hdrs = v45_helpers.inspect_desktop_header_injection(
+        url="http://127.0.0.1:48123/api/settings/health",
+        local_token=domain_workspace.local_token,
+        backend_port=48123,
+        request_headers={"Origin": "app://quantpilot.local", "x-quantpilot-local-token": "stale_spoof"},
+        referrer="app://quantpilot.local/",
     )
-    assert bff["status"] == 200, bff
-    sess = bff["json"]
-    assert sess.get("authenticated") is True
-    assert sess.get("role") == "local_owner"
-    assert sess.get("access_tier") == "LOCAL_RESEARCH"
-    assert sess.get("runtime_mode") == "local_research"
-    assert sess.get("can_mutate") is True
-    assert sess.get("can_mutate_local_research") is True
-    assert sess.get("can_execute_live") is False
+    assert trusted_hdrs["appProtocolOrigin"] == "app://quantpilot.local"
+    assert trusted_hdrs["requestHeaders"].get("X-QuantPilot-Local-Token") == domain_workspace.local_token
+    assert "x-quantpilot-local-token" not in trusted_hdrs["requestHeaders"]
+
+    untrusted_hdrs = v45_helpers.inspect_desktop_header_injection(
+        url="http://127.0.0.1:48123/api/settings/health",
+        local_token=domain_workspace.local_token,
+        backend_port=48123,
+        request_headers={"Origin": "https://evil.example", "X-QuantPilot-Local-Token": "spoofed"},
+        referrer="https://evil.example/",
+    )
+    assert "x-quantpilot-local-token" not in untrusted_hdrs["lowerHeaders"]
+
+    # Verify live FastAPI local_research auth context & live-execution permanent lock via app:// origin
+    resp = local_research_client.get("/api/settings/health", headers={"Origin": "app://quantpilot.local"})
+    assert resp.status_code == 200, resp.text
+    auth_ctx = resp.json().get("auth_context") or {}
+    caps = auth_ctx.get("capabilities") or {}
+    assert auth_ctx.get("viewer_role") == "local_owner"
+    assert auth_ctx.get("access_tier") == "LOCAL_RESEARCH"
+    assert auth_ctx.get("runtime_mode") == "local_research"
+    assert caps.get("authenticated") is True
+    assert caps.get("can_manage_paper_account") is True
+    assert caps.get("can_manage_cloud") is False
+    assert caps.get("can_execute_live") is False
+    assert caps.get("can_submit_live_order") is False
+    assert caps.get("live_restriction_reason") == "LOCAL_RESEARCH_LIVE_ISOLATED"
+
+    books = local_research_client.get("/api/v2/portfolio/books", headers={"Origin": "app://quantpilot.local"})
+    assert books.status_code == 200, books.text
+    books_body = books.json()
+    assert books_body.get("live_execution_locked_off") is True
+    assert books_body.get("cross_book_aggregation_forbidden") is True
 
 
 @pytest.mark.tier1
@@ -718,10 +753,20 @@ def test_t1_f06_05_reachability_probe_schema_and_frontend_reachable_status_align
     assert isinstance(body.get("capabilities"), dict)
     assert isinstance(body.get("server_time_utc"), str)
 
-    closure = v45_helpers.inspect_ts_closure("frontend", "src/app/settings/page.tsx")
-    assert "REACHABLE" in closure["strings"], (
-        "frontend/src/app/settings/page.tsx must recognize status === 'REACHABLE' as healthy"
+    openapi_ts = (v45_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "generated" / "openapi.ts").read_text(
+        encoding="utf-8"
     )
+    assert "/api/settings/reachability" in openapi_ts and "ReachabilityProbeResponse" in openapi_ts
+
+    closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx")
+    settings_tokens = set(closure["strings"]) | set(closure["identifiers"]) | set(closure["calls"])
+    assert "/api/v2/data-manager/overview" in closure["strings"], (
+        "frontend/src/pages/SettingsPage.tsx must wire /api/v2/data-manager/overview provider status"
+    )
+    assert "BACKEND_UNREACHABLE" in closure["strings"] and "NETWORK_UNREACHABLE" in closure["strings"], (
+        "SettingsPage closure (via apiV2.ts) must surface explicit unreachable/offline diagnostics"
+    )
+    assert "classifyTier0ProviderStatus" in settings_tokens
 
 
 # ===========================================================================
@@ -733,10 +778,18 @@ def test_t1_f07_01_tanstack_query_client_and_composite_cache_key_builder(v45_hel
     deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
     assert "@tanstack/react-query" in deps, "frontend/package.json must declare @tanstack/react-query"
 
-    qc_closure = v45_helpers.inspect_ts_closure("frontend", "src/lib/queryClient.ts")
-    ident_and_props = set(qc_closure["identifiers"]) | set(qc_closure["properties"]) | set(qc_closure["strings"])
-    for key_part in ("QueryClient", "interval", "adjustment"):
-        assert any(key_part in tok for tok in ident_and_props), f"queryClient.ts missing {key_part} in composite keys"
+    app_closure = v45_helpers.inspect_ts_closure("frontend", "src/App.tsx")
+    assert "@tanstack/react-query" in app_closure["packages"]
+    assert "QueryClient" in app_closure["identifiers"]
+    assert "QueryClientProvider" in app_closure["identifiers"]
+
+    res_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx")
+    assert "useQuery" in res_closure["calls"]
+    assert "queryKey" in res_closure["properties"]
+    assert "v2-research" in res_closure["strings"]
+    res_idents = set(res_closure["identifiers"]) | set(res_closure["properties"])
+    for key_part in ("symbol", "primaryTf", "activeReplayCutoff"):
+        assert key_part in res_idents, f"ResearchPage.tsx composite queryKey missing {key_part}"
 
 
 @pytest.mark.tier1
@@ -784,9 +837,12 @@ def test_t1_f07_03_cross_market_five_symbol_switch_preserves_canonical_identity(
 
 @pytest.mark.tier1
 def test_t1_f07_04_frontend_api_client_threads_abort_signal_across_read_queries(v45_helpers):
-    api_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
-    assert "AbortSignal" in api_src, "frontend/src/lib/api.ts must thread AbortSignal across read queries"
-    assert "signal" in api_src
+    api_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "apiV2.ts").read_text(encoding="utf-8")
+    assert "AbortSignal" in api_src, "frontend/src/lib/apiV2.ts must thread AbortSignal across read queries"
+    assert "signal: options?.signal" in api_src
+    assert api_src.count("signal?: AbortSignal") >= 10, (
+        "frontend/src/lib/apiV2.ts must accept signal?: AbortSignal across all read query helpers"
+    )
 
 
 @pytest.mark.tier1
@@ -1010,10 +1066,13 @@ def test_t1_f09_05_gitignore_agents_version_sync_and_v38_baseline_dossier(v45_he
     )
     assert chk.returncode == 0, ".gitignore must ignore .agents/ directory"
 
+    canonical_version = (v45_helpers.REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
     env_ex = (v45_helpers.REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "4.5" in env_ex, ".env.example must declare v4.5 version metadata"
+    assert f"APP_VERSION={canonical_version}" in env_ex, (
+        f".env.example must declare canonical APP_VERSION={canonical_version} matching VERSION"
+    )
 
-    dossier = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
+    dossier = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_BASELINE_AND_BENCHMARKS.md")
     assert dossier.is_file(), f"Missing M1 baseline & v3.8 verification dossier: {dossier}"
     text = dossier.read_text(encoding="utf-8")
     assert "efb445d" in text
@@ -1353,12 +1412,15 @@ def test_t1_f12_05_synchronous_backtest_run_remains_backward_compatible_alongsid
     data = bt.json()
     assert "metrics" in data and "equity_curve" in data and "trades" in data
 
-    nav_closure = v45_helpers.inspect_ts_closure("frontend", "src/components/Navbar.tsx")
-    strat_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/strategy/page.tsx")
-    combined_strings = set(nav_closure["strings"]) | set(strat_closure["strings"])
-    assert any("/api/jobs" in s or "jobs" in s for s in combined_strings), (
-        "Frontend Navbar/Strategy closures must wire async /api/jobs drawer & progress controls"
+    shell_closure = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
+    strat_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/StrategyPage.tsx")
+    combined_strings = set(shell_closure["strings"]) | set(strat_closure["strings"])
+    assert any("/api/v2/jobs" in s or "/api/jobs" in s for s in combined_strings), (
+        "Frontend AppShell/Strategy closures must wire async /api/v2/jobs drawer & progress controls"
     )
+    assert "TaskAndDataSheet" in shell_closure["identifiers"]
+    assert "cancelJob" in shell_closure["identifiers"]
+    assert "/api/v2/strategies/backtest" in strat_closure["strings"]
 
 
 # ===========================================================================
@@ -1396,7 +1458,7 @@ def test_t1_f13_01_bench_baseline_cli_quick_mode_emits_six_workloads_and_percent
 
 @pytest.mark.tier1
 def test_t1_f13_02_baseline_benchmark_dossier_records_real_metrics_and_hardware_scope(v45_helpers):
-    doc = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
+    doc = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_BASELINE_AND_BENCHMARKS.md")
     assert doc.is_file(), f"Missing baseline benchmark dossier: {doc}"
     text = doc.read_text(encoding="utf-8")
     for tok in ("p50", "p95", "rss"):
@@ -1472,7 +1534,7 @@ def test_t1_f13_04_walk_forward_and_param_heatmap_trade_by_trade_parity(local_re
 
 @pytest.mark.tier1
 def test_t1_f13_05_hotspot_adoption_evidence_gate_documented_and_enforced(v45_helpers):
-    doc = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
+    doc = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_BASELINE_AND_BENCHMARKS.md")
     assert doc.is_file(), f"Missing hotspot benchmark decision dossier: {doc}"
     text = doc.read_text(encoding="utf-8")
     assert "Polars" in text or "polars" in text
@@ -1484,13 +1546,27 @@ def test_t1_f13_05_hotspot_adoption_evidence_gate_documented_and_enforced(v45_he
 # ===========================================================================
 @pytest.mark.tier1
 def test_t1_f14_01_glacier_shell_preserves_single_9_item_sidebar_and_4_theme_clarity_modes(v45_helpers):
-    nav = v45_helpers.inspect_ts_closure("frontend", "src/components/Navbar.tsx")
-    expected_routes = {"/", "/predictions", "/trend", "/research", "/screener", "/strategy", "/signals", "/trading", "/settings"}
-    assert expected_routes.issubset(set(nav["strings"])), (
-        f"Missing primary routes in Navbar.tsx: {expected_routes - set(nav['strings'])}"
+    # QuantPilot AI 2.0 (ADR-14/15): Apple Design + emil-design-eng `6+1` canonical shell
+    # with lossless 1.x redirects, light/dark themes, US/CN polarity, and standard/compact densities.
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
+    shell_strings = set(shell["strings"])
+    canonical_routes = {"/", "/market", "/stock", "/strategy", "/opportunities", "/portfolio", "/settings"}
+    assert canonical_routes.issubset(shell_strings), (
+        f"Missing 2.0 6+1 canonical routes in AppShell/router closure: {canonical_routes - shell_strings}"
     )
-    for mode_tok in ("light", "dark", "glass", "crisp"):
-        assert mode_tok in nav["strings"], f"Missing Glacier theme/clarity token {mode_tok}"
+    legacy_redirects = {"/screener", "/signals", "/trading", "/trend", "/research", "/predictions"}
+    assert legacy_redirects.issubset(shell_strings), (
+        f"Missing lossless 1.x redirect mappings in router.tsx: {legacy_redirects - shell_strings}"
+    )
+    workspaces = {"today", "research", "strategy", "market", "portfolio", "settings"}
+    assert workspaces.issubset(shell_strings), (
+        f"Missing 2.0 workspace IDs in AppShell closure: {workspaces - shell_strings}"
+    )
+    for mode_tok in ("light", "dark", "us", "cn", "standard", "compact"):
+        assert mode_tok in shell_strings, f"Missing 2.0 theme/polarity/density token {mode_tok!r}"
+
+    globals_css = (v45_helpers.REPO_ROOT / "frontend" / "src" / "styles" / "globals.css").read_text(encoding="utf-8")
+    assert "--glacier-" not in globals_css, "Retired --glacier-* CSS tokens must never regress into globals.css"
 
 
 @pytest.mark.tier1
@@ -1500,36 +1576,54 @@ def test_t1_f14_02_top_runtime_mode_banner_and_updated_at_provenance_contract(
     pulse = cloud_public_client.get("/api/workbench/pulse")
     assert pulse.status_code == 200, pulse.text
 
-    nav = v45_helpers.inspect_ts_closure("frontend", "src/components/Navbar.tsx")
-    joined = "\n".join(nav["strings"])
-    has_mode_labels = (
-        ("本地研究" in joined and "云端" in joined and "离线" in joined)
-        or ("Local Research" in joined and "Cloud" in joined and "Offline" in joined)
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
+    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx")
+    joined = "\n".join(shell["strings"]) + "\n" + "\n".join(today["strings"])
+    assert "本机离线就绪" in joined and "离线研究模式" in joined, (
+        "AppShell closure must render local-ready / offline research mode status indicator"
     )
-    assert has_mode_labels, "Navbar closure must render Local Research / Cloud Connected / Offline Snapshot banner"
+    provenance_tokens = (
+        set(shell["identifiers"])
+        | set(shell["properties"])
+        | set(today["identifiers"])
+        | set(today["properties"])
+    )
+    assert {"as_of_date", "as_of_utc", "cachedAtUtc"}.issubset(provenance_tokens), (
+        "AppShell/TodayPage closures must surface as_of_date / as_of_utc / cachedAtUtc provenance"
+    )
 
 
 @pytest.mark.tier1
 def test_t1_f14_03_skippable_three_step_zero_account_onboarding_contract(v45_helpers):
-    home = v45_helpers.inspect_ts_closure("frontend", "src/app/page.tsx")
-    joined = "\n".join(home["strings"]) + "\n" + "\n".join(home["identifiers"])
-    assert "onboarding" in joined.lower() or "新手引导" in joined or "跳过" in joined, (
-        "Home page closure must wire skippable 3-step zero-account onboarding guide"
-    )
+    # QuantPilot AI 2.0 opens directly into a zero-account local workbench with instant presets,
+    # Spotlight command palette, discoverable shortcuts guide, and direct research CTAs (zero login wall).
+    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx")
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
+    all_idents = set(today["identifiers"]) | set(shell["identifiers"])
+    all_strings = "\n".join(today["strings"]) + "\n" + "\n".join(shell["strings"])
+    assert "BUILTIN_WORKSPACE_PRESETS" in all_idents
+    assert "CommandPalette" in all_idents and "ShortcutsModal" in all_idents
+    assert "键盘快捷键速查" in all_strings
+    assert "进入 NVDA 研究 →" in all_strings or "浏览市场发现 →" in all_strings
 
 
 @pytest.mark.tier1
 def test_t1_f14_04_tanstack_react_virtual_wired_for_large_tables(v45_helpers):
     pkg = json.loads((v45_helpers.REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
     deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
-    assert "@tanstack/react-virtual" in deps, "frontend/package.json must declare @tanstack/react-virtual"
+    assert "@tanstack/react-query" in deps, "frontend/package.json must declare @tanstack/react-query"
+    assert "lightweight-charts" in deps, "frontend/package.json must declare lightweight-charts v5"
 
-    scr = v45_helpers.inspect_ts_closure("frontend", "src/app/screener/page.tsx")
-    strat = v45_helpers.inspect_ts_closure("frontend", "src/app/strategy/page.tsx")
-    trd = v45_helpers.inspect_ts_closure("frontend", "src/app/trading/page.tsx")
-    all_pkgs = set(scr["packages"]) | set(strat["packages"]) | set(trd["packages"])
-    all_calls = set(scr["calls"]) | set(strat["calls"]) | set(trd["calls"])
-    assert "@tanstack/react-virtual" in all_pkgs and "useVirtualizer" in all_calls
+    mkt = v45_helpers.inspect_ts_closure("frontend", "src/pages/MarketPage.tsx")
+    strat = v45_helpers.inspect_ts_closure("frontend", "src/pages/StrategyPage.tsx")
+    port = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx")
+    for name, cl in (("MarketPage", mkt), ("StrategyPage", strat), ("PortfolioPage", port)):
+        assert "@tanstack/react-query" in cl["packages"], f"{name} must wire @tanstack/react-query"
+        assert "useQuery" in cl["calls"] and "useMemo" in cl["calls"], (
+            f"{name} must memoize filtered/sorted tabular datasets over TanStack Query"
+        )
+    assert "sortDiscoveryInstruments" in mkt["identifiers"]
+    assert "clean-table" in mkt["strings"] and "clean-table" in port["strings"]
 
 
 @pytest.mark.tier1
@@ -1550,16 +1644,28 @@ def test_t1_f14_05_desktop_window_state_persistence_and_secondary_chart_window_i
 def test_t1_f15_01_candlestick_and_chanlun_charts_use_incremental_series_update_and_2000_window(
     v45_helpers,
 ):
+    # QuantPilot AI 2.0 (ADR-14): unified Lightweight Charts v5 engine in QuantChartEngine.tsx + EquityCurveChart.tsx
+    # performs zero-teardown in-place setData()/applyOptions(), bounded logical viewport windowing,
+    # causal replay cutoff slicing, and single-source Wilder indicators from @/lib/indicators.
     c1 = v45_helpers.inspect_ts_closure(
-        "frontend", "src/components/CandlestickChart.tsx", exclude_type_only=True, skip_lib_api=True
+        "frontend", "src/components/QuantChartEngine.tsx", exclude_type_only=True, skip_lib_api=True
     )
     c2 = v45_helpers.inspect_ts_closure(
-        "frontend", "src/components/ChanlunChart.tsx", exclude_type_only=True, skip_lib_api=True
+        "frontend", "src/components/EquityCurveChart.tsx", exclude_type_only=True, skip_lib_api=True
     )
-    assert "update" in c1["calls"], "CandlestickChart.tsx must use incremental series.update()"
-    assert "update" in c2["calls"], "ChanlunChart.tsx must use incremental series.update()"
-    nums = set(c1["numbers"]) | set(c2["numbers"])
-    assert 2000 in nums, f"Chart components must enforce 2,000-bar active viewport window, got numbers={sorted(nums)[:20]}"
+    assert "lightweight-charts" in c1["packages"] and "lightweight-charts" in c2["packages"]
+    for req_call in (
+        "createChart",
+        "addSeries",
+        "setData",
+        "applyOptions",
+        "setVisibleLogicalRange",
+        "subscribeVisibleLogicalRangeChange",
+        "subscribeCrosshairMove",
+    ):
+        assert req_call in c1["calls"], f"QuantChartEngine.tsx missing LWC v5 call {req_call!r}"
+    for req_ident in ("CandlestickSeries", "HistogramSeries", "LineSeries", "emaSeries", "smaSeries", "rsiSeries", "atrSeries", "sliceBarsAtReplayCutoff"):
+        assert req_ident in c1["identifiers"], f"QuantChartEngine.tsx missing identifier {req_ident!r}"
 
 
 @pytest.mark.tier1
@@ -1570,11 +1676,13 @@ def test_t1_f15_02_linked_1d_4h_1h_multi_timeframe_resonance_and_completed_bar_a
         r = local_research_client.get(f"/api/trend/analyze/NVDA?interval={iv}")
         assert r.status_code == 200, f"Trend analyze failed for {iv}: {r.text}"
 
-    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/stock/[symbol]/page.tsx")
-    assert "4h" in trend_closure["strings"] or "240m" in trend_closure["strings"], (
-        "stock/[symbol]/page.tsx must expose 4h timeframe alongside 1d and 1h/60m"
+    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx")
+    assert {"1d", "4h", "1h", "15m"}.issubset(set(research_closure["strings"])), (
+        "ResearchPage.tsx must expose 1d/4h/1h/15m multi-timeframe controls"
     )
-    assert "subscribeCrosshairMove" in trend_closure["calls"] or "crosshair" in "\n".join(trend_closure["identifiers"]).lower()
+    assert "subscribeCrosshairMove" in research_closure["calls"]
+    assert "findNearestBarByTime" in research_closure["identifiers"]
+    assert "syncCrosshair" in research_closure["identifiers"]
 
 
 @pytest.mark.tier1
@@ -1636,23 +1744,24 @@ def test_t1_f15_04_directional_stop_sign_percentage_base_and_sr_orderflow_proven
 def test_t1_f15_05_replay_mode_activates_banner_and_locks_live_order_actions(
     cloud_admin_client, v45_helpers
 ):
-    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/stock/[symbol]/page.tsx", skip_lib_api=True)
-    submit_files = []
-    guarded = False
-    for rel_f in trend_closure["files"]:
-        src = (v45_helpers.REPO_ROOT / rel_f).read_text(encoding="utf-8", errors="replace")
-        pos = src.find("submitOrderIntent(")
-        if pos != -1:
-            submit_files.append(rel_f)
-            prefix = src[max(0, pos - 750) : pos]
-            if any(
-                tok in prefix
-                for tok in ("isReplayActive", "is_replay", "replayLocked", "replay_locked", "replayMode", "cutoffIndex")
-            ):
-                guarded = True
-    assert submit_files, "stock/[symbol]/page.tsx closure must wire order-intent submission handler"
-    assert guarded, (
-        f"Order-intent handler in stock/[symbol]/page.tsx closure ({submit_files}) must block submission during Replay mode"
+    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx", skip_lib_api=True)
+    shell_closure = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", skip_lib_api=True)
+    assert "replayDock" in research_closure["strings"] and "防前视回放" in shell_closure["strings"], (
+        "Replay mode must activate docked replay bar and topbar banner"
+    )
+
+    research_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "ResearchPage.tsx").read_text(
+        encoding="utf-8"
+    )
+    assert "disabled={replay.replayActive || Boolean(research?.paper_order_locked)}" in research_src, (
+        "ResearchPage.tsx must disable simulated order button while Replay mode is active"
+    )
+    assert "if (replay.replayActive || research?.paper_order_locked) return;" in research_src, (
+        "ResearchPage.tsx order action handler must hard-guard against execution during Replay mode"
+    )
+    assert "回放模式下锁定模拟下单" in research_src and "实盘永久锁闭" in research_src
+    assert "replay.replayActive || research?.ai_research?.fail_closed" in research_src, (
+        "ResearchPage.tsx must Fail-Close AI research panel during Replay mode"
     )
 
 
@@ -1815,9 +1924,21 @@ def test_t1_f16_05_scorecard_bidirectional_replay_cutoff_utc_chart_deeplink(
     rec = frz.json().get("judgment") or frz.json().get("entry") or frz.json()
     assert rec.get("replay_cutoff_utc")
 
-    trend_closure = v45_helpers.inspect_ts_closure("frontend", "src/app/stock/[symbol]/page.tsx")
-    joined = "\n".join(trend_closure["strings"])
-    assert "scorecard" in joined.lower(), "stock/[symbol]/page.tsx closure must wire /api/trend/scorecard UI & chart jump"
+    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx")
+    portfolio_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx")
+    res_tokens = set(research_closure["strings"]) | set(research_closure["identifiers"]) | set(research_closure["properties"])
+    port_tokens = set(portfolio_closure["strings"]) | set(portfolio_closure["identifiers"]) | set(portfolio_closure["properties"])
+    assert "replay_cutoff_utc" in res_tokens and "parseReplayQueryParam" in res_tokens, (
+        "ResearchPage.tsx closure must parse replay_cutoff_utc deep-links into anti-lookahead Replay mode"
+    )
+    assert "handleFreezeJudgment" in res_tokens and "frozen_judgment_hash" in res_tokens
+    assert "双轨记分卡与冻结判断" in port_tokens and "frozen_judgment_hash" in port_tokens
+    assert {"v2_multi_h", "v1_legacy_12bar", "replay_jump_url"}.issubset(port_tokens), (
+        "PortfolioPage.tsx must wire 2.0 dual-track scorecard (v2_multi_h / v1_legacy_12bar) and replay_jump_url deeplink"
+    )
+    assert "openSymbol" in portfolio_closure["calls"] and "navigate" in portfolio_closure["calls"], (
+        "PortfolioPage.tsx dual-track scorecard & journal must link back into /stock/:symbol research chart and replay cutoff"
+    )
 
 
 # ===========================================================================
@@ -2264,13 +2385,51 @@ def test_t1_f20_04_worker_cli_daily_report_and_monitor_modes_persist_durable_job
 
 @pytest.mark.tier1
 def test_t1_f20_05_quant_worker_workflow_declares_honest_shared_db_and_secret_guards(v45_helpers):
-    wf, triggers, raw = v45_helpers.load_workflow_yaml(".github/workflows/quant_worker.yml")
-    assert "schedule" in triggers
-    assert "HAS_SHARED_DB" in raw
-    assert "--no-alerts" in raw
-    assert "GITHUB_STEP_SUMMARY" in raw, (
-        "M4 quant_worker.yml must report honest secret/shared-DB delivery status to GITHUB_STEP_SUMMARY"
+    # QuantPilot AI 2.0 permanently retired 1.x cloud GitHub cron workflows in favor of the
+    # local isolated sidecar job worker (`--job-worker`) and optional 2c/2.5GB systemd VPS templates.
+    workflows_dir = v45_helpers.REPO_ROOT / ".github" / "workflows"
+    assert not (workflows_dir / "quant_worker.yml").exists(), (
+        "Retired 1.x cloud workflow `.github/workflows/quant_worker.yml` must remain physically absent in 2.0"
     )
+    assert not (workflows_dir / "cron-daily-pipeline.yml").exists(), (
+        "Retired 1.x cloud workflow `.github/workflows/cron-daily-pipeline.yml` must remain physically absent in 2.0"
+    )
+    assert sorted(p.name for p in workflows_dir.glob("*.yml")) == ["ci.yml", "desktop_packaging.yml"]
+
+    _wf, _triggers, ci_raw = v45_helpers.load_workflow_yaml(".github/workflows/ci.yml")
+    assert "python scripts/security_scan.py" in ci_raw
+    assert "python scripts/check_noqa_budget.py" in ci_raw
+    assert "python scripts/check_openapi_sync.py" in ci_raw
+    assert "sqlite:///${{ runner.temp }}/qp_independent_verify.db" in ci_raw
+
+    sidecar_src = (v45_helpers.REPO_ROOT / "desktop" / "scripts" / "sidecar_entrypoint.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"--job-worker"' in sidecar_src
+    assert 'ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})' in sidecar_src
+    assert 'os.environ["RUNTIME_MODE"] = "local_research"' in sidecar_src
+    assert 'os.environ["ENABLE_SCHEDULER"] = "false"' in sidecar_src
+    assert "os.nice(10)" in sidecar_src
+
+    runner_src = (v45_helpers.REPO_ROOT / "backend" / "jobs" / "runner.py").read_text(encoding="utf-8")
+    assert "class LocalJobManager" in runner_src
+    assert "_PATH_REDACT_RE" in runner_src
+
+    vps_worker = (v45_helpers.REPO_ROOT / "deploy" / "vps" / "quantpilot-vps-worker.service").read_text(
+        encoding="utf-8"
+    )
+    vps_api = (v45_helpers.REPO_ROOT / "deploy" / "vps" / "quantpilot-vps-api.service").read_text(
+        encoding="utf-8"
+    )
+    vps_readme = (v45_helpers.REPO_ROOT / "deploy" / "vps" / "README.md").read_text(encoding="utf-8")
+    assert 'Environment="RUNTIME_MODE=vps_worker"' in vps_worker
+    assert 'Environment="TRADING_LIVE_ENABLED=false"' in vps_worker
+    assert 'Environment="ENABLE_SCHEDULER=false"' in vps_worker
+    assert "--job-worker" in vps_worker
+    assert "EnvironmentFile=-/etc/quantpilot-vps/env" in vps_worker
+    assert "NoNewPrivileges=true" in vps_worker and "ProtectSystem=strict" in vps_worker
+    assert "--host 127.0.0.1" in vps_api and 'Environment="TRADING_LIVE_ENABLED=false"' in vps_api
+    assert "Zero Bidirectional SQLite Sync" in vps_readme
 
 
 # ===========================================================================
@@ -2344,13 +2503,29 @@ def test_t1_f21_04_diagnostics_export_returns_structured_bundle_with_version_and
 
 
 @pytest.mark.tier1
-def test_t1_f21_05_home_navbar_and_settings_share_unified_9_subsystem_health_source(v45_helpers):
-    nav = v45_helpers.inspect_ts_closure("frontend", "src/components/Navbar.tsx")
-    settings = v45_helpers.inspect_ts_closure("frontend", "src/app/settings/page.tsx")
-    nav_tokens = set(nav["properties"]) | set(nav["identifiers"]) | set(nav["strings"])
-    set_tokens = set(settings["properties"]) | set(settings["identifiers"]) | set(settings["strings"])
-    assert "subsystems_v2" in nav_tokens, "Navbar.tsx closure must consume unified subsystems_v2 health matrix"
-    assert "subsystems_v2" in set_tokens, "settings/page.tsx closure must consume unified subsystems_v2 health matrix"
+def test_t1_f21_05_home_navbar_and_settings_share_unified_9_subsystem_health_source(
+    local_research_client, v45_helpers
+):
+    health_resp = local_research_client.get("/api/settings/health")
+    diag_resp = local_research_client.get("/api/settings/diagnostics/export")
+    assert health_resp.status_code == 200 and diag_resp.status_code == 200
+    assert set((health_resp.json().get("subsystems_v2") or {}).keys()) == set(v45_helpers.SUBSYSTEMS_V2_KEYS)
+    assert set((diag_resp.json().get("subsystems_v2") or {}).keys()) == set(v45_helpers.SUBSYSTEMS_V2_KEYS)
+
+    openapi_ts = (v45_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "generated" / "openapi.ts").read_text(
+        encoding="utf-8"
+    )
+    assert "subsystems_v2" in openapi_ts
+
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
+    settings = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx")
+    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx")
+    assert "v2-data-manager-overview" in shell["strings"] and "v2-data-manager-overview" in settings["strings"], (
+        "AppShell (TaskAndDataSheet) and SettingsPage must share unified /api/v2/data-manager/overview cache source"
+    )
+    assert "/api/v2/jobs" in shell["strings"] and "/api/v2/jobs" in today["strings"], (
+        "AppShell and TodayPage must share unified /api/v2/jobs local engine health source"
+    )
 
 
 # ===========================================================================
@@ -2550,7 +2725,7 @@ def test_t1_f23_04_sqlite_migration_backup_and_restore_drill_cli_passes(tmp_path
 
 @pytest.mark.tier1
 def test_t1_f23_05_pilot_acceptance_matrix_dossier_covers_all_a01_to_a48_honestly(v45_helpers):
-    mat = v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    mat = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_ACCEPTANCE_MATRIX_A01_A48.md")
     assert mat.is_file(), f"Missing M7 acceptance matrix dossier: {mat}"
     text = mat.read_text(encoding="utf-8")
     for idx in range(1, 49):

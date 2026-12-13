@@ -6,13 +6,17 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { stageNextStandalone } from "../scripts/stage_next_standalone.mjs";
-import { scanDirectoryForHygiene, verifyBuildMetadata } from "../scripts/verify_bundle_hygiene.mjs";
+import {
+  scanDirectoryForHygiene,
+  verifyBuildMetadata,
+  verifyFrontendDistLayout,
+} from "../scripts/verify_bundle_hygiene.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DESKTOP_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(DESKTOP_ROOT, "..");
+const REPO_VERSION = fs.readFileSync(path.join(REPO_ROOT, "VERSION"), "utf8").trim();
 
 const require = Module.createRequire(import.meta.url);
 
@@ -39,7 +43,6 @@ function loadDesktopTsModule(relPath, mockElectron = {}) {
   const origLoad = Module._load;
   const origExtTs = Module._extensions[".ts"];
 
-  // Clear previously cached desktop modules to ensure fresh mockElectron bindings
   for (const cacheKey of Object.keys(require.cache)) {
     if (cacheKey.startsWith(DESKTOP_ROOT)) {
       delete require.cache[cacheKey];
@@ -88,9 +91,10 @@ function isPidAlive(pid) {
   }
 }
 
-test("Preload exposes strictly allowlisted window.quantpilotDesktop and validates arguments", async () => {
+test("Preload exposes strictly allowlisted window.quantpilotDesktop, validates arguments, and sanitizes menu events", async () => {
   const exposed = {};
   const invocations = [];
+  const listeners = new Map();
   const mockElectron = {
     contextBridge: {
       exposeInMainWorld(key, api) {
@@ -101,6 +105,14 @@ test("Preload exposes strictly allowlisted window.quantpilotDesktop and validate
       invoke(channel, ...args) {
         invocations.push({ channel, args });
         return Promise.resolve({ ok: true, channel, args });
+      },
+      on(channel, fn) {
+        const set = listeners.get(channel) || new Set();
+        set.add(fn);
+        listeners.set(channel, set);
+      },
+      removeListener(channel, fn) {
+        listeners.get(channel)?.delete(fn);
       },
     },
   };
@@ -119,8 +131,12 @@ test("Preload exposes strictly allowlisted window.quantpilotDesktop and validate
       "exportDiagnosticsFile",
       "getRuntimeInfo",
       "getWindowState",
+      "getWorkspaceState",
+      "onMenuAction",
       "openSecondaryChartWindow",
+      "openSubWindow",
       "saveExportFile",
+      "saveWorkspaceState",
       "selectDatasetFile",
     ].sort(),
   );
@@ -132,7 +148,26 @@ test("Preload exposes strictly allowlisted window.quantpilotDesktop and validate
 
   await api.getRuntimeInfo();
   await api.getWindowState();
+  await api.getWorkspaceState();
+  await api.saveWorkspaceState({ activePresetId: "us_short_term" });
   await api.openSecondaryChartWindow("nvda", "4h");
+  await api.openSubWindow("nvda", "1d");
+
+  // Electron 35 sandboxed preload (`sandbox: true`) cannot require relative local files at runtime.
+  const preloadSrc = fs.readFileSync(path.join(DESKTOP_ROOT, "preload", "index.ts"), "utf8");
+  const compiledPreload = ts.transpileModule(preloadSrc, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+    fileName: "preload/index.ts",
+  }).outputText;
+  assert.equal(
+    /require\(["']\.\.?\//.test(compiledPreload),
+    false,
+    "Sandboxed preload must not emit relative require('./...') calls",
+  );
   await api.exportDiagnosticsFile();
   await api.selectDatasetFile();
   await api.saveExportFile({ suggestedName: "nvda.csv", format: "csv", contentText: "date,close\n" });
@@ -140,18 +175,41 @@ test("Preload exposes strictly allowlisted window.quantpilotDesktop and validate
   await api.cloudTokenStore.setToken("session_tok_example_value", { cloudOrigin: "https://quantpilot.example" });
   await api.cloudTokenStore.clearToken();
 
-  assert.equal(invocations.length, 9);
+  assert.equal(invocations.length, 12);
   assert.equal(invocations[0].channel, "quantpilot:get-runtime-info");
-  assert.deepEqual(invocations[2], {
+  assert.equal(invocations[2].channel, "quantpilot:get-workspace-state");
+  assert.deepEqual(invocations[3], {
+    channel: "quantpilot:save-workspace-state",
+    args: [{ activePresetId: "us_short_term" }],
+  });
+  assert.deepEqual(invocations[4], {
     channel: "quantpilot:open-secondary-chart-window",
     args: [{ symbol: "NVDA", interval: "4h" }],
   });
+
+  // Menu event subscription delivers sanitized frozen payload and cleans up cleanly
+  const receivedMenuEvents = [];
+  const unsubscribe = api.onMenuAction((evt) => receivedMenuEvents.push(evt));
+  assert.equal(listeners.get("quantpilot:menu-action")?.size, 1);
+  for (const fn of listeners.get("quantpilot:menu-action")) {
+    fn({ sender: "internal_ipc_event_hidden" }, { action: "command-palette:toggle", accelerator: "CommandOrControl+K" });
+  }
+  assert.equal(receivedMenuEvents.length, 1);
+  assert.deepEqual(receivedMenuEvents[0], {
+    action: "command-palette:toggle",
+    accelerator: "CommandOrControl+K",
+  });
+  assert.equal(Object.isFrozen(receivedMenuEvents[0]), true);
+  unsubscribe();
+  assert.equal(listeners.get("quantpilot:menu-action")?.size, 0);
 
   // Invalid inputs must be rejected synchronously before touching IPC
   assert.throws(() => api.openSecondaryChartWindow("../etc/passwd", "1d"), RangeError);
   assert.throws(() => api.openSecondaryChartWindow("NVDA", "1s"), RangeError);
   assert.throws(() => api.saveExportFile({ format: "exe", contentText: "bad" }), RangeError);
   assert.throws(() => api.cloudTokenStore.setToken("   "), RangeError);
+  assert.throws(() => api.saveWorkspaceState([]), TypeError);
+  assert.throws(() => api.onMenuAction("not_a_fn"), TypeError);
 });
 
 test("RuntimeConfig mints random tokens, allocates distinct 127.0.0.1 ports, enforces INTERNAL_TEST_BUILD, and supports >200-char CJK userData", async () => {
@@ -169,13 +227,11 @@ test("RuntimeConfig mints random tokens, allocates distinct 127.0.0.1 ports, enf
   assert.notEqual(ports.pythonPort, ports.uiPort);
   await assert.rejects(() => rc.allocateLoopbackPort("0.0.0.0"), /LOOPBACK_REQUIRED/);
 
-  // Unsigned build metadata MUST force INTERNAL_TEST_BUILD and auto_update_enabled=false
   const meta = rc.loadBuildMetadata(DESKTOP_ROOT);
   assert.equal(meta.build_channel, "INTERNAL_TEST_BUILD");
   assert.equal(meta.build_channel_label, "内部测试包");
   assert.equal(meta.auto_update_enabled, false);
 
-  // Even a tampered unsigned metadata file trying to enable auto_update_enabled is forced false
   const tmpMetaRoot = fs.mkdtempSync(path.join(os.tmpdir(), "qp_meta_test_"));
   try {
     fs.mkdirSync(path.join(tmpMetaRoot, "build"), { recursive: true });
@@ -191,7 +247,6 @@ test("RuntimeConfig mints random tokens, allocates distinct 127.0.0.1 ports, enf
     fs.rmSync(tmpMetaRoot, { recursive: true, force: true });
   }
 
-  // Deep >200-char CJK + space userData path
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "qp_ud_test_"));
   try {
     let deepDir = path.join(tmpBase, "普通用户 量化工作站 数据目录");
@@ -204,12 +259,10 @@ test("RuntimeConfig mints random tokens, allocates distinct 127.0.0.1 ports, enf
     assert.ok(fs.statSync(layout.logsDir).isDirectory());
     assert.ok(fs.statSync(layout.backupsDir).isDirectory());
 
-    // Regular file as userData dir MUST fail loudly instead of falling back
     const blocker = path.join(tmpBase, "regular_file_blocker");
     fs.writeFileSync(blocker, "not-a-dir", "utf8");
     assert.throws(() => rc.resolveUserDataLayout(blocker, {}), /USER_DATA_DIR_NOT_DIRECTORY/);
 
-    // Sanitized child env uses strict allowlist and drops arbitrary cloud secrets
     const childEnv = rc.buildSanitizedChildEnv(
       { PATH: "/usr/bin", UNRELATED_CLOUD_CRED: "should_not_leak", HOME: "/tmp" },
       { RUNTIME_MODE: "local_research" },
@@ -222,7 +275,7 @@ test("RuntimeConfig mints random tokens, allocates distinct 127.0.0.1 ports, enf
   }
 });
 
-test("SecurityPolicy enforces hardened webPreferences, external URL allowlist, sender origin checks, and redaction", () => {
+test("SecurityPolicy enforces app://quantpilot.local protocol, path-traversal guard, CSP, and transparent token injection", async () => {
   const sp = loadDesktopTsModule("main/securityPolicy.ts");
 
   const prefs = sp.createHardenedWebPreferences("/app/preload/index.js");
@@ -233,33 +286,231 @@ test("SecurityPolicy enforces hardened webPreferences, external URL allowlist, s
   assert.equal(prefs.allowRunningInsecureContent, false);
   assert.equal(prefs.webviewTag, false);
 
-  const uiOrigin = "http://127.0.0.1:43125";
-  assert.equal(sp.isTrustedIpcSender("http://127.0.0.1:43125/trend?symbol=NVDA", uiOrigin), true);
-  assert.equal(sp.isTrustedIpcSender("https://evil.example/trend", uiOrigin), false);
-  assert.equal(sp.isTrustedIpcSender("http://127.0.0.1:9999/trend", uiOrigin), false);
-  assert.equal(sp.isTrustedIpcSender("file:///tmp/index.html", uiOrigin), false);
+  const secondaryPrefs = sp.createHardenedWebPreferences("/app/preload/index.js", {
+    backgroundThrottling: false,
+  });
+  assert.equal(secondaryPrefs.sandbox, true);
+  assert.equal(secondaryPrefs.backgroundThrottling, false);
 
+  // Privileged app://quantpilot.local scheme descriptor
+  assert.equal(sp.PRIVILEGED_APP_SCHEME.scheme, "app");
+  assert.equal(sp.PRIVILEGED_APP_SCHEME.privileges.standard, true);
+  assert.equal(sp.PRIVILEGED_APP_SCHEME.privileges.secure, true);
+  assert.equal(sp.PRIVILEGED_APP_SCHEME.privileges.supportFetchAPI, true);
+  assert.equal(sp.PRIVILEGED_APP_SCHEME.privileges.corsEnabled, true);
+  assert.equal(sp.PRIVILEGED_APP_SCHEME.privileges.stream, true);
+
+  // Origin allowlist covers app://quantpilot.local and explicit local dev loopback, blocking spoofs
+  const appOrigin = "app://quantpilot.local";
+  assert.equal(sp.isTrustedIpcSender("app://quantpilot.local/stock/NVDA?interval=4h", appOrigin), true);
+  assert.equal(sp.isTrustedIpcSender("app://evil.example/stock/NVDA", appOrigin), false);
+  assert.equal(sp.isTrustedIpcSender("app://quantpilot.local:9999/stock/NVDA", appOrigin), false);
+  assert.equal(sp.isTrustedIpcSender("https://evil.example/trend", appOrigin), false);
+  assert.equal(sp.isTrustedIpcSender("file:///tmp/index.html", appOrigin), false);
+
+  const devOrigin = "http://127.0.0.1:5173";
+  assert.equal(sp.isTrustedIpcSender("http://127.0.0.1:5173/market", devOrigin), true);
+  assert.equal(sp.isTrustedIpcSender("http://127.0.0.1:9999/market", devOrigin), false);
+  assert.equal(sp.isTrustedIpcSender("app://quantpilot.local/market", devOrigin), false);
+  assert.equal(sp.isAllowedDevFrontendUrl("http://127.0.0.1:5173/"), "http://127.0.0.1:5173");
+  assert.equal(sp.isAllowedDevFrontendUrl("http://localhost:5173"), "http://localhost:5173");
+  assert.equal(sp.isAllowedDevFrontendUrl("https://evil.example"), null);
+
+  // Static Vite asset serving via app://quantpilot.local + MIME types + SPA fallback + traversal guard
+  const tmpDist = fs.mkdtempSync(path.join(os.tmpdir(), "qp_vite_dist_"));
+  const outsideSecret = path.join(os.tmpdir(), `qp_outside_${Date.now()}.txt`);
+  try {
+    fs.writeFileSync(outsideSecret, "TOP_SECRET", "utf8");
+    fs.mkdirSync(path.join(tmpDist, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDist, "index.html"), "<!doctype html><html><body>QP2</body></html>", "utf8");
+    fs.writeFileSync(path.join(tmpDist, "assets", "main.js"), "console.log('qp2');", "utf8");
+    fs.writeFileSync(path.join(tmpDist, "assets", "app.css"), "body{margin:0}", "utf8");
+    fs.writeFileSync(path.join(tmpDist, "logo.svg"), "<svg></svg>", "utf8");
+    fs.writeFileSync(path.join(tmpDist, "manifest.json"), '{"name":"qp"}', "utf8");
+    fs.writeFileSync(path.join(tmpDist, "font.woff2"), Buffer.from([0x77, 0x4f, 0x46, 0x32]));
+    fs.writeFileSync(path.join(tmpDist, "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const handler = sp.createAppProtocolHandler(tmpDist);
+
+    const jsResp = await handler(new Request("app://quantpilot.local/assets/main.js"));
+    assert.equal(jsResp.status, 200);
+    assert.equal(jsResp.headers.get("content-type"), "application/javascript; charset=utf-8");
+
+    const cssResp = await handler(new Request("app://quantpilot.local/assets/app.css"));
+    assert.equal(cssResp.headers.get("content-type"), "text/css; charset=utf-8");
+    assert.equal((await handler(new Request("app://quantpilot.local/logo.svg"))).headers.get("content-type"), "image/svg+xml");
+    assert.equal(
+      (await handler(new Request("app://quantpilot.local/manifest.json"))).headers.get("content-type"),
+      "application/json; charset=utf-8",
+    );
+    assert.equal((await handler(new Request("app://quantpilot.local/font.woff2"))).headers.get("content-type"), "font/woff2");
+    assert.equal((await handler(new Request("app://quantpilot.local/icon.png"))).headers.get("content-type"), "image/png");
+
+    // SPA client routes (including dotted tickers like 0700.HK and BRK.B) fall back to index.html with CSP
+    for (const route of [
+      "/",
+      "/market",
+      "/stock/NVDA?interval=4h",
+      "/stock/0700.HK",
+      "/stock/BRK.B",
+      "/strategy",
+      "/opportunities",
+      "/portfolio",
+      "/settings",
+    ]) {
+      const spaResp = await handler(new Request(`app://quantpilot.local${route}`));
+      assert.equal(spaResp.status, 200, `Expected 200 SPA fallback for ${route}`);
+      assert.equal(spaResp.headers.get("content-type"), "text/html; charset=utf-8");
+      assert.ok(spaResp.headers.get("content-security-policy")?.includes("connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:*"));
+    }
+
+    // Missing concrete static assets return 404 (not index.html)
+    const missingJs = await handler(new Request("app://quantpilot.local/assets/does-not-exist.js"));
+    assert.equal(missingJs.status, 404);
+
+    // Path traversal & symlink escapes MUST be rejected (both raw unnormalized and percent-encoded)
+    assert.equal(sp.resolveStaticAssetPath("app://quantpilot.local/../../../etc/passwd", tmpDist), null);
+    assert.equal(sp.resolveStaticAssetPath("app://quantpilot.local/%2e%2e/%2e%2e/etc/passwd", tmpDist), null);
+    assert.equal((await handler({ url: "app://quantpilot.local/../../../etc/passwd", method: "GET" })).status, 404);
+    assert.equal((await handler({ url: "app://quantpilot.local/%2e%2e/%2e%2e/etc/passwd", method: "GET" })).status, 404);
+    assert.equal((await handler(new Request("app://quantpilot.local/%2e%2e%2fsecret.txt"))).status, 404);
+    assert.equal((await handler(new Request("app://quantpilot.local/assets/..%2f..%2fsecret.txt"))).status, 404);
+    assert.equal((await handler(new Request("app://evil.example/index.html"))).status, 404);
+    assert.equal((await handler(new Request("app://quantpilot.local/assets/main.js", { method: "POST" }))).status, 405);
+
+    const escapeLink = path.join(tmpDist, "escape.txt");
+    fs.symlinkSync(outsideSecret, escapeLink);
+    assert.equal((await handler(new Request("app://quantpilot.local/escape.txt"))).status, 404);
+  } finally {
+    fs.rmSync(tmpDist, { recursive: true, force: true });
+    fs.rmSync(outsideSecret, { force: true });
+  }
+
+  // Transparent X-QuantPilot-Local-Token injection via onBeforeSendHeaders & CSP via onHeadersReceived
+  let capturedBeforeSendFilter = null;
+  let capturedBeforeSendHandler = null;
+  let capturedHeadersReceivedFilter = null;
+  let capturedHeadersReceivedHandler = null;
+  const mockSession = {
+    webRequest: {
+      onBeforeSendHeaders(filter, fn) {
+        capturedBeforeSendFilter = filter;
+        capturedBeforeSendHandler = fn;
+      },
+      onHeadersReceived(filter, fn) {
+        capturedHeadersReceivedFilter = filter;
+        capturedHeadersReceivedHandler = fn;
+      },
+    },
+  };
+
+  const secretToken = "qp_test_ephemeral_token_0123456789abcdef0123456789abcdef";
+  sp.attachLocalApiHeaderInjection(mockSession, {
+    backendPort: 48123,
+    localSessionToken: secretToken,
+    uiOrigin: appOrigin,
+  });
+  sp.attachDesktopCspHeaders(mockSession, {
+    uiOrigin: appOrigin,
+    backendPort: 48123,
+    isDev: false,
+  });
+
+  assert.deepEqual(capturedBeforeSendFilter, {
+    urls: ["http://127.0.0.1:48123/*", "http://localhost:48123/*"],
+  });
+  assert.deepEqual(capturedHeadersReceivedFilter, {
+    urls: ["app://quantpilot.local/*"],
+  });
+
+  // Trusted app://quantpilot.local request receives token and deduplicates lowercase variant
+  let injectedResult = null;
+  capturedBeforeSendHandler(
+    {
+      url: "http://127.0.0.1:48123/api/market/bars/NVDA",
+      requestHeaders: {
+        Origin: "app://quantpilot.local",
+        "x-quantpilot-local-token": "stale_duplicate",
+      },
+      referrer: "app://quantpilot.local/stock/NVDA",
+    },
+    (res) => {
+      injectedResult = res;
+    },
+  );
+  assert.equal(injectedResult.requestHeaders["X-QuantPilot-Local-Token"], secretToken);
+  assert.equal("x-quantpilot-local-token" in injectedResult.requestHeaders, false);
+
+  // Trusted localhost target also receives token
+  let localhostResult = null;
+  capturedBeforeSendHandler(
+    {
+      url: "http://localhost:48123/api/jobs",
+      requestHeaders: { Origin: "app://quantpilot.local" },
+      referrer: "",
+    },
+    (res) => {
+      localhostResult = res;
+    },
+  );
+  assert.equal(localhostResult.requestHeaders["X-QuantPilot-Local-Token"], secretToken);
+
+  // Untrusted external origin MUST NOT receive token (and any spoofed header is stripped)
+  let untrustedResult = null;
+  capturedBeforeSendHandler(
+    {
+      url: "http://127.0.0.1:48123/api/settings/health",
+      requestHeaders: {
+        Origin: "https://evil.example",
+        "X-QuantPilot-Local-Token": "spoofed_value",
+      },
+      referrer: "https://evil.example/attack",
+    },
+    (res) => {
+      untrustedResult = res;
+    },
+  );
+  assert.equal("X-QuantPilot-Local-Token" in untrustedResult.requestHeaders, false);
+
+  // CSP injected onto mainFrame document response
+  let cspResult = null;
+  capturedHeadersReceivedHandler(
+    {
+      url: "app://quantpilot.local/market",
+      resourceType: "mainFrame",
+      responseHeaders: {},
+    },
+    (res) => {
+      cspResult = res;
+    },
+  );
+  assert.ok(
+    cspResult.responseHeaders["Content-Security-Policy"][0].includes(
+      "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:*",
+    ),
+  );
+
+  // External URL sanitization & navigation guards with app://quantpilot.local
   assert.equal(sp.sanitizeExternalUrl("https://docs.quantpilot.example/guide"), "https://docs.quantpilot.example/guide");
   assert.equal(sp.sanitizeExternalUrl("javascript:alert(1)"), null);
   assert.equal(sp.sanitizeExternalUrl("file:///etc/passwd"), null);
   assert.equal(sp.sanitizeExternalUrl("data:text/html,<h1>x</h1>"), null);
   assert.equal(sp.sanitizeExternalUrl("https://user:pass@example.com/"), null);
 
-  // Navigation & window-open guards
   const openedExternal = [];
   let windowOpenHandler = null;
-  const listeners = {};
+  const navListeners = {};
   const fakeWin = {
     webContents: {
       setWindowOpenHandler(fn) {
         windowOpenHandler = fn;
       },
       on(evt, fn) {
-        listeners[evt] = fn;
+        navListeners[evt] = fn;
       },
     },
   };
-  sp.attachWindowSecurityGuards(fakeWin, uiOrigin, {
+  sp.attachWindowSecurityGuards(fakeWin, appOrigin, {
     openExternal(url) {
       openedExternal.push(url);
       return Promise.resolve();
@@ -270,17 +521,25 @@ test("SecurityPolicy enforces hardened webPreferences, external URL allowlist, s
   assert.deepEqual(windowOpenHandler({ url: "file:///etc/hosts" }), { action: "deny" });
   assert.deepEqual(openedExternal, ["https://example.com/report"]);
 
-  let prevented = false;
-  listeners["will-navigate"]({ preventDefault() { prevented = true; } }, "https://attacker.example/phish");
-  assert.equal(prevented, true);
+  let preventedEvil = false;
+  navListeners["will-navigate"]({ preventDefault() { preventedEvil = true; } }, "https://attacker.example/phish");
+  assert.equal(preventedEvil, true);
 
-  let localPrevented = false;
-  listeners["will-navigate"]({ preventDefault() { localPrevented = true; } }, `${uiOrigin}/stock/NVDA`);
-  assert.equal(localPrevented, false);
+  let preventedSpoofApp = false;
+  navListeners["will-navigate"]({ preventDefault() { preventedSpoofApp = true; } }, "app://evil.example/phish");
+  assert.equal(preventedSpoofApp, true);
+
+  let preventedLocalApp = false;
+  navListeners["will-navigate"]({ preventDefault() { preventedLocalApp = true; } }, "app://quantpilot.local/stock/NVDA");
+  assert.equal(preventedLocalApp, false);
 
   let webviewPrevented = false;
-  listeners["will-attach-webview"]({ preventDefault() { webviewPrevented = true; } });
+  navListeners["will-attach-webview"]({ preventDefault() { webviewPrevented = true; } });
   assert.equal(webviewPrevented, true);
+
+  // Secondary chart request normalization uses canonical /stock/:symbol route
+  const secReq = sp.validateSecondaryChartRequest("nvda", "4h");
+  assert.equal(secReq.relativePath, "/stock/NVDA?interval=4h&detached=1");
 
   // Filename sanitization & diagnostic redaction
   assert.equal(sp.sanitizeExportFilename("../../evil/payload.sh", "csv"), "payload.csv");
@@ -297,8 +556,11 @@ test("SecurityPolicy enforces hardened webPreferences, external URL allowlist, s
   assert.equal(redacted.nested.note.includes("my_ephemeral_secret_token_999"), false);
 });
 
-test("WindowState recovers off-screen unplugged 4K monitor bounds onto visible 1366x768 workArea", () => {
+test("WindowState caps secondary windows at 4, persists workspace-state.v2.json atomically, migrates v1, and recovers offscreen displays", () => {
   const ws = loadDesktopTsModule("main/windowState.ts");
+
+  assert.equal(ws.MAX_SECONDARY_CHART_WINDOWS, 4);
+  assert.equal(ws.WORKSPACE_STATE_V2_FILENAME, "workspace-state.v2.json");
 
   const laptopDisplay = {
     id: 1,
@@ -325,14 +587,57 @@ test("WindowState recovers off-screen unplugged 4K monitor bounds onto visible 1
   assert.ok(recovered.x + recovered.width <= laptopDisplay.workArea.x + laptopDisplay.workArea.width);
   assert.ok(recovered.y + recovered.height <= laptopDisplay.workArea.y + laptopDisplay.workArea.height);
 
-  // Atomic WindowStateStore round-trip
+  // Detached secondary windows recover offscreen bounds and cap strictly at 4
+  const sixDetached = ["NVDA", "AAPL", "MSFT", "AVGO", "META", "TSLA"].map((sym, i) => ({
+    windowKey: `${sym}:1d`,
+    symbol: sym,
+    interval: "1d",
+    bounds: { x: 4000 + i * 20, y: 100, width: 1200, height: 780 },
+    displayId: 99,
+  }));
+  const recoveredDetached = ws.recoverDetachedWindowStates(sixDetached, mockScreen);
+  assert.equal(recoveredDetached.length, 4);
+  for (const win of recoveredDetached) {
+    assert.equal(win.recoveredBounds.wasRecoveredFromOffscreen, true);
+    assert.ok(win.bounds.x + win.bounds.width <= laptopDisplay.workArea.x + laptopDisplay.workArea.width);
+  }
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "qp_winstate_"));
   try {
-    const store = new ws.WindowStateStore(path.join(tmpDir, "window-state.json"));
-    store.save({ x: 80, y: 60, width: 1200, height: 700, isMaximized: false, isFullScreen: false, displayId: 1 });
-    const loaded = store.load();
-    assert.equal(loaded.x, 80);
-    assert.equal(loaded.width, 1200);
+    // Legacy v1 window-state.json upgrades transparently into WorkspaceStateStore when v2 is absent
+    const legacyV1Path = path.join(tmpDir, "window-state.json");
+    const v2Path = path.join(tmpDir, ws.WORKSPACE_STATE_V2_FILENAME);
+    const v1Store = new ws.WindowStateStore(legacyV1Path);
+    v1Store.save({ x: 80, y: 60, width: 1200, height: 700, isMaximized: false, isFullScreen: false, displayId: 1 });
+
+    const v2Store = new ws.WorkspaceStateStore(v2Path, legacyV1Path);
+    const migrated = v2Store.load();
+    assert.equal(migrated.schemaVersion, 2);
+    assert.equal(migrated.primaryWindow.x, 80);
+    assert.equal(migrated.primaryWindow.width, 1200);
+
+    // Atomic save to workspace-state.v2.json enforces max 4 detached windows and sanitizes unsafe routes
+    const saved = v2Store.save({
+      activePresetId: "semi_industry",
+      primaryWindow: { x: 100, y: 50, width: 1440, height: 900, route: "/stock/NVDA?interval=4h" },
+      detachedWindows: sixDetached,
+      uiPreferences: { theme: "dark", marketColors: "us", privacyMask: true },
+    });
+    assert.equal(saved.schemaVersion, 2);
+    assert.equal(saved.detachedWindows.length, 4);
+    assert.equal(fs.existsSync(v2Path), true);
+
+    const reloaded = v2Store.load();
+    assert.equal(reloaded.activePresetId, "semi_industry");
+    assert.equal(reloaded.primaryWindow.route, "/stock/NVDA?interval=4h");
+    assert.equal(reloaded.detachedWindows.length, 4);
+    assert.equal(reloaded.uiPreferences.theme, "dark");
+    assert.equal(reloaded.uiPreferences.privacyMask, true);
+
+    // Unsafe protocol-relative route is rejected
+    assert.equal(ws.sanitizeWorkspaceRoute("//evil.example/steal"), undefined);
+    assert.equal(ws.sanitizeWorkspaceRoute("https://evil.example"), undefined);
+    assert.equal(ws.sanitizeWorkspaceRoute("/market?tab=watchlist"), "/market?tab=watchlist");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -367,21 +672,16 @@ test("CloudTokenStore encrypts tokens with Electron safeStorage and fails closed
     assert.equal(setRes.status.has_token, true);
     assert.equal(setRes.status.cloud_origin, "https://quantpilot.example");
 
-    // Plaintext must NEVER appear on disk or in getStatus()
     const rawOnDisk = fs.readFileSync(tokenFile, "utf8");
     assert.equal(rawOnDisk.includes(sampleSecret), false);
     assert.equal(JSON.stringify(store.getStatus()).includes(sampleSecret), false);
-
-    // Main-process internal decrypt succeeds
     assert.equal(store.readDecryptedToken(), sampleSecret);
 
-    // Clear removes file and resets status
     const clrRes = store.clearToken();
     assert.equal(clrRes.ok, true);
     assert.equal(clrRes.status.has_token, false);
     assert.equal(fs.existsSync(tokenFile), false);
 
-    // Fail-closed when safeStorage encryption is unavailable
     const unavailableStore = new CloudTokenStore(tokenFile, {
       isEncryptionAvailable: () => false,
       encryptString: () => {
@@ -400,10 +700,11 @@ test("CloudTokenStore encrypts tokens with Electron safeStorage and fails closed
   }
 });
 
-test("IPC handlers enforce senderFrame origin guard and fulfill allowlisted operations", async () => {
-  const { registerDesktopIpcHandlers } = loadDesktopIpcAndDeps();
+test("IPC handlers enforce app:// origin guard, persist workspace-state.v2.json, and wire macOS menu accelerators", async () => {
+  const ipcMod = loadDesktopTsModule("main/ipcHandlers.ts");
   const { CloudTokenStore } = loadDesktopTsModule("main/cloudTokenStore.ts");
   const rc = loadDesktopTsModule("main/runtimeConfig.ts");
+  const ws = loadDesktopTsModule("main/windowState.ts");
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "qp_ipc_test_"));
   try {
@@ -428,9 +729,14 @@ test("IPC handlers enforce senderFrame origin guard and fulfill allowlisted oper
       encryptString: (s) => Buffer.from(s, "utf8"),
       decryptString: (b) => b.toString("utf8"),
     });
+    const workspaceStore = new ws.WorkspaceStateStore(
+      path.join(layout.stateDir, ws.WORKSPACE_STATE_V2_FILENAME),
+      layout.windowStateFile,
+    );
 
-    const uiOrigin = "http://127.0.0.1:45123";
-    registerDesktopIpcHandlers({
+    const uiOrigin = "app://quantpilot.local";
+    const pythonOrigin = "http://127.0.0.1:45123";
+    ipcMod.registerDesktopIpcHandlers({
       ipcMain: mockIpcMain,
       dialog: {
         showSaveDialog: async (opts) => ({
@@ -440,12 +746,15 @@ test("IPC handlers enforce senderFrame origin guard and fulfill allowlisted oper
         showOpenDialog: async () => ({ canceled: false, filePaths: [sampleCsv] }),
       },
       uiOrigin,
+      pythonOrigin,
+      uiMode: "vite_app_protocol",
       isPackaged: false,
-      appVersion: "4.5.0",
+      appVersion: REPO_VERSION,
       buildMetadata: rc.DEFAULT_UNSIGNED_BUILD_METADATA,
       userDataLayout: layout,
       localSessionToken: localToken,
       cloudTokenStore: cloudStore,
+      workspaceStateStore: workspaceStore,
       isBackendReady: () => true,
       getWindowStateSnapshot: () => ({
         primary: {
@@ -458,6 +767,7 @@ test("IPC handlers enforce senderFrame origin guard and fulfill allowlisted oper
         },
         secondaryWindows: [],
         displayCount: 1,
+        maxSecondaryWindows: 4,
       }),
       openSecondaryChartWindow: async (symbol, interval) => ({
         ok: true,
@@ -465,7 +775,7 @@ test("IPC handlers enforce senderFrame origin guard and fulfill allowlisted oper
         windowKey: `${symbol}:${interval}`,
         symbol,
         interval,
-        url: `${uiOrigin}/trend?symbol=${symbol}&interval=${interval}&detached=1`,
+        url: `${uiOrigin}/stock/${symbol}?interval=${interval}&detached=1`,
       }),
       fetchLocalDiagnostics: async () => ({
         source_endpoint: "/api/settings/diagnostics/export",
@@ -473,22 +783,36 @@ test("IPC handlers enforce senderFrame origin guard and fulfill allowlisted oper
       }),
     });
 
-    assert.equal(handlers.size, 9);
+    assert.equal(handlers.size, 11);
 
     // Untrusted cloud origin MUST be rejected
     const evilEvent = { senderFrame: { url: "https://evil.example/page" } };
-    assert.throws(
-      () => handlers.get("quantpilot:get-runtime-info")(evilEvent),
-      /IPC_ORIGIN_FORBIDDEN/,
-    );
+    assert.throws(() => handlers.get("quantpilot:get-runtime-info")(evilEvent), /IPC_ORIGIN_FORBIDDEN/);
+    assert.throws(() => handlers.get("quantpilot:get-workspace-state")(evilEvent), /IPC_ORIGIN_FORBIDDEN/);
 
-    const trustedEvent = { senderFrame: { url: `${uiOrigin}/` } };
+    const trustedEvent = { senderFrame: { url: `${uiOrigin}/stock/NVDA` } };
     const runtimeInfo = handlers.get("quantpilot:get-runtime-info")(trustedEvent);
+    assert.equal(runtimeInfo.app_version, REPO_VERSION);
     assert.equal(runtimeInfo.runtime_mode, "local_research");
+    assert.equal(runtimeInfo.ui_origin, uiOrigin);
+    assert.equal(runtimeInfo.api_origin, pythonOrigin);
+    assert.equal(runtimeInfo.ui_mode, "vite_app_protocol");
+    assert.equal(runtimeInfo.max_secondary_windows, 4);
     assert.equal(runtimeInfo.build_channel, "INTERNAL_TEST_BUILD");
     assert.equal(runtimeInfo.build_channel_label, "内部测试包");
     assert.equal(runtimeInfo.auto_update_enabled, false);
     assert.equal(JSON.stringify(runtimeInfo).includes(localToken), false);
+
+    // Workspace state v2 IPC round-trip
+    const saveWsRes = handlers.get("quantpilot:save-workspace-state")(trustedEvent, {
+      activePresetId: "strategy_dev",
+      primaryWindow: { width: 1440, height: 900, route: "/strategy" },
+    });
+    assert.equal(saveWsRes.ok, true);
+    assert.equal(saveWsRes.state.schemaVersion, 2);
+    const loadedWs = handlers.get("quantpilot:get-workspace-state")(trustedEvent);
+    assert.equal(loadedWs.activePresetId, "strategy_dev");
+    assert.equal(loadedWs.primaryWindow.route, "/strategy");
 
     const secRes = await handlers.get("quantpilot:open-secondary-chart-window")(trustedEvent, {
       symbol: "nvda",
@@ -515,25 +839,142 @@ test("IPC handlers enforce senderFrame origin guard and fulfill allowlisted oper
     });
     assert.equal(saveRes.ok, true);
     assert.ok(fs.existsSync(exportOut));
+
+    // Native macOS application menu template covers File / View / Research / Strategy / Window & key accelerators
+    const sentToRenderer = [];
+    const mockWin = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        getURL: () => "app://quantpilot.local/market",
+        send(channel, payload) {
+          sentToRenderer.push({ channel, payload });
+        },
+      },
+    };
+    let recoverCalled = 0;
+    const menuTemplate = ipcMod.buildApplicationMenuTemplate({
+      platform: "darwin",
+      productName: "QuantPilot AI",
+      isPackaged: true,
+      dispatchAction: (payload) => ipcMod.forwardMenuActionToWindow(mockWin, uiOrigin, payload),
+      onRecoverWindows: () => {
+        recoverCalled += 1;
+      },
+    });
+    const topLabels = menuTemplate.map((item) => item.label);
+    for (const requiredMenu of ["QuantPilot AI", "File", "Edit", "View", "Research", "Strategy", "Window"]) {
+      assert.ok(topLabels.includes(requiredMenu), `Missing top-level menu: ${requiredMenu}`);
+    }
+
+    const allSubItems = menuTemplate.flatMap((m) => (Array.isArray(m.submenu) ? m.submenu : []));
+    const accelerators = allSubItems.map((item) => item.accelerator).filter(Boolean);
+    assert.equal(new Set(accelerators).size, accelerators.length, "Duplicate menu accelerator detected");
+    for (const expectedAccel of [
+      "CommandOrControl+K",
+      "CommandOrControl+1",
+      "CommandOrControl+2",
+      "CommandOrControl+3",
+      "CommandOrControl+4",
+      "CommandOrControl+5",
+      "CommandOrControl+6",
+      "CommandOrControl+\\",
+      "CommandOrControl+,",
+    ]) {
+      assert.ok(accelerators.includes(expectedAccel), `Missing accelerator: ${expectedAccel}`);
+    }
+
+    // Clicking menu items forwards clean IPC events to trusted window only
+    const cmdKItem = allSubItems.find((item) => item.accelerator === "CommandOrControl+K");
+    const ws4Item = allSubItems.find((item) => item.accelerator === "CommandOrControl+4");
+    const settingsItem = allSubItems.find((item) => item.accelerator === "CommandOrControl+,");
+    const recoverItem = allSubItems.find((item) => item.label === "Recover All Windows to Visible Displays");
+    cmdKItem.click();
+    ws4Item.click();
+    settingsItem.click();
+    recoverItem.click();
+
+    assert.equal(recoverCalled, 1);
+    assert.equal(sentToRenderer.length, 4);
+    assert.deepEqual(sentToRenderer[0], {
+      channel: "quantpilot:menu-action",
+      payload: { action: "command-palette:toggle", accelerator: "CommandOrControl+K" },
+    });
+    assert.deepEqual(sentToRenderer[1], {
+      channel: "quantpilot:menu-action",
+      payload: { action: "navigate:workspace", route: "/strategy", accelerator: "CommandOrControl+4" },
+    });
+    assert.deepEqual(sentToRenderer[2], {
+      channel: "quantpilot:menu-action",
+      payload: { action: "navigate:settings", route: "/settings", accelerator: "CommandOrControl+," },
+    });
+
+    // Never forward menu action to an untrusted window URL
+    const evilWin = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        getURL: () => "https://evil.example/",
+        send() {
+          throw new Error("must not send to untrusted origin");
+        },
+      },
+    };
+    assert.equal(ipcMod.forwardMenuActionToWindow(evilWin, uiOrigin, { action: "command-palette:toggle" }), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-function loadDesktopIpcAndDeps() {
-  return loadDesktopTsModule("main/ipcHandlers.ts");
-}
-
-test("SidecarManager spawns loopback children with ELECTRON_RUN_AS_NODE=1, checks healthz, cancels jobs, and reaps zero orphans", async () => {
+test("SidecarManager serves Vite dist via app://quantpilot.local with zero Next.js subprocess, supports dev URL override, and reaps zero orphans", async () => {
   const rc = loadDesktopTsModule("main/runtimeConfig.ts");
-  const { SidecarManager } = loadDesktopTsModule("main/sidecarManager.ts");
+  const { SidecarManager, resolveDesktopUiTarget, resolvePythonSidecarCommand } = loadDesktopTsModule(
+    "main/sidecarManager.ts",
+  );
   const { DesktopLifecycleController } = loadDesktopTsModule("main/lifecycle.ts");
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "qp_sidecar_live_"));
   try {
     const layout = rc.resolveUserDataLayout(tmpDir, {});
-    const ports = await rc.allocateSidecarPorts();
+    const pythonPort = await rc.allocateLoopbackPort("127.0.0.1");
     const token = rc.mintLocalSessionToken();
+
+    // Synthetic built Vite dist/ directory
+    const fakeViteDist = path.join(tmpDir, "frontend-dist");
+    fs.mkdirSync(fakeViteDist, { recursive: true });
+    fs.writeFileSync(path.join(fakeViteDist, "index.html"), "<!doctype html><div id='root'></div>", "utf8");
+
+    // Verify dev Vite HMR override works ONLY for loopback in non-packaged builds
+    const devTarget = resolveDesktopUiTarget({
+      appRoot: DESKTOP_ROOT,
+      resourcesPath: path.join(DESKTOP_ROOT, "resources"),
+      isPackaged: false,
+      frontendUrlOverride: "http://127.0.0.1:5173",
+    });
+    assert.equal(devTarget.mode, "dev_server");
+    assert.equal(devTarget.uiOrigin, "http://127.0.0.1:5173");
+    assert.equal(devTarget.frontendDistDir, null);
+
+    assert.throws(
+      () =>
+        resolveDesktopUiTarget({
+          appRoot: DESKTOP_ROOT,
+          resourcesPath: path.join(DESKTOP_ROOT, "resources"),
+          isPackaged: false,
+          frontendUrlOverride: "https://remote.evil.example",
+        }),
+      /INVALID_FRONTEND_URL/,
+    );
+    assert.throws(
+      () =>
+        resolveDesktopUiTarget({
+          appRoot: DESKTOP_ROOT,
+          resourcesPath: path.join(DESKTOP_ROOT, "resources"),
+          isPackaged: true,
+          frontendUrlOverride: "http://127.0.0.1:5173",
+        }),
+      /DEV_FRONTEND_URL_FORBIDDEN_IN_PACKAGED_BUILD/,
+    );
 
     // Lightweight mock Python sidecar HTTP server on 127.0.0.1:<pythonPort>
     const mockPyScript = path.join(tmpDir, "mock_py_sidecar.js");
@@ -541,11 +982,13 @@ test("SidecarManager spawns loopback children with ELECTRON_RUN_AS_NODE=1, check
       mockPyScript,
       `
 const http = require("http");
-let cancelled = [];
 const srv = http.createServer((req, res) => {
   if (req.url === "/healthz") {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ status: "HEALTHY" }));
+  }
+  if (req.headers["origin"] !== "app://quantpilot.local") {
+    res.writeHead(403); return res.end("origin forbidden");
   }
   if (req.url.startsWith("/api/jobs?status=RUNNING")) {
     if (req.headers["x-quantpilot-local-token"] !== process.env.LOCAL_SESSION_TOKEN) {
@@ -559,7 +1002,6 @@ const srv = http.createServer((req, res) => {
     return res.end(JSON.stringify({ items: [] }));
   }
   if (req.method === "POST" && req.url === "/api/jobs/job-live-1/cancel") {
-    cancelled.push("job-live-1");
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ job_id: "job-live-1", status: "CANCELLED" }));
   }
@@ -571,51 +1013,39 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       "utf8",
     );
 
-    // Lightweight mock Next standalone server on 127.0.0.1:<uiPort> verifying ELECTRON_RUN_AS_NODE=1
-    const mockNextScript = path.join(tmpDir, "mock_next_server.js");
-    fs.writeFileSync(
-      mockNextScript,
-      `
-const http = require("http");
-if (process.env.ELECTRON_RUN_AS_NODE !== "1") process.exit(42);
-if (process.env.HOSTNAME !== "127.0.0.1") process.exit(43);
-const srv = http.createServer((req, res) => {
-  if (req.url === "/api/qp/session") {
-    res.writeHead(200, { "content-type": "application/json" });
-    return res.end(JSON.stringify({ runtime_mode: process.env.RUNTIME_MODE, role: "local_owner" }));
-  }
-  res.writeHead(200); res.end("ok");
-});
-srv.listen(Number(process.env.PORT), "127.0.0.1");
-process.on("SIGTERM", () => srv.close(() => process.exit(0)));
-`,
-      "utf8",
-    );
-
     const mgr = new SidecarManager({
       appRoot: DESKTOP_ROOT,
       resourcesPath: path.join(DESKTOP_ROOT, "resources"),
       isPackaged: false,
-      pythonPort: ports.pythonPort,
-      uiPort: ports.uiPort,
+      pythonPort,
       localSessionToken: token,
       userDataLayout: layout,
+      frontendDistDirOverride: fakeViteDist,
       pythonCommandOverride: { command: process.execPath, args: [mockPyScript], cwd: tmpDir },
-      nextCommandOverride: { command: process.execPath, args: [mockNextScript], cwd: tmpDir },
       startupTimeoutMs: 10_000,
       healthPollIntervalMs: 50,
     });
 
-    const nextEnv = mgr.buildNextStandaloneEnv();
-    assert.equal(nextEnv.ELECTRON_RUN_AS_NODE, "1");
-    assert.equal(nextEnv.HOSTNAME, "127.0.0.1");
-    assert.equal(nextEnv.BACKEND_URL, `http://127.0.0.1:${ports.pythonPort}`);
-    assert.equal(nextEnv.INTERNAL_API_BASE_URL, `http://127.0.0.1:${ports.pythonPort}`);
+    assert.equal(mgr.uiMode, "vite_app_protocol");
+    assert.equal(mgr.uiOrigin, "app://quantpilot.local");
+    assert.equal(mgr.frontendDistDir, path.resolve(fakeViteDist));
+
+    const resolvedPyCmd = resolvePythonSidecarCommand({
+      appRoot: DESKTOP_ROOT,
+      resourcesPath: path.join(DESKTOP_ROOT, "resources"),
+      isPackaged: false,
+      pythonPort,
+      userDataDir: layout.root,
+    });
+    const parentPidIdx = resolvedPyCmd.args.indexOf("--parent-pid");
+    assert.ok(parentPidIdx !== -1, "resolvePythonSidecarCommand must pass --parent-pid for zero-orphan watchdog");
+    assert.equal(resolvedPyCmd.args[parentPidIdx + 1], String(process.pid));
 
     const pyEnv = mgr.buildPythonEnv();
     assert.equal(pyEnv.RUNTIME_MODE, "local_research");
     assert.equal(pyEnv.ENABLE_SCHEDULER, "false");
     assert.equal(pyEnv.HOST, "127.0.0.1");
+    assert.equal("ELECTRON_RUN_AS_NODE" in pyEnv, false);
 
     await mgr.startAll();
     assert.equal(mgr.isBackendReady(), true);
@@ -623,7 +1053,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
     const { pythonPid, nextPid } = mgr.getChildPids();
     assert.ok(isPidAlive(pythonPid));
-    assert.ok(isPidAlive(nextPid));
+    assert.equal(nextPid, null, "ADR-01 forbids spawning a Next.js Node subprocess");
 
     // Lifecycle check 1: user cancels quit when active job warning appears
     let quitCalled = 0;
@@ -657,9 +1087,8 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     assert.equal(cancelOutcome.action, "cancelled_by_user");
     assert.equal(quitCalled, 0);
     assert.ok(isPidAlive(pythonPid));
-    assert.ok(isPidAlive(nextPid));
 
-    // Lifecycle check 2: user confirms quit -> cancels local job, saves window state, reaps 0 orphans
+    // Lifecycle check 2: user confirms quit -> cancels local job, saves workspace state, reaps 0 orphans
     confirmResponse = true;
     const quitOutcome = await lifecycle.handleBeforeQuit({ preventDefault() {} });
     assert.equal(quitOutcome.action, "shutdown_completed");
@@ -667,9 +1096,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     assert.equal(stateSaved, 1);
     assert.equal(quitCalled, 1);
     assert.equal(isPidAlive(pythonPid), false, "Python sidecar PID must be reaped with zero orphans");
-    assert.equal(isPidAlive(nextPid), false, "Next standalone PID must be reaped with zero orphans");
 
-    // Subsequent before-quit passes straight through
     let prevented3 = false;
     const allowOutcome = await lifecycle.handleBeforeQuit({
       preventDefault() {
@@ -683,50 +1110,38 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
   }
 });
 
-test("stageNextStandalone copies standalone, public, .next/static while stripping .env, .db, vault.key, and .agents", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "qp_stage_next_"));
+test("verifyFrontendDistLayout and scanDirectoryForHygiene enforce clean Vite SPA bundle and unsigned build metadata", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "qp_hygiene_v2_"));
   try {
-    const fakeFrontend = path.join(tmpDir, "frontend");
-    const standaloneDir = path.join(fakeFrontend, ".next", "standalone");
-    const staticDir = path.join(fakeFrontend, ".next", "static", "chunks");
-    const publicDir = path.join(fakeFrontend, "public");
-    fs.mkdirSync(standaloneDir, { recursive: true });
-    fs.mkdirSync(staticDir, { recursive: true });
-    fs.mkdirSync(publicDir, { recursive: true });
-    fs.mkdirSync(path.join(standaloneDir, ".agents"), { recursive: true });
+    const cleanDist = path.join(tmpDir, "frontend-dist");
+    fs.mkdirSync(path.join(cleanDist, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(cleanDist, "index.html"), "<!doctype html><html></html>", "utf8");
+    fs.writeFileSync(path.join(cleanDist, "assets", "index.js"), "export const v = 2;\n", "utf8");
 
-    fs.writeFileSync(path.join(standaloneDir, "server.js"), "console.log('standalone');\n", "utf8");
-    fs.writeFileSync(path.join(staticDir, "main.js"), "console.log('chunk');\n", "utf8");
-    fs.writeFileSync(path.join(publicDir, "favicon.ico"), "ico", "utf8");
+    const okLayout = verifyFrontendDistLayout(cleanDist);
+    assert.equal(okLayout.ok, true);
+    assert.deepEqual(okLayout.findings, []);
 
-    // Plant forbidden artifacts that staging MUST strip
-    fs.writeFileSync(path.join(standaloneDir, ".env"), "SECRET=bad\n", "utf8");
-    fs.writeFileSync(path.join(standaloneDir, "quantpilot.db"), "sqlite", "utf8");
-    fs.writeFileSync(path.join(standaloneDir, "vault.key"), "key", "utf8");
-    fs.writeFileSync(path.join(standaloneDir, ".agents", "notes.md"), "internal", "utf8");
-
-    const outDir = path.join(tmpDir, "staged");
-    const res = stageNextStandalone({ frontendDir: fakeFrontend, outputDir: outDir, dryRun: false });
-
-    assert.equal(fs.existsSync(path.join(outDir, "server.js")), true);
-    assert.equal(fs.existsSync(path.join(outDir, "public", "favicon.ico")), true);
-    assert.equal(fs.existsSync(path.join(outDir, ".next", "static", "chunks", "main.js")), true);
-    assert.equal(fs.existsSync(path.join(outDir, ".env")), false);
-    assert.equal(fs.existsSync(path.join(outDir, "quantpilot.db")), false);
-    assert.equal(fs.existsSync(path.join(outDir, "vault.key")), false);
-    assert.equal(fs.existsSync(path.join(outDir, ".agents")), false);
-    assert.equal(res.manifest.excluded_artifact_count, 4);
-
-    // Hygiene scanner passes cleanly on staged dir
-    const cleanScan = scanDirectoryForHygiene(outDir);
+    const cleanScan = scanDirectoryForHygiene(cleanDist);
     assert.equal(cleanScan.findings.length, 0);
 
-    // Planting a forbidden file causes hygiene scanner to flag it
-    fs.writeFileSync(path.join(outDir, ".env.production"), "LEAK=1\n", "utf8");
-    const dirtyScan = scanDirectoryForHygiene(outDir);
+    // Planting forbidden Next.js / secret / DB artifacts MUST fail hygiene checks
+    fs.mkdirSync(path.join(cleanDist, "node_modules"), { recursive: true });
+    fs.mkdirSync(path.join(cleanDist, ".next"), { recursive: true });
+    fs.writeFileSync(path.join(cleanDist, "server.js"), "console.log('legacy');", "utf8");
+    fs.writeFileSync(path.join(cleanDist, ".env.production"), "LEAK=1\n", "utf8");
+
+    const dirtyLayout = verifyFrontendDistLayout(cleanDist);
+    assert.equal(dirtyLayout.ok, false);
+    const rules = new Set(dirtyLayout.findings.map((f) => f.rule));
+    assert.ok(rules.has("forbidden_frontend_dir:node_modules"));
+    assert.ok(rules.has("forbidden_frontend_dir:.next"));
+    assert.ok(rules.has("forbidden_next_server_entry"));
+    assert.ok(rules.has("env_file"));
+
+    const dirtyScan = scanDirectoryForHygiene(cleanDist);
     assert.ok(dirtyScan.findings.some((f) => f.rule === "env_file"));
 
-    // Build metadata validator passes on repo desktop/build/build-metadata.json
     const metaErrors = verifyBuildMetadata(path.join(DESKTOP_ROOT, "build", "build-metadata.json"));
     assert.deepEqual(metaErrors, []);
   } finally {

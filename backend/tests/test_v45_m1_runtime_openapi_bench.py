@@ -108,11 +108,22 @@ def test_b01_gitignore_env_template_and_baseline_docs():
     # Unified canonical version across root VERSION, .env.example, backend/config.py, frontend & desktop
     assert settings.APP_VERSION == canonical_version
 
-    roadmap = (REPO_ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8")
+    roadmap_archived = REPO_ROOT / "docs" / "archive" / "ROADMAP.md"
+    roadmap_path = roadmap_archived if roadmap_archived.is_file() else (REPO_ROOT / "docs" / "ROADMAP.md")
+    assert roadmap_path.is_file()
+    roadmap = roadmap_path.read_text(encoding="utf-8")
     assert "Where QuantPilot AI Stands Today (`v4.3.0`)" not in roadmap
     assert "v4.5.0" in roadmap
 
-    dossier_path = REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
+    # QuantPilot AI 2.0 Tier 1 architecture blueprint is present alongside archived Tier 3 dossiers
+    assert (REPO_ROOT / "docs" / "v2_architecture" / "README.md").is_file()
+
+    dossier_archived = REPO_ROOT / "docs" / "archive" / "V45_BASELINE_AND_BENCHMARKS.md"
+    dossier_path = (
+        dossier_archived
+        if dossier_archived.is_file()
+        else (REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md")
+    )
     assert dossier_path.is_file()
     dossier = dossier_path.read_text(encoding="utf-8")
     assert "efb445d" in dossier
@@ -834,26 +845,35 @@ def test_e02_a39_openapi_typed_coverage_extra_keys_numpy_and_sync_gate(monkeypat
     )
     assert sync_proc.returncode == 0, sync_proc.stderr
 
-    # Verify frontend settings uses the shared, fail-closed probe-status semantics
-    settings_tsx = (REPO_ROOT / "frontend" / "src" / "app" / "settings" / "page.tsx").read_text(encoding="utf-8")
-    health_presentation_ts = (
-        REPO_ROOT / "frontend" / "src" / "lib" / "healthPresentation.ts"
-    ).read_text(encoding="utf-8")
-    assert "normalizeProbeStatus(probe.status)" in settings_tsx
-    assert "isHealthyProbeStatus(probe.status)" in settings_tsx
-    assert "normalizeProbeStatus(reachability.data.status)" in settings_tsx
-    assert "isHealthyProbeStatus(reachability.data.status)" in settings_tsx
-    assert 'probe.status === "REACHABLE" || probe.status === "OK"' not in settings_tsx
-    assert "export function normalizeProbeStatus(raw?: unknown): string" in health_presentation_ts
-    assert 'return typeof raw === "string" ? raw.trim().toUpperCase() : "";' in health_presentation_ts
-    assert "export function isHealthyProbeStatus(raw?: unknown): boolean" in health_presentation_ts
-    assert 'return status === "REACHABLE" || status === "OK";' in health_presentation_ts
-    assert "local_owner" in settings_tsx
+    # Verify retired 1.x Next.js settings/BFF routes are absent and 2.0 Vite SPA + Electron policy are synced
+    assert not (REPO_ROOT / "frontend" / "src" / "app" / "settings" / "page.tsx").exists()
+    assert not (REPO_ROOT / "frontend" / "src" / "app" / "api" / "qp" / "[...path]" / "route.ts").exists()
 
-    bff_route = (REPO_ROOT / "frontend" / "src" / "app" / "api" / "qp" / "[...path]" / "route.ts").read_text(encoding="utf-8")
-    assert "X-QuantPilot-Local-Token" in bff_route
-    assert "can_mutate_local_research" in bff_route
-    assert "can_execute_live" in bff_route
+    settings_tsx = (REPO_ROOT / "frontend" / "src" / "pages" / "SettingsPage.tsx").read_text(encoding="utf-8")
+    api_v2_ts = (REPO_ROOT / "frontend" / "src" / "lib" / "apiV2.ts").read_text(encoding="utf-8")
+    openapi_ts = (REPO_ROOT / "frontend" / "src" / "lib" / "generated" / "openapi.ts").read_text(encoding="utf-8")
+    security_policy_ts = (REPO_ROOT / "desktop" / "main" / "securityPolicy.ts").read_text(encoding="utf-8")
+
+    for sym in (
+        "fetchDataManagerOverview",
+        "fetchAiPrivacyStatus",
+        "fetchPortfolioBackups",
+        "fetchVpsStatus",
+        "classifyVpsStateTone",
+        "classifyTier0ProviderStatus",
+        "sanitizeBackupFilename",
+    ):
+        assert sym in settings_tsx, f"SettingsPage.tsx missing 2.0 fail-closed data/status helper {sym!r}"
+
+    assert "window.quantpilotDesktop" in api_v2_ts
+    assert "live_execution_locked_off" in api_v2_ts
+    assert "cross_book_sum_forbidden" in api_v2_ts
+    assert "BarIdentity" in openapi_ts
+    assert "/api/v2/" in openapi_ts
+
+    assert "X-QuantPilot-Local-Token" in security_policy_ts
+    assert "attachLocalApiHeaderInjection" in security_policy_ts
+    assert 'APP_PROTOCOL_HOST = "quantpilot.local"' in security_policy_ts
 
 
 # ---------------------------------------------------------------------------
@@ -1382,167 +1402,158 @@ def test_b02_a12_research_brief_pit_isolation_malformed_as_of_and_unavailable_40
     assert "3.45T" not in json.dumps(rt_body["ten_dimensions"], ensure_ascii=False)
 
 
-def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path):
-    """Execute compiled Next.js BFF route.ts against NextRequest in Node to verify Origin, >=32 token floor, and cloud fallback."""
-    src_route = REPO_ROOT / "frontend" / "src" / "app" / "api" / "qp" / "[...path]" / "route.ts"
-    harness_dir = tmp_path / "bff_harness"
-    (harness_dir / "lib").mkdir(parents=True, exist_ok=True)
-    (harness_dir / "node_modules").symlink_to(REPO_ROOT / "frontend" / "node_modules")
+def test_a04_bff_route_ts_origin_token_floor_and_cloud_fallback(tmp_path: Path, monkeypatch):
+    """Verify 1.x Next.js BFF is retired and 2.0 Electron securityPolicy.ts + local_auth enforce origin, token floor & CSP."""
+    from security.local_auth import QuantPilotHttpError, is_valid_loopback_origin, verify_local_session_token
 
-    # Rewrite @/lib/* imports for standalone CommonJS compilation against frontend/node_modules
-    route_code = (
-        src_route.read_text(encoding="utf-8")
-        .replace('from "@/lib/auth"', 'from "./lib/auth"')
-        .replace('from "@/lib/redis"', 'from "./lib/redis"')
-        .replace('from "@/lib/accessCapabilities"', 'from "./lib/accessCapabilities"')
-        .replace('from "@/lib/edgeSnapshots"', 'from "./lib/edgeSnapshots"')
-    )
-    (harness_dir / "route.ts").write_text(route_code, encoding="utf-8")
-    (harness_dir / "lib" / "auth.ts").write_text(
-        "export type StubSession = { user?: { name?: string; email?: string; role?: string } } | null;\n"
-        "export async function getServerSession(_h: unknown): Promise<StubSession> { return null; }\n"
-        "export function isAdminSession(_s: StubSession): boolean { return false; }\n",
-        encoding="utf-8",
-    )
-    (harness_dir / "lib" / "redis.ts").write_text(
-        "export async function checkRateLimit(_k: string, _o: unknown) { return { success: true, limit: 60, remaining: 59, reset: 0, backend: 'memory-fallback' as const }; }\n"
-        "export async function checkDailyBudget(_k: string, _l = 20, _o?: { failClosed?: boolean }) { return { allowed: true, used: 1, limit: _l, remaining: Math.max(0, _l - 1), backend: 'memory-fallback' as const }; }\n",
-        encoding="utf-8",
-    )
-    (harness_dir / "lib" / "accessCapabilities.ts").write_text(
-        (REPO_ROOT / "frontend" / "src" / "lib" / "accessCapabilities.ts").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    (harness_dir / "lib" / "edgeSnapshots.ts").write_text(
-        (REPO_ROOT / "frontend" / "src" / "lib" / "edgeSnapshots.ts").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    (harness_dir / "tsconfig.json").write_text(
-        json.dumps(
-            {
-                "compilerOptions": {
-                    "target": "ES2022",
-                    "module": "CommonJS",
-                    "moduleResolution": "node",
-                    "strict": True,
-                    "esModuleInterop": True,
-                    "skipLibCheck": True,
-                    "outDir": str(harness_dir / "dist"),
-                },
-                "files": [
-                    str(harness_dir / "route.ts"),
-                    str(harness_dir / "lib" / "auth.ts"),
-                    str(harness_dir / "lib" / "redis.ts"),
-                    str(harness_dir / "lib" / "accessCapabilities.ts"),
-                    str(harness_dir / "lib" / "edgeSnapshots.ts"),
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
+    # 1. Retired Next.js BFF route must remain physically absent in QuantPilot AI 2.0
+    assert not (REPO_ROOT / "frontend" / "src" / "app" / "api" / "qp" / "[...path]" / "route.ts").exists()
+    assert not (REPO_ROOT / "frontend" / "src" / "app").exists()
 
-    tsc_bin = REPO_ROOT / "frontend" / "node_modules" / ".bin" / "tsc"
-    compile_res = subprocess.run(
-        [str(tsc_bin), "-p", str(harness_dir / "tsconfig.json")],
-        cwd=str(harness_dir),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert compile_res.returncode == 0, compile_res.stdout + compile_res.stderr
-
-    probe_js = harness_dir / "run_probe.cjs"
+    # 2. Execute Electron 2.0 `desktop/main/securityPolicy.ts` in Node to verify origin guard,
+    #    transparent token injection, and fail-closed CSP without relying on desktop/node_modules
+    probe_js = tmp_path / "run_security_policy_probe.cjs"
     probe_js.write_text(
         r"""
 const assert = require("node:assert/strict");
-const { NextRequest } = require("next/server");
-const route = require("./dist/route.js");
+const fs = require("node:fs");
+const Module = require("node:module");
+const path = require("node:path");
 
-(async () => {
-  const ctxSession = { params: Promise.resolve({ path: ["session"] }) };
-  const ctxUnknown = { params: Promise.resolve({ path: ["disallowed-prefix"] }) };
+const repoRoot = process.env.QP_REPO_ROOT;
+const desktopRoot = path.join(repoRoot, "desktop");
+const tsPath = [
+  path.join(repoRoot, "frontend", "node_modules", "typescript"),
+  path.join(desktopRoot, "node_modules", "typescript"),
+].find((p) => fs.existsSync(p));
+assert.ok(tsPath, "Missing typescript compiler in frontend/node_modules or desktop/node_modules");
+const ts = require(tsPath);
 
-  // 1. local_research with invalid/empty/whitespace Origin -> 403 ORIGIN_FORBIDDEN on GET & OPTIONS
-  process.env.RUNTIME_MODE = "local_research";
-  process.env.LOCAL_SESSION_TOKEN = "bff-test_token-0123456789abcdef0123456789";
-  delete process.env.INTERNAL_SERVICE_SECRET;
+const origLoad = Module._load;
+const origExtTs = Module._extensions[".ts"];
+Module._extensions[".ts"] = function compileTs(mod, filename) {
+  const src = fs.readFileSync(filename, "utf8");
+  const out = ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+    fileName: filename,
+  });
+  mod._compile(out.outputText, filename);
+};
+Module._load = function patchedLoad(request, parent, isMain) {
+  if (request === "electron") return {};
+  return origLoad.call(this, request, parent, isMain);
+};
 
-  for (const badOrigin of ["https://evil.example", "null", "", "   ", "http://127.0.0.1.evil.com"]) {
-    const rGet = await route.GET(
-      new NextRequest("http://127.0.0.1:3000/api/qp/session", { headers: { origin: badOrigin } }),
-      ctxSession,
-    );
-    assert.equal(rGet.status, 403, `GET origin=${badOrigin}`);
-    assert.deepEqual(await rGet.json(), { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" });
+let sp;
+try {
+  sp = require(path.join(desktopRoot, "main", "securityPolicy.ts"));
+} finally {
+  Module._load = origLoad;
+  if (origExtTs) Module._extensions[".ts"] = origExtTs;
+  else delete Module._extensions[".ts"];
+}
 
-    const rEarly = await route.GET(
-      new NextRequest("http://127.0.0.1:3000/api/qp/disallowed-prefix", { headers: { origin: badOrigin } }),
-      ctxUnknown,
-    );
-    assert.equal(rEarly.status, 403, `GET early prefix origin=${badOrigin}`);
+const appOrigin = "app://quantpilot.local";
+assert.equal(sp.APP_PROTOCOL_ORIGIN, appOrigin);
+assert.equal(sp.LOCAL_SESSION_TOKEN_HEADER, "X-QuantPilot-Local-Token");
 
-    const rOpt = await route.OPTIONS(
-      new NextRequest("http://127.0.0.1:3000/api/qp/session", { method: "OPTIONS", headers: { origin: badOrigin } }),
-      ctxSession,
-    );
-    assert.equal(rOpt.status, 403, `OPTIONS origin=${badOrigin}`);
-    assert.deepEqual(await rOpt.json(), { detail: "ORIGIN_FORBIDDEN", code: "ORIGIN_FORBIDDEN" });
-  }
+// Origin guard: allows exact app://quantpilot.local, rejects spoofed/external/empty/null origins
+assert.equal(sp.isAppProtocolOrigin("app://quantpilot.local/stock/NVDA"), true);
+assert.equal(sp.isTrustedIpcSender("app://quantpilot.local/stock/NVDA", appOrigin), true);
+for (const badOrigin of [
+  "https://evil.example",
+  "app://evil.example/stock/NVDA",
+  "app://quantpilot.local:9999/stock/NVDA",
+  "http://127.0.0.1.evil.com",
+  "file:///etc/passwd",
+  "null",
+  "",
+  "   ",
+]) {
+  assert.equal(sp.isAppProtocolOrigin(badOrigin), false, `bad app origin ${badOrigin}`);
+  assert.equal(sp.isTrustedIpcSender(badOrigin, appOrigin), false, `bad ipc sender ${badOrigin}`);
+}
 
-  // 2. Valid loopback Origin + >=32-char token -> authenticated: true, local_owner, can_execute_live: false
-  const rValid = await route.GET(
-    new NextRequest("http://127.0.0.1:3000/api/qp/session", {
-      headers: { origin: "http://127.0.0.1:43123" },
-    }),
-    ctxSession,
-  );
-  assert.equal(rValid.status, 200);
-  const validBody = await rValid.json();
-  assert.equal(validBody.authenticated, true);
-  assert.equal(validBody.role, "local_owner");
-  assert.equal(validBody.access_tier, "LOCAL_RESEARCH");
-  assert.equal(validBody.can_mutate, true);
-  assert.equal(validBody.can_mutate_local_research, true);
-  assert.equal(validBody.can_execute_live, false);
-
-  // 3. Short (<32 chars) or whitespace-padded LOCAL_SESSION_TOKEN -> authenticated: false, can_mutate: false
-  for (const weakTok of ["", "short", "x".repeat(31), "  " + "y".repeat(34) + "  "]) {
-    process.env.LOCAL_SESSION_TOKEN = weakTok;
-    const rWeak = await route.GET(
-      new NextRequest("http://127.0.0.1:3000/api/qp/session"),
-      ctxSession,
-    );
-    assert.equal(rWeak.status, 200);
-    const weakBody = await rWeak.json();
-    assert.equal(weakBody.authenticated, false);
-    assert.equal(weakBody.can_mutate, false);
-    assert.equal(weakBody.can_mutate_local_research, false);
-    assert.equal(weakBody.can_execute_live, false);
-  }
-
-  // 4. Cloud mode offline fallback (no INTERNAL_SERVICE_SECRET, unreachable backend) -> PUBLIC_READ_ONLY (never LOCAL_DEV)
-  process.env.RUNTIME_MODE = "cloud";
-  delete process.env.LOCAL_SESSION_TOKEN;
-  delete process.env.INTERNAL_SERVICE_SECRET;
-  process.env.BACKEND_URL = "http://127.0.0.1:1";
-  const rCloud = await route.GET(
-    new NextRequest("http://127.0.0.1:3000/api/qp/session"),
-    ctxSession,
-  );
-  assert.equal(rCloud.status, 200);
-  const cloudBody = await rCloud.json();
-  assert.equal(cloudBody.runtime_mode, "cloud");
-  assert.equal(cloudBody.role, "public");
-  assert.equal(cloudBody.access_tier, "PUBLIC_READ_ONLY");
-  assert.equal(cloudBody.authenticated, false);
-  assert.equal(cloudBody.can_mutate, false);
-  assert.equal(cloudBody.can_execute_live, false);
-
-  console.log("BFF_PROBE_OK");
-})().catch((err) => {
-  console.error(err);
-  process.exit(1);
+// Transparent X-QuantPilot-Local-Token injection: trusted app:// origin only, strips spoofed lowercase header
+let beforeSendHandler = null;
+const mockSession = {
+  webRequest: {
+    onBeforeSendHeaders(_filter, fn) {
+      beforeSendHandler = fn;
+    },
+  },
+};
+const secretToken = "qp2-test_token-0123456789abcdef0123456789";
+sp.attachLocalApiHeaderInjection(mockSession, {
+  backendPort: 48123,
+  localSessionToken: secretToken,
+  uiOrigin: appOrigin,
 });
+assert.equal(typeof beforeSendHandler, "function");
+
+let trustedRes = null;
+beforeSendHandler(
+  {
+    url: "http://127.0.0.1:48123/api/v2/today/brief",
+    requestHeaders: {
+      Origin: appOrigin,
+      "x-quantpilot-local-token": "spoofed_lowercase_token",
+    },
+  },
+  (res) => {
+    trustedRes = res;
+  },
+);
+assert.equal(trustedRes.requestHeaders["X-QuantPilot-Local-Token"], secretToken);
+assert.equal("x-quantpilot-local-token" in trustedRes.requestHeaders, false);
+
+let untrustedOriginRes = null;
+beforeSendHandler(
+  {
+    url: "http://127.0.0.1:48123/api/v2/today/brief",
+    requestHeaders: {
+      Origin: "https://evil.example",
+      "X-QuantPilot-Local-Token": "attacker_injected",
+    },
+  },
+  (res) => {
+    untrustedOriginRes = res;
+  },
+);
+assert.equal("X-QuantPilot-Local-Token" in untrustedOriginRes.requestHeaders, false);
+
+let wrongPortRes = null;
+beforeSendHandler(
+  {
+    url: "http://127.0.0.1:9999/api/v2/today/brief",
+    requestHeaders: { Origin: appOrigin },
+  },
+  (res) => {
+    wrongPortRes = res;
+  },
+);
+assert.equal("X-QuantPilot-Local-Token" in wrongPortRes.requestHeaders, false);
+
+// Fail-closed CSP & hardened webPreferences
+const csp = sp.buildDesktopCspHeader({ isDev: false });
+assert.ok(csp.includes("default-src 'self' app://quantpilot.local"));
+assert.ok(csp.includes("object-src 'none'"));
+assert.ok(csp.includes("frame-ancestors 'none'"));
+assert.ok(csp.includes("base-uri 'self'"));
+assert.equal(csp.includes("'unsafe-eval'"), false);
+
+const prefs = sp.createHardenedWebPreferences("/app/preload/index.js");
+assert.equal(prefs.nodeIntegration, false);
+assert.equal(prefs.contextIsolation, true);
+assert.equal(prefs.sandbox, true);
+assert.equal(prefs.webSecurity, true);
+assert.equal(prefs.webviewTag, false);
+
+console.log("DESKTOP_SECURITY_POLICY_PROBE_OK");
 """,
         encoding="utf-8",
     )
@@ -1550,12 +1561,35 @@ const route = require("./dist/route.js");
     run_res = subprocess.run(
         ["node", str(probe_js)],
         cwd=str(REPO_ROOT / "frontend"),
-        env={**os.environ, "NODE_PATH": str(REPO_ROOT / "frontend" / "node_modules")},
+        env={**os.environ, "QP_REPO_ROOT": str(REPO_ROOT)},
         capture_output=True,
         text=True,
         check=False,
     )
     assert run_res.returncode == 0, run_res.stdout + run_res.stderr
-    assert "BFF_PROBE_OK" in run_res.stdout
+    assert "DESKTOP_SECURITY_POLICY_PROBE_OK" in run_res.stdout
+
+    # 3. Backend local_auth origin allowlist & >=32-char token floor (fail-closed)
+    assert is_valid_loopback_origin("app://quantpilot.local") is True
+    assert is_valid_loopback_origin("http://127.0.0.1:43123") is True
+    for bad_origin in ("https://evil.example", "null", "", "   ", "http://127.0.0.1.evil.com"):
+        assert is_valid_loopback_origin(bad_origin) is False
+
+    valid_tok = "qp2-local_token-0123456789abcdef0123456789"
+    verify_local_session_token(valid_tok, expected_token=valid_tok)
+    for weak_tok in ("", "short", "x" * 31, "  " + "y" * 34 + "  "):
+        with pytest.raises(QuantPilotHttpError) as exc_info:
+            verify_local_session_token(weak_tok, expected_token=weak_tok)
+        assert exc_info.value.status_code == 401
+        assert exc_info.value.code == "LOCAL_SESSION_UNAUTHORIZED"
+
+    # 4. Cloud mode with unconfigured INTERNAL_SERVICE_SECRET fails closed (401, never LOCAL_DEV)
+    monkeypatch.setenv("RUNTIME_MODE", "cloud")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "")
+    client = TestClient(main_mod.app)
+    r_cloud = client.get("/api/settings/reachability")
+    assert r_cloud.status_code == 401
+    assert (r_cloud.json().get("detail") or {}).get("code") == "SERVICE_SECRET_NOT_CONFIGURED"
 
 

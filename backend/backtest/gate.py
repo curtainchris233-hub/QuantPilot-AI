@@ -58,12 +58,14 @@ class BacktestGate:
                 )
 
         if supported_intervals:
-            norm_iv = str(interval or "1d").strip().lower()
-            allowed_ivs = [str(iv).strip().lower() for iv in supported_intervals if str(iv).strip()]
+            from quant_core.markets import normalize_interval_token
+
+            norm_iv = normalize_interval_token(interval)
+            allowed_ivs = [normalize_interval_token(iv) for iv in supported_intervals if str(iv).strip()]
             if allowed_ivs and norm_iv not in allowed_ivs:
                 return GateCheckResult(
                     False,
-                    f"策略周期不匹配：当前选择 {norm_iv}，而策略 {strategy_name} 仅支持 {', '.join(allowed_ivs)}",
+                    f"策略周期不匹配：当前选择 {norm_iv}，而策略 {strategy_name} 仅支持 {', '.join(dict.fromkeys(allowed_ivs))}",
                     f"请将回测周期切换为 {allowed_ivs[0]}",
                 )
 

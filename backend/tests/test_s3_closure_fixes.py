@@ -95,10 +95,10 @@ def test_deployment_risk_gate_rejects_unreliable_prices(closure_env):
 def test_deployment_risk_gate_rejects_concentration(closure_env):
     db, dep, gate = _seed_policy_and_deployment()
     try:
-        # 65% single-name exposure > deployment ceiling 40% -> hard reject.
+        # 65% single-name exposure > global RiskPolicy ceiling 20% (no silent override) -> hard reject.
         result = _gate(db, dep, gate, quantity=650.0)
         assert result["allowed"] is False
-        assert "超过上限 40.00%" in result["reason"]
+        assert "超过上限 20.00%" in result["reason"]
     finally:
         db.close()
 
@@ -506,12 +506,8 @@ def test_cron_tick_signal_expiry_is_idempotent_per_slot(closure_env, monkeypatch
     assert b3["business_key"] == _key(slot_b) and b3["business_key"] != b1["business_key"]
 
 
-def test_signal_expiry_workflow_authenticates_in_cloud_and_accepts_replay(closure_env, monkeypatch, tmp_path):
-    """用工作流实际发出的请求走云端鉴权；首次运行和同班次重跑都必须成功。"""
-    import io
-    import runpy
-    import textwrap
-    import urllib.request
+def test_signal_expiry_workflow_authenticates_in_cloud_and_accepts_replay(closure_env, monkeypatch):
+    """退役 1.x 云端 GHA 定时工作流，同时验证后端 `/api/internal/cron/tick` 云端鉴权与同槽位幂等重放。"""
     from pathlib import Path
 
     from fastapi.testclient import TestClient
@@ -519,60 +515,84 @@ def test_signal_expiry_workflow_authenticates_in_cloud_and_accepts_replay(closur
     from config import settings
     from main import app
 
-    path = Path(__file__).resolve().parents[2] / ".github/workflows/cron-daily-pipeline.yml"
-    step = path.read_text(encoding="utf-8").split("Daily signal expiry (Cloud/GHA task)", 1)[1]
-    script = tmp_path / "expiry.py"
-    script.write_text(textwrap.dedent(step.split("python3 -u - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]), encoding="utf-8")
+    retired_workflow = Path(__file__).resolve().parents[2] / ".github/workflows/cron-daily-pipeline.yml"
+    assert not retired_workflow.exists(), "Retired 1.x cloud cron workflow must remain physically absent in 2.0"
+
     monkeypatch.setenv("RUNTIME_MODE", "cloud")
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "test-expiry-service")
-    monkeypatch.setenv("INTERNAL_SERVICE_SECRET", settings.INTERNAL_SERVICE_SECRET)
-    monkeypatch.setenv("BACKEND_URL", "https://testserver")
-    monkeypatch.setenv("SLOT_ISO", "2026-12-11T23:30")
     client = TestClient(app)
-    replies = []
 
-    def dispatch(req, timeout):
-        assert req.full_url == "https://testserver/api/internal/cron/tick"
-        headers = dict(req.header_items())
-        assert client.post(req.selector, content=req.data, headers={
-            k: v for k, v in headers.items() if k.lower() != "x-quantpilot-user-role"
-        }).status_code == 403
-        response = client.request(req.method, req.selector, content=req.data, headers=headers)
-        assert response.status_code == 200, f"检查过期任务的服务凭据和管理员身份：{response.text}"
-        replies.append(response.json())
-        stream = io.BytesIO(response.content)
-        stream.status = response.status_code
-        return stream
+    payload = {"mode": "signal_expiry", "scheduled_time": "2026-12-11T23:30"}
+    # Missing secret -> 401 fail-closed
+    assert client.post("/api/internal/cron/tick", json=payload).status_code == 401
+    # Service secret without admin role -> 403 least-privilege rejection
+    assert (
+        client.post(
+            "/api/internal/cron/tick",
+            json=payload,
+            headers={"X-QuantPilot-Service-Secret": "test-expiry-service"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/internal/cron/tick",
+            json=payload,
+            headers={
+                "X-QuantPilot-Service-Secret": "test-expiry-service",
+                "X-QuantPilot-User-Role": "public",
+            },
+        ).status_code
+        == 403
+    )
 
-    monkeypatch.setattr(urllib.request, "urlopen", dispatch)
-    runpy.run_path(str(script))
-    with pytest.raises(SystemExit) as replay:
-        runpy.run_path(str(script))
-    assert replay.value.code == 0
-    assert [r["deduplicated"] for r in replies] == [False, True]
-    assert replies[0]["job_run_id"] == replies[1]["job_run_id"]
+    admin_headers = {
+        "X-QuantPilot-Service-Secret": "test-expiry-service",
+        "X-QuantPilot-User-Role": "admin",
+    }
+    first = client.post("/api/internal/cron/tick", json=payload, headers=admin_headers)
+    assert first.status_code == 200, f"检查过期任务的服务凭据和管理员身份：{first.text}"
+    replay = client.post("/api/internal/cron/tick", json=payload, headers=admin_headers)
+    assert replay.status_code == 200, replay.text
+
+    r1, r2 = first.json(), replay.json()
+    assert r1["ok"] is True and r1["mode"] == "signal_expiry"
+    assert r1["summary"]["stages"][0]["stage"] == "signal_expiry"
+    assert [r1["deduplicated"], r2["deduplicated"]] == [False, True]
+    assert r1["job_run_id"] == r2["job_run_id"]
 
 
 def test_signal_expiry_registered_in_worker_and_github_actions():
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[2]
+    wf_dir = repo / ".github" / "workflows"
+    assert not (wf_dir / "cron-daily-pipeline.yml").exists(), (
+        "Retired 1.x `.github/workflows/cron-daily-pipeline.yml` must remain absent in 2.0"
+    )
+    assert not (wf_dir / "quant_worker.yml").exists(), (
+        "Retired 1.x `.github/workflows/quant_worker.yml` must remain absent in 2.0"
+    )
+    assert sorted(p.name for p in wf_dir.glob("*.yml")) == ["ci.yml", "desktop_packaging.yml"]
+
     worker_src = (repo / "backend" / "worker.py").read_text(encoding="utf-8")
-    workflow = (repo / ".github" / "workflows" / "cron-daily-pipeline.yml").read_text(encoding="utf-8")
     assert "run_daily_signal_expiry" in worker_src
-    assert "Daily signal expiry" in workflow
-    assert '"mode": "signal_expiry"' in workflow
-    # 幂等槽位：同一班次重试必须发同一个 scheduled_time，后端才能用 business_key 去重。
-    assert '"scheduled_time": slot' in workflow
-    assert "SLOT_ISO" in workflow
-    assert "deduplicated" in workflow
-    # 过期任务与行情刷新解耦：前面的步骤失败也必须跑（否则"接入了"等于没接入）。
-    step_block = workflow.split("Daily signal expiry (Cloud/GHA task)", 1)[1]
-    assert "if: always()" in step_block
-    # 发布顺序闸门：后端支持 mode=signal_expiry 之前不得静默跑到 market_tick 分支。
-    assert "CLOUD_SIGNAL_EXPIRY_ENABLED" in step_block
-    assert 'stage.get("stage") != "signal_expiry"' in step_block
+    assert "start_scheduler()" in worker_src
+
+    expiry_job_src = (repo / "backend" / "jobs" / "signal_expiry.py").read_text(encoding="utf-8")
+    assert "def run_daily_signal_expiry(" in expiry_job_src
+    assert '"signal_expiry"' in expiry_job_src
+
+    scheduler_src = (repo / "backend" / "data_gateway" / "scheduler.py").read_text(encoding="utf-8")
+    assert "def start_scheduler(" in scheduler_src
+    assert "reconcile_open_orders(expire_pending=True)" in scheduler_src
+    assert "backfill_open_signals()" in scheduler_src
+
+    cron_api_src = (repo / "backend" / "api" / "settings_connections.py").read_text(encoding="utf-8")
+    assert 'if mode == "signal_expiry":' in cron_api_src
+    assert "business_key" in cron_api_src
+    assert '"stage": "signal_expiry"' in cron_api_src
 
 
 def test_tv_legacy_events_are_marked_not_collected(closure_env):

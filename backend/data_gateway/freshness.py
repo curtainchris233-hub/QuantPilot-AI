@@ -48,10 +48,13 @@ _LOCAL_SESSIONS: Dict[str, Tuple[Tuple[time, time], ...]] = {
 
 
 def normalize_interval(interval: Optional[str]) -> str:
-    """Return a canonical interval key (1d/1wk/1mo or a minute key)."""
-    raw = str(interval or "").strip().lower()
-    if not raw:
+    """Return a canonical interval key (1d/1wk/1mo or a minute key), preserving `1M` vs `1m`."""
+    raw_orig = str(interval or "").strip()
+    if not raw_orig:
         return "1d"
+    if raw_orig in ("1M", "1MO", "1Mo", "1mo"):
+        return "1mo"
+    raw = raw_orig.lower()
     if raw in ("1d", "1day", "day", "d"):
         return "1d"
     if raw in ("1wk", "1w", "week", "weekly"):
@@ -185,6 +188,11 @@ def _session_last_bar(
         return None
     if now_local is not None and now_local.date() == session_date:
         elapsed = _elapsed_trading_minutes(sessions, now_local)
+        if elapsed >= total:
+            # Session has already closed (including early-close days shorter than step_minutes,
+            # e.g. US 210m early close vs 240m 4h bucket): the clipped final bucket is closed!
+            offset = _last_completed_offset(total, step_minutes)
+            return _minute_to_local(session_date, sessions, offset, tz)
         if elapsed < step_minutes:
             return None
         offset = ((elapsed - 1) // step_minutes) * step_minutes

@@ -162,17 +162,18 @@ def test_p0_risk_equity_tracks_market_and_loss_breakers_trip(trading_db):
     try:
         acct = _local_account(db)
         baseline = execution_service._load_account_risk_context(db, acct, "AAPL")
-        # 100,000 cash - 20,000 notional - 10 commission + 20,000 mark
-        assert baseline["current_equity"] == pytest.approx(99_990.0, abs=0.01)
-        assert baseline["current_equity"] - (79_990.0 + 200 * 100.0) == pytest.approx(0.0, abs=0.01)
+        # Unified execution_model US commission: max($1, 20,000 * 0.0002) = $4.00
+        # 100,000 cash - 20,000 notional - 4 commission + 20,000 mark = 99,996.00
+        assert baseline["current_equity"] == pytest.approx(99_996.0, abs=0.01)
+        assert baseline["current_equity"] - (79_996.0 + 200 * 100.0) == pytest.approx(0.0, abs=0.01)
         assert baseline["equity_unreliable"] is False
         day_start_equity = baseline["day_start_equity"]
 
         MARKET["prices"] = {"AAPL": 50.0}  # 100 -> 50, a real -50% market move
         crashed = execution_service._load_account_risk_context(db, acct, "AAPL")
 
-        # Holdings re-marked 200 x 50 = 10,000 on top of 79,990 cash.
-        assert crashed["current_equity"] == pytest.approx(89_990.0, abs=0.01)
+        # Holdings re-marked 200 x 50 = 10,000 on top of 79,996 cash.
+        assert crashed["current_equity"] == pytest.approx(89_996.0, abs=0.01)
         assert crashed["holdings_mark_value"] == pytest.approx(10_000.0, abs=0.01)
         assert crashed["equity_unreliable"] is False
         assert crashed["mark_prices"]["AAPL"]["price"] == pytest.approx(50.0)
@@ -425,8 +426,13 @@ def test_p1_shadow_entry_fills_at_next_bar_open_not_signal_bar_close(trading_db)
     fill_bar = bars[fill_idx]
     signal_bar = bars[fill_idx - 1]
 
-    # 1) Filled at the execution bar OPEN plus the fixed 5bps slippage.
-    assert fill["price"] == pytest.approx(fill_bar["open"] * (1.0 + 0.0005), rel=1e-9)
+    # Independent US fixture: open plus base slippage and square-root impact.
+    from math import sqrt
+
+    participation = fill["quantity"] / fill_bar["volume"]
+    expected = fill_bar["open"] * (1 + 0.0005 + 0.0007 * sqrt(participation))
+    assert fill["price"] == pytest.approx(round(expected, 4), abs=1e-8)
+    assert fill["fee"] == pytest.approx(round(max(1.0, expected * fill["quantity"] * 0.0002), 4))
     # 2) Never at the signal bar's own close (the old look-ahead bug).
     assert fill["price"] != pytest.approx(signal_bar["close"], rel=1e-6)
     assert fill["price"] > fill_bar["close"]  # open premium makes this structural
@@ -532,8 +538,9 @@ def test_p1_strategy_position_round_trip_nets_buy_commission(trading_db):
     try:
         pos = db.query(StrategyPosition).filter_by(strategy_id="ma_trend_cross", strategy_version_id=7).one()
         assert float(pos.quantity) == pytest.approx(0.0)
-        # (110 - 100.10) * 10 - 1.00 sell commission = 98.00
-        assert float(pos.realized_pnl) == pytest.approx(98.00, abs=0.01)
+        # (110 - 100.10) * 10 - (1.00 sell commission + 1100 * 0.0000278 SEC fee) = 97.9694
+        expected_sell_fee = 1.0 + 1100.0 * 0.0000278
+        assert float(pos.realized_pnl) == pytest.approx(99.0 - expected_sell_fee, abs=0.01)
     finally:
         db.close()
 
@@ -594,3 +601,61 @@ def test_p0_live_auto_trading_remains_structurally_disabled(trading_db):
     assert client.post(
         "/api/trading/unlock-live", json={"confirmation_phrase": LIVE_UNLOCK_PHRASE}
     ).status_code == 200
+
+
+def _shadow_entry_window():
+    bars = _shadow_bars()
+    end = next(i for i in range(36, len(bars)) if _strategy_signal("ma_trend_cross", bars[:i-1]) == 1)
+    return bars[:end]
+
+
+@pytest.mark.parametrize("symbol,volume,locked", [("AAPL", 0, False), ("600519.SH", 1000000, True)])
+def test_shadow_blocks_suspended_and_limit_up_buys(trading_db, symbol, volume, locked):
+    bars = _shadow_entry_window()
+    bars[-1]["volume"] = volume
+    if locked:
+        price = round(bars[-2]["close"] * 1.1, 2)
+        bars[-1].update(open=price, high=price, low=price, close=price)
+    sid = create_shadow_session({"symbol": symbol, "strategy_id": "ma_trend_cross",
+                                 "closed_bars_only": False})["id"]
+    state = step_shadow_session(sid, bars_override=bars)["session"]
+    assert state["last_signal"] == 1
+    assert state["trades"] == []
+    assert state["cash"] == 100000
+
+
+def test_shadow_partial_exit_keeps_unfilled_position_and_cash(trading_db):
+    bars = _shadow_entry_window()
+    sid = create_shadow_session({"symbol": "AAPL", "strategy_id": "ma_trend_cross",
+                                 "closed_bars_only": False, "stop_loss_pct": 0.02,
+                                 "max_allowed_dd_pct": 40})["id"]
+    before = step_shadow_session(sid, bars_override=bars)["session"]
+    assert before["position_qty"] > 10
+    bars.append({**bars[-1], "date": "2025-04-01", "label": "2025-04-01", "volume": 200})
+    after = step_shadow_session(sid, bars_override=bars)["session"]
+    sale = after["trades"][-1]
+    assert sale["action"] == "SELL_PARTIAL"
+    assert sale["quantity"] == 10
+    assert after["position_qty"] == before["position_qty"] - 10
+    assert after["avg_entry_price"] == before["avg_entry_price"]
+    assert after["cash"] == pytest.approx(before["cash"] + sale["notional"] - sale["fee"], abs=0.02)
+    again = step_shadow_session(sid, bars_override=bars)["session"]
+    assert again["trades"] == after["trades"]
+
+
+def test_shadow_cn_board_lot_and_next_day_exit(trading_db):
+    bars = _shadow_entry_window()
+    sid = create_shadow_session({"symbol": "600519.SH", "strategy_id": "ma_trend_cross",
+                                 "interval": "60m", "closed_bars_only": False,
+                                 "stop_loss_pct": 0.02, "max_allowed_dd_pct": 40})["id"]
+    day = bars[-1]["date"]
+    bars[-1]["label"] = f"{day} 10:30"
+    before = step_shadow_session(sid, bars_override=bars)["session"]
+    assert before["position_qty"] > 0 and before["position_qty"] % 100 == 0
+    bars.append({**bars[-1], "label": f"{day} 11:30"})
+    same_day = step_shadow_session(sid, bars_override=bars)["session"]
+    assert same_day["position_qty"] == before["position_qty"]
+    bars.append({**bars[-1], "date": "2025-04-01", "label": "2025-04-01 10:30"})
+    after = step_shadow_session(sid, bars_override=bars)["session"]
+    assert after["position_qty"] == 0
+    assert after["trades"][-1]["action"] == "SELL_STOP"

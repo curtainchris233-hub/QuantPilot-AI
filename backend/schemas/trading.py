@@ -222,6 +222,32 @@ class TradeJournalReviewResponse(FlexibleSchema):
     ai_coach: Optional[Any] = None
 
 
+class ManualLedgerImportResponse(FlexibleSchema):
+    account_id: Optional[int] = None
+    status: Optional[str] = None
+    imported_fills: int = 0
+    imported_events: int = 0
+    skipped_duplicates: int = 0
+    reconciliation: Dict[str, Any] = {}
+
+
+class ManualLedgerReconcileResponse(FlexibleSchema):
+    account_id: Optional[int] = None
+    reconciled: bool = True
+    cash_by_currency: Dict[str, Any] = {}
+    positions: List[Dict[str, Any]] = []
+    unvalued_positions: List[Dict[str, Any]] = []
+    equity: Optional[float] = None
+    twr_return_pct: Optional[float] = None
+
+
+class TradeJournalNoteResponse(FlexibleSchema):
+    status: str = "SAVED"
+    frozen_judgment_preserved: bool = True
+    note: Optional[Any] = None
+    order_id: Optional[int] = None
+
+
 class OrdersReconcileResponse(FlexibleSchema):
     reconciled_at: str
     expired_pending_count: int = 0

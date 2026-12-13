@@ -2,9 +2,13 @@ appId: com.quantpilot.workstation
 productName: QuantPilot AI
 copyright: Copyright (c) QuantPilot AI Contributors
 asar: true
-compression: normal
+compression: maximum
 npmRebuild: false
 publish: null
+electronLanguages:
+  - en
+  - zh_CN
+  - zh_TW
 
 directories:
   buildResources: build
@@ -36,10 +40,12 @@ files:
   - "!**/backend/data/**"
 
 extraResources:
-  - from: resources/next-standalone
-    to: next-standalone
+  - from: resources/frontend-dist
+    to: frontend-dist
     filter:
       - "**/*"
+      - "!**/node_modules/**"
+      - "!**/.next/**"
       - "!**/.env"
       - "!**/.env*"
       - "!**/*.db"
@@ -69,6 +75,9 @@ extraResources:
 
 mac:
   category: public.app-category.finance
+  icon: icon.icns
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   hardenedRuntime: true
   gatekeeperAssess: false
   identity: null
@@ -105,6 +114,7 @@ nsis:
 
 linux:
   category: Finance
+  icon: icon.png
   artifactName: "QuantPilot-AI-${version}-linux-${arch}-INTERNAL_TEST_BUILD.${ext}"
   target:
     - target: AppImage

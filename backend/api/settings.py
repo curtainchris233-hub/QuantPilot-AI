@@ -559,15 +559,8 @@ def _build_subsystems_v2(
             },
         }
 
-    # 2. local_engine — DuckDB / Parquet / Polars / local job engine readiness
-    duckdb_ok = False
+    # 2. local_engine — Polars 2.2 / PyArrow Parquet / SQLite WAL local job engine readiness (ADR-06: DuckDB retired)
     polars_ok = False
-    try:
-        import duckdb  # noqa: F401
-
-        duckdb_ok = True
-    except Exception:
-        duckdb_ok = False
     try:
         import polars  # noqa: F401
 
@@ -578,16 +571,21 @@ def _build_subsystems_v2(
     local_engine_entry = {
         "key": "local_engine",
         "status": local_eng_status,
-        "label_zh": "本地量化计算与存储引擎就绪" if local_eng_status == "healthy" else "本地计算引擎依赖数据库异常",
+        "label_zh": (
+            "本地量化计算与存储引擎就绪（Polars 2.2 + PyArrow + SQLite WAL）"
+            if local_eng_status == "healthy"
+            else "本地计算引擎依赖数据库异常"
+        ),
         "last_success_at": now_iso if db_ok else None,
         "freshness_seconds": 0.0 if db_ok else None,
         "data_freshness": "fresh" if db_ok else "unknown",
         "error": None if db_ok else str(db_error or "DB_UNAVAILABLE"),
-        "next_action_zh": None if db_ok else "请检查本地 SQLite/DuckDB 数据目录权限与磁盘空间。",
+        "next_action_zh": None if db_ok else "请检查本地 SQLite WAL 与 Polars/PyArrow Parquet 数据目录权限与磁盘空间。",
         "blocks_operations": not db_ok,
         "details": {
             "runtime_mode": runtime_mode,
-            "duckdb_available": duckdb_ok,
+            "duckdb_available": False,
+            "duckdb_retired": True,
             "polars_available": polars_ok,
             "cache_mode": redis_info.get("cache_type"),
         },

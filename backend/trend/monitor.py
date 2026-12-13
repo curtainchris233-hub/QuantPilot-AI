@@ -18,13 +18,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import httpx
+from sqlalchemy import inspect as sa_inspect, text as sa_text
+from sqlalchemy.exc import IntegrityError
 
-from database import SessionLocal, ensure_trend_tables
+import database
+from data_gateway.closed_bars import select_closed_bars
 from intelligence.workbench_service import get_watchlist
 from models.setting import AppSetting
 from models.trend import TrendAlertEvent, TrendMonitorState
@@ -39,6 +43,161 @@ logger = logging.getLogger(__name__)
 
 WEBHOOK_SETTING_KEY = "trend_webhook_config"
 SUPPORTED_WEBHOOK_PROVIDERS = ("feishu", "dingtalk", "bark", "telegram", "generic_json")
+DEFAULT_TREND_STRATEGY_VERSION = "chanlun_v5"
+
+_trend_alert_schema_lock = threading.Lock()
+_trend_alert_schema_ready_engine_id: Optional[int] = None
+
+
+def _ensure_trend_alert_schema(target_engine: Any = None) -> None:
+    """Idempotently ensure `trend_monitor_states` & `trend_alert_events` (including `dedupe_key`) exist."""
+    global _trend_alert_schema_ready_engine_id
+    database.ensure_trend_tables(target_engine)
+    eng = target_engine or database.engine
+    if target_engine is None and _trend_alert_schema_ready_engine_id == id(eng):
+        return
+    with _trend_alert_schema_lock:
+        if target_engine is None and _trend_alert_schema_ready_engine_id == id(eng):
+            return
+        try:
+            cols = {c["name"] for c in sa_inspect(eng).get_columns("trend_alert_events")}
+            if "dedupe_key" not in cols:
+                with eng.begin() as conn:
+                    conn.execute(sa_text("ALTER TABLE trend_alert_events ADD COLUMN dedupe_key VARCHAR(192)"))
+            with eng.begin() as conn:
+                conn.execute(
+                    sa_text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_trend_alert_events_dedupe_key "
+                        "ON trend_alert_events (dedupe_key)"
+                    )
+                )
+        except Exception as exc:
+            logger.warning("Trend alert dedupe_key schema migration warning: %s", exc)
+        if target_engine is None:
+            _trend_alert_schema_ready_engine_id = id(eng)
+
+
+def _clean_key_part(value: Any, fallback: str = "-") -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return fallback
+    return raw.replace("|", "_").replace(" ", "_")
+
+
+def build_opportunity_identity(
+    *,
+    symbol: str,
+    strategy_version: str = DEFAULT_TREND_STRATEGY_VERSION,
+    direction: str = "LONG",
+    timeframe: str = "1d",
+    session: str = "US",
+    trigger_bar: str = "",
+    rule_event_id: str = "",
+) -> str:
+    """Deterministic identity for a specific triggered opportunity instance (A09)."""
+    parts = [
+        _clean_key_part(symbol).upper(),
+        _clean_key_part(strategy_version, DEFAULT_TREND_STRATEGY_VERSION),
+        _clean_key_part(direction, "NEUTRAL").upper(),
+        _clean_key_part(timeframe, "1d").lower(),
+        _clean_key_part(session, "US").upper(),
+        _clean_key_part(trigger_bar, "UNKNOWN_BAR"),
+        _clean_key_part(rule_event_id, "EVENT"),
+    ]
+    joined = "|".join(parts)
+    if len(joined) <= 160:
+        return joined
+    digest = hashlib.sha256(joined.encode("utf-8")).hexdigest()[:20]
+    return f"{joined[:138]}|{digest}"
+
+
+def build_alert_dedupe_key(
+    *,
+    symbol: str,
+    strategy_version: str = DEFAULT_TREND_STRATEGY_VERSION,
+    direction: str = "LONG",
+    timeframe: str = "1d",
+    session: str = "US",
+    trigger_bar: str = "",
+    rule_event_id: str = "",
+    event_kind: str = "TRIGGER",
+) -> str:
+    """Build deterministic <=192-char `dedupe_key` for at-most-once alert emission & webhook dispatch."""
+    opp_id = build_opportunity_identity(
+        symbol=symbol,
+        strategy_version=strategy_version,
+        direction=direction,
+        timeframe=timeframe,
+        session=session,
+        trigger_bar=trigger_bar,
+        rule_event_id=rule_event_id,
+    )
+    kind = _clean_key_part(event_kind, "TRIGGER").upper()
+    candidate = f"a09|{opp_id}|{kind}"
+    if len(candidate) <= 192:
+        return candidate
+    digest = hashlib.sha256(candidate.encode("utf-8")).hexdigest()[:24]
+    return f"a09|{opp_id[:140]}|{kind[:16]}|{digest}"[:192]
+
+
+def _scope_key(
+    *,
+    symbol: str,
+    strategy_version: str,
+    direction: str,
+    timeframe: str,
+    session: str,
+) -> str:
+    return "|".join(
+        [
+            _clean_key_part(symbol).upper(),
+            _clean_key_part(strategy_version, DEFAULT_TREND_STRATEGY_VERSION),
+            _clean_key_part(direction, "NEUTRAL").upper(),
+            _clean_key_part(timeframe, "1d").lower(),
+            _clean_key_part(session, "US").upper(),
+        ]
+    )
+
+
+def _bar_key_sort_value(bar_key: Optional[str]) -> str:
+    """Normalize ISO date/timestamp strings for chronological comparison."""
+    s = str(bar_key or "").strip()
+    if not s:
+        return ""
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        return f"{s}T00:00:00Z"
+    return s.replace(" ", "T")
+
+
+def _extract_closed_bar_key(bar: Dict[str, Any]) -> str:
+    for key in ("bar_end_utc", "bar_start_utc", "date", "label", "time"):
+        val = bar.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return ""
+
+
+def _snapshot_is_active_opportunity(snapshot: Dict[str, Any]) -> bool:
+    plan_action = str(snapshot.get("plan_action") or "").upper()
+    zs_rel = str(snapshot.get("zhongshu_relation") or "").upper()
+    sig_key = str(snapshot.get("latest_signal_key") or "").strip()
+    if plan_action in ("LONG_SETUP", "SHORT_SETUP"):
+        return True
+    if zs_rel in ("ABOVE_ZG", "BELOW_ZD"):
+        return True
+    if sig_key:
+        return True
+    return False
+
+
+def _snapshot_direction(snapshot: Dict[str, Any]) -> str:
+    stance = str(snapshot.get("stance") or "").upper()
+    plan_action = str(snapshot.get("plan_action") or "").upper()
+    if plan_action == "SHORT_SETUP" or stance == "BEARISH":
+        return "SHORT"
+    if plan_action == "LONG_SETUP" or stance == "BULLISH":
+        return "LONG"
+    return "NEUTRAL"
 
 
 def mask_webhook_url(raw_url: str | None) -> str:
@@ -61,8 +220,8 @@ def mask_webhook_url(raw_url: str | None) -> str:
 
 
 def _load_webhook_row() -> Dict[str, Any]:
-    ensure_trend_tables()
-    db = SessionLocal()
+    _ensure_trend_alert_schema()
+    db = database.SessionLocal()
     try:
         row = db.query(AppSetting).filter_by(key=WEBHOOK_SETTING_KEY).first()
         if row and row.value_json:
@@ -105,7 +264,7 @@ def save_webhook_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     from security.url_guard import validate_outbound_url
     from trading.vault import CredentialVault
 
-    ensure_trend_tables()
+    _ensure_trend_alert_schema()
     existing = _load_webhook_row()
 
     provider = str(payload.get("provider") or existing.get("provider") or "feishu").strip().lower()
@@ -142,7 +301,7 @@ def save_webhook_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
         "updated_at": now_iso,
     }
 
-    db = SessionLocal()
+    db = database.SessionLocal()
     try:
         row = db.query(AppSetting).filter_by(key=WEBHOOK_SETTING_KEY).first()
         serialized = json.dumps(record, ensure_ascii=False)
@@ -167,9 +326,32 @@ def dispatch_webhook_message(
     symbol: str = "TEST",
     change_type: str = "TEST_PING",
     override_cfg: Optional[Dict[str, Any]] = None,
+    dedupe_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Send a notification to Feishu / DingTalk / Bark / Telegram / Generic JSON webhook."""
+    """Send an idempotent notification to Feishu / DingTalk / Bark / Telegram / Generic JSON webhook."""
     from security.url_guard import UnsafeOutboundUrlError, validate_outbound_url
+
+    if dedupe_key:
+        _ensure_trend_alert_schema()
+        db_chk = database.SessionLocal()
+        try:
+            existing_sent = (
+                db_chk.query(TrendAlertEvent)
+                .filter(
+                    TrendAlertEvent.dedupe_key == dedupe_key,
+                    TrendAlertEvent.webhook_sent.is_(True),
+                )
+                .first()
+            )
+            if existing_sent is not None:
+                return {
+                    "ok": True,
+                    "deduped": True,
+                    "provider": str((override_cfg or {}).get("provider") or "feishu"),
+                    "message": "已幂等跳过重复 Webhook 推送。",
+                }
+        finally:
+            db_chk.close()
 
     saved = _load_webhook_row()
     cfg = {**saved, **(override_cfg or {})}
@@ -367,16 +549,391 @@ def _classify_delta(prev: Dict[str, Any], curr: Dict[str, Any]) -> Optional[Dict
 MAX_TREND_RADAR_SYMBOLS = 24
 
 
+def _insert_deduped_alert(
+    db: Any,
+    *,
+    symbol: str,
+    change_type: str,
+    severity: str,
+    title: str,
+    summary: str,
+    prev_state_label: Optional[str],
+    new_state_label: str,
+    fingerprint: str,
+    dedupe_key: str,
+) -> Optional[TrendAlertEvent]:
+    """Insert `TrendAlertEvent` strictly at-most-once for `dedupe_key`; return None if duplicate."""
+    existing = db.query(TrendAlertEvent).filter(TrendAlertEvent.dedupe_key == dedupe_key).first()
+    if existing is not None:
+        return None
+    alert_obj = TrendAlertEvent(
+        symbol=symbol,
+        change_type=change_type,
+        severity=severity,
+        title=title[:256],
+        summary=summary,
+        prev_state_label=str(prev_state_label)[:128] if prev_state_label is not None else None,
+        new_state_label=str(new_state_label)[:128],
+        fingerprint=fingerprint[:64],
+        dedupe_key=dedupe_key[:192],
+        is_read=False,
+        webhook_sent=False,
+    )
+    nested = db.begin_nested()
+    try:
+        db.add(alert_obj)
+        db.flush()
+        nested.commit()
+        return alert_obj
+    except IntegrityError:
+        nested.rollback()
+        return None
+
+
+def process_opportunity_alert_event(
+    *,
+    symbol: str,
+    strategy_version: str = DEFAULT_TREND_STRATEGY_VERSION,
+    direction: str = "LONG",
+    timeframe: str = "1d",
+    session: str = "US",
+    trigger_bar: str,
+    rule_event_id: str,
+    active: bool,
+    title: Optional[str] = None,
+    summary: Optional[str] = None,
+    change_type: Optional[str] = None,
+    severity: str = "HIGH",
+    fingerprint: Optional[str] = None,
+    bar_closed: bool = True,
+    dispatch_webhook: bool = False,
+) -> Dict[str, Any]:
+    """Deterministic A09 opportunity alert state machine with strict closed-bar & terminal-state guards.
+
+    Guarantees:
+    - Unclosed bars (`bar_closed=False`) emit ZERO alerts and never mutate state.
+    - Repeated refreshes, restarts, or duplicate deliveries for the same active opportunity emit at most ONCE.
+    - Invalidating/deactivating an active opportunity emits an explicit independent `OPPORTUNITY_INVALIDATED`
+      event and transitions that opportunity to a terminal state.
+    - Late/stale payloads NEVER revert a terminal state back to active.
+    - A genuine second independent trigger after deactivation (new `trigger_bar` / `rule_event_id`) emits a
+      fresh alert with a brand-new `dedupe_key`.
+    """
+    _ensure_trend_alert_schema()
+    sym = str(symbol or "").strip().upper()
+    dir_norm = str(direction or "LONG").strip().upper()
+    tf_norm = str(timeframe or "1d").strip().lower()
+    sess_norm = str(session or "US").strip().upper()
+    ver_norm = str(strategy_version or DEFAULT_TREND_STRATEGY_VERSION).strip()
+    bar_str = str(trigger_bar or "").strip()
+    ev_id = str(rule_event_id or "EVENT").strip()
+
+    if not bar_closed:
+        return {
+            "emitted": False,
+            "reason": "UNCLOSED_BAR_IGNORED",
+            "state": "IGNORED",
+            "dedupe_key": None,
+            "alert_id": None,
+            "webhook_dispatched": False,
+        }
+
+    opp_id = build_opportunity_identity(
+        symbol=sym,
+        strategy_version=ver_norm,
+        direction=dir_norm,
+        timeframe=tf_norm,
+        session=sess_norm,
+        trigger_bar=bar_str,
+        rule_event_id=ev_id,
+    )
+    event_kind = "TRIGGER" if active else "INVALIDATED"
+    dedupe_key = build_alert_dedupe_key(
+        symbol=sym,
+        strategy_version=ver_norm,
+        direction=dir_norm,
+        timeframe=tf_norm,
+        session=sess_norm,
+        trigger_bar=bar_str,
+        rule_event_id=ev_id,
+        event_kind=event_kind,
+    )
+    scope = _scope_key(
+        symbol=sym,
+        strategy_version=ver_norm,
+        direction=dir_norm,
+        timeframe=tf_norm,
+        session=sess_norm,
+    )
+    fp = (
+        str(fingerprint)[:64]
+        if fingerprint
+        else hashlib.sha256(f"{opp_id}:{event_kind}".encode("utf-8")).hexdigest()[:24]
+    )
+
+    alert_created: Optional[Dict[str, Any]] = None
+    reason = "EMITTED"
+    final_state = "ACTIVE" if active else "INVALIDATED"
+    webhook_dispatched = False
+
+    db = database.SessionLocal()
+    try:
+        # 1. Hard DB dedupe check survives restarts even if state rows are reset
+        existing_alert = (
+            db.query(TrendAlertEvent).filter(TrendAlertEvent.dedupe_key == dedupe_key).first()
+        )
+        if existing_alert is not None:
+            return {
+                "emitted": False,
+                "reason": "DUPLICATE_DEDUPE_KEY",
+                "state": "ACTIVE" if active else "INVALIDATED",
+                "dedupe_key": dedupe_key,
+                "alert_id": existing_alert.id,
+                "webhook_dispatched": False,
+            }
+
+        state_row = db.query(TrendMonitorState).filter_by(symbol=sym).first()
+        if state_row is not None:
+            try:
+                state_blob = json.loads(state_row.state_json or "{}")
+                if not isinstance(state_blob, dict):
+                    state_blob = {}
+            except json.JSONDecodeError:
+                state_blob = {}
+        else:
+            state_blob = {}
+
+        lifecycles = state_blob.setdefault("opportunity_lifecycles", {})
+        entry_lc = lifecycles.get(scope) if isinstance(lifecycles.get(scope), dict) else {}
+        terminal_keys: List[str] = list(entry_lc.get("terminal_keys") or [])
+        terminal_set = set(terminal_keys)
+        current_status = str(entry_lc.get("status") or "IDLE").upper()
+        active_opp_id = str(entry_lc.get("active_opportunity_id") or "")
+        last_invalidated_bar = str(entry_lc.get("last_invalidated_bar") or "")
+        last_bar_seen = str(entry_lc.get("last_bar_seen") or "")
+
+        incoming_bar_sort = _bar_key_sort_value(bar_str)
+        last_inv_sort = _bar_key_sort_value(last_invalidated_bar)
+        last_seen_sort = _bar_key_sort_value(last_bar_seen)
+
+        if active:
+            # Terminal-state & late/stale payload protection: NEVER revert terminal state to active!
+            if opp_id in terminal_set:
+                return {
+                    "emitted": False,
+                    "reason": "TERMINAL_STATE_IMMUTABLE",
+                    "state": "INVALIDATED",
+                    "dedupe_key": dedupe_key,
+                    "alert_id": None,
+                    "webhook_dispatched": False,
+                }
+            if last_inv_sort and incoming_bar_sort and incoming_bar_sort <= last_inv_sort:
+                return {
+                    "emitted": False,
+                    "reason": "STALE_PAYLOAD_REJECTED",
+                    "state": current_status if current_status == "INVALIDATED" else "INVALIDATED",
+                    "dedupe_key": dedupe_key,
+                    "alert_id": None,
+                    "webhook_dispatched": False,
+                }
+            if current_status == "ACTIVE":
+                if active_opp_id == opp_id or (
+                    last_seen_sort and incoming_bar_sort and incoming_bar_sort <= last_seen_sort
+                ):
+                    return {
+                        "emitted": False,
+                        "reason": "ALREADY_ACTIVE",
+                        "state": "ACTIVE",
+                        "dedupe_key": dedupe_key,
+                        "alert_id": None,
+                        "webhook_dispatched": False,
+                    }
+
+            ct = change_type or ("NEW_BUY_POINT" if dir_norm in ("LONG", "UP") else "NEW_SELL_POINT")
+            resolved_title = title or f"{sym} 机会触发（{dir_norm} · {tf_norm}）"
+            resolved_summary = summary or f"{sym} 在闭合 K 线 {bar_str} 触发 {ev_id}（{ver_norm}）。"
+
+            inserted = _insert_deduped_alert(
+                db,
+                symbol=sym,
+                change_type=ct,
+                severity=severity,
+                title=resolved_title,
+                summary=resolved_summary,
+                prev_state_label=current_status,
+                new_state_label="ACTIVE",
+                fingerprint=fp,
+                dedupe_key=dedupe_key,
+            )
+            if inserted is None:
+                return {
+                    "emitted": False,
+                    "reason": "DUPLICATE_DEDUPE_KEY",
+                    "state": "ACTIVE",
+                    "dedupe_key": dedupe_key,
+                    "alert_id": None,
+                    "webhook_dispatched": False,
+                }
+
+            entry_lc["status"] = "ACTIVE"
+            entry_lc["active_opportunity_id"] = opp_id
+            entry_lc["active_trigger_bar"] = bar_str
+            entry_lc["active_rule_event_id"] = ev_id
+            entry_lc["last_bar_seen"] = (
+                bar_str if (not last_seen_sort or incoming_bar_sort >= last_seen_sort) else last_bar_seen
+            )
+            entry_lc["terminal_keys"] = terminal_keys[-64:]
+            lifecycles[scope] = entry_lc
+            final_state = "ACTIVE"
+            alert_created = {
+                "id": inserted.id,
+                "symbol": sym,
+                "change_type": inserted.change_type,
+                "severity": inserted.severity,
+                "title": inserted.title,
+                "summary": inserted.summary,
+                "dedupe_key": inserted.dedupe_key,
+                "state": "ACTIVE",
+            }
+        else:
+            # Invalidation / deactivation -> emit explicit independent invalidation event & mark terminal
+            target_opp_id = opp_id
+            if opp_id in terminal_set and current_status == "INVALIDATED":
+                return {
+                    "emitted": False,
+                    "reason": "ALREADY_INVALIDATED",
+                    "state": "INVALIDATED",
+                    "dedupe_key": dedupe_key,
+                    "alert_id": None,
+                    "webhook_dispatched": False,
+                }
+            if active_opp_id and active_opp_id not in terminal_set:
+                terminal_keys.append(active_opp_id)
+                terminal_set.add(active_opp_id)
+            if target_opp_id not in terminal_set:
+                terminal_keys.append(target_opp_id)
+                terminal_set.add(target_opp_id)
+
+            ct = change_type or "OPPORTUNITY_INVALIDATED"
+            resolved_title = title or f"{sym} 机会失效退出（{dir_norm} · {tf_norm}）"
+            resolved_summary = summary or f"{sym} 原机会在闭合 K 线 {bar_str} 失效退出，转入终态。"
+
+            inserted = _insert_deduped_alert(
+                db,
+                symbol=sym,
+                change_type=ct,
+                severity=severity if severity in ("HIGH", "MEDIUM", "INFO") else "MEDIUM",
+                title=resolved_title,
+                summary=resolved_summary,
+                prev_state_label=current_status,
+                new_state_label="INVALIDATED",
+                fingerprint=fp,
+                dedupe_key=dedupe_key,
+            )
+            if inserted is None:
+                return {
+                    "emitted": False,
+                    "reason": "DUPLICATE_DEDUPE_KEY",
+                    "state": "INVALIDATED",
+                    "dedupe_key": dedupe_key,
+                    "alert_id": None,
+                    "webhook_dispatched": False,
+                }
+
+            entry_lc["status"] = "INVALIDATED"
+            entry_lc["active_opportunity_id"] = ""
+            entry_lc["last_invalidated_bar"] = (
+                bar_str if (not last_inv_sort or incoming_bar_sort >= last_inv_sort) else last_invalidated_bar
+            )
+            entry_lc["last_bar_seen"] = (
+                bar_str if (not last_seen_sort or incoming_bar_sort >= last_seen_sort) else last_bar_seen
+            )
+            entry_lc["terminal_keys"] = terminal_keys[-64:]
+            lifecycles[scope] = entry_lc
+            final_state = "INVALIDATED"
+            alert_created = {
+                "id": inserted.id,
+                "symbol": sym,
+                "change_type": inserted.change_type,
+                "severity": inserted.severity,
+                "title": inserted.title,
+                "summary": inserted.summary,
+                "dedupe_key": inserted.dedupe_key,
+                "state": "INVALIDATED",
+            }
+
+        if state_row is None:
+            db.add(
+                TrendMonitorState(
+                    symbol=sym,
+                    fingerprint=fp,
+                    verdict="ACTIVE" if active else "INVALIDATED",
+                    daily_stage=tf_norm,
+                    latest_signal_key=ev_id if active else "",
+                    zhongshu_relation=None,
+                    plan_action=final_state,
+                    state_json=json.dumps(state_blob, ensure_ascii=False),
+                )
+            )
+        else:
+            state_row.state_json = json.dumps(state_blob, ensure_ascii=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    if dispatch_webhook and alert_created is not None:
+        webhook_cfg = _load_webhook_row()
+        if bool(webhook_cfg.get("enabled")) and bool(webhook_cfg.get("url")):
+            wh_res = dispatch_webhook_message(
+                title=alert_created["title"],
+                summary=alert_created["summary"],
+                symbol=sym,
+                change_type=alert_created["change_type"],
+                dedupe_key=dedupe_key,
+            )
+            if wh_res.get("ok") and not wh_res.get("deduped"):
+                webhook_dispatched = True
+                db_upd = database.SessionLocal()
+                try:
+                    db_upd.query(TrendAlertEvent).filter_by(id=alert_created["id"]).update(
+                        {"webhook_sent": True}, synchronize_session=False
+                    )
+                    db_upd.commit()
+                finally:
+                    db_upd.close()
+
+    return {
+        "emitted": alert_created is not None,
+        "reason": reason,
+        "state": final_state,
+        "dedupe_key": dedupe_key,
+        "alert_id": alert_created["id"] if alert_created else None,
+        "alert": alert_created,
+        "webhook_dispatched": webhook_dispatched,
+    }
+
+
 def scan_watchlist_trends(
     *,
     trigger_alerts: bool = True,
     force_refresh: bool = False,
+    strategy_version: str = DEFAULT_TREND_STRATEGY_VERSION,
 ) -> Dict[str, Any]:
-    """Scan priority personal watchlist symbols (capped at 24 for speed), return multi-TF radar, and emit delta-only alerts."""
-    ensure_trend_tables()
+    """Scan priority personal watchlist symbols (capped at 24 for speed), return multi-TF radar, and emit delta-only alerts.
+
+    - Strictly uses closed bars (`select_closed_bars`) so unclosed intraday ticks never flap fingerprints.
+    - When `trigger_alerts=False` (used by read-only `GET /api/trend/watchlist/summary`), performs ZERO
+      writes to `TrendMonitorState`, `TrendAlertEvent`, or `signal_ledger` and sends ZERO webhooks.
+    - When `trigger_alerts=True`, enforces deterministic `dedupe_key`, terminal invalidation state,
+      stale/late bar rejection, and idempotent webhook dispatch (A09).
+    """
+    _ensure_trend_alert_schema()
     wl = get_watchlist()["items"][:MAX_TREND_RADAR_SYMBOLS]
-    webhook_cfg = _load_webhook_row()
-    webhook_enabled = bool(webhook_cfg.get("enabled")) and bool(webhook_cfg.get("url"))
+    webhook_cfg = _load_webhook_row() if trigger_alerts else {}
+    webhook_enabled = bool(trigger_alerts and webhook_cfg.get("enabled") and webhook_cfg.get("url"))
 
     radar_items: List[Dict[str, Any]] = []
     computed_entries: List[Dict[str, Any]] = []
@@ -391,7 +948,9 @@ def scan_watchlist_trends(
         try:
             resolve_symbol_identity(sym)
             quote = gateway.get_quote(sym, force_refresh=force_refresh)
-            bars_1d, prov_1d = gateway.get_trend_bars(sym, interval="1d", period="1y", force_refresh=force_refresh)
+            raw_bars_1d, prov_1d = gateway.get_trend_bars(sym, interval="1d", period="1y", force_refresh=force_refresh)
+            bars_1d = select_closed_bars(raw_bars_1d, symbol=sym, market=market, interval="1d")
+            unclosed_dropped = max(0, len(raw_bars_1d or []) - len(bars_1d))
             if len(bars_1d) < 10:
                 radar_items.append(
                     {
@@ -407,12 +966,26 @@ def scan_watchlist_trends(
                 )
                 continue
 
+            closed_bar_key = _extract_closed_bar_key(bars_1d[-1])
             cl_1d = analyze_chanlun(bars_1d)
             stage_1d = classify_timeframe_stage("1d", cl_1d)
+            precomputed_tfs: Dict[str, Dict[str, Any]] = {
+                "1d": {"chanlun": cl_1d, "prov": prov_1d},
+            }
+            for aux_iv in ("1wk", "60m"):
+                try:
+                    raw_aux, prov_aux = gateway.get_trend_bars(sym, interval=aux_iv, force_refresh=force_refresh)
+                    closed_aux = select_closed_bars(raw_aux, symbol=sym, market=market, interval=aux_iv)
+                    precomputed_tfs[aux_iv] = {
+                        "chanlun": analyze_chanlun(closed_aux),
+                        "prov": prov_aux,
+                    }
+                except Exception:
+                    pass
             resonance = build_multi_timeframe_resonance(
                 sym,
                 market,
-                precomputed={"1d": {"chanlun": cl_1d, "prov": prov_1d}},
+                precomputed=precomputed_tfs,
                 force_refresh=force_refresh,
             )
             plan = generate_structural_plan(
@@ -454,6 +1027,9 @@ def scan_watchlist_trends(
                 "market": market,
                 "currency": ccy,
                 "available": True,
+                "closed_bar_key": closed_bar_key,
+                "unclosed_bars_dropped": unclosed_dropped,
+                "strategy_version": strategy_version,
                 "last_close": stage_1d["last_close"],
                 "verdict": resonance["verdict"],
                 "verdict_label": resonance["verdict_label"],
@@ -493,6 +1069,7 @@ def scan_watchlist_trends(
                     "fingerprint": fp,
                     "sig_key": sig_key,
                     "fresh_2bar": fresh_2bar,
+                    "closed_bar_key": closed_bar_key,
                 }
             )
         except (InvalidSymbolError, Exception) as exc:
@@ -510,56 +1087,127 @@ def scan_watchlist_trends(
                 }
             )
 
-    # Phase 2: Short, fast DB transaction to persist state deltas and alert rows.
+    # Phase 2: Short, fast DB transaction. Read-only when `trigger_alerts=False`!
     pending_ledger_writes: List[Dict[str, Any]] = []
     pending_dispatches: List[Dict[str, Any]] = []
-    db = SessionLocal()
+    db = database.SessionLocal()
     try:
+        if not trigger_alerts:
+            unread_total = db.query(TrendAlertEvent).filter_by(is_read=False).count()
+            return {
+                "scanned_at": datetime.now(timezone.utc).isoformat(),
+                "count": len(radar_items),
+                "new_alerts_count": 0,
+                "unread_alerts_count": unread_total,
+                "new_alerts": [],
+                "items": radar_items,
+            }
+
         existing_states = {
             r.symbol: r for r in db.query(TrendMonitorState).all()
         }
 
-        if trigger_alerts:
-            for entry in computed_entries:
-                sym = entry["symbol"]
-                snapshot = entry["snapshot"]
-                fp = entry["fingerprint"]
-                sig_key = entry["sig_key"]
-                fresh_2bar = entry["fresh_2bar"]
+        for entry in computed_entries:
+            sym = entry["symbol"]
+            snapshot = entry["snapshot"]
+            fp = entry["fingerprint"]
+            sig_key = entry["sig_key"]
+            fresh_2bar = entry["fresh_2bar"]
+            closed_bar_key = entry["closed_bar_key"]
+            curr_bar_sort = _bar_key_sort_value(closed_bar_key)
+            curr_dir = _snapshot_direction(snapshot)
+            curr_active = _snapshot_is_active_opportunity(snapshot)
+            sess_str = str(snapshot.get("market") or "us_equity").upper()
 
-                prev_row = existing_states.get(sym)
-                if prev_row is None:
-                    # Baseline registration: persist state; only alert if an actionable fresh signal is on the last 2 bars
-                    db.add(
-                        TrendMonitorState(
-                            symbol=sym,
-                            fingerprint=fp,
-                            verdict=snapshot["verdict"],
-                            daily_stage=snapshot["daily_stage_code"],
-                            latest_signal_key=sig_key,
-                            zhongshu_relation=snapshot["zhongshu_relation"],
-                            plan_action=snapshot["plan_action"],
-                            state_json=json.dumps(snapshot, ensure_ascii=False),
-                        )
+            prev_row = existing_states.get(sym)
+            if prev_row is None:
+                state_to_save = dict(snapshot)
+                state_to_save["opportunity_state"] = "ACTIVE" if (fresh_2bar or curr_active) else "IDLE"
+                if fresh_2bar:
+                    is_buy = fresh_2bar["side"] == "BUY"
+                    ct = "NEW_BUY_POINT" if is_buy else "NEW_SELL_POINT"
+                    ev_dir = "LONG" if is_buy else "SHORT"
+                    rule_ev = f"{ct}:{fresh_2bar.get('code') or ''}:{fp[:12]}"
+                    opp_id = build_opportunity_identity(
+                        symbol=sym,
+                        strategy_version=strategy_version,
+                        direction=ev_dir,
+                        timeframe="1d",
+                        session=sess_str,
+                        trigger_bar=closed_bar_key,
+                        rule_event_id=rule_ev,
                     )
-                    if fresh_2bar:
-                        is_buy = fresh_2bar["side"] == "BUY"
-                        ct = "NEW_BUY_POINT" if is_buy else "NEW_SELL_POINT"
-                        lvl = "L2" if is_buy else "L1"
-                        alert_obj = TrendAlertEvent(
+                    state_to_save["active_opportunity"] = {
+                        "opportunity_id": opp_id,
+                        "direction": ev_dir,
+                        "trigger_bar": closed_bar_key,
+                        "rule_event_id": rule_ev,
+                        "change_type": ct,
+                    }
+                    state_to_save["terminal_opportunity_keys"] = []
+                elif curr_active:
+                    rule_ev = f"BASELINE:{snapshot['zhongshu_relation']}:{fp[:12]}"
+                    state_to_save["active_opportunity"] = {
+                        "opportunity_id": build_opportunity_identity(
                             symbol=sym,
-                            change_type=ct,
-                            severity="HIGH",
-                            title=f"{sym} 近端确认{fresh_2bar['name']}",
-                            summary=fresh_2bar["reason"],
-                            prev_state_label="首次纳入监测",
-                            new_state_label=snapshot["daily_stage_label"],
-                            fingerprint=fp,
-                            is_read=False,
-                            webhook_sent=False,
-                        )
-                        db.add(alert_obj)
-                        db.flush()
+                            strategy_version=strategy_version,
+                            direction=curr_dir,
+                            timeframe="1d",
+                            session=sess_str,
+                            trigger_bar=closed_bar_key,
+                            rule_event_id=rule_ev,
+                        ),
+                        "direction": curr_dir,
+                        "trigger_bar": closed_bar_key,
+                        "rule_event_id": rule_ev,
+                        "change_type": snapshot["plan_action"],
+                    }
+                    state_to_save["terminal_opportunity_keys"] = []
+                else:
+                    state_to_save["active_opportunity"] = None
+                    state_to_save["terminal_opportunity_keys"] = []
+
+                db.add(
+                    TrendMonitorState(
+                        symbol=sym,
+                        fingerprint=fp,
+                        verdict=snapshot["verdict"],
+                        daily_stage=snapshot["daily_stage_code"],
+                        latest_signal_key=sig_key,
+                        zhongshu_relation=snapshot["zhongshu_relation"],
+                        plan_action=snapshot["plan_action"],
+                        state_json=json.dumps(state_to_save, ensure_ascii=False),
+                    )
+                )
+                if fresh_2bar:
+                    is_buy = fresh_2bar["side"] == "BUY"
+                    ct = "NEW_BUY_POINT" if is_buy else "NEW_SELL_POINT"
+                    lvl = "L2" if is_buy else "L1"
+                    ev_dir = "LONG" if is_buy else "SHORT"
+                    rule_ev = f"{ct}:{fresh_2bar.get('code') or ''}:{fp[:12]}"
+                    dkey = build_alert_dedupe_key(
+                        symbol=sym,
+                        strategy_version=strategy_version,
+                        direction=ev_dir,
+                        timeframe="1d",
+                        session=sess_str,
+                        trigger_bar=closed_bar_key,
+                        rule_event_id=rule_ev,
+                        event_kind="TRIGGER",
+                    )
+                    alert_obj = _insert_deduped_alert(
+                        db,
+                        symbol=sym,
+                        change_type=ct,
+                        severity="HIGH",
+                        title=f"{sym} 近端确认{fresh_2bar['name']}",
+                        summary=fresh_2bar["reason"],
+                        prev_state_label="首次纳入监测",
+                        new_state_label=snapshot["daily_stage_label"],
+                        fingerprint=fp,
+                        dedupe_key=dkey,
+                    )
+                    if alert_obj is not None:
                         new_alerts.append(
                             {
                                 "id": alert_obj.id,
@@ -570,12 +1218,13 @@ def scan_watchlist_trends(
                                 "title": alert_obj.title,
                                 "summary": alert_obj.summary,
                                 "new_state_label": alert_obj.new_state_label,
+                                "dedupe_key": alert_obj.dedupe_key,
                                 "snapshot": snapshot,
                             }
                         )
                         pending_ledger_writes.append(
                             {
-                                "dedupe_key": f"trend:{sym}:{ct}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}:{fp[:12]}",
+                                "dedupe_key": dkey,
                                 "signal_type": ct,
                                 "direction": "LONG" if is_buy else "BEAR_DEFENSE",
                                 "symbol": sym,
@@ -587,83 +1236,241 @@ def scan_watchlist_trends(
                                 "target_1_price": snapshot.get("target_1") if is_buy else None,
                             }
                         )
-                elif prev_row.fingerprint != fp:
-                    try:
-                        prev_snap = json.loads(prev_row.state_json or "{}")
-                    except json.JSONDecodeError:
-                        prev_snap = {}
+                continue
 
-                    deltas = _classify_deltas(prev_snap, snapshot)
-                    prev_label = prev_snap.get("verdict_label") or prev_row.verdict
-                    prev_row.fingerprint = fp
-                    prev_row.verdict = snapshot["verdict"]
-                    prev_row.daily_stage = snapshot["daily_stage_code"]
-                    prev_row.latest_signal_key = sig_key
-                    prev_row.zhongshu_relation = snapshot["zhongshu_relation"]
-                    prev_row.plan_action = snapshot["plan_action"]
-                    prev_row.state_json = json.dumps(snapshot, ensure_ascii=False)
+            try:
+                prev_snap = json.loads(prev_row.state_json or "{}")
+                if not isinstance(prev_snap, dict):
+                    prev_snap = {}
+            except json.JSONDecodeError:
+                prev_snap = {}
 
-                    for delta in deltas:
-                        ct = delta["change_type"]
-                        lvl = delta.get("level") or trend_alert_level(ct, delta["severity"], snapshot.get("stance"))
-                        alert_obj = TrendAlertEvent(
-                            symbol=sym,
-                            change_type=ct,
-                            severity=delta["severity"],
-                            title=delta["title"],
-                            summary=delta["summary"],
-                            prev_state_label=str(prev_label)[:120],
-                            new_state_label=snapshot["verdict_label"][:120],
-                            fingerprint=fp,
-                            is_read=False,
-                            webhook_sent=False,
-                        )
-                        db.add(alert_obj)
-                        db.flush()
+            prev_bar_key = str(prev_snap.get("closed_bar_key") or "")
+            prev_bar_sort = _bar_key_sort_value(prev_bar_key)
+            prev_opp_state = str(prev_snap.get("opportunity_state") or "IDLE").upper()
+            prev_active_opp = (
+                prev_snap.get("active_opportunity")
+                if isinstance(prev_snap.get("active_opportunity"), dict)
+                else None
+            )
+            terminal_keys: List[str] = list(prev_snap.get("terminal_opportunity_keys") or [])
+            terminal_set = set(terminal_keys)
+            last_inv_bar = str(prev_snap.get("last_invalidated_bar") or "")
+            last_inv_sort = _bar_key_sort_value(last_inv_bar)
+
+            # A09 Late/stale bar guard: NEVER process older closed bars or revert terminal state!
+            if prev_bar_sort and curr_bar_sort and curr_bar_sort < prev_bar_sort:
+                continue
+
+            if prev_row.fingerprint == fp:
+                # Same structural fingerprint -> update closed_bar_key watermark only, emit 0 alerts
+                if curr_bar_sort > prev_bar_sort:
+                    prev_snap["closed_bar_key"] = closed_bar_key
+                    prev_row.state_json = json.dumps(prev_snap, ensure_ascii=False)
+                continue
+
+            # If previously terminal (INVALIDATED) and incoming bar is NOT strictly newer than invalidation bar,
+            # reject attempts to reopen an active opportunity from stale/same-bar replay!
+            if (
+                prev_opp_state == "INVALIDATED"
+                and curr_active
+                and last_inv_sort
+                and curr_bar_sort
+                and curr_bar_sort <= last_inv_sort
+            ):
+                continue
+
+            deltas = _classify_deltas(prev_snap, snapshot)
+            prev_label = prev_snap.get("verdict_label") or prev_row.verdict
+
+            # Check explicit active opportunity invalidation / deactivation
+            emitted_invalidation = False
+            next_opp_state = prev_opp_state
+            next_active_opp = prev_active_opp
+            next_last_inv_bar = last_inv_bar
+
+            if prev_opp_state == "ACTIVE" and prev_active_opp is not None:
+                prev_active_dir = str(prev_active_opp.get("direction") or "LONG").upper()
+                still_valid_same_dir = curr_active and (curr_dir == prev_active_dir)
+                if not still_valid_same_dir:
+                    inv_opp_id = str(prev_active_opp.get("opportunity_id") or "")
+                    if inv_opp_id and inv_opp_id not in terminal_set:
+                        terminal_keys.append(inv_opp_id)
+                        terminal_set.add(inv_opp_id)
+                    inv_dkey = build_alert_dedupe_key(
+                        symbol=sym,
+                        strategy_version=strategy_version,
+                        direction=prev_active_dir,
+                        timeframe="1d",
+                        session=sess_str,
+                        trigger_bar=str(prev_active_opp.get("trigger_bar") or prev_bar_key),
+                        rule_event_id=str(prev_active_opp.get("rule_event_id") or "ACTIVE_OPP"),
+                        event_kind="INVALIDATED",
+                    )
+                    inv_alert = _insert_deduped_alert(
+                        db,
+                        symbol=sym,
+                        change_type="OPPORTUNITY_INVALIDATED",
+                        severity="MEDIUM",
+                        title=f"{sym} 原机会失效退出 → {snapshot['daily_stage_label']}",
+                        summary=(
+                            f"{sym} 原 {prev_active_dir} 结构机会在闭合 K 线 {closed_bar_key} 失效"
+                            f"（当前状态：{snapshot['verdict_label']} / {snapshot['plan_action_label']}），转入终态。"
+                        ),
+                        prev_state_label=str(prev_label)[:120],
+                        new_state_label="INVALIDATED",
+                        fingerprint=fp,
+                        dedupe_key=inv_dkey,
+                    )
+                    emitted_invalidation = True
+                    next_opp_state = "INVALIDATED"
+                    next_active_opp = None
+                    next_last_inv_bar = closed_bar_key
+                    if inv_alert is not None:
                         new_alerts.append(
                             {
-                                "id": alert_obj.id,
+                                "id": inv_alert.id,
                                 "symbol": sym,
-                                "change_type": ct,
-                                "severity": delta["severity"],
-                                "level": lvl,
-                                "title": delta["title"],
-                                "summary": delta["summary"],
-                                "new_state_label": alert_obj.new_state_label,
+                                "change_type": "OPPORTUNITY_INVALIDATED",
+                                "severity": inv_alert.severity,
+                                "level": "L2",
+                                "title": inv_alert.title,
+                                "summary": inv_alert.summary,
+                                "new_state_label": inv_alert.new_state_label,
+                                "dedupe_key": inv_alert.dedupe_key,
                                 "snapshot": snapshot,
                             }
                         )
-                        if delta["severity"] in ("HIGH", "MEDIUM"):
-                            pending_dispatches.append(
-                                {
-                                    "alert_id": alert_obj.id,
-                                    "symbol": sym,
-                                    "change_type": ct,
-                                    "level": lvl,
-                                    "title": delta["title"],
-                                    "summary": delta["summary"],
-                                    "snapshot": snapshot,
-                                    "fp": fp,
-                                }
-                            )
-                        if ct != "PENDING_TRIGGER_NEAR":
-                            is_long_delta = ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (
-                                ct == "RESONANCE_FLIP" and snapshot.get("stance") == "BULLISH"
-                            )
-                            pending_ledger_writes.append(
-                                {
-                                    "dedupe_key": f"trend:{sym}:{ct}:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}:{fp[:12]}",
-                                    "signal_type": ct,
-                                    "direction": "LONG" if is_long_delta else "BEAR_DEFENSE",
-                                    "symbol": sym,
-                                    "market": snapshot.get("market") or "us_equity",
-                                    "title": delta["title"],
-                                    "entry_price": float(snapshot.get("last_close") or 0.0),
-                                    "p_pred": snapshot.get("confidence"),
-                                    "stop_loss_price": snapshot.get("stop_loss") if is_long_delta else None,
-                                    "target_1_price": snapshot.get("target_1") if is_long_delta else None,
-                                }
-                            )
+                        pending_dispatches.append(
+                            {
+                                "alert_id": inv_alert.id,
+                                "symbol": sym,
+                                "change_type": "OPPORTUNITY_INVALIDATED",
+                                "level": "L2",
+                                "title": inv_alert.title,
+                                "summary": inv_alert.summary,
+                                "snapshot": snapshot,
+                                "fp": fp,
+                                "dedupe_key": inv_dkey,
+                            }
+                        )
+
+            for delta in deltas:
+                ct = delta["change_type"]
+                if emitted_invalidation and ct in ("PLAN_SHIFT", "RESONANCE_FLIP") and not curr_active:
+                    continue
+                lvl = delta.get("level") or trend_alert_level(ct, delta["severity"], snapshot.get("stance"))
+                is_long_delta = ct in ("NEW_BUY_POINT", "ZHONGSHU_BREAKOUT") or (
+                    ct == "RESONANCE_FLIP" and snapshot.get("stance") == "BULLISH"
+                )
+                delta_dir = "LONG" if is_long_delta else ("SHORT" if curr_dir == "SHORT" else curr_dir)
+                rule_ev = f"{ct}:{sig_key or snapshot['zhongshu_relation']}:{fp[:12]}"
+                opp_id = build_opportunity_identity(
+                    symbol=sym,
+                    strategy_version=strategy_version,
+                    direction=delta_dir,
+                    timeframe="1d",
+                    session=sess_str,
+                    trigger_bar=closed_bar_key,
+                    rule_event_id=rule_ev,
+                )
+                if opp_id in terminal_set:
+                    continue
+                dkey = build_alert_dedupe_key(
+                    symbol=sym,
+                    strategy_version=strategy_version,
+                    direction=delta_dir,
+                    timeframe="1d",
+                    session=sess_str,
+                    trigger_bar=closed_bar_key,
+                    rule_event_id=rule_ev,
+                    event_kind="TRIGGER",
+                )
+                alert_obj = _insert_deduped_alert(
+                    db,
+                    symbol=sym,
+                    change_type=ct,
+                    severity=delta["severity"],
+                    title=delta["title"],
+                    summary=delta["summary"],
+                    prev_state_label=str(prev_label)[:120],
+                    new_state_label=snapshot["verdict_label"][:120],
+                    fingerprint=fp,
+                    dedupe_key=dkey,
+                )
+                if alert_obj is None:
+                    continue
+
+                if ct in ("NEW_BUY_POINT", "NEW_SELL_POINT", "ZHONGSHU_BREAKOUT", "ZHONGSHU_BREAKDOWN") or curr_active:
+                    next_opp_state = "ACTIVE"
+                    next_active_opp = {
+                        "opportunity_id": opp_id,
+                        "direction": delta_dir,
+                        "trigger_bar": closed_bar_key,
+                        "rule_event_id": rule_ev,
+                        "change_type": ct,
+                    }
+
+                new_alerts.append(
+                    {
+                        "id": alert_obj.id,
+                        "symbol": sym,
+                        "change_type": ct,
+                        "severity": delta["severity"],
+                        "level": lvl,
+                        "title": delta["title"],
+                        "summary": delta["summary"],
+                        "new_state_label": alert_obj.new_state_label,
+                        "dedupe_key": alert_obj.dedupe_key,
+                        "snapshot": snapshot,
+                    }
+                )
+                if delta["severity"] in ("HIGH", "MEDIUM"):
+                    pending_dispatches.append(
+                        {
+                            "alert_id": alert_obj.id,
+                            "symbol": sym,
+                            "change_type": ct,
+                            "level": lvl,
+                            "title": delta["title"],
+                            "summary": delta["summary"],
+                            "snapshot": snapshot,
+                            "fp": fp,
+                            "dedupe_key": dkey,
+                        }
+                    )
+                if ct != "PENDING_TRIGGER_NEAR":
+                    pending_ledger_writes.append(
+                        {
+                            "dedupe_key": dkey,
+                            "signal_type": ct,
+                            "direction": "LONG" if is_long_delta else "BEAR_DEFENSE",
+                            "symbol": sym,
+                            "market": snapshot.get("market") or "us_equity",
+                            "title": delta["title"],
+                            "entry_price": float(snapshot.get("last_close") or 0.0),
+                            "p_pred": snapshot.get("confidence"),
+                            "stop_loss_price": snapshot.get("stop_loss") if is_long_delta else None,
+                            "target_1_price": snapshot.get("target_1") if is_long_delta else None,
+                        }
+                    )
+
+            state_to_save = dict(snapshot)
+            state_to_save["opportunity_state"] = next_opp_state
+            state_to_save["active_opportunity"] = next_active_opp
+            state_to_save["terminal_opportunity_keys"] = terminal_keys[-64:]
+            if next_last_inv_bar:
+                state_to_save["last_invalidated_bar"] = next_last_inv_bar
+            if isinstance(prev_snap.get("opportunity_lifecycles"), dict):
+                state_to_save["opportunity_lifecycles"] = prev_snap["opportunity_lifecycles"]
+
+            prev_row.fingerprint = fp
+            prev_row.verdict = snapshot["verdict"]
+            prev_row.daily_stage = snapshot["daily_stage_code"]
+            prev_row.latest_signal_key = sig_key
+            prev_row.zhongshu_relation = snapshot["zhongshu_relation"]
+            prev_row.plan_action = snapshot["plan_action"]
+            prev_row.state_json = json.dumps(state_to_save, ensure_ascii=False)
 
         db.commit()
         unread_total = db.query(TrendAlertEvent).filter_by(is_read=False).count()
@@ -715,8 +1522,9 @@ def scan_watchlist_trends(
                 summary=enriched_summary,
                 symbol=pd["symbol"],
                 change_type=pd["change_type"],
+                dedupe_key=pd.get("dedupe_key"),
             )
-            if wh_res.get("ok"):
+            if wh_res.get("ok") and not wh_res.get("deduped"):
                 sent_ids.append(pd["alert_id"])
 
         try:
@@ -728,14 +1536,14 @@ def scan_watchlist_trends(
                 symbol=pd["symbol"],
                 title=pd["title"],
                 text_body=enriched_summary,
-                dedupe_base=f"TREND:{pd['symbol']}:{pd['change_type']}:{pd['fp'][:12]}",
+                dedupe_base=str(pd.get("dedupe_key") or f"TREND:{pd['symbol']}:{pd['change_type']}:{pd['fp'][:12]}"),
                 channels=["email", "pushplus", "telegram", "bark", "discord"],
             )
         except Exception as exc:
             logger.debug("Unified trend notify skipped for %s: %s", pd["symbol"], exc)
 
     if sent_ids:
-        db = SessionLocal()
+        db = database.SessionLocal()
         try:
             db.query(TrendAlertEvent).filter(TrendAlertEvent.id.in_(sent_ids)).update(
                 {"webhook_sent": True}, synchronize_session=False
@@ -759,9 +1567,9 @@ def scan_watchlist_trends(
 
 
 def list_trend_alerts(unread_only: bool = False, limit: int = 40) -> Dict[str, Any]:
-    ensure_trend_tables()
+    _ensure_trend_alert_schema()
     clamped = max(1, min(100, int(limit)))
-    db = SessionLocal()
+    db = database.SessionLocal()
     try:
         unread_count = db.query(TrendAlertEvent).filter_by(is_read=False).count()
         q = db.query(TrendAlertEvent)
@@ -778,6 +1586,7 @@ def list_trend_alerts(unread_only: bool = False, limit: int = 40) -> Dict[str, A
                 "summary": r.summary,
                 "prev_state_label": r.prev_state_label,
                 "new_state_label": r.new_state_label,
+                "dedupe_key": r.dedupe_key,
                 "is_read": bool(r.is_read),
                 "webhook_sent": bool(r.webhook_sent),
                 "created_at": r.created_at.replace(tzinfo=timezone.utc).isoformat()
@@ -796,8 +1605,8 @@ def list_trend_alerts(unread_only: bool = False, limit: int = 40) -> Dict[str, A
 
 
 def mark_trend_alerts_read(alert_id: Optional[int] = None, mark_all: bool = False) -> Dict[str, Any]:
-    ensure_trend_tables()
-    db = SessionLocal()
+    _ensure_trend_alert_schema()
+    db = database.SessionLocal()
     try:
         if mark_all:
             updated = db.query(TrendAlertEvent).filter_by(is_read=False).update({"is_read": True})

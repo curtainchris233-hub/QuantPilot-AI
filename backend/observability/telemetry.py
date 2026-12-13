@@ -29,9 +29,10 @@ from typing import Any, Deque, Dict, Generator, Iterable, List, Optional, Tuple
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from config import get_effective_runtime_mode, settings
+from config import _read_repo_version, get_effective_runtime_mode, settings
 
 logger = logging.getLogger("QuantPilot.Telemetry")
+_SERVICE_VERSION = str(getattr(settings, "APP_VERSION", "") or _read_repo_version())
 
 # ---------------------------------------------------------------------------
 # Optional OpenTelemetry API / SDK discovery (zero-crash fallback)
@@ -62,7 +63,7 @@ if _OTEL_API_AVAILABLE:
         _resource = Resource.create(
             {
                 "service.name": "quantpilot-ai",
-                "service.version": str(getattr(settings, "APP_VERSION", "4.5.0")),
+                "service.version": _SERVICE_VERSION,
             }
         )
         # Only configure providers if no real SDK provider is installed yet
@@ -77,8 +78,8 @@ if _OTEL_API_AVAILABLE:
         _OTEL_SDK_AVAILABLE = False
 
     try:
-        _otel_tracer = _otel_trace.get_tracer("quantpilot.ai", str(getattr(settings, "APP_VERSION", "4.5.0")))
-        _otel_meter = _otel_metrics.get_meter("quantpilot.ai", str(getattr(settings, "APP_VERSION", "4.5.0")))
+        _otel_tracer = _otel_trace.get_tracer("quantpilot.ai", _SERVICE_VERSION)
+        _otel_meter = _otel_metrics.get_meter("quantpilot.ai", _SERVICE_VERSION)
     except Exception:
         _otel_tracer = None
         _otel_meter = None

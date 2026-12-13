@@ -20,8 +20,6 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
-from scipy import fft as sp_fft
-from sklearn.neighbors import NearestNeighbors
 
 
 def is_continuous_24x7_symbol(symbol: str) -> bool:
@@ -60,6 +58,8 @@ def _extract_zero_drift_fft_wave(closes: np.ndarray, horizon_days: int) -> Dict[
     x = np.arange(recent_n, dtype=float)
     slope, intercept = np.polyfit(x, det_pct, 1)
     det_clean = det_pct - (slope * x + intercept)
+
+    from scipy import fft as sp_fft
 
     fft_vals = sp_fft.rfft(det_clean)
     freqs = sp_fft.rfftfreq(recent_n, d=1.0)
@@ -187,6 +187,8 @@ def compute_15d_spacetime_projection(
     cur_norm = np.log(cur_win / cur_win[0])
     cur_vol = float(np.std(np.diff(cur_norm)))
     q_vec = np.append(cur_norm[1:], cur_vol * 5.0).reshape(1, -1)
+
+    from sklearn.neighbors import NearestNeighbors
 
     k_eff = min(int(k_neighbors), len(X_hist))
     X_mat = np.vstack(X_hist)

@@ -19,6 +19,16 @@ from typing import Any, Dict, List
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _read_repo_version() -> str:
+    version_path = REPO_ROOT / "VERSION"
+    if not version_path.is_file():
+        raise FileNotFoundError(f"Missing repository VERSION file: {version_path}")
+    val = version_path.read_text(encoding="utf-8").strip()
+    if not val:
+        raise ValueError(f"Repository VERSION file is empty: {version_path}")
+    return val
+
+
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -145,6 +155,7 @@ def build_sbom() -> Dict[str, Any]:
 
     checksums: Dict[str, str] = {}
     for rel in (
+        "VERSION",
         "LICENSE",
         "NOTICE",
         "backend/requirements.txt",
@@ -162,6 +173,7 @@ def build_sbom() -> Dict[str, Any]:
         if notice_path.is_file()
         else "MIT License — see LICENSE"
     )
+    app_version = _read_repo_version()
 
     return {
         "bomFormat": "CycloneDX",
@@ -172,7 +184,7 @@ def build_sbom() -> Dict[str, Any]:
             "component": {
                 "type": "application",
                 "name": "QuantPilot-AI",
-                "version": "4.5.0",
+                "version": app_version,
                 "license": "MIT",
                 "license_file_sha256": _sha256_file(license_path) if license_path.is_file() else _sha256_bytes(b"MIT"),
                 "openapi_sha256": _sha256_file(openapi_path) if openapi_path.is_file() else _sha256_bytes(b"openapi"),

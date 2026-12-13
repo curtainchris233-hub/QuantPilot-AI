@@ -68,6 +68,20 @@ def _parse_ts(raw: Any) -> Optional[datetime]:
     return parsed.replace(tzinfo=None) if parsed.tzinfo is not None else parsed
 
 
+def _canonical_audit_interval(interval: str) -> str:
+    raw = str(interval or "1d").strip()
+    if raw in ("1M", "1MO", "1Mo", "1mo"):
+        return "1mo"
+    low = raw.lower()
+    if low == "60m":
+        return "1h"
+    if low == "240m":
+        return "4h"
+    if low in ("1w", "1wk"):
+        return "1wk"
+    return low
+
+
 def audit_bars(
     bars: Optional[Iterable[Mapping[str, Any]]],
     *,
@@ -80,6 +94,7 @@ def audit_bars(
 
     `ok` is False when any issue has severity `error`; warnings never fail the audit.
     """
+    interval = _canonical_audit_interval(interval)
     rows: List[Mapping[str, Any]] = list(bars or [])
     issues: List[Dict[str, str]] = []
 

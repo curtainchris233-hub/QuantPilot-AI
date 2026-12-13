@@ -21,12 +21,10 @@ import secrets
 import stat
 import threading
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
 
-from cryptography.fernet import Fernet, InvalidToken
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+if TYPE_CHECKING:
+    from cryptography.fernet import Fernet
 
 _DEFAULT_KEY_PATH = Path(__file__).resolve().parent.parent / "data" / "vault.key"
 _key_lock = threading.Lock()
@@ -47,6 +45,8 @@ SECRET_CREDENTIAL_FIELDS = frozenset(
 
 
 def _coerce_fernet_key(raw: str) -> bytes:
+    from cryptography.fernet import Fernet
+
     cleaned = raw.strip()
     raw_bytes = cleaned.encode("utf-8")
     try:
@@ -58,6 +58,9 @@ def _coerce_fernet_key(raw: str) -> bytes:
 
 
 def _derive_hkdf_32bytes(seed: str, info: bytes = b"quantpilot-vault-aes256gcm-v1") -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
@@ -101,6 +104,8 @@ def _resolve_master_key(key_path: Optional[Path] = None) -> bytes:
                 return _coerce_fernet_key(stored)
 
         target.parent.mkdir(parents=True, exist_ok=True)
+        from cryptography.fernet import Fernet
+
         generated = Fernet.generate_key()
         # Write atomically with restrictive permissions when on POSIX
         fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -123,6 +128,8 @@ class CredentialVault:
         self._key_path = key_path
 
     def _fernet(self) -> Fernet:
+        from cryptography.fernet import Fernet
+
         key = self._explicit_key or _resolve_master_key(self._key_path)
         return Fernet(key)
 
@@ -135,6 +142,8 @@ class CredentialVault:
         clean = {str(k): "" if v is None else str(v).strip() for k, v in (data or {}).items()}
         raw = json.dumps(clean, ensure_ascii=False, sort_keys=True).encode("utf-8")
         nonce = secrets.token_bytes(12)
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
         ct = AESGCM(self._aesgcm_key()).encrypt(nonce, raw, b"quantpilot-service-connection-v1")
         nonce_b64 = base64.urlsafe_b64encode(nonce).decode("ascii")
         ct_b64 = base64.urlsafe_b64encode(ct).decode("ascii")
@@ -159,6 +168,8 @@ class CredentialVault:
             if len(parts) != 4:
                 raise ValueError("Stored AES-GCM credential payload is malformed")
             try:
+                from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
                 nonce = base64.urlsafe_b64decode(parts[2].encode("ascii"))
                 ct = base64.urlsafe_b64decode(parts[3].encode("ascii"))
                 plain = AESGCM(self._aesgcm_key()).decrypt(nonce, ct, b"quantpilot-service-connection-v1")
@@ -170,6 +181,8 @@ class CredentialVault:
             token = raw_str[len("fernet:v1:") :].encode("ascii")
         else:
             token = raw_str.encode("ascii")
+        from cryptography.fernet import InvalidToken
+
         try:
             plaintext = self._fernet().decrypt(token).decode("utf-8")
             parsed = json.loads(plaintext)

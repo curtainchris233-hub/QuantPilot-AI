@@ -16,10 +16,11 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 from config import settings
 from data_gateway.access_policy import AccessOperation, assert_source_access_allowed
@@ -129,6 +130,8 @@ def _get_shared_client() -> httpx.Client:
     global _SHARED_CLIENT
     with _CLIENT_LOCK:
         if _SHARED_CLIENT is None or _SHARED_CLIENT.is_closed:
+            import httpx
+
             _SHARED_CLIENT = httpx.Client(
                 follow_redirects=True,
                 timeout=10.0,
@@ -174,6 +177,8 @@ def _is_bls_api_host(host: str) -> bool:
 
 
 def _default_raw_executor(spec: HttpRequestSpec) -> HttpResponseData:
+    import httpx
+
     client = _get_shared_client()
     try:
         resp = client.request(

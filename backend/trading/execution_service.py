@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
+import math
 import os
 import socket
 import threading
@@ -11,7 +14,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Generator, List, Optional
+from typing import Any, Callable, Dict, Generator, List, Optional, Sequence, Tuple
 
 import httpx
 from sqlalchemy import func, inspect as sa_inspect, text as sa_text
@@ -23,10 +26,11 @@ from security.local_auth import (
     enforce_local_paper_account_scope,
     enforce_local_paper_kill_switch_payload,
     enforce_local_paper_order_scope,
+    enforce_manual_imported_account_scope,
     is_local_research_mode,
 )
 from data_gateway.gateway import gateway
-from data_gateway.symbols import crypto_okx_inst_id, resolve_symbol_identity
+from data_gateway.symbols import InvalidSymbolError, crypto_okx_inst_id, resolve_symbol_identity
 from database import Base, ensure_default_account
 from models.trading import (
     AccountSnapshot,
@@ -34,8 +38,10 @@ from models.trading import (
     ExecutionFill,
     ExecutionOrder,
     ExecutorLease,
+    ManualLedgerEvent,
     RiskPolicy,
     StrategyPosition,
+    TradeJournalNote,
 )
 from observability.telemetry import (
     emit_structured_event,
@@ -106,7 +112,12 @@ def ensure_trading_tables(target_engine=None) -> None:
         database.ensure_trading_tables(eng)
         Base.metadata.create_all(
             bind=eng,
-            tables=[ExecutionFill.__table__, ExecutorLease.__table__],
+            tables=[
+                ExecutionFill.__table__,
+                ExecutorLease.__table__,
+                ManualLedgerEvent.__table__,
+                TradeJournalNote.__table__,
+            ],
         )
         # S3-C1 migration: existing DBs (real lake) predate the orphan isolation column.
         try:
@@ -539,7 +550,11 @@ def record_execution_fills(
         if f_qty <= 0:
             continue
 
-        existing_fill = db.query(ExecutionFill).filter_by(venue_fill_id=vf_id).first()
+        existing_fill = (
+            db.query(ExecutionFill)
+            .filter_by(account_id=order_row.account_id, venue_fill_id=vf_id)
+            .first()
+        )
         if existing_fill is not None:
             deduped += 1
             metrics_registry.increment(
@@ -804,15 +819,31 @@ def _ensure_defaults(db) -> tuple[BrokerAccount, RiskPolicy]:
     return local_acct, policy
 
 
+def _classify_account_book(account: BrokerAccount) -> Tuple[str, str]:
+    """Classify a BrokerAccount into a strictly separated ledger book category."""
+    broker = str(getattr(account, "broker", "") or "").strip().lower()
+    access_mode = str(getattr(account, "access_mode", "") or "").strip().upper()
+    if broker == "local_paper":
+        return "local_paper", "本地模拟盘（虚拟资金）"
+    if broker == "manual_imported":
+        return "manual_imported", "手工录入 / CSV 导入实盘账本"
+    if access_mode == "READ_ONLY":
+        return "read_only_external", "外部只读券商同步账本"
+    return "external_trading", "外部可交易券商账本"
+
+
 def _build_adapter(account: BrokerAccount) -> BaseBrokerAdapter:
     creds = vault.decrypt_dict(account.credentials_encrypted) if account.credentials_encrypted else {}
     cfg = _parse_json(account.config_json, {})
+    cfg_dict = dict(cfg) if isinstance(cfg, dict) else {}
+    if account.broker == "manual_imported":
+        cfg_dict["account_id"] = int(account.id)
     http_client = _ADAPTER_HTTP_CLIENT_FACTORY(account) if _ADAPTER_HTTP_CLIENT_FACTORY else None
     return create_broker_adapter(
         account.broker,
         environment=account.environment,
         credentials=creds,
-        config=cfg if isinstance(cfg, dict) else {},
+        config=cfg_dict,
         http_client=http_client,
     )
 
@@ -826,12 +857,16 @@ def _serialize_account(account: BrokerAccount, latest_snap: Optional[AccountSnap
             creds_masked = {"status": "encrypted_unreadable"}
 
     cfg = _parse_json(account.config_json, {})
+    book_type, book_label_zh = _classify_account_book(account)
     return {
         "id": account.id,
         "name": account.name,
         "broker": account.broker,
         "environment": account.environment,
         "access_mode": account.access_mode,
+        "book_type": book_type,
+        "book_label_zh": book_label_zh,
+        "is_simulated": book_type == "local_paper",
         "status": account.status,
         "is_default": bool(account.is_default),
         "credentials_masked": creds_masked,
@@ -1264,6 +1299,9 @@ def create_broker_account(payload: Dict[str, Any]) -> Dict[str, Any]:
     if broker == "local_paper":
         raise ValueError("内置本地模拟盘已存在，无需重复创建。")
 
+    if broker == "manual_imported":
+        return create_manual_ledger_account(payload)
+
     name = str(payload.get("name") or "").strip()
     if not name:
         cat = next(c for c in BROKER_CATALOG if c["broker"] == broker)
@@ -1474,7 +1512,60 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
         account_errors: List[Dict[str, Any]] = []
         available_accounts_count = 0
 
+        book_buckets: Dict[str, Dict[str, Any]] = {
+            "local_paper": {
+                "book_type": "local_paper",
+                "label_zh": "本地模拟盘（虚拟资金）",
+                "is_simulated": True,
+                "accounts_count": 0,
+                "accounts": [],
+                "totals_by_currency": {},
+                "positions": [],
+            },
+            "manual_imported": {
+                "book_type": "manual_imported",
+                "label_zh": "手工录入 / CSV 导入实盘账本",
+                "is_simulated": False,
+                "accounts_count": 0,
+                "accounts": [],
+                "totals_by_currency": {},
+                "positions": [],
+                "unvalued_positions": [],
+            },
+            "read_only_external": {
+                "book_type": "read_only_external",
+                "label_zh": "外部只读券商同步账本",
+                "is_simulated": False,
+                "accounts_count": 0,
+                "accounts": [],
+                "totals_by_currency": {},
+                "positions": [],
+            },
+        }
+
+        def _accumulate_currency_totals(
+            target: Dict[str, Dict[str, float]],
+            ccy_code: str,
+            *,
+            total_equity: float,
+            available_cash: float,
+            holdings_value: float,
+            unrealized_pnl: float,
+        ) -> None:
+            b = target.setdefault(
+                ccy_code,
+                {"total_equity": 0.0, "available_cash": 0.0, "holdings_value": 0.0, "unrealized_pnl": 0.0},
+            )
+            b["total_equity"] = round(b["total_equity"] + float(total_equity), 4)
+            b["available_cash"] = round(b["available_cash"] + float(available_cash), 4)
+            b["holdings_value"] = round(b["holdings_value"] + float(holdings_value), 4)
+            b["unrealized_pnl"] = round(b["unrealized_pnl"] + float(unrealized_pnl), 4)
+
         for acct in accounts:
+            book_type, book_label_zh = _classify_account_book(acct)
+            target_book_key = (
+                book_type if book_type in book_buckets else "read_only_external"
+            )
             try:
                 snap = (
                     db.query(AccountSnapshot)
@@ -1487,6 +1578,22 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
                 ):
                     adapter = _build_adapter(acct)
                     snap = _persist_snapshot(db, acct, adapter.fetch_balances(), adapter.fetch_positions())
+                elif acct.broker == "manual_imported" and snap is None:
+                    rec = reconcile_manual_ledger_account(
+                        int(acct.id),
+                        persist_snapshot=True,
+                        fetch_market_prices=False,
+                    )
+                    snap = (
+                        db.query(AccountSnapshot)
+                        .filter_by(account_id=acct.id)
+                        .order_by(AccountSnapshot.synced_at.desc(), AccountSnapshot.id.desc())
+                        .first()
+                    )
+                    if rec.get("unvalued_positions"):
+                        book_buckets["manual_imported"]["unvalued_positions"].extend(
+                            [{**u, "account_id": int(acct.id), "account_name": acct.name} for u in rec["unvalued_positions"]]
+                        )
             except Exception as exc:
                 try:
                     db.rollback()
@@ -1499,6 +1606,8 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
                 card["status"] = "ERROR"
                 card["error"] = failure
                 account_cards.append(card)
+                book_buckets[target_book_key]["accounts"].append(card)
+                book_buckets[target_book_key]["accounts_count"] += 1
                 continue
 
             card = _serialize_account(acct, snap)
@@ -1515,30 +1624,49 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
                 card["error"] = failure
                 account_errors.append(failure)
                 account_cards.append(card)
+                book_buckets[target_book_key]["accounts"].append(card)
+                book_buckets[target_book_key]["accounts_count"] += 1
                 continue
 
             available_accounts_count += 1
             account_cards.append(card)
+            book_buckets[target_book_key]["accounts"].append(card)
+            book_buckets[target_book_key]["accounts_count"] += 1
+
             ccy = snap.base_currency or "USD"
-            bucket = totals_by_currency.setdefault(
+            _accumulate_currency_totals(
+                book_buckets[target_book_key]["totals_by_currency"],
                 ccy,
-                {"total_equity": 0.0, "available_cash": 0.0, "holdings_value": 0.0, "unrealized_pnl": 0.0},
+                total_equity=float(snap.total_equity),
+                available_cash=float(snap.available_cash),
+                holdings_value=float(snap.holdings_value),
+                unrealized_pnl=float(snap.unrealized_pnl),
             )
-            bucket["total_equity"] = round(bucket["total_equity"] + float(snap.total_equity), 4)
-            bucket["available_cash"] = round(bucket["available_cash"] + float(snap.available_cash), 4)
-            bucket["holdings_value"] = round(bucket["holdings_value"] + float(snap.holdings_value), 4)
-            bucket["unrealized_pnl"] = round(bucket["unrealized_pnl"] + float(snap.unrealized_pnl), 4)
+            # Manual imported real-money books are NEVER silently mixed into simulated local_paper headline totals.
+            if book_type != "manual_imported":
+                _accumulate_currency_totals(
+                    totals_by_currency,
+                    ccy,
+                    total_equity=float(snap.total_equity),
+                    available_cash=float(snap.available_cash),
+                    holdings_value=float(snap.holdings_value),
+                    unrealized_pnl=float(snap.unrealized_pnl),
+                )
 
             for pos in _parse_json(snap.positions_json, []):
-                all_positions.append(
-                    {
-                        **pos,
-                        "account_id": acct.id,
-                        "account_name": acct.name,
-                        "broker": acct.broker,
-                        "environment": acct.environment,
-                    }
-                )
+                enriched_pos = {
+                    **pos,
+                    "account_id": acct.id,
+                    "account_name": acct.name,
+                    "broker": acct.broker,
+                    "environment": acct.environment,
+                    "book_type": book_type,
+                    "book_label_zh": book_label_zh,
+                }
+                book_buckets[target_book_key]["positions"].append(enriched_pos)
+                if book_type == "manual_imported" and pos.get("valuation_status") == "UNVALUED":
+                    book_buckets["manual_imported"]["unvalued_positions"].append(enriched_pos)
+                all_positions.append(enriched_pos)
 
         pending_confirm_count = db.query(ExecutionOrder).filter_by(status="PENDING_CONFIRM").count()
         policy = db.query(RiskPolicy).order_by(RiskPolicy.id.asc()).first()
@@ -1550,10 +1678,11 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
 
         fleet = get_fleet_ledger(db=db)
         legacy_broker_totals = totals_by_currency
+        virtual_dep_totals: Dict[str, Dict[str, float]] = {}
         if fleet.get("available"):
             # S3-C1: portfolio headline is the deployment virtual ledger; broker/legacy totals
             # stay available as an explicitly labelled read-only historical section.
-            totals_by_currency = {
+            virtual_dep_totals = {
                 ccy: {
                     "total_equity": round(float(v.get("equity") or 0.0), 4),
                     "available_cash": round(float(v.get("cash") or 0.0), 4),
@@ -1562,9 +1691,21 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
                 }
                 for ccy, v in (fleet.get("views") or {}).items()
             }
+            totals_by_currency = virtual_dep_totals
+
+        book_buckets["virtual_deployments"] = {
+            "book_type": "virtual_deployments",
+            "label_zh": "策略部署虚拟盘（影子车队）",
+            "is_simulated": True,
+            "deployments_count": int(fleet.get("deployments_count") or 0) if fleet.get("available") else 0,
+            "running_count": int(fleet.get("running_count") or 0) if fleet.get("available") else 0,
+            "totals_by_currency": virtual_dep_totals,
+        }
 
         return {
             "as_of": datetime.now(timezone.utc).isoformat(),
+            "books": book_buckets,
+            "book_separation_note_zh": "本地模拟盘、手工导入实盘账本、外部只读账本与策略虚拟盘严格分账独立核算，绝不静默混算净值。",
             "deployment_ledger": fleet,
             "ledger_primary": DEPLOYMENT_LEDGER_SOURCE if fleet.get("available") else LEGACY_SIMULATED_ACCOUNT_SOURCE,
             "legacy_simulated_account": fleet.get("legacy_simulated_account"),
@@ -1584,7 +1725,7 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
                 "note_zh": (
                     "券商模拟账户/legacy SimulatedAccount 为历史只读；组合总览已切换到部署虚拟盘统一账本。"
                     if fleet.get("available")
-                    else "未发现部署虚拟盘，本次组合总览暂用券商模拟账户账本（legacy 口径）。"
+                    else "未发现部署虚拟盘，本次组合总览暂用本地模拟盘/外部券商账本（与手工导入实盘账本分账展示）。"
                 ),
             },
             "accounts_count": len(account_cards),
@@ -1597,6 +1738,886 @@ def get_aggregated_portfolio() -> Dict[str, Any]:
             "accounts": account_cards,
             "pending_confirm_count": pending_confirm_count,
             "risk_policy": _serialize_policy(policy) if policy else None,
+        }
+    finally:
+        db.close()
+
+
+# ------------------------------------------------------------------
+# Stage 7: Manual / CSV Trade Ledger, Corporate Actions & Exact Reconciliation (A06)
+# ------------------------------------------------------------------
+
+VALID_MANUAL_EVENT_TYPES = frozenset({"DEPOSIT", "WITHDRAW", "DIVIDEND", "INTEREST", "FEE", "SPLIT"})
+
+
+def _parse_iso_datetime(raw: Any) -> datetime:
+    if isinstance(raw, datetime):
+        return raw.astimezone(timezone.utc).replace(tzinfo=None) if raw.tzinfo else raw
+    s = str(raw or "").strip()
+    if not s:
+        return _utcnow_naive()
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+    except Exception:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return _utcnow_naive()
+
+
+def _parse_optional_float(raw: Any) -> Optional[float]:
+    if raw is None:
+        return None
+    s = str(raw).strip().replace(",", "")
+    if not s:
+        return None
+    val = float(s)
+    if not math.isfinite(val):
+        raise ValueError(f"非有限数值：{raw}")
+    return val
+
+
+def create_manual_ledger_account(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Create a strictly isolated local `manual_imported` account book (allowed in local_research)."""
+    ensure_trading_tables()
+    name = str(payload.get("name") or "手工导入实盘账本").strip()[:96]
+    if not name:
+        name = "手工导入实盘账本"
+    currency = str(payload.get("currency") or "USD").strip().upper()[:16] or "USD"
+    init_cash_val = _parse_optional_float(payload.get("initial_cash"))
+    initial_cash = 0.0 if init_cash_val is None else float(init_cash_val)
+    if initial_cash < 0.0:
+        raise ValueError("初始现金 initial_cash 不能为负数。")
+
+    note = str(payload.get("note") or "").strip()[:240]
+    cfg: Dict[str, Any] = {
+        "initial_cash": round(initial_cash, 6),
+        "currency": currency,
+        "initial_cash_by_currency": {currency: round(initial_cash, 6)},
+        "book_type": "manual_imported",
+    }
+    if note:
+        cfg["note"] = note
+
+    db = SessionLocal()
+    try:
+        _ensure_defaults(db)
+        acct = BrokerAccount(
+            name=name,
+            broker="manual_imported",
+            environment="MANUAL",
+            access_mode="MANUAL_LEDGER",
+            credentials_encrypted=None,
+            config_json=json.dumps(cfg, ensure_ascii=False),
+            status="ACTIVE",
+            is_default=False,
+        )
+        db.add(acct)
+        db.flush()
+        snap = AccountSnapshot(
+            account_id=acct.id,
+            base_currency=currency,
+            total_equity=round(initial_cash, 4),
+            available_cash=round(initial_cash, 4),
+            holdings_value=0.0,
+            unrealized_pnl=0.0,
+            balances_json=json.dumps(
+                [
+                    {
+                        "currency": currency,
+                        "total": round(initial_cash, 4),
+                        "available": round(initial_cash, 4),
+                        "frozen": 0.0,
+                        "usd_equivalent": round(initial_cash, 4) if currency == "USD" else None,
+                    }
+                ],
+                ensure_ascii=False,
+            ),
+            positions_json="[]",
+            synced_at=_utcnow_naive(),
+        )
+        db.add(snap)
+        acct.last_sync_at = snap.synced_at
+        db.commit()
+        db.refresh(acct)
+        db.refresh(snap)
+        return _serialize_account(acct, snap)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _normalize_manual_symbol(raw_symbol: str, default_currency: str) -> Tuple[str, str, str]:
+    sym_clean = str(raw_symbol or "").strip().upper()
+    if not sym_clean:
+        raise ValueError("缺少标的代码 symbol。")
+    try:
+        ident = resolve_symbol_identity(sym_clean)
+        return (
+            str(ident["canonical"]),
+            str(ident.get("market") or "us_equity"),
+            str(ident.get("currency") or default_currency or "USD").upper(),
+        )
+    except InvalidSymbolError:
+        return sym_clean, "us_equity", (default_currency or "USD").upper()
+
+
+def _normalize_csv_row(raw: Dict[str, Any]) -> Dict[str, Any]:
+    lowered = {str(k or "").strip().lower(): v for k, v in raw.items() if k is not None}
+
+    def _pick(*keys: str) -> Any:
+        for k in keys:
+            if k in lowered and lowered[k] is not None and str(lowered[k]).strip() != "":
+                return lowered[k]
+        return None
+
+    return {
+        "external_fill_id": _pick("external_fill_id", "external_event_id", "fill_id", "trade_id", "event_id", "id"),
+        "event_type": _pick("event_type", "type", "action_type"),
+        "symbol": _pick("symbol", "ticker"),
+        "side": _pick("side", "direction"),
+        "quantity": _pick("quantity", "qty", "shares"),
+        "price": _pick("price", "fill_price", "exec_price"),
+        "fee": _pick("fee", "commission"),
+        "amount": _pick("amount", "cash_amount"),
+        "currency": _pick("currency", "ccy"),
+        "executed_at": _pick("executed_at", "event_time_utc", "filled_at", "timestamp", "date"),
+        "split_ratio": _pick("split_ratio", "ratio"),
+        "note": _pick("note", "memo", "remark"),
+        "strategy_id": _pick("strategy_id"),
+    }
+
+
+def _parse_manual_csv_rows(csv_text: str) -> List[Dict[str, Any]]:
+    cleaned = str(csv_text or "").lstrip("\ufeff").strip()
+    if not cleaned:
+        return []
+    reader = csv.DictReader(io.StringIO(cleaned))
+    if not reader.fieldnames:
+        raise ValueError("CSV 缺少表头行。")
+    rows: List[Dict[str, Any]] = []
+    for raw in reader:
+        if not any(str(v or "").strip() for v in raw.values()):
+            continue
+        rows.append(_normalize_csv_row(raw))
+    return rows
+
+
+def _insert_manual_row(
+    db,
+    acct: BrokerAccount,
+    row: Dict[str, Any],
+    *,
+    default_currency: str,
+    source_tag: str = "MANUAL_CSV",
+) -> Tuple[str, Optional[str]]:
+    """Insert one trade fill or corporate-action/cash event with per-account idempotent deduplication.
+
+    Returns `(outcome, detail)` where outcome in `("fill", "event", "deduped")`.
+    """
+    norm = _normalize_csv_row(row)
+    raw_event = str(norm.get("event_type") or "").strip().upper()
+    raw_side = str(norm.get("side") or "").strip().upper()
+    if raw_event in ("BUY", "SELL"):
+        raw_side = raw_side or raw_event
+        event_type = "TRADE"
+    elif not raw_event or raw_event in ("TRADE", "FILL", "EXECUTION"):
+        event_type = "TRADE"
+    else:
+        event_type = raw_event
+
+    ext_id = str(norm.get("external_fill_id") or "").strip()[:128]
+    if not ext_id:
+        ext_id = f"manual-{uuid.uuid4().hex[:16]}"
+    ccy = str(norm.get("currency") or default_currency or "USD").strip().upper()[:16] or "USD"
+    exec_dt = _parse_iso_datetime(norm.get("executed_at"))
+    note = str(norm.get("note") or "").strip()[:255] or None
+
+    if event_type == "TRADE":
+        if raw_side not in ("BUY", "SELL"):
+            raise ValueError(f"成交行 {ext_id} 的 side 必须为 BUY 或 SELL（当前：{raw_side or '空'}）。")
+        canon_sym, market, sym_ccy = _normalize_manual_symbol(str(norm.get("symbol") or ""), ccy)
+        eff_ccy = str(norm.get("currency") or sym_ccy or default_currency or "USD").strip().upper()[:16]
+        qty = _parse_optional_float(norm.get("quantity"))
+        price = _parse_optional_float(norm.get("price"))
+        fee = _parse_optional_float(norm.get("fee"))
+        if qty is None or qty <= 0:
+            raise ValueError(f"成交行 {ext_id} 的数量 quantity 必须大于 0。")
+        if price is None or price <= 0:
+            raise ValueError(f"成交行 {ext_id} 的成交价 price 必须大于 0。")
+        fee_val = 0.0 if fee is None else float(fee)
+        if fee_val < 0:
+            raise ValueError(f"成交行 {ext_id} 的手续费 fee 不能为负数。")
+
+        existing_fill = (
+            db.query(ExecutionFill)
+            .filter_by(account_id=acct.id, venue_fill_id=ext_id)
+            .first()
+        )
+        if existing_fill is not None:
+            return "deduped", ext_id
+
+        raw_strat = str(norm.get("strategy_id") or "").strip()
+        # NEVER forcibly attribute unlinked manual/CSV fills to any strategy.
+        eff_strat = raw_strat if raw_strat else "unattributed"
+        client_oid = f"manual:{acct.id}:{ext_id}"[:96]
+        ord_row = ExecutionOrder(
+            client_order_id=client_oid,
+            broker_order_id=ext_id[:128],
+            account_id=acct.id,
+            broker="manual_imported",
+            environment=acct.environment,
+            strategy_id=eff_strat,
+            source=source_tag,
+            symbol=canon_sym,
+            market=market,
+            side=raw_side,
+            order_type="LIMIT",
+            quantity=round(qty, 8),
+            limit_price=round(price, 8),
+            reference_price=round(price, 8),
+            filled_qty=round(qty, 8),
+            accounted_filled_qty=round(qty, 8),
+            filled_avg_price=round(price, 8),
+            fee=round(fee_val, 8),
+            currency=eff_ccy,
+            status="FILLED",
+            close_reason="MANUAL_CLOSE" if raw_side == "SELL" else None,
+            note=note,
+            created_at=exec_dt,
+            updated_at=exec_dt,
+        )
+        try:
+            with db.begin_nested():
+                db.add(ord_row)
+                db.flush()
+                fill_row = ExecutionFill(
+                    order_id=ord_row.id,
+                    account_id=acct.id,
+                    broker="manual_imported",
+                    client_order_id=client_oid,
+                    broker_order_id=ext_id[:128],
+                    venue_fill_id=ext_id,
+                    symbol=canon_sym,
+                    side=raw_side,
+                    fill_qty=round(qty, 8),
+                    fill_price=round(price, 8),
+                    fee=round(fee_val, 8),
+                    fee_currency=eff_ccy,
+                    filled_at=exec_dt,
+                    raw_json=json.dumps(
+                        {
+                            "source": source_tag,
+                            "strategy_id": eff_strat,
+                            "strategy_label_zh": "未归因" if eff_strat == "unattributed" else eff_strat,
+                            "note": note,
+                        },
+                        ensure_ascii=False,
+                    )[:1000],
+                )
+                db.add(fill_row)
+                db.flush()
+            return "fill", ext_id
+        except IntegrityError:
+            return "deduped", ext_id
+
+    if event_type not in VALID_MANUAL_EVENT_TYPES:
+        raise ValueError(
+            f"不支持的账本事件类型：{event_type}（仅支持 TRADE/DEPOSIT/WITHDRAW/DIVIDEND/INTEREST/FEE/SPLIT）。"
+        )
+
+    existing_evt = (
+        db.query(ManualLedgerEvent)
+        .filter_by(account_id=acct.id, external_event_id=ext_id)
+        .first()
+    )
+    if existing_evt is not None:
+        return "deduped", ext_id
+
+    sym_clean: Optional[str] = None
+    if norm.get("symbol"):
+        sym_clean, _, sym_ccy = _normalize_manual_symbol(str(norm.get("symbol")), ccy)
+        if not norm.get("currency"):
+            ccy = sym_ccy
+
+    split_ratio_val: Optional[float] = None
+    amount_val = 0.0
+    if event_type == "SPLIT":
+        if not sym_clean:
+            raise ValueError(f"拆股事件 {ext_id} 必须指定 symbol。")
+        ratio = _parse_optional_float(norm.get("split_ratio"))
+        if ratio is None:
+            ratio = _parse_optional_float(norm.get("quantity"))
+        if ratio is None or ratio <= 0:
+            raise ValueError(f"拆股事件 {ext_id} 的 split_ratio 必须大于 0。")
+        split_ratio_val = float(ratio)
+    else:
+        explicit_amt = _parse_optional_float(norm.get("amount"))
+        if explicit_amt is not None:
+            amount_val = abs(float(explicit_amt))
+        elif event_type == "FEE":
+            fee_v = _parse_optional_float(norm.get("fee"))
+            px_v = _parse_optional_float(norm.get("price"))
+            amount_val = abs(float(fee_v if fee_v is not None else (px_v or 0.0)))
+        else:
+            q_v = _parse_optional_float(norm.get("quantity"))
+            p_v = _parse_optional_float(norm.get("price"))
+            if q_v is not None and p_v is not None and q_v > 0 and p_v > 0:
+                amount_val = abs(float(q_v) * float(p_v))
+            elif p_v is not None and p_v > 0:
+                amount_val = abs(float(p_v))
+            elif q_v is not None and q_v > 0:
+                amount_val = abs(float(q_v))
+            else:
+                amount_val = 0.0
+        if amount_val <= 0:
+            raise ValueError(f"事件 {ext_id} ({event_type}) 的金额必须大于 0。")
+
+    evt_row = ManualLedgerEvent(
+        account_id=acct.id,
+        external_event_id=ext_id,
+        event_type=event_type,
+        symbol=sym_clean,
+        currency=ccy,
+        amount=round(amount_val, 8),
+        split_ratio=split_ratio_val,
+        event_time_utc=exec_dt,
+        note=note,
+        raw_json=json.dumps({k: v for k, v in norm.items() if v is not None}, ensure_ascii=False)[:1000],
+    )
+    try:
+        with db.begin_nested():
+            db.add(evt_row)
+            db.flush()
+        return "event", ext_id
+    except IntegrityError:
+        return "deduped", ext_id
+
+
+def record_manual_trade_or_event(
+    account_id: int,
+    payload: Dict[str, Any],
+    *,
+    mark_prices: Optional[Dict[str, Optional[float]]] = None,
+) -> Dict[str, Any]:
+    """Record a single manual trade fill or corporate-action/cashflow event into a `manual_imported` account."""
+    return import_manual_ledger_csv(
+        account_id,
+        {
+            "rows": [payload],
+            "mark_prices": mark_prices if mark_prices is not None else payload.get("mark_prices"),
+            "source_tag": "MANUAL_ENTRY",
+        },
+    )
+
+
+def import_manual_ledger_csv(account_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Import manual/CSV fills & corporate actions with per-account idempotent deduplication (A06)."""
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        acct = db.query(BrokerAccount).filter_by(id=int(account_id)).first()
+        if acct is None:
+            raise LookupError(f"账户 #{account_id} 不存在。")
+        enforce_manual_imported_account_scope(acct)
+
+        cfg = _parse_json(acct.config_json, {})
+        cfg_dict = dict(cfg) if isinstance(cfg, dict) else {}
+        default_ccy = str(cfg_dict.get("currency") or "USD").strip().upper() or "USD"
+
+        if payload.get("initial_cash") is not None:
+            init_v = _parse_optional_float(payload.get("initial_cash"))
+            if init_v is None or init_v < 0:
+                raise ValueError("initial_cash 必须为非负数字。")
+            cfg_dict["initial_cash"] = round(float(init_v), 6)
+            init_map = dict(cfg_dict.get("initial_cash_by_currency") or {})
+            init_map[default_ccy] = round(float(init_v), 6)
+            cfg_dict["initial_cash_by_currency"] = init_map
+            acct.config_json = json.dumps(cfg_dict, ensure_ascii=False)
+
+        rows: List[Dict[str, Any]] = []
+        if isinstance(payload.get("csv_text"), str) and payload["csv_text"].strip():
+            rows.extend(_parse_manual_csv_rows(payload["csv_text"]))
+        if isinstance(payload.get("rows"), list):
+            for r in payload["rows"]:
+                if isinstance(r, dict):
+                    rows.append(r)
+
+        source_tag = str(payload.get("source_tag") or "MANUAL_CSV").strip()[:32]
+        imported_fills = 0
+        imported_events = 0
+        deduped = 0
+        errors: List[Dict[str, Any]] = []
+
+        for idx, row in enumerate(rows, start=1):
+            try:
+                outcome, _ = _insert_manual_row(
+                    db,
+                    acct,
+                    row,
+                    default_currency=default_ccy,
+                    source_tag=source_tag,
+                )
+                if outcome == "fill":
+                    imported_fills += 1
+                elif outcome == "event":
+                    imported_events += 1
+                else:
+                    deduped += 1
+            except ValueError as exc:
+                errors.append({"row": idx, "message": str(exc)})
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+    raw_marks = payload.get("mark_prices")
+    mark_prices: Optional[Dict[str, Optional[float]]] = (
+        dict(raw_marks) if isinstance(raw_marks, dict) else None
+    )
+    fetch_market = bool(payload.get("fetch_market_prices", mark_prices is None))
+    reconciliation = reconcile_manual_ledger_account(
+        int(account_id),
+        mark_prices=mark_prices,
+        fx_rates=payload.get("fx_rates") if isinstance(payload.get("fx_rates"), dict) else None,
+        persist_snapshot=True,
+        fetch_market_prices=fetch_market,
+    )
+    return {
+        "account_id": int(account_id),
+        "imported_fills": imported_fills,
+        "imported_events": imported_events,
+        "deduped": deduped,
+        "total_processed": imported_fills + imported_events + deduped,
+        "errors": errors,
+        "reconciliation": reconciliation,
+    }
+
+
+def reconcile_manual_ledger_account(
+    account_id: int,
+    *,
+    mark_prices: Optional[Dict[str, Optional[float]]] = None,
+    fx_rates: Optional[Dict[str, float]] = None,
+    persist_snapshot: bool = False,
+    fetch_market_prices: bool = True,
+) -> Dict[str, Any]:
+    """Replay a manual/CSV account from initial cash + fills + corporate actions/cashflows (A06).
+
+    - Tracks cash and holdings strictly per currency.
+    - Never values unpriced or missing-FX positions at 0 (reports them in `unvalued_positions`).
+    - Computes Time-Weighted Return (`twr_return_pct`) excluding external cashflows (`DEPOSIT`/`WITHDRAW`).
+    """
+    ensure_trading_tables()
+    db = SessionLocal()
+    try:
+        acct = db.query(BrokerAccount).filter_by(id=int(account_id)).first()
+        if acct is None:
+            raise LookupError(f"账户 #{account_id} 不存在。")
+
+        cfg = _parse_json(acct.config_json, {})
+        cfg_dict = dict(cfg) if isinstance(cfg, dict) else {}
+        base_ccy = str(cfg_dict.get("currency") or "USD").strip().upper() or "USD"
+        init_map_raw = cfg_dict.get("initial_cash_by_currency")
+        cash_by_ccy: Dict[str, float] = {}
+        if isinstance(init_map_raw, dict) and init_map_raw:
+            for k, v in init_map_raw.items():
+                cash_by_ccy[str(k).strip().upper()] = float(v or 0.0)
+        else:
+            cash_by_ccy[base_ccy] = float(cfg_dict.get("initial_cash") or 0.0)
+        initial_cash_by_ccy = dict(cash_by_ccy)
+
+        fills = (
+            db.query(ExecutionFill)
+            .filter(
+                ExecutionFill.account_id == int(account_id),
+                ExecutionFill.orphan_reason.is_(None),
+            )
+            .order_by(ExecutionFill.filled_at.asc(), ExecutionFill.id.asc())
+            .all()
+        )
+        orders_by_id = {
+            int(o.id): o
+            for o in db.query(ExecutionOrder).filter_by(account_id=int(account_id)).all()
+        }
+        events = (
+            db.query(ManualLedgerEvent)
+            .filter(ManualLedgerEvent.account_id == int(account_id))
+            .order_by(ManualLedgerEvent.event_time_utc.asc(), ManualLedgerEvent.id.asc())
+            .all()
+        )
+
+        # Unified chronological timeline:
+        # priority 0 = DEPOSIT/SPLIT, 1 = TRADE, 2 = DIVIDEND/INTEREST/FEE/WITHDRAW
+        timeline: List[Tuple[datetime, int, int, str, Any]] = []
+        for f in fills:
+            timeline.append((f.filled_at or _utcnow_naive(), 1, int(f.id), "FILL", f))
+        for ev in events:
+            prio = 0 if ev.event_type in ("DEPOSIT", "SPLIT") else 2
+            timeline.append((ev.event_time_utc or _utcnow_naive(), prio, int(ev.id), "EVENT", ev))
+        timeline.sort(key=lambda item: (item[0], item[1], item[2]))
+
+        positions: Dict[str, Dict[str, Any]] = {}
+        last_known_px: Dict[str, float] = {}
+        anomalies: List[Dict[str, Any]] = []
+        total_fees_by_ccy: Dict[str, float] = {}
+        total_dividends_by_ccy: Dict[str, float] = {}
+        external_cashflows_by_ccy: Dict[str, float] = {}
+
+        # Track TWR sub-periods in base_ccy (exact when single-currency or FX rates available)
+        twr_factor = 1.0
+        twr_valid = True
+        sub_start_val = float(cash_by_ccy.get(base_ccy, 0.0))
+
+        def _rate_to_base(ccy_code: str) -> Optional[float]:
+            c = str(ccy_code or base_ccy).strip().upper()
+            if c == base_ccy:
+                return 1.0
+            if fx_rates and c in fx_rates and fx_rates[c] and float(fx_rates[c]) > 0:
+                return float(fx_rates[c])
+            return None
+
+        def _estimate_nav_in_base() -> Optional[float]:
+            total = 0.0
+            for c_code, c_amt in cash_by_ccy.items():
+                r = _rate_to_base(c_code)
+                if r is None:
+                    if abs(c_amt) > 1e-9:
+                        return None
+                    continue
+                total += c_amt * r
+            for sym, st in positions.items():
+                if st["quantity"] <= 1e-9:
+                    continue
+                px = last_known_px.get(sym) or st["avg_cost"]
+                r = _rate_to_base(st["currency"])
+                if r is None or px <= 0:
+                    return None
+                total += st["quantity"] * px * r
+            return total
+
+        for _ts, _prio, _rid, kind, obj in timeline:
+            if kind == "FILL":
+                f: ExecutionFill = obj
+                sym = str(f.symbol).strip().upper()
+                ccy = str(f.fee_currency or base_ccy).strip().upper()
+                ord_row = orders_by_id.get(int(f.order_id))
+                strat_id = str(ord_row.strategy_id) if (ord_row and ord_row.strategy_id) else "unattributed"
+                qty = float(f.fill_qty or 0.0)
+                price = float(f.fill_price or 0.0)
+                fee = float(f.fee or 0.0)
+                side = str(f.side or "").upper()
+                cash_by_ccy.setdefault(ccy, 0.0)
+                total_fees_by_ccy[ccy] = total_fees_by_ccy.get(ccy, 0.0) + fee
+                st = positions.setdefault(
+                    sym,
+                    {
+                        "symbol": sym,
+                        "market": (ord_row.market if ord_row else "us_equity"),
+                        "currency": ccy,
+                        "quantity": 0.0,
+                        "cost_basis": 0.0,
+                        "avg_cost": 0.0,
+                        "realized_pnl": 0.0,
+                        "fees": 0.0,
+                        "dividends": 0.0,
+                        "strategy_id": strat_id,
+                        "strategy_label_zh": "未归因" if strat_id == "unattributed" else strat_id,
+                    },
+                )
+                last_known_px[sym] = price
+                st["fees"] += fee
+                if side == "BUY":
+                    notional = qty * price
+                    cash_by_ccy[ccy] -= notional + fee
+                    st["cost_basis"] += notional + fee
+                    st["quantity"] += qty
+                    st["avg_cost"] = st["cost_basis"] / st["quantity"] if st["quantity"] > 1e-12 else 0.0
+                elif side == "SELL":
+                    notional = qty * price
+                    cash_by_ccy[ccy] += notional - fee
+                    if qty > st["quantity"] + 1e-6:
+                        anomalies.append(
+                            {
+                                "code": "OVERSELL",
+                                "symbol": sym,
+                                "fill_id": f.venue_fill_id,
+                                "sold_qty": qty,
+                                "held_qty": st["quantity"],
+                            }
+                        )
+                    matched = min(st["quantity"], qty)
+                    cost_removed = st["avg_cost"] * matched
+                    st["realized_pnl"] += (price * matched - fee) - cost_removed
+                    st["quantity"] = max(0.0, st["quantity"] - qty)
+                    st["cost_basis"] = max(0.0, st["cost_basis"] - cost_removed) if st["quantity"] > 1e-9 else 0.0
+                    st["avg_cost"] = (st["cost_basis"] / st["quantity"]) if st["quantity"] > 1e-9 else 0.0
+                else:
+                    anomalies.append({"code": "INVALID_SIDE", "fill_id": f.venue_fill_id, "side": side})
+            else:
+                ev: ManualLedgerEvent = obj
+                etype = str(ev.event_type or "").upper()
+                ccy = str(ev.currency or base_ccy).strip().upper()
+                amt = abs(float(ev.amount or 0.0))
+                cash_by_ccy.setdefault(ccy, 0.0)
+
+                if etype in ("DEPOSIT", "WITHDRAW"):
+                    signed_flow = amt if etype == "DEPOSIT" else -amt
+                    flow_rate = _rate_to_base(ccy)
+                    pre_nav = _estimate_nav_in_base()
+                    if pre_nav is not None and flow_rate is not None:
+                        if sub_start_val > 1e-9:
+                            twr_factor *= pre_nav / sub_start_val
+                        sub_start_val = pre_nav + signed_flow * flow_rate
+                    else:
+                        twr_valid = False
+                    cash_by_ccy[ccy] += signed_flow
+                    external_cashflows_by_ccy[ccy] = external_cashflows_by_ccy.get(ccy, 0.0) + signed_flow
+                elif etype == "DIVIDEND":
+                    cash_by_ccy[ccy] += amt
+                    total_dividends_by_ccy[ccy] = total_dividends_by_ccy.get(ccy, 0.0) + amt
+                    if ev.symbol and ev.symbol.upper() in positions:
+                        positions[ev.symbol.upper()]["dividends"] += amt
+                elif etype == "INTEREST":
+                    cash_by_ccy[ccy] += amt
+                elif etype == "FEE":
+                    cash_by_ccy[ccy] -= amt
+                    total_fees_by_ccy[ccy] = total_fees_by_ccy.get(ccy, 0.0) + amt
+                elif etype == "SPLIT":
+                    ratio = float(ev.split_ratio or 0.0)
+                    sym = str(ev.symbol or "").strip().upper()
+                    if ratio <= 0:
+                        anomalies.append({"code": "INVALID_SPLIT_RATIO", "event_id": ev.external_event_id, "ratio": ratio})
+                    elif sym in positions and positions[sym]["quantity"] > 1e-9:
+                        st = positions[sym]
+                        st["quantity"] = st["quantity"] * ratio
+                        st["avg_cost"] = st["cost_basis"] / st["quantity"] if st["quantity"] > 1e-12 else 0.0
+                        if sym in last_known_px and last_known_px[sym] > 0:
+                            last_known_px[sym] = last_known_px[sym] / ratio
+
+        # Resolve mark prices (NEVER treat missing price/FX as 0!)
+        norm_marks: Dict[str, Optional[float]] = {}
+        if mark_prices is not None:
+            for k, v in mark_prices.items():
+                norm_marks[str(k).strip().upper()] = float(v) if (v is not None and float(v) > 0) else None
+
+        from trading.brokers.local_paper import LocalPaperAdapter
+
+        serialized_positions: List[Dict[str, Any]] = []
+        unvalued_positions: List[Dict[str, Any]] = []
+        valued_holdings_by_ccy: Dict[str, float] = {}
+        unrealized_by_ccy: Dict[str, float] = {}
+        realized_by_ccy: Dict[str, float] = {}
+        unvalued_ccys: set[str] = set()
+
+        for sym, st in sorted(positions.items()):
+            ccy = st["currency"]
+            realized_by_ccy[ccy] = realized_by_ccy.get(ccy, 0.0) + float(st["realized_pnl"])
+            qty = round(float(st["quantity"]), 8)
+            if qty <= 1e-9:
+                continue
+
+            m_px: Optional[float] = None
+            px_source = "UNAVAILABLE"
+            if sym in norm_marks:
+                m_px = norm_marks[sym]
+                px_source = "USER_MARK" if m_px is not None else "MARK_MISSING"
+            elif fetch_market_prices:
+                resolved_px, src, is_stale = LocalPaperAdapter._resolve_mark_price(sym)
+                if not is_stale and resolved_px > 0:
+                    m_px = float(resolved_px)
+                    px_source = src
+
+            if m_px is None or m_px <= 0:
+                unvalued_ccys.add(ccy)
+                unvalued_entry = {
+                    "symbol": sym,
+                    "market": st["market"],
+                    "currency": ccy,
+                    "quantity": qty,
+                    "avg_cost": round(float(st["avg_cost"]), 6),
+                    "cost_basis": round(float(st["cost_basis"]), 4),
+                    "market_price": None,
+                    "market_value": None,
+                    "unrealized_pnl": None,
+                    "realized_pnl": round(float(st["realized_pnl"]), 4),
+                    "fees": round(float(st["fees"]), 4),
+                    "dividends": round(float(st["dividends"]), 4),
+                    "strategy_id": st["strategy_id"],
+                    "strategy_label_zh": st["strategy_label_zh"],
+                    "valuation_status": "UNVALUED",
+                    "price_source": px_source,
+                    "reason": "MARK_PRICE_UNAVAILABLE",
+                }
+                unvalued_positions.append(unvalued_entry)
+                serialized_positions.append(unvalued_entry)
+                continue
+
+            mv = round(qty * m_px, 4)
+            upnl = round(mv - float(st["cost_basis"]), 4)
+            pnl_pct = round((upnl / float(st["cost_basis"])) * 100.0, 2) if float(st["cost_basis"]) > 1e-9 else 0.0
+            valued_holdings_by_ccy[ccy] = valued_holdings_by_ccy.get(ccy, 0.0) + mv
+            unrealized_by_ccy[ccy] = unrealized_by_ccy.get(ccy, 0.0) + upnl
+            serialized_positions.append(
+                {
+                    "symbol": sym,
+                    "market": st["market"],
+                    "currency": ccy,
+                    "quantity": qty,
+                    "avg_cost": round(float(st["avg_cost"]), 6),
+                    "cost_basis": round(float(st["cost_basis"]), 4),
+                    "market_price": round(m_px, 6),
+                    "market_value": mv,
+                    "unrealized_pnl": upnl,
+                    "pnl_percent": pnl_pct,
+                    "realized_pnl": round(float(st["realized_pnl"]), 4),
+                    "fees": round(float(st["fees"]), 4),
+                    "dividends": round(float(st["dividends"]), 4),
+                    "strategy_id": st["strategy_id"],
+                    "strategy_label_zh": st["strategy_label_zh"],
+                    "valuation_status": "VALUED",
+                    "price_source": px_source,
+                }
+            )
+
+        all_ccys = sorted(
+            set(cash_by_ccy.keys())
+            | set(valued_holdings_by_ccy.keys())
+            | set(realized_by_ccy.keys())
+            | unvalued_ccys
+        )
+        cash_rounded = {c: round(float(cash_by_ccy.get(c, 0.0)), 4) for c in all_ccys}
+        holdings_rounded = {c: round(float(valued_holdings_by_ccy.get(c, 0.0)), 4) for c in all_ccys}
+        realized_rounded = {c: round(float(realized_by_ccy.get(c, 0.0)), 4) for c in all_ccys}
+        unrealized_rounded: Dict[str, Optional[float]] = {
+            c: (None if c in unvalued_ccys else round(float(unrealized_by_ccy.get(c, 0.0)), 4))
+            for c in all_ccys
+        }
+        equity_by_ccy: Dict[str, Optional[float]] = {
+            c: (
+                None
+                if c in unvalued_ccys
+                else round(cash_rounded[c] + holdings_rounded[c], 4)
+            )
+            for c in all_ccys
+        }
+        valued_equity_excl_unvalued = {
+            c: round(cash_rounded[c] + holdings_rounded[c], 4) for c in all_ccys
+        }
+
+        # Check multi-currency FX availability for base-currency consolidation & TWR
+        base_equity: Optional[float] = None
+        if not unvalued_positions:
+            acc_base = 0.0
+            fx_complete = True
+            for c in all_ccys:
+                eq_c = equity_by_ccy[c]
+                if eq_c is None:
+                    fx_complete = False
+                    break
+                r = _rate_to_base(c)
+                if r is None:
+                    if abs(eq_c) > 1e-9:
+                        fx_complete = False
+                        unvalued_positions.append(
+                            {
+                                "symbol": f"FX:{c}->{base_ccy}",
+                                "currency": c,
+                                "quantity": eq_c,
+                                "reason": "FX_RATE_UNAVAILABLE",
+                                "valuation_status": "UNVALUED",
+                            }
+                        )
+                        break
+                    continue
+                acc_base += eq_c * r
+            if fx_complete:
+                base_equity = round(acc_base, 4)
+
+        twr_return_pct: Optional[float] = None
+        if twr_valid and base_equity is not None:
+            if sub_start_val > 1e-9:
+                twr_factor *= base_equity / sub_start_val
+                twr_return_pct = round((twr_factor - 1.0) * 100.0, 4)
+            elif abs(base_equity) <= 1e-9:
+                twr_return_pct = 0.0
+
+        reconciled_ok = len(anomalies) == 0
+
+        if persist_snapshot:
+            now_dt = _utcnow_naive()
+            snap_cash = cash_rounded.get(base_ccy, 0.0)
+            snap_holdings = holdings_rounded.get(base_ccy, 0.0)
+            snap_upnl = float(unrealized_rounded.get(base_ccy) or 0.0)
+            snap_equity = (
+                float(equity_by_ccy[base_ccy])
+                if equity_by_ccy.get(base_ccy) is not None
+                else round(snap_cash + snap_holdings, 4)
+            )
+            balances_payload = [
+                {
+                    "currency": c,
+                    "total": cash_rounded[c],
+                    "available": cash_rounded[c],
+                    "frozen": 0.0,
+                    "usd_equivalent": cash_rounded[c] if c == "USD" else None,
+                }
+                for c in all_ccys
+            ]
+            snap = AccountSnapshot(
+                account_id=acct.id,
+                base_currency=base_ccy,
+                total_equity=snap_equity,
+                available_cash=snap_cash,
+                holdings_value=snap_holdings,
+                unrealized_pnl=snap_upnl,
+                balances_json=json.dumps(balances_payload, ensure_ascii=False),
+                positions_json=json.dumps(serialized_positions, ensure_ascii=False),
+                synced_at=now_dt,
+            )
+            db.add(snap)
+            acct.last_sync_at = now_dt
+            acct.status = "ACTIVE"
+            acct.last_error = None
+            db.commit()
+
+        return {
+            "account_id": int(acct.id),
+            "account_name": acct.name,
+            "broker": acct.broker,
+            "book_type": _classify_account_book(acct)[0],
+            "base_currency": base_ccy,
+            "initial_cash": initial_cash_by_ccy,
+            "cash": cash_rounded,
+            "holdings_value": holdings_rounded,
+            "positions": serialized_positions,
+            "unvalued_positions": unvalued_positions,
+            "realized_pnl": realized_rounded,
+            "unrealized_pnl": unrealized_rounded,
+            "fees_total": {c: round(v, 4) for c, v in total_fees_by_ccy.items()},
+            "dividends_total": {c: round(v, 4) for c, v in total_dividends_by_ccy.items()},
+            "external_cashflows": {c: round(v, 4) for c, v in external_cashflows_by_ccy.items()},
+            "equity_by_currency": equity_by_ccy,
+            "valued_equity_excl_unvalued": valued_equity_excl_unvalued,
+            "equity": base_equity,
+            "equity_complete": len(unvalued_positions) == 0,
+            "twr_return_pct": twr_return_pct,
+            "fills_count": len(fills),
+            "events_count": len(events),
+            "anomalies": anomalies,
+            "reconciled": reconciled_ok,
+            "reconciled_at": datetime.now(timezone.utc).isoformat(),
         }
     finally:
         db.close()

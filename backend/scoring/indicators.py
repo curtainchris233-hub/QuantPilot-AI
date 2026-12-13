@@ -10,9 +10,8 @@ Design guarantees (MD-11, SC-5):
   `macd_dif_pct`, `macd_dea_pct`, `macd_hist_pct`, and `macd_bullish` so a $2
   stock and a $2000 stock with identical percentage series yield identical signals.
 - Strictly finite outputs: any NaN or Inf is converted to `None`.
-- **Single source of truth**: SMA / Wilder-RSI / Wilder-ATR / MACD / ADX / BOLL / OBV
-  are delegated to `quant_core.indicators` (the platform's only indicator implementation).
-  `ta` remains only for Stochastic %K, which has no `quant_core` equivalent yet.
+- **Single source of truth**: SMA / Wilder-RSI / Wilder-ATR / MACD / ADX / BOLL / OBV /
+  Stochastic %K are all delegated to `quant_core.indicators` (the platform's only indicator implementation).
 - MACD histogram convention: the data layer returns the canonical `hist = dif - dea`
   (×1). Chinese charting software displays ×2; consumers that were calibrated on the
   ×2 scale (e.g. `scoring.timing`) convert explicitly at the formula boundary via
@@ -26,7 +25,6 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
-import ta
 
 from adapters.vibe_research_adapter import vibe_research_adapter
 from quant_core import indicators as QI
@@ -246,9 +244,7 @@ def compute_technical_indicators(
 
     if n >= 16 and has_hl:
         try:
-            stoch_s = ta.momentum.StochasticOscillator(
-                high=high, low=low, close=close, window=14, smooth_window=3
-            ).stoch()
+            stoch_s = QI.stochastic_k(df, length=14)
             stoch_k = _clean_num(stoch_s.iloc[-1], 2)
         except Exception:
             stoch_k = None

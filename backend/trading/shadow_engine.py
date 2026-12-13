@@ -14,6 +14,13 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from backtest.execution_model import (
+    compute_leg_execution,
+    is_limit_locked,
+    next_open_entry,
+    resolve_market_execution_spec,
+    round_sell_quantity,
+)
 from backtest.strategies import get_available_strategies
 from data_gateway.gateway import gateway
 from data_gateway.symbols import resolve_symbol_identity
@@ -26,9 +33,6 @@ from services.sample_policy import (
 )
 
 logger = logging.getLogger(__name__)
-
-SLIPPAGE_PCT = 0.0005
-FEE_RATE = 0.0005
 
 
 def _utcnow_naive() -> datetime:
@@ -583,7 +587,23 @@ def step_shadow_session(
         raw_sig = int(sig_series.iloc[-1]) if len(sig_series) > 0 else 0
 
         is_new_bar = exec_label != sess.last_bar_label
-        is_crypto = sess.market == "crypto"
+        spec = resolve_market_execution_spec(sess.symbol)
+        volume = float(exec_bar.get("volume") or 0.0)
+        last_buy = next((t.bar_label for t in reversed(trades) if t.action == "BUY"), None)
+        sellable = (
+            volume > 0 and exec_open_p > 0
+            and not is_limit_locked(exec_bar, sig_close_p, spec, "SELL")
+            and (not spec.t_plus_one or (last_buy and last_buy[:10] != exec_label[:10]))
+        )
+        sold_this_bar = 0.0
+
+        def sell_leg(desired: float) -> Dict[str, Any]:
+            remaining = max(0.0, volume * spec.max_bar_volume_pct - sold_this_bar)
+            size = min(desired, round_sell_quantity(remaining, spec)) if sellable else 0.0
+            return compute_leg_execution(
+                side="SELL", desired_qty=size, raw_exec_price=exec_open_p, bar_volume=volume, spec=spec,
+            )
+
         now = _utcnow_naive()
         event_note = (
             f"执行 bar {exec_label}（开盘 {exec_open_p:.4f}）/ 决策 bar {decision_label}"
@@ -607,11 +627,11 @@ def step_shadow_session(
                 and not sess.partial_taken
                 and unrealized_pct >= float(sess.partial_tp_pct)
             ):
-                sell_qty = round(float(sess.position_qty) * 0.5, 6) if is_crypto else float(int(sess.position_qty * 0.5))
-                if sell_qty > 0 and (float(sess.position_qty) - sell_qty) > (1e-6 if is_crypto else 0.99):
-                    fill_p = round(exec_open_p * (1.0 - SLIPPAGE_PCT), 6)
-                    rev = sell_qty * fill_p
-                    fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+                partial = sell_leg(round_sell_quantity(float(sess.position_qty) * 0.5, spec))
+                sell_qty = partial["qty"]
+                if sell_qty > 0 and float(sess.position_qty) - sell_qty >= spec.min_buy_qty:
+                    sold_this_bar += sell_qty
+                    fill_p, rev, fee = partial["fill_price"], partial["notional"], partial["fee"]
                     pnl = rev - (sell_qty * float(sess.avg_entry_price)) - fee
                     pnl_pct = (pnl / max(sell_qty * float(sess.avg_entry_price), 1e-9)) * 100.0
                     sess.cash = round(float(sess.cash) + rev - fee, 4)
@@ -650,21 +670,24 @@ def step_shadow_session(
             elif raw_sig == -1 and is_new_bar:
                 exit_action, exit_reason = "SELL_EXIT", "策略产生平仓/卖出信号"
 
-            if exit_action:
-                qty = float(sess.position_qty)
-                fill_p = round(exec_open_p * (1.0 - SLIPPAGE_PCT), 6)
-                rev = qty * fill_p
-                fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+            exit_leg = sell_leg(float(sess.position_qty)) if exit_action else None
+            if exit_leg and exit_leg["qty"] > 0:
+                qty = exit_leg["qty"]
+                fill_p, rev, fee = exit_leg["fill_price"], exit_leg["notional"], exit_leg["fee"]
                 pnl = rev - (qty * float(sess.avg_entry_price)) - fee
                 pnl_pct = (pnl / max(qty * float(sess.avg_entry_price), 1e-9)) * 100.0
                 sess.cash = round(float(sess.cash) + rev - fee, 4)
-                sess.position_qty = 0.0
-                sess.avg_entry_price = 0.0
-                sess.peak_since_entry = 0.0
-                sess.partial_taken = False
-                sess.breakeven_stop_active = False
-                sess.cooldown_remaining = int(sess.cooldown_bars)
-                eq_now = round(float(sess.cash), 4)
+                sess.position_qty = round(float(sess.position_qty) - qty, 8)
+                if sess.position_qty <= 0:
+                    sess.avg_entry_price = 0.0
+                    sess.peak_since_entry = 0.0
+                    sess.partial_taken = False
+                    sess.breakeven_stop_active = False
+                    sess.cooldown_remaining = int(sess.cooldown_bars)
+                else:
+                    exit_action = "SELL_PARTIAL"
+                    exit_reason = f"{exit_reason}，成交量限制，剩余 {sess.position_qty}"
+                eq_now = round(float(sess.cash) + float(sess.position_qty) * close_p, 4)
                 t_row = ShadowTrade(
                     session_id=sess.id,
                     symbol=sess.symbol,
@@ -684,13 +707,12 @@ def step_shadow_session(
                 event_note = f"影子盘 {bar_label} 平仓：{exit_reason}（盈亏 {pnl:+.2f}）"
 
         # Entry check when flat: signal from the decision bar close, fill at exec bar open
-        elif raw_sig == 1 and is_new_bar and int(sess.cooldown_remaining) == 0:
-            fill_p = round(exec_open_p * (1.0 + SLIPPAGE_PCT), 6)
-            alloc = float(sess.cash) * 0.95
-            qty = round(alloc / fill_p, 6) if is_crypto else float(int(alloc / fill_p))
-            if qty > 0:
-                cost = qty * fill_p
-                fee = round(max(cost * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+        elif (raw_sig == 1 and is_new_bar and int(sess.cooldown_remaining) == 0
+              and not is_limit_locked(exec_bar, sig_close_p, spec, "BUY")):
+            entry = next_open_entry(cash=float(sess.cash), price=exec_open_p, volume=volume, spec=spec)
+            if entry and entry["qty"] > 0 and entry["notional"] >= spec.min_notional:
+                qty, fill_p = entry["qty"], entry["fill_price"]
+                cost, fee = entry["notional"], entry["fee"]
                 if float(sess.cash) >= cost + fee:
                     sess.cash = round(float(sess.cash) - cost - fee, 4)
                     sess.position_qty = qty
@@ -741,9 +763,12 @@ def step_shadow_session(
             killed = True
             if sess.position_qty > 0:
                 qty = float(sess.position_qty)
-                fill_p = round(close_p * (1.0 - SLIPPAGE_PCT), 6)
-                rev = qty * fill_p
-                fee = round(max(rev * FEE_RATE, 0.0 if is_crypto else 1.0), 4)
+                # Terminal valuation only, not a market order or an ordinary strategy fill.
+                terminal = compute_leg_execution(
+                    side="SELL", desired_qty=qty, raw_exec_price=close_p,
+                    bar_volume=volume, spec=spec, enforce_volume_cap=False,
+                )
+                fill_p, rev, fee = terminal["fill_price"], terminal["notional"], terminal["fee"]
                 pnl = rev - (qty * float(sess.avg_entry_price)) - fee
                 pnl_pct = (pnl / max(qty * float(sess.avg_entry_price), 1e-9)) * 100.0
                 sess.cash = round(float(sess.cash) + rev - fee, 4)

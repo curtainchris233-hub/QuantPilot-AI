@@ -25,6 +25,10 @@ from security.local_auth import (
 )
 from security.service_auth import gateway_auth_enabled, require_gateway_access
 from api.settings_connections import router as settings_connections_router
+from api.v2_workbench import router as v2_workbench_router
+from api.v2_strategy import router as v2_strategy_router
+from api.v2_research import router as v2_research_router
+from api.v2_portfolio import router as v2_portfolio_router
 from api import (
     market_router,
     scoring_router,
@@ -82,6 +86,12 @@ def _run_bootstrap_tasks() -> None:
         init_db()
     except Exception as exc:
         logger.warning(f"Deferred init_db skipped: {exc}")
+    try:
+        from models.v2_hypotheses import ensure_v2_hypothesis_tables
+
+        ensure_v2_hypothesis_tables(database.engine)
+    except Exception as exc:
+        logger.warning(f"v2 hypothesis tables init skipped: {exc}")
     try:
         from engine.autopilot import ensure_default_shadow_fleet
 
@@ -141,6 +151,8 @@ def _should_run_startup_warmup() -> bool:
         return False
     if os.environ.get("QP_DISABLE_STARTUP_WARMUP", "").strip().lower() in ("1", "true", "yes"):
         return False
+    if get_effective_runtime_mode() == "local_research":
+        return os.environ.get("QP_ENABLE_LOCAL_STARTUP_WARMUP", "").strip().lower() in ("1", "true", "yes")
     return True
 
 
@@ -260,7 +272,7 @@ async def quantpilot_http_exception_handler(_request: Request, exc: StarletteHTT
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:[1-9]\d{0,4})?\Z",
+    allow_origin_regex=r"^(http://(127\.0\.0\.1|localhost)(:[1-9]\d{0,4})?|app://quantpilot\.local)\Z",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -305,6 +317,10 @@ app.include_router(jobs_router)
 app.include_router(sync_router)
 app.include_router(engine_router)
 app.include_router(securities_router)
+app.include_router(v2_workbench_router)
+app.include_router(v2_strategy_router)
+app.include_router(v2_research_router)
+app.include_router(v2_portfolio_router)
 
 
 _HEALTHZ_DB_CACHE: dict[str, object] = {

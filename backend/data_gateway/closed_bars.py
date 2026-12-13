@@ -33,7 +33,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from data_gateway.freshness import assess_bar_freshness
 from data_gateway.gateway import _is_bar_closed_for_market
-from services.market_calendar import MARKET_TZ, market_for_symbol_market
+from services.market_calendar import (
+    MARKET_TZ,
+    _session_bounds_utc,
+    is_trading_day,
+    market_for_symbol_market,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +192,7 @@ def _bar_local_start(bar: Dict[str, Any], tz: ZoneInfo) -> Optional[datetime]:
             return datetime.fromtimestamp(float(raw), tz=timezone.utc).astimezone(tz)
         except (OverflowError, OSError, ValueError):
             return None
-    text = str(raw or "").strip()
+    text = str(raw or bar.get("date") or bar.get("label") or "").strip()
     if not text:
         return None
     try:
@@ -236,8 +241,8 @@ def session_alignment_issues(
     mkt = market_for_symbol_market(str(_resolve_market(symbol, market) or "us_equity"))
     if mkt == "CRYPTO":
         return []
-    sessions = REGULAR_SESSIONS.get(mkt)
-    if not sessions:
+    default_sessions = REGULAR_SESSIONS.get(mkt)
+    if not default_sessions:
         return []
     tz_name = next(
         (str(b.get("exchange_timezone")) for b in raw if b.get("exchange_timezone")),
@@ -247,29 +252,57 @@ def session_alignment_issues(
         tz = ZoneInfo(tz_name)
     except ZoneInfoNotFoundError:  # pragma: no cover - defensive
         tz = ZoneInfo(MARKET_TZ.get(mkt, "UTC"))
+    ex_tz = ZoneInfo(MARKET_TZ.get(mkt, "UTC"))
     step = timedelta(minutes=_interval_minutes(iv))
-    lunch_gap = None
-    if len(sessions) == 2:
-        lunch_gap = (sessions[0][1], sessions[1][0])
+    day_sessions_cache: Dict[date, Tuple[Tuple[time, time], ...]] = {}
     issues: List[Dict[str, Any]] = []
     for bar in raw:
         start = _bar_local_start(bar, tz)
         if start is None:
             continue
+        start_ex = start.astimezone(ex_tz)
+        bar_day = start_ex.date()
+        if bar_day not in day_sessions_cache:
+            ok_day, cal_mode = is_trading_day(mkt, bar_day)
+            if not ok_day:
+                day_sessions_cache[bar_day] = ()
+            else:
+                o_u, bs_u, be_u, c_u, _ec, _bm = _session_bounds_utc(
+                    mkt, bar_day, trading_day_result=(ok_day, cal_mode)
+                )
+                if o_u is not None and c_u is not None:
+                    o_l = o_u.astimezone(ex_tz).time().replace(second=0, microsecond=0)
+                    c_l = c_u.astimezone(ex_tz).time().replace(second=0, microsecond=0)
+                    if bs_u is not None and be_u is not None and o_u < bs_u < be_u < c_u:
+                        day_sessions_cache[bar_day] = (
+                            (o_l, bs_u.astimezone(ex_tz).time().replace(second=0, microsecond=0)),
+                            (be_u.astimezone(ex_tz).time().replace(second=0, microsecond=0), c_l),
+                        )
+                    else:
+                        day_sessions_cache[bar_day] = ((o_l, c_l),)
+                else:
+                    day_sessions_cache[bar_day] = default_sessions
+        sessions = day_sessions_cache[bar_day]
         label = str(bar.get("date") or bar.get("label") or bar.get("bar_start_utc") or "")
-        local_t = start.timetz().replace(tzinfo=None)
-        end_t = (start + step).timetz().replace(tzinfo=None)
+        local_t = start_ex.timetz().replace(tzinfo=None)
+        end_t = (start_ex + step).timetz().replace(tzinfo=None)
+        if not sessions:
+            issues.append(
+                {"label": label, "code": "NON_TRADING_DAY_BAR", "start_local": start_ex.strftime("%Y-%m-%d %H:%M")}
+            )
+            continue
+        lunch_gap = (sessions[0][1], sessions[1][0]) if len(sessions) == 2 else None
         session = next((s for s in sessions if s[0] <= local_t < s[1]), None)
         if session is not None:
             if lunch_gap is not None and session[1] == lunch_gap[0] and end_t > lunch_gap[0]:
                 issues.append(
-                    {"label": label, "code": "SPANS_LUNCH", "start_local": start.strftime("%Y-%m-%d %H:%M")}
+                    {"label": label, "code": "SPANS_LUNCH", "start_local": start_ex.strftime("%Y-%m-%d %H:%M")}
                 )
         else:
             in_lunch = lunch_gap is not None and lunch_gap[0] <= local_t < lunch_gap[1]
             code = "LUNCH_BAR" if in_lunch else ("POST_CLOSE_BAR" if local_t >= sessions[-1][1] else "PRE_OPEN_BAR")
             issues.append(
-                {"label": label, "code": code, "start_local": start.strftime("%Y-%m-%d %H:%M")}
+                {"label": label, "code": code, "start_local": start_ex.strftime("%Y-%m-%d %H:%M")}
             )
         vol = bar.get("volume")
         try:

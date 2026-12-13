@@ -13,6 +13,10 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from backtest.execution_model import (
+    compute_leg_execution,
+    resolve_market_execution_spec,
+)
 from data_gateway.gateway import gateway
 from data_gateway.symbols import resolve_symbol_identity
 import database as database_module
@@ -33,10 +37,6 @@ class LocalPaperAdapter(BaseBrokerAdapter):
     broker_id = "local_paper"
     display_name = "QuantPilot 本地模拟盘"
     supported_markets = ("us_equity", "hk_equity", "a_share", "crypto")
-
-    COMMISSION_RATE = 0.0005  # 5 bps
-    MIN_EQUITY_COMMISSION = 1.0
-    SLIPPAGE_RATE = 0.0003  # 3 bps
 
     def test_connection(self) -> BrokerHealth:
         t0 = time.perf_counter()
@@ -273,23 +273,54 @@ class LocalPaperAdapter(BaseBrokerAdapter):
 
         partial_qty = None if is_resting_limit else self._resolve_partial_fill_qty(req)
         exec_qty = float(partial_qty if partial_qty is not None else req.quantity)
+        exec_spec = resolve_market_execution_spec(req.symbol)
 
         if order_type == "LIMIT" and limit_price is not None:
-            if side == "BUY":
-                exec_base = min(limit_price, market_ref_price)
-                fill_price = round(min(limit_price, exec_base * (1.0 + self.SLIPPAGE_RATE)), 6)
+            exec_base = (
+                min(limit_price, market_ref_price)
+                if side == "BUY"
+                else max(limit_price, market_ref_price)
+            )
+            leg = compute_leg_execution(
+                side=side,
+                desired_qty=exec_qty,
+                raw_exec_price=exec_base,
+                bar_volume=0.0,
+                spec=exec_spec,
+                realistic_costs=True,
+                custom_slippage_pct=0.0,
+                enforce_volume_cap=False,
+            )
+            raw_fill = float(leg["fill_price"])
+            fill_price = round(
+                min(limit_price, raw_fill) if side == "BUY" else max(limit_price, raw_fill),
+                6,
+            )
+            notional = round(fill_price * exec_qty, 4)
+            if abs(fill_price - raw_fill) <= 1e-9:
+                fee = round(float(leg["fee"]), 4)
             else:
-                exec_base = max(limit_price, market_ref_price)
-                fill_price = round(max(limit_price, exec_base * (1.0 - self.SLIPPAGE_RATE)), 6)
+                comm = max(notional * exec_spec.commission_rate, exec_spec.min_commission) if notional > 0 else 0.0
+                tax_rate = exec_spec.buy_tax_rate if side == "BUY" else exec_spec.sell_tax_rate
+                fee = round(comm + notional * (tax_rate + exec_spec.transfer_fee_rate), 4)
+            slippage_cost = round(abs(fill_price - exec_base) * exec_qty, 4)
             order_record_price = limit_price
         else:
             exec_base = market_ref_price
-            fill_price = round(
-                exec_base * (1.0 + self.SLIPPAGE_RATE)
-                if side == "BUY"
-                else exec_base * (1.0 - self.SLIPPAGE_RATE),
-                6,
+            leg = compute_leg_execution(
+                side=side,
+                desired_qty=exec_qty,
+                raw_exec_price=exec_base,
+                bar_volume=0.0,
+                spec=exec_spec,
+                realistic_costs=True,
+                custom_slippage_pct=0.0,
+                enforce_volume_cap=False,
             )
+            fill_price = round(float(leg["fill_price"]), 6)
+            notional = round(fill_price * exec_qty, 4)
+            fee = round(float(leg["fee"]), 4)
+            slippage_cost = round(float(leg["slippage_cost"]), 4)
             order_record_price = market_ref_price
 
         db = database_module.SessionLocal()
@@ -317,11 +348,14 @@ class LocalPaperAdapter(BaseBrokerAdapter):
             # Unmarketable LIMIT order rests on the simulated book as SUBMITTED (cancellable / kill-switchable).
             if is_resting_limit:
                 est_notional = round(order_record_price * float(req.quantity), 4)
+                est_comm = (
+                    max(est_notional * exec_spec.commission_rate, exec_spec.min_commission)
+                    if est_notional > 0
+                    else 0.0
+                )
+                est_tax_rate = exec_spec.buy_tax_rate if side == "BUY" else exec_spec.sell_tax_rate
                 est_fee = round(
-                    max(
-                        est_notional * self.COMMISSION_RATE,
-                        0.0 if req.market == "crypto" else self.MIN_EQUITY_COMMISSION,
-                    ),
+                    est_comm + est_notional * (est_tax_rate + exec_spec.transfer_fee_rate),
                     4,
                 )
                 if side == "BUY" and float(acct.cash) < est_notional + est_fee:
@@ -364,15 +398,6 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                     fee=0.0,
                     message=f"本地模拟盘限价单已挂单（限价 {order_record_price:.4f}，服务端市价 {market_ref_price:.4f}）。",
                 )
-
-            notional = round(fill_price * exec_qty, 4)
-            fee = round(
-                max(
-                    notional * self.COMMISSION_RATE,
-                    0.0 if req.market == "crypto" else self.MIN_EQUITY_COMMISSION,
-                ),
-                4,
-            )
 
             if side == "BUY":
                 total_cost = notional + fee
@@ -445,7 +470,7 @@ class LocalPaperAdapter(BaseBrokerAdapter):
                 filled_price=fill_price,
                 status=ack_status,
                 commission=fee,
-                slippage=round(abs(fill_price - exec_base) * exec_qty, 4),
+                slippage=slippage_cost,
                 notional=notional,
                 cash_after=float(acct.cash),
                 currency=native_ccy,

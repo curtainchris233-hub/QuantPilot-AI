@@ -153,6 +153,7 @@ def run_walk_forward_validation(
     n_splits: int = 3,
     embargo_bars: int = 2,
     closed_bars_only: bool = True,
+    interval: str = "1d",
 ) -> Dict[str, Any]:
     """Run rolling Purged Walk-Forward In-Sample / Warmed-Up Out-of-Sample validation on historical bars.
 
@@ -203,6 +204,7 @@ def run_walk_forward_validation(
         is_res = BacktestEngine.run_backtest(
             symbol=symbol,
             bars=is_bars,
+            interval=interval,
             strategy_id=strategy_id,
             strategy_params=strategy_params,
             initial_capital=initial_capital,
@@ -219,6 +221,7 @@ def run_walk_forward_validation(
             symbol=symbol,
             bars=oos_bars,
             warmup_bars=oos_warmup,
+            interval=interval,
             strategy_id=strategy_id,
             strategy_params=strategy_params,
             initial_capital=initial_capital,
@@ -602,8 +605,11 @@ def compute_ledoit_wolf_allocations(
     if n_obs < 25:
         return None
 
-    all_crypto = all(normalize_market_code(s) == "CRYPTO" for s in symbols)
-    ann_factor = 365.0 if all_crypto else 252.0
+    mkts = {normalize_market_code(s) for s in symbols}
+    if len(mkts) == 1:
+        ann_factor = float(periods_per_year_for(next(iter(mkts)), "1d"))
+    else:
+        ann_factor = 365.0 if mkts == {"CRYPTO"} else 252.0
 
     rets_df = pd.DataFrame(rets, index=shared_dates[1:], columns=symbols)
     sigma_daily, shrinkage = ledoit_wolf_shrinkage_covariance(rets)
@@ -690,6 +696,7 @@ def run_batch_strategy_scan(
     trailing_stop_pct: Optional[float] = None,
     partial_tp_pct: Optional[float] = None,
     closed_bars_only: bool = True,
+    interval: str = "1d",
 ) -> Dict[str, Any]:
     """Run one strategy across multiple symbols, rank results, and compute Risk-Parity allocation."""
     rows: List[Dict[str, Any]] = []
@@ -708,6 +715,7 @@ def run_batch_strategy_scan(
         res = BacktestEngine.run_backtest(
             symbol=sym,
             bars=bars,
+            interval=interval,
             strategy_id=strategy_id,
             strategy_params=strategy_params,
             initial_capital=initial_capital,

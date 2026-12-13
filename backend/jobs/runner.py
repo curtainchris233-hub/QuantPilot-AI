@@ -12,7 +12,11 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
+import subprocess
+import sys
 import threading
+import time
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 import uuid
 
@@ -21,6 +25,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models.local_job import LocalResearchJob
 from security.local_auth import QuantPilotHttpError
+from security.win_job_object import assign_child_pid_to_job
 
 logger = logging.getLogger(__name__)
 
@@ -471,35 +476,39 @@ class LocalJobManager:
     ) -> List[Dict[str, Any]]:
         from backtest.closed_bars import select_closed_bars
         from data_gateway.gateway import gateway
+        from quant_core.markets import normalize_interval_token, to_contract_interval
         from storage.local_market_store import LocalMarketStore
 
+        norm_iv = normalize_interval_token(interval)
+        store_iv = to_contract_interval(norm_iv)
         store = LocalMarketStore(explicit_root=handle.parquet_root)
         if source_id:
             snap = store.query_snapshot(
                 symbol,
-                interval=interval,
+                interval=store_iv,
                 adjustment=adjustment,
                 source_id=source_id,
                 include_user_imported=True,
             )
             bars = list(snap["bars"]) if snap and snap.get("bars") else []
             if closed_bars_only and bars:
-                bars = select_closed_bars(bars, symbol=symbol, interval=interval)
+                bars = select_closed_bars(bars, symbol=symbol, interval=norm_iv)
             return bars
 
         try:
-            bars = gateway.get_historical_bars(
-                symbol,
-                period=period,
-                interval=interval,
-            )
+            if norm_iv == "1d":
+                bars = gateway.get_historical_bars(symbol, period=period, interval="1d")
+            elif norm_iv in ("1wk", "1mo"):
+                bars = gateway.get_historical_bars(symbol, period=period, interval=norm_iv)
+            else:
+                bars = gateway.get_bars(symbol, period=period, interval=norm_iv, closed_only=closed_bars_only)
         except Exception:
             bars = []
 
         if not bars:
             snap_fb = store.query_snapshot(
                 symbol,
-                interval=interval,
+                interval=store_iv,
                 adjustment=None,
                 include_user_imported=False,
             )
@@ -518,7 +527,7 @@ class LocalJobManager:
 
         if closed_bars_only and bars:
             # 与 /api/backtest/* 共用同一口径；不再各自按标记过滤或“丢最后一根”。
-            bars = select_closed_bars(bars, symbol=symbol, interval=interval)
+            bars = select_closed_bars(bars, symbol=symbol, interval=norm_iv)
         return bars
 
     def _execute_backtest_job(self, handle: _ActiveJobHandle) -> Tuple[Dict[str, Any], str, int]:
@@ -535,8 +544,10 @@ class LocalJobManager:
         strategy_id = str(payload.get("strategy_id") or "3d_multi_factor").strip()
         params = dict(payload.get("params") or {})
         initial_capital = float(payload.get("initial_capital", 100000.0))
+        from quant_core.markets import normalize_interval_token
+
         period = str(payload.get("period") or "1y").strip()
-        interval = str(payload.get("interval") or "1d").strip().lower()
+        interval = normalize_interval_token(payload.get("interval") or "1d")
         commission = float(payload.get("commission", 1.0))
         slippage = float(payload.get("slippage_pct", 0.0005))
         stop_loss = float(payload["stop_loss_pct"]) if payload.get("stop_loss_pct") else None
@@ -579,9 +590,9 @@ class LocalJobManager:
                 handle,
                 symbol=benchmark_symbol,
                 period=period,
-                interval="1d",
+                interval=interval,
                 source_id=None,
-                closed_bars_only=False,
+                closed_bars_only=closed_bars_only,
             )
 
         self._update_running_progress(handle, stage="SIMULATING_EXECUTION", progress_done=2, progress_total=3)
@@ -627,8 +638,10 @@ class LocalJobManager:
             raise ValueError("Missing symbol in parameter_sweep payload")
         symbol = resolve_symbol_identity(raw_symbol)["canonical"]
         strategy_id = str(payload.get("strategy_id") or "ma_trend_cross").strip()
+        from quant_core.markets import normalize_interval_token
+
         period = str(payload.get("period") or "2y").strip()
-        interval = str(payload.get("interval") or "1d").strip().lower()
+        interval = normalize_interval_token(payload.get("interval") or "1d")
         source_id = str(payload.get("source_id") or "").strip() or None
         adjustment = str(payload.get("adjustment") or "raw").strip()
         initial_capital = float(payload.get("initial_capital", 100000.0))
@@ -672,6 +685,7 @@ class LocalJobManager:
             res = run_2d_param_heatmap(
                 symbol=symbol,
                 bars=bars,
+                interval=interval,
                 strategy_id=strategy_id,
                 base_params=dict(payload.get("base_params") or payload.get("params") or {}),
                 x_param=xp,
@@ -975,6 +989,248 @@ class LocalJobManager:
         finally:
             with self._lock:
                 self._active_handles.pop(handle.job_id, None)
+
+
+def _resolve_isolated_worker_command() -> Tuple[List[str], Path]:
+    """Resolve CLI command for spawning an isolated `--job-worker` subprocess."""
+    parent_pid = str(os.getpid())
+    if getattr(sys, "frozen", False):
+        exe_path = Path(sys.executable).resolve()
+        return (
+            [str(exe_path), "--job-worker", "--parent-pid", parent_pid, "--job-payload-json", "-"],
+            exe_path.parent,
+        )
+
+    repo_root = Path(__file__).resolve().parents[2]
+    entry_script = repo_root / "desktop" / "scripts" / "sidecar_entrypoint.py"
+    if not entry_script.is_file():
+        raise FileNotFoundError(f"Missing sidecar_entrypoint.py at {entry_script}")
+    return (
+        [
+            sys.executable,
+            str(entry_script),
+            "--job-worker",
+            "--parent-pid",
+            parent_pid,
+            "--job-payload-json",
+            "-",
+        ],
+        repo_root / "backend",
+    )
+
+
+def _terminate_subprocess_hard(
+    proc: subprocess.Popen[str],
+    *,
+    grace_sec: float = 3.0,
+) -> Tuple[bool, float]:
+    """Send SIGTERM (process group on POSIX) and escalate to SIGKILL after `grace_sec`."""
+    started = time.monotonic()
+    if proc.poll() is not None:
+        return False, 0.0
+
+    def _send_signal(sig: int) -> None:
+        if os.name != "nt":
+            try:
+                os.killpg(proc.pid, sig)
+                return
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        try:
+            if sig == int(signal.SIGKILL):
+                proc.kill()
+            else:
+                proc.terminate()
+        except OSError:
+            pass
+
+    _send_signal(int(signal.SIGTERM))
+    try:
+        proc.wait(timeout=max(0.05, float(grace_sec)))
+        return False, round(time.monotonic() - started, 4)
+    except subprocess.TimeoutExpired:
+        pass
+
+    if hasattr(signal, "SIGKILL"):
+        _send_signal(int(signal.SIGKILL))
+    else:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        pass
+    return True, round(time.monotonic() - started, 4)
+
+
+def spawn_isolated_job_worker(
+    job_type: str,
+    payload: Mapping[str, Any],
+    timeout_sec: float = 120.0,
+    cancel_event: Optional[threading.Event] = None,
+    *,
+    sigterm_grace_sec: float = 3.0,
+) -> Dict[str, Any]:
+    """Run an isolated compute job via `sidecar_entrypoint.py --job-worker --parent-pid <pid>`.
+
+    Enforces hard `SIGTERM -> SIGKILL` cancellation (default 3s grace) when `cancel_event`
+    is set or `timeout_sec` elapses, leaving zero orphan worker processes.
+    """
+    cmd, cwd = _resolve_isolated_worker_command()
+    env = dict(os.environ)
+    env["RUNTIME_MODE"] = "local_research"
+    env["ENABLE_SCHEDULER"] = "false"
+    env["PYTHONUTF8"] = "1"
+    env.setdefault("OMP_NUM_THREADS", "1")
+
+    envelope_json = json.dumps(
+        {
+            "job_type": str(job_type or "").strip(),
+            "payload": _normalize_canonical_json_obj(dict(payload or {}), strip_volatile=False),
+        },
+        ensure_ascii=False,
+    )
+
+    started = time.monotonic()
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(cwd),
+        env=env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=(os.name != "nt"),
+    )
+    # On Windows, bind child worker to Win32 Job Object (KILL_ON_JOB_CLOSE) for 0 orphans (ADR-03).
+    assign_child_pid_to_job(proc.pid)
+
+    stdout_chunks: List[str] = []
+    stderr_chunks: List[str] = []
+
+    def _drain(pipe: Any, sink: List[str]) -> None:
+        if pipe is None:
+            return
+        try:
+            sink.append(pipe.read())
+        except Exception:
+            pass
+        finally:
+            try:
+                pipe.close()
+            except Exception:
+                pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    if proc.stdin is not None:
+        try:
+            proc.stdin.write(envelope_json)
+        except BrokenPipeError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+
+    cancelled = False
+    timed_out = False
+    forced_kill = False
+    cancel_elapsed_sec = 0.0
+    deadline = started + max(0.05, float(timeout_sec))
+
+    while proc.poll() is None:
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            forced_kill, cancel_elapsed_sec = _terminate_subprocess_hard(
+                proc,
+                grace_sec=sigterm_grace_sec,
+            )
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            forced_kill, cancel_elapsed_sec = _terminate_subprocess_hard(
+                proc,
+                grace_sec=sigterm_grace_sec,
+            )
+            break
+        time.sleep(0.05)
+
+    t_out.join(timeout=2.0)
+    t_err.join(timeout=2.0)
+
+    total_elapsed = round(time.monotonic() - started, 4)
+    stdout_text = "".join(stdout_chunks).strip()
+    stderr_text = "".join(stderr_chunks).strip()
+
+    if cancelled:
+        return {
+            "ok": False,
+            "status": "CANCELLED",
+            "cancelled": True,
+            "timed_out": False,
+            "forced_kill": forced_kill,
+            "terminated_within_sec": cancel_elapsed_sec,
+            "elapsed_sec": total_elapsed,
+            "job_type": str(job_type or "").strip(),
+            "pid": proc.pid,
+            "returncode": proc.returncode,
+        }
+
+    if timed_out:
+        return {
+            "ok": False,
+            "status": "TIMED_OUT",
+            "cancelled": False,
+            "timed_out": True,
+            "forced_kill": forced_kill,
+            "terminated_within_sec": cancel_elapsed_sec,
+            "elapsed_sec": total_elapsed,
+            "job_type": str(job_type or "").strip(),
+            "pid": proc.pid,
+            "returncode": proc.returncode,
+        }
+
+    parsed_output: Optional[Dict[str, Any]] = None
+    for line in reversed(stdout_text.splitlines()):
+        candidate = line.strip()
+        if not candidate:
+            continue
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                parsed_output = obj
+                break
+        except json.JSONDecodeError:
+            continue
+
+    if parsed_output is not None:
+        return {
+            **parsed_output,
+            "pid": proc.pid,
+            "returncode": proc.returncode,
+            "elapsed_sec": total_elapsed,
+        }
+
+    return {
+        "ok": False,
+        "status": "FAILED",
+        "job_type": str(job_type or "").strip(),
+        "pid": proc.pid,
+        "returncode": proc.returncode,
+        "elapsed_sec": total_elapsed,
+        "error_code": "WORKER_INVALID_OUTPUT",
+        "error_message": _PATH_REDACT_RE.sub("<redacted-path>", stderr_text[:480] or "Worker produced no JSON output."),
+    }
 
 
 local_job_manager = LocalJobManager()

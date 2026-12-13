@@ -183,24 +183,28 @@ def test_t2_f4_04_corrupt_and_non_finite_provider_rows_sanitized_or_fallback(cli
         }
     }
     # MD-5: include positive Close > 0 rows with invalid OHLC (High < Low, Open <= 0, Low <= 0)
-    # alongside Close=0, Close=-5, Close=NaN — ONLY `valid_date` may survive!
-    corrupt_stooq = (
-        "Date,Open,High,Low,Close,Volume\n"
-        f"{d1},100,90,110,0,1000\n"
-        f"{d2},-5,10,1,-5,1000\n"
-        f"{d3},NaN,NaN,NaN,NaN,1000\n"
-        f"{d4},100,90,110,102,1000\n"
-        f"{d5},-5,105,98,102,1000\n"
-        f"{d6},100,105,-2,102,1000\n"
-        f"{valid_date},100,105,98,103,500000\n"
-    )
+    # alongside Close=0, Close=-5, Close=NaN on active fallback provider (Tencent; Stooq retired under ADR-05)
+    # — ONLY `valid_date` may survive!
+    corrupt_tencent_rows = [
+        [d1, "100", "0", "90", "110", "1000"],
+        [d2, "-5", "-5", "10", "1", "1000"],
+        [d3, "NaN", "NaN", "NaN", "NaN", "1000"],
+        [d4, "100", "102", "90", "110", "1000"],
+        [d5, "-5", "102", "105", "98", "1000"],
+        [d6, "100", "102", "105", "-2", "1000"],
+        [valid_date, "100", "103", "105", "98", "500000"],
+    ]
+    corrupt_tencent = {
+        "code": 0,
+        "msg": "",
+        "data": {"usCRPT": {"qfqday": corrupt_tencent_rows, "day": corrupt_tencent_rows}},
+    }
     provider_harness.register_symbol(
         "CRPT",
         raw_yahoo_override=corrupt_yahoo,
-        raw_stooq_override=corrupt_stooq,
+        raw_tencent_kline_override=corrupt_tencent,
     )
     provider_harness.fail_provider("yfinance", error=RuntimeError("yf down"), symbol="CRPT")
-    provider_harness.fail_provider("tencent", error=500, symbol="CRPT")
 
     res = client.get("/api/market/bars/CRPT?period=1y")
     assert res.status_code == 200
@@ -674,6 +678,7 @@ def test_t2_f8_04_idempotent_ensure_default_account_preserves_cash(isolated_db):
 
 
 def test_t2_f8_05_order_confirmation_idempotency_and_insufficient_cash(client):
+    """V-08: legacy /api/signals/confirm-order is permanently retired (HTTP 410 Gone)."""
     payload = {
         "symbol": "NVDA",
         "side": "BUY",
@@ -682,25 +687,20 @@ def test_t2_f8_05_order_confirmation_idempotency_and_insufficient_cash(client):
         "idempotency_key": "e2e-idem-key-001",
     }
     first = client.post("/api/signals/confirm-order", json=payload)
-    assert first.status_code == 200
-    f_body = first.json()
-    assert f_body["duplicate"] is False
-    assert f_body["status"] == "FILLED"
+    assert first.status_code == 410
+    assert first.json()["detail"]["code"] == "ENDPOINT_RETIRED"
 
     second = client.post("/api/signals/confirm-order", json=payload)
-    assert second.status_code == 200
-    s_body = second.json()
-    assert s_body["duplicate"] is True
-    assert s_body["order_id"] == f_body["order_id"]
-    assert s_body["cash_after"] == pytest.approx(f_body["cash_after"], abs=0.01)
+    assert second.status_code == 410
+    assert second.json()["detail"]["code"] == "ENDPOINT_RETIRED"
 
-    # Insufficient cash -> HTTP 400 structured error
+    # Oversized payload also rejected unconditionally with HTTP 410 Gone
     too_big = client.post(
         "/api/signals/confirm-order",
         json={"symbol": "NVDA", "side": "BUY", "shares": 100000, "price": 500.0},
     )
-    assert too_big.status_code == 400
-    assert too_big.json()["detail"]["code"] == "INSUFFICIENT_CASH"
+    assert too_big.status_code == 410
+    assert too_big.json()["detail"]["code"] == "ENDPOINT_RETIRED"
 
 
 # ===========================================================================

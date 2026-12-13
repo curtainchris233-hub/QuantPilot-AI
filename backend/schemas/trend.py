@@ -98,6 +98,7 @@ ScorecardEvalStatus = Literal[
     "INVALIDATED",
 ]
 ScorecardTimeframe = Literal["1h", "60m", "4h", "240m", "1d", "1wk", "1w", "1mo"]
+ScorecardSourceKind = Literal["BACKTEST", "HISTORICAL_BACKFILL", "FORWARD_PAPER", "MANUAL_ACTUAL"]
 
 
 class ScorecardFreezeRequest(FlexibleSchema):
@@ -107,6 +108,10 @@ class ScorecardFreezeRequest(FlexibleSchema):
     anchor_price: float = Field(..., gt=0)
     stop_price: Optional[float] = Field(default=None, gt=0)
     target_price: Optional[float] = Field(default=None, gt=0)
+    entry_zone_low: Optional[float] = Field(default=None, gt=0)
+    entry_zone_high: Optional[float] = Field(default=None, gt=0)
+    trigger_price: Optional[float] = Field(default=None, gt=0)
+    source_kind: ScorecardSourceKind = "FORWARD_PAPER"
     rule_version: str = Field(default="chanlun_v45", min_length=1, max_length=64)
     snapshot_sha256: str = Field(default="", max_length=64)
     published_at_utc: Optional[str] = None
@@ -128,11 +133,20 @@ class ScorecardFreezeRequest(FlexibleSchema):
             return value.strip().lower()
         return value
 
+    @field_validator("source_kind", mode="before")
+    @classmethod
+    def _normalize_source_kind_case(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            cleaned = value.strip().upper()
+            return cleaned or "FORWARD_PAPER"
+        return value
+
 
 class ScorecardEvaluateRequest(FlexibleSchema):
     symbol: Optional[str] = None
     timeframe: Optional[ScorecardTimeframe] = None
     judgment_id: Optional[str] = None
+    lower_tf_bars_by_bar: Optional[Dict[str, List[Dict[str, Any]]]] = None
 
     @field_validator("timeframe", mode="before")
     @classmethod
@@ -153,6 +167,10 @@ class ScorecardJudgmentItem(FlexibleSchema):
     anchor_price: float
     stop_price: Optional[float] = None
     target_price: Optional[float] = None
+    entry_zone_low: Optional[float] = None
+    entry_zone_high: Optional[float] = None
+    trigger_price: Optional[float] = None
+    source_kind: str = "FORWARD_PAPER"
     rule_version: str
     snapshot_sha256: str
     invalidation_condition: Optional[str] = None
@@ -160,6 +178,7 @@ class ScorecardJudgmentItem(FlexibleSchema):
     published_at_utc: str
     replay_cutoff_utc: str
     chart_deeplink: str
+    stock_deeplink: Optional[str] = None
     eval_horizon_bars: int = 12
     eval_status: ScorecardEvalStatus = "PENDING"
     status: ScorecardEvalStatus = "PENDING"
@@ -172,8 +191,14 @@ class ScorecardJudgmentItem(FlexibleSchema):
     mae: Optional[float] = None
     first_touch: Optional[str] = None
     ambiguous_touch: bool = False
+    factual_order: Optional[str] = None
+    factual_order_zh: Optional[str] = None
+    resolution_rule: Optional[str] = None
     hit: Optional[bool] = None
     naive_up_hit: Optional[bool] = None
+    horizon_outcomes: Optional[Dict[str, Any]] = None
+    trading_day_horizons: Optional[Dict[str, Any]] = None
+    plan_outcome: Optional[Dict[str, Any]] = None
     eval_detail: Optional[Dict[str, Any]] = None
     evaluated_at_utc: Optional[str] = None
     created_at_utc: str
@@ -216,6 +241,12 @@ class ScorecardSummary(FlexibleSchema):
     ambiguous_touch_count: int = 0
     naive_baseline: Dict[str, Any] = {}
     denominator_policy: str = "ALL_MATURED_DIRECTIONAL_RETAINED_NEUTRAL_SEPARATED"
+    horizon_direction_stats: Dict[str, Any] = {}
+    trading_day_stats: Dict[str, Any] = {}
+    plan_execution_stats: Dict[str, Any] = {}
+    by_timeframe: Dict[str, Any] = {}
+    benchmarks: Dict[str, Any] = {}
+    source_kind_breakdown: Dict[str, int] = {}
 
 
 class ScorecardListResponse(FlexibleSchema):

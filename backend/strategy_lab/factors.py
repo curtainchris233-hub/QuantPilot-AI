@@ -16,12 +16,13 @@ Zero code copied from unlicensed repositories (`yli188/WorldQuant_alpha101_code`
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
-import polars as pl
-from scipy import stats as sp_stats
+
+if TYPE_CHECKING:
+    import polars as pl
 
 from backtest.metrics import _hac_newey_west_tstat
 from data_gateway.closed_bars import select_closed_bars
@@ -594,6 +595,8 @@ def evaluate_factor_ic_suite(
     fwd_1 = _compute_forward_next_open_returns(df, horizon=1)
     causality = audit_factor_causality(clean_bars[: min(n, 220)], factor_ids=list(f_frame.columns), sample_points=4)
 
+    from scipy import stats as sp_stats
+
     rows: List[Dict[str, Any]] = []
     cost_rate = max(0.0, float(cost_bps)) / 10_000.0
 
@@ -756,6 +759,8 @@ def _evaluate_cross_sectional_panel_factors_pandas(
 
     ret_wide = pd.DataFrame(fwd_panels).sort_index()
     selected = list(factor_ids) if factor_ids else list(FACTOR_CATALOG.keys())
+    from scipy import stats as sp_stats
+
     results: List[Dict[str, Any]] = []
 
     for fid in selected:
@@ -819,11 +824,15 @@ def _evaluate_cross_sectional_panel_factors_pandas(
 
 
 def _pl_clean_float(expr: pl.Expr) -> pl.Expr:
+    import polars as pl
+
     cleaned = expr.cast(pl.Float64, strict=False).fill_nan(None)
     return pl.when(cleaned.is_infinite()).then(None).otherwise(cleaned)
 
 
 def _pl_ts_corr(x_expr: pl.Expr, y_expr: pl.Expr, d: int) -> pl.Expr:
+    import polars as pl
+
     win = max(3, int(d))
     x = _pl_clean_float(x_expr)
     y = _pl_clean_float(y_expr)
@@ -843,6 +852,8 @@ def _pl_ts_corr(x_expr: pl.Expr, y_expr: pl.Expr, d: int) -> pl.Expr:
 
 
 def _pl_ts_zscore(s_expr: pl.Expr, d: int = 20, clip: float = 4.0) -> pl.Expr:
+    import polars as pl
+
     win = max(3, int(d))
     c_lim = abs(float(clip))
     x = _pl_clean_float(s_expr)
@@ -860,6 +871,8 @@ def _pl_ts_zscore(s_expr: pl.Expr, d: int = 20, clip: float = 4.0) -> pl.Expr:
 
 
 def _pl_ts_decay_linear(s_expr: pl.Expr, d: int = 5) -> pl.Expr:
+    import polars as pl
+
     win = max(2, int(d))
     x = _pl_clean_float(s_expr)
     denom = float(win * (win + 1)) / 2.0
@@ -870,6 +883,8 @@ def _pl_ts_decay_linear(s_expr: pl.Expr, d: int = 5) -> pl.Expr:
 
 
 def _pl_ts_rank(s_expr: pl.Expr, d: int = 5) -> pl.Expr:
+    import polars as pl
+
     win = max(2, int(d))
     x = _pl_clean_float(s_expr)
     lags = [x.shift(win - 1 - k).over("symbol") for k in range(win)]
@@ -900,6 +915,8 @@ def _pl_causal_atr(period: int = 14) -> pl.Expr:
     which is why the polars and pandas factor panels disagreed.
     """
     p = max(2, int(period or 14))
+    import polars as pl
+
     idx = pl.col("row_nr")
     seeded = (
         pl.when(idx == p - 1)
@@ -915,6 +932,8 @@ def _pl_causal_atr(period: int = 14) -> pl.Expr:
 
 def _pl_exact_lag_zscore(col_name: str, d: int = 30, clip: float = 4.0) -> pl.Expr:
     """Exact two-pass centered sample zscore over `d` lags using single-depth .over('symbol')."""
+    import polars as pl
+
     win = max(3, int(d))
     c_lim = abs(float(clip))
     lags = [pl.col(col_name).shift(k).over("symbol") for k in range(win)]
@@ -938,6 +957,8 @@ def _attach_polars_factors_staged(
     horizon: int,
 ) -> pl.LazyFrame:
     """Attach forward return and selected causal factors using flat non-nested .over('symbol') stages."""
+    import polars as pl
+
     sel = set(selected)
     h = max(1, int(horizon))
 
@@ -1290,6 +1311,8 @@ def evaluate_cross_sectional_panel_factors(
 
     if len(valid_symbols) < 3:
         return {"success": False, "reason": "有效历史 K 线 ≥ 60 根的标的数量不足 3 个。", "factors": []}
+
+    import polars as pl
 
     base_data: Dict[str, Any] = {
         "symbol": pl.Series("symbol", sym_col, dtype=pl.String),

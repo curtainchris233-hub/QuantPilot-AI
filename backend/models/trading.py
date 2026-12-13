@@ -12,15 +12,15 @@ def _utcnow() -> datetime:
 
 
 class BrokerAccount(Base):
-    """Configured broker or exchange account (local paper, OKX, Binance, Longbridge, IBKR)."""
+    """Configured broker or exchange account (local paper, manual imported, OKX, Binance, Longbridge, IBKR)."""
 
     __tablename__ = "broker_accounts"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(96), nullable=False)
-    broker = Column(String(32), index=True, nullable=False)  # local_paper | okx | binance | longbridge | ibkr
-    environment = Column(String(16), default="PAPER", nullable=False)  # PAPER | TESTNET | LIVE
-    access_mode = Column(String(24), default="READ_ONLY", nullable=False)  # READ_ONLY | TRADE_ENABLED
+    broker = Column(String(32), index=True, nullable=False)  # local_paper | manual_imported | okx | binance | longbridge | ibkr
+    environment = Column(String(16), default="PAPER", nullable=False)  # PAPER | MANUAL | TESTNET | LIVE
+    access_mode = Column(String(24), default="READ_ONLY", nullable=False)  # READ_ONLY | TRADE_ENABLED | MANUAL_LEDGER
     credentials_encrypted = Column(Text, nullable=True)  # Fernet ciphertext JSON
     config_json = Column(Text, nullable=True)  # Non-secret broker config (e.g. gateway_url, account_code)
     status = Column(String(24), default="ACTIVE", nullable=False)  # ACTIVE | ERROR | DISABLED
@@ -156,15 +156,16 @@ class StrategyPosition(Base):
 
 
 class ExecutionFill(Base):
-    """Individual venue execution fill ledger with unique `venue_fill_id` deduplication (v4.5 T01 / F22).
+    """Individual venue/manual execution fill ledger with per-account `(account_id, venue_fill_id)` deduplication.
 
-    Guarantees duplicate REST/WebSocket fill callbacks for the same venue trade/fill ID
-    are strictly deduplicated and never double-counted into filled_qty or StrategyPosition.
+    Guarantees duplicate REST/WebSocket fill callbacks or repeated CSV imports within the same
+    account are strictly deduplicated while allowing distinct accounts to hold identical external
+    fill IDs without colliding across books.
     """
 
     __tablename__ = "execution_fills"
     __table_args__ = (
-        UniqueConstraint("account_id", "venue_fill_id", name="uq_execution_fill_acct_venue_id"),
+        UniqueConstraint("account_id", "venue_fill_id", name="uq_execution_fill_account_venue_fill"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -173,7 +174,7 @@ class ExecutionFill(Base):
     broker = Column(String(32), nullable=False)
     client_order_id = Column(String(96), index=True, nullable=True)
     broker_order_id = Column(String(128), index=True, nullable=True)
-    venue_fill_id = Column(String(128), unique=True, index=True, nullable=False)
+    venue_fill_id = Column(String(128), index=True, nullable=False)
     symbol = Column(String(32), index=True, nullable=False)
     side = Column(String(16), nullable=False)
     fill_qty = Column(Float, nullable=False)
@@ -185,6 +186,47 @@ class ExecutionFill(Base):
     # S3-C1: explicit isolation marker. NULL = valid fill; non-NULL = orphan (never counted).
     orphan_reason = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class ManualLedgerEvent(Base):
+    """Manual / CSV cashflow & corporate action ledger (DEPOSIT, WITHDRAW, DIVIDEND, INTEREST, FEE, SPLIT).
+
+    Strictly deduplicated per `(account_id, external_event_id)` so repeated imports leave cash,
+    position quantities, and TWR (excluding external cashflows) 100% invariant.
+    """
+
+    __tablename__ = "manual_ledger_events"
+    __table_args__ = (
+        UniqueConstraint("account_id", "external_event_id", name="uq_manual_ledger_event_account_ext_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, index=True, nullable=False)
+    external_event_id = Column(String(128), index=True, nullable=False)
+    event_type = Column(String(24), index=True, nullable=False)  # DEPOSIT | WITHDRAW | DIVIDEND | INTEREST | FEE | SPLIT
+    symbol = Column(String(32), index=True, nullable=True)
+    currency = Column(String(16), default="USD", nullable=False)
+    amount = Column(Float, default=0.0, nullable=False)
+    split_ratio = Column(Float, nullable=True)
+    event_time_utc = Column(DateTime, default=_utcnow, index=True, nullable=False)
+    note = Column(String(320), nullable=True)
+    raw_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
+class TradeJournalNote(Base):
+    """Editable post-trade review annotations decoupled from immutable execution judgments."""
+
+    __tablename__ = "trade_journal_notes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    order_id = Column(Integer, unique=True, index=True, nullable=False)
+    reason_note = Column(Text, nullable=True)
+    deviation_note = Column(Text, nullable=True)
+    next_rule_to_test = Column(Text, nullable=True)
+    tags_json = Column(Text, default="[]", nullable=False)
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
 class ExecutorLease(Base):
