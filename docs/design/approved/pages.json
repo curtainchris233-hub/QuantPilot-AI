@@ -1,124 +1,129 @@
 {
-  "project": "QuantPilot AI",
-  "purpose": "全云端与减负重构 7 页设计合同与验收映射，不是生产数据配置",
+  "project": "QuantPilot AI 2.0",
+  "purpose": "QuantPilot AI 2.0 Direction C (Hybrid Workbench) 6+1 规范路由与视觉/设计合同清单",
   "references_immutable": true,
+  "viewports": [
+    [1536, 960],
+    [1440, 900],
+    [1366, 768],
+    [1280, 800],
+    [1024, 768],
+    [390, 844]
+  ],
+  "legacy_redirects": {
+    "/screener": "/market",
+    "/signals": "/opportunities",
+    "/trading": "/portfolio",
+    "/trend": "/stock/NVDA",
+    "/research/NVDA": "/stock/NVDA"
+  },
   "pages": [
     {
       "id": "01",
-      "name": "首页",
+      "name": "今日简报",
       "reference": "reference_v2/01-home.png",
       "route_entry": "/",
-      "route_note": "5+1 架构日常入口 1；行动优先四行布局",
-      "size": [1536, 864],
+      "route_note": "2.0 6+1 规范入口 1 (WS01)；本地优先晨报、客观市场体制、宏观脉搏、变化流与隔离账本摘要",
+      "size": [1536, 960],
       "sha256": "c60b5360653ae704f14e3854d3990b311ee05ed5e9d47670ab154480ba2bbe12",
       "required_regions": [
-        "市场概览",
-        "今日机会",
-        "风险提醒",
-        "我的自选",
-        "热门行业",
-        "模拟盘摘要",
-        "市场要闻与今日早报"
+        "宏观脉搏",
+        "今日变化流",
+        "隔离账本摘要",
+        "策略健康与后台任务"
       ],
-      "desktop_structure": "四行流：4等宽基准卡 -> 8:4 今日机会与风险提醒 -> 4:4:4 自选/行业/模拟盘 -> 100% 要闻早报"
+      "desktop_structure": "居中编辑流（max-width 1000px）：页首客观市场体制 -> 4列宏观脉搏 -> 变化动态流 -> 双列账本与策略健康"
     },
     {
       "id": "02",
-      "name": "行情与选股",
+      "name": "市场发现",
       "reference": "reference_v2/02-screener.png",
-      "route_entry": "/screener",
-      "route_note": "5+1 架构日常入口 2；横向单行筛选栏 + 68:32 结果表与右侧预览",
-      "size": [1536, 864],
+      "route_entry": "/market",
+      "route_note": "2.0 6+1 规范入口 2 (WS02)；旧 /screener 无损重定向至本页；纯客观筛选与行业热力图，零主观综合分",
+      "size": [1536, 960],
       "sha256": "05beae9c8681a7236d1214ea4fe7ac6832748520e7a9ee18d1a8efe27e4cdfe3",
       "required_regions": [
-        "筛选栏",
-        "筛选结果",
-        "标的预览"
+        "市场范围与筛选栏",
+        "板块热力图",
+        "客观筛选结果表"
       ],
-      "desktop_structure": "顶部四页签 + 单行筛选栏，下方左 68% 结果表、右 32% 标的预览"
+      "desktop_structure": "顶部市场分段与主题标签 -> 行业涨跌热力块 -> 客观硬指标可排序表格"
     },
     {
       "id": "03",
-      "name": "个股研究",
+      "name": "证券研究",
       "reference": "reference_v2/03-stock-research.png",
       "route_entry": "/stock/NVDA",
-      "route_note": "合并原 /trend /predictions /research /stock/[symbol]，动态解析真实路径标的",
-      "size": [1536, 864],
+      "route_note": "2.0 6+1 规范入口 3 (WS03)；旧 /trend 与 /research/:symbol 无损重定向；LWC v5 主图占比 >=55%（F 键专注模式 >=85%）",
+      "size": [1536, 960],
       "sha256": "489a680da172cda24903af4ab079371143e4d815c8da6b7fb18b4b449c7ddc94",
       "required_regions": [
-        "标的行情",
-        "K线走势",
-        "信号历史",
-        "多周期与风控"
+        "研究标签条",
+        "自选标的",
+        "K线主图",
+        "右侧深度检视"
       ],
-      "desktop_structure": "顶部标的摘要与五页签，左 70% K线主图与信号历史，右 30% 多周期分析/支撑压力/风险观察"
+      "desktop_structure": "全宽终端布局：顶部44px栏 + 26px标签条 + 34px图头（<=112px），左自选、中 LWC v5 主图（>=55%）、右四签检视栏"
     },
     {
       "id": "04",
-      "name": "策略与回测",
+      "name": "策略库",
       "reference": "reference_v2/04-strategy.png",
       "route_entry": "/strategy",
-      "route_note": "5+1 架构日常入口 3；四页签统一策略与回测验证工作流",
-      "size": [1536, 864],
+      "route_note": "2.0 6+1 规范入口 4 (WS04)；策略家族总览、五维对比、12阶段验真与统一回测工坊",
+      "size": [1536, 960],
       "sha256": "66bca150bba292b112de17b5518beeb161b56675c45cbba1a3ada51226c16a4b",
       "required_regions": [
-        "策略入口",
-        "回测配置",
-        "回测结果"
+        "策略工作区切换",
+        "策略列表与验真",
+        "回测净值与明细"
       ],
-      "desktop_structure": "顶部四页签，左配置、右结果及验证明细"
+      "desktop_structure": "顶部工作区视图分段 -> 策略家族清单 / 五维对比矩阵 / 回测工坊与 LWC 净值曲线"
     },
     {
       "id": "05",
-      "name": "信号与提醒",
+      "name": "机会中心",
       "reference": "reference_v2/05-signals.png",
-      "route_entry": "/signals",
-      "route_note": "5+1 架构日常入口 4；交易机会/风险预警/每日早报/历史验证",
-      "size": [1536, 864],
+      "route_entry": "/opportunities",
+      "route_note": "2.0 6+1 规范入口 5 (WS05)；旧 /signals 与 /predictions 无损重定向；客观规则机会流与失效位追踪",
+      "size": [1536, 960],
       "sha256": "d4f05ff0247b3119575f0de7ca109be5ab43f6859ac6d8887b1f607184bf1834",
       "required_regions": [
-        "正式交易信号",
-        "研究观察",
-        "风险提醒",
-        "通知状态",
-        "信号列表",
-        "信号详情"
+        "机会与复盘导航",
+        "机会筛选栏",
+        "客观机会列表"
       ],
-      "desktop_structure": "顶部四分类统计卡（含通知状态），下方左筛选列表、右信号详情"
+      "desktop_structure": "顶部三态工作区切换（机会流默认激活）-> 分类筛选与客观证据机会表"
     },
     {
       "id": "06",
-      "name": "模拟交易",
+      "name": "组合与复盘",
       "reference": "reference_v2/06-trading.png",
-      "route_entry": "/trading",
-      "route_note": "5+1 架构日常入口 5；虚拟资金模拟交易，实盘通道严格关闭",
-      "size": [1536, 864],
+      "route_entry": "/portfolio",
+      "route_note": "2.0 6+1 规范入口 6 (WS06)；旧 /trading 无损重定向；四类 book_type 严禁合并加总，实盘通道数据库级永久锁定关闭",
+      "size": [1536, 960],
       "sha256": "25a43b784fae6e451e8d8aaa9049ce125c5cd5be29e334976be51bae65d7594f",
       "required_regions": [
-        "模拟账户",
-        "组合净值",
-        "市场配置",
-        "风险指标",
-        "运行中策略",
-        "模拟持仓",
-        "模拟成交"
+        "隔离账本切换",
+        "组合配置优化",
+        "持仓与成交明细"
       ],
-      "desktop_structure": "上部虚拟资金净值与风险、中部运行策略、底部模拟持仓与成交明细"
+      "desktop_structure": "隔离账本切换条（严格分账）-> 净值/风险指标 -> 组合配置优化 -> 持仓与复盘记录"
     },
     {
       "id": "07",
-      "name": "系统设置",
+      "name": "设置与数据源",
       "reference": "reference_v2/07-settings.png",
       "route_entry": "/settings",
-      "route_note": "侧栏底部固定入口；默认服务接入 2x3 卡片网格与免费额度护栏",
-      "size": [1536, 864],
+      "route_note": "2.0 6+1 底部固定入口 (+1)；数据源分级状态、本地离线与 AI 隐私护栏、A34 备份与恢复演练",
+      "size": [1536, 960],
       "sha256": "81549464f82960f2bbc6e2bf1fffde32cb9547d3ebac65e93f27fae4bd5aa1b4",
       "required_regions": [
-        "设置分类",
-        "服务接入卡片",
-        "免费额度与用量"
+        "数据源状态",
+        "隐私与 AI 护栏",
+        "本地存储与备份"
       ],
-      "desktop_structure": "顶部五横向页签，默认展示服务接入 2x3 网格与底部三列免费额度进度条"
+      "desktop_structure": "顶部设置分类 -> Tier 0/1 数据源与配额表格 -> 本地隐私边界与 A34 沙箱恢复演练"
     }
   ]
 }

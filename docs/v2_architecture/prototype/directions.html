@@ -1,0 +1,1108 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-page-theme="light" data-market-colors="us">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuantPilot AI 2.0 — 三向视觉设计方案对比（Direction A / B / C）</title>
+  <style>
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --page-bg: #f5f5f7;
+      --page-surface: #ffffff;
+      --page-subtle: #f2f2f5;
+      --page-hairline: rgba(0, 0, 0, 0.08);
+      --page-text: #1d1d1f;
+      --page-body: #424245;
+      --page-muted: #5f5f63;
+      --page-accent: #0071e3;
+      --page-accent-text: #0066cc;
+      --page-accent-soft: #ebf2fd;
+      --nav-glass: rgba(245, 245, 247, 0.8);
+
+      --up: #0f7647;
+      --up-soft: #dff5ea;
+      --down: #c02a42;
+      --down-soft: #fdecef;
+      --warn: #8c4a08;
+      --warn-soft: #fef3e2;
+      --warn-border: rgba(140, 74, 8, 0.28);
+    }
+
+    html[data-page-theme="dark"] {
+      --page-bg: #0b0f17;
+      --page-surface: #141923;
+      --page-subtle: #1a2130;
+      --page-hairline: rgba(255, 255, 255, 0.09);
+      --page-text: #f5f5f7;
+      --page-body: #cfd4df;
+      --page-muted: #8f9cb3;
+      --page-accent: #0a84ff;
+      --page-accent-text: #64a8ff;
+      --page-accent-soft: rgba(10, 132, 255, 0.16);
+      --nav-glass: rgba(11, 15, 23, 0.82);
+
+      --up: #2cd488;
+      --up-soft: rgba(44, 212, 136, 0.14);
+      --down: #f66678;
+      --down-soft: rgba(246, 102, 120, 0.15);
+      --warn: #f7b644;
+      --warn-soft: rgba(247, 182, 68, 0.14);
+      --warn-border: rgba(247, 182, 68, 0.34);
+    }
+
+    html[data-market-colors="cn"] {
+      --up: #c02a42;
+      --up-soft: #fdecef;
+      --down: #0f7647;
+      --down-soft: #dff5ea;
+    }
+    html[data-page-theme="dark"][data-market-colors="cn"] {
+      --up: #f66678;
+      --up-soft: rgba(246, 102, 120, 0.15);
+      --down: #2cd488;
+      --down-soft: rgba(44, 212, 136, 0.14);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--page-bg);
+      color: var(--page-text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+    button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+    .num, .mono { font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--font-mono); }
+
+    /* Sticky Top Header (Glass Whitelist #1) */
+    .top-chrome {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      min-height: 52px;
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      flex-wrap: wrap;
+      background: var(--nav-glass);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      border-bottom: 1px solid var(--page-hairline);
+    }
+    .top-left, .top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand-dot {
+      width: 24px; height: 24px; border-radius: 7px;
+      background: var(--page-accent); color: #fff;
+      font-size: 11px; font-weight: 700; display: grid; place-items: center;
+    }
+    .btn {
+      height: 32px; padding: 0 11px; border-radius: 8px;
+      border: 1px solid var(--page-hairline);
+      background: var(--page-surface); color: var(--page-text);
+      font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 5px;
+      text-decoration: none; white-space: nowrap;
+      transition: background 140ms ease, border-color 140ms ease, filter 140ms ease;
+    }
+    .btn:hover { filter: brightness(0.97); }
+    html[data-page-theme="dark"] .btn:hover { filter: brightness(1.12); }
+    .btn-primary {
+      height: 32px; padding: 0 13px; border-radius: 8px;
+      background: var(--page-accent); color: #fff; font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+      box-shadow: 0 1px 2px rgba(0, 113, 227, 0.22), 0 4px 14px rgba(0, 113, 227, 0.20);
+      white-space: nowrap;
+      transition: filter 140ms ease, box-shadow 140ms ease;
+    }
+    .btn-primary:hover { filter: brightness(1.06); }
+    .seg {
+      display: inline-flex; align-items: center; padding: 2px; gap: 2px; border-radius: 10px;
+      height: 32px;
+      background: var(--page-subtle); border: 1px solid var(--page-hairline);
+    }
+    .seg button {
+      height: 26px; padding: 0 10px; border-radius: 8px;
+      font-size: 12px; font-weight: 500; color: var(--page-muted);
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .seg button.active {
+      background: var(--page-surface); color: var(--page-text); font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    }
+    button:focus-visible, a:focus-visible {
+      outline: 2px solid var(--page-accent);
+      outline-offset: 2px;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+      border: 1px solid var(--page-hairline); background: var(--page-subtle);
+      white-space: nowrap;
+    }
+    .pill.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+    .pill.accent { background: var(--page-accent-soft); color: var(--page-accent-text); border-color: transparent; }
+
+    .container {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 20px 20px 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .hero {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    .hero p {
+      margin: 2px 0 0;
+      color: var(--page-muted);
+      font-size: 13px;
+      max-width: 1120px;
+    }
+
+    /* Comparison Stage */
+    .stage-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      align-items: stretch;
+    }
+    .stage-grid.single {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    @media (max-width: 1200px) {
+      .stage-grid:not(.single) {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .dir-card {
+      border-radius: 18px;
+      border: 1px solid var(--page-hairline);
+      background: var(--page-surface);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 10px 28px rgba(0,0,0,0.05);
+      min-width: 0;
+    }
+    html[data-page-theme="dark"] .dir-card {
+      box-shadow: 0 1px 2px rgba(0,0,0,0.28), 0 10px 28px rgba(0,0,0,0.24);
+    }
+    .dir-card.recommended {
+      border: 1px solid rgba(0, 113, 227, 0.38);
+      box-shadow: 0 1px 2px rgba(0, 113, 227, 0.06), 0 12px 32px rgba(0, 113, 227, 0.10);
+    }
+    html[data-page-theme="dark"] .dir-card.recommended {
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(56, 189, 248, 0.12);
+    }
+    .dir-card.hidden { display: none; }
+
+    .dir-meta-head {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--page-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .dir-meta-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .dir-meta-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dir-meta-sub {
+      margin: 0;
+      font-size: 11.5px;
+      color: var(--page-muted);
+      line-height: 1.45;
+    }
+
+    /* ======================================================================
+       Isolated Theme Scopes for the 3 Live Desktop Mockups
+       ====================================================================== */
+    .mockup-frame {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    /* Direction A: Apple Professional (Light, airy, 40px rows) */
+    .scope-a {
+      --m-bg: #f5f5f7;
+      --m-surf: #ffffff;
+      --m-sub: #fafafc;
+      --m-line: rgba(0, 0, 0, 0.075);
+      --m-grid: rgba(15, 23, 42, 0.05);
+      --m-axis: #5f5f63;
+      --m-text: #1d1d1f;
+      --m-body: #424245;
+      --m-muted: #5f5f63;
+      --m-accent: #0071e3;
+      --m-accent-ink: #0066cc;
+      --m-accent-soft: #ebf2fd;
+      --m-up: #0f7647;
+      --m-down: #c02a42;
+      --m-row-h: 40px;
+      --m-pad: 16px;
+      --m-gap: 12px;
+      --m-radius: 16px;
+      --m-topbar-h: 48px;
+      --m-font-sz: 12.5px;
+      background: var(--m-bg);
+      color: var(--m-text);
+    }
+
+    /* Direction B: Financial Terminal (Dark-first #0B0E14/#131722, ultra-compact 28px rows) */
+    .scope-b {
+      --m-bg: #0b0e14;
+      --m-surf: #131722;
+      --m-sub: #1a2030;
+      --m-line: rgba(255, 255, 255, 0.09);
+      --m-grid: rgba(255, 255, 255, 0.06);
+      --m-axis: #94a3b8;
+      --m-text: #e6ebf5;
+      --m-body: #b7c0d1;
+      --m-muted: #8f9cb3;
+      --m-accent: #2962ff;
+      --m-accent-ink: #6fa0ff;
+      --m-accent-soft: rgba(41, 98, 255, 0.18);
+      --m-up: #26c68a;
+      --m-down: #f25c6e;
+      --m-row-h: 28px;
+      --m-pad: 8px;
+      --m-gap: 6px;
+      --m-radius: 4px;
+      --m-topbar-h: 34px;
+      --m-font-sz: 11px;
+      background: var(--m-bg);
+      color: var(--m-text);
+    }
+
+    /* Direction C: Hybrid Workbench (Light & Dark synced with page toggle, 44px chrome, 34px rows, 1px docking) */
+    .scope-c {
+      --m-bg: #f5f5f7;
+      --m-surf: #ffffff;
+      --m-sub: #f2f2f5;
+      --m-line: rgba(0, 0, 0, 0.08);
+      --m-grid: rgba(15, 23, 42, 0.05);
+      --m-axis: #5f5f63;
+      --m-text: #1d1d1f;
+      --m-body: #424245;
+      --m-muted: #5f5f63;
+      --m-accent: #0071e3;
+      --m-accent-ink: #0066cc;
+      --m-accent-soft: #ebf2fd;
+      --m-up: #0f7647;
+      --m-down: #c02a42;
+      --m-row-h: 34px;
+      --m-pad: 11px;
+      --m-gap: 8px;
+      --m-radius: 10px;
+      --m-topbar-h: 44px;
+      --m-font-sz: 12px;
+      background: var(--m-bg);
+      color: var(--m-text);
+    }
+    html[data-page-theme="dark"] .scope-c {
+      --m-bg: #0b0f17;
+      --m-surf: #141923;
+      --m-sub: #1b2230;
+      --m-line: rgba(255, 255, 255, 0.09);
+      --m-grid: rgba(255, 255, 255, 0.06);
+      --m-axis: #94a3b8;
+      --m-text: #f5f5f7;
+      --m-body: #cfd4df;
+      --m-muted: #8f9cb3;
+      --m-accent: #0a84ff;
+      --m-accent-ink: #64a8ff;
+      --m-accent-soft: rgba(10, 132, 255, 0.18);
+      --m-up: #2cd488;
+      --m-down: #f66678;
+    }
+
+    /* Respect CN market color switch inside all 3 mockups too */
+    html[data-market-colors="cn"] .scope-a,
+    html[data-market-colors="cn"] .scope-c {
+      --m-up: #c02a42;
+      --m-down: #0f7647;
+    }
+    html[data-market-colors="cn"] .scope-b,
+    html[data-page-theme="dark"][data-market-colors="cn"] .scope-c {
+      --m-up: #f66678;
+      --m-down: #2cd488;
+    }
+
+    /* Mockup Inner Chrome & Financial Data Plane */
+    .m-bar {
+      height: var(--m-topbar-h);
+      padding: 0 var(--m-pad);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      border-bottom: 1px solid var(--m-line);
+      background: var(--m-surf);
+      font-size: var(--m-font-sz);
+    }
+    .scope-c .m-bar {
+      background: color-mix(in srgb, var(--m-bg) 82%, transparent);
+      backdrop-filter: saturate(180%) blur(16px);
+      -webkit-backdrop-filter: saturate(180%) blur(16px);
+    }
+    .m-macro {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px var(--m-pad);
+      border-bottom: 1px solid var(--m-line);
+      background: var(--m-sub);
+      font-size: 11px;
+      flex-wrap: wrap;
+    }
+    .m-body {
+      padding: var(--m-pad);
+      display: flex;
+      flex-direction: column;
+      gap: var(--m-gap);
+      flex: 1 1 auto;
+      min-height: 0;
+      font-size: var(--m-font-sz);
+    }
+    .m-shell-c {
+      display: grid;
+      grid-template-columns: 42px minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      align-items: stretch;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .m-rail-c {
+      background: var(--m-surf);
+      border-right: 1px solid var(--m-line);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 4px;
+      height: 100%;
+      align-self: stretch;
+    }
+    .m-rail-dot {
+      width: 26px; height: 26px; border-radius: 7px;
+      display: grid; place-items: center;
+      font-size: 10px; font-weight: 700; color: var(--m-muted);
+    }
+    .m-rail-dot.active {
+      background: var(--m-accent-soft);
+      color: var(--m-accent-ink);
+    }
+
+    .m-panel {
+      background: var(--m-surf);
+      border: 1px solid var(--m-line);
+      border-radius: var(--m-radius);
+      overflow: hidden;
+    }
+    .m-chart-panel {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .m-panel-head {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--m-line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .m-chart-box {
+      flex: 1 1 auto;
+      min-height: 162px;
+      position: relative;
+      background: var(--m-surf);
+    }
+    .scope-b .m-chart-box {
+      min-height: 176px;
+    }
+    .stage-grid.single .m-chart-box {
+      min-height: 230px;
+      height: 230px;
+    }
+    .m-term-strip {
+      font-size: 10.5px;
+    }
+    .m-term-strip .m-row {
+      min-height: 26px;
+      padding: 4px 10px;
+      background: var(--m-sub);
+    }
+    .m-term-strip .m-row:first-child {
+      background: var(--m-surf);
+    }
+    .m-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .m-row {
+      min-height: var(--m-row-h);
+      padding: 5px 10px;
+      border-bottom: 1px solid var(--m-line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 8px;
+      flex-wrap: wrap;
+    }
+    .m-row:last-child { border-bottom: 0; }
+    .m-up { color: var(--m-up); font-weight: 600; }
+    .m-down { color: var(--m-down); font-weight: 600; }
+    .m-muted { color: var(--m-muted); }
+    .m-tag {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600;
+      background: var(--m-sub); color: var(--m-body); border: 1px solid var(--m-line);
+      max-width: 100%;
+    }
+    @media (max-width: 640px) {
+      .container { padding: 14px 12px 32px; }
+      .seg { flex-wrap: wrap; max-width: 100%; }
+      .m-shell-c { grid-template-columns: minmax(0, 1fr); }
+      .m-rail-c { display: none; }
+    }
+    .m-tag.acc { background: var(--m-accent-soft); color: var(--m-accent-ink); border-color: transparent; }
+    .m-cite {
+      padding: 0 5px; border-radius: 4px; font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+      background: var(--m-accent-soft); color: var(--m-accent-ink);
+    }
+    .m-cite:hover { background: var(--m-accent); color: #fff; }
+    .m-tf-btn {
+      padding: 2px 7px; border-radius: 5px; font-size: 10.5px; font-weight: 600;
+      border: 1px solid var(--m-line); color: var(--m-muted);
+    }
+    .m-tf-btn.active {
+      background: var(--m-accent-soft); color: var(--m-accent-ink); border-color: transparent;
+    }
+
+    /* Comparison Matrix Table */
+    .matrix-card {
+      background: var(--page-surface);
+      border: 1px solid var(--page-hairline);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px rgba(0,0,0,0.045);
+    }
+    .matrix-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--page-hairline);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .matrix-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .matrix-table th, .matrix-table td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--page-hairline);
+      text-align: left;
+      vertical-align: top;
+    }
+    .matrix-table th {
+      background: var(--page-subtle);
+      color: var(--page-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .matrix-table tr:last-child td { border-bottom: 0; }
+    .matrix-table td.hl {
+      background: var(--page-accent-soft);
+      color: var(--page-text);
+      font-weight: 600;
+    }
+
+    .cite-drawer {
+      margin-top: 4px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      background: var(--m-sub);
+      border: 1px solid var(--m-line);
+      font-size: 10.5px;
+      color: var(--m-body);
+      display: none;
+    }
+    .cite-drawer.open { display: block; }
+  </style>
+</head>
+<body>
+  <header class="top-chrome">
+    <div class="top-left">
+      <span class="brand-dot">QP</span>
+      <strong style="font-size:13.5px;letter-spacing:-0.02em;">QuantPilot AI 2.0 · PART 9.2 三向视觉对比</strong>
+      <span class="pill warn">历史快照/示例数据 · 2026-12-11</span>
+    </div>
+    <div class="top-right">
+      <div class="seg" role="group" aria-label="视图切换">
+        <button class="active" data-view="all" type="button">三向并排对比</button>
+        <button data-view="a" type="button">方向 A</button>
+        <button data-view="b" type="button">方向 B</button>
+        <button data-view="c" type="button">方向 C (推荐)</button>
+      </div>
+      <button id="btnToggleColors" class="btn" type="button">美股绿涨红跌</button>
+      <button id="btnToggleTheme" class="btn" type="button">主题：浅色</button>
+      <a href="./index.html" class="btn-primary">打开完整交互工作台 →</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>桌面端投研工作台 · 三种视觉方向实机数据对比</h1>
+      <p>
+        基于同一份 <span class="mono">2026-12-11</span> 实证快照（NVDA <span class="mono">$129.72 → $179.42</span> · SEC <span class="mono">[E1]</span> · <span class="mono">0/6 Validated</span> · 零主观评分），横向对比三大视觉方向的信息密度与 WCAG AA 对比度。
+      </p>
+    </section>
+
+    <!-- Three Live Interactive Direction Cards -->
+    <section id="stageGrid" class="stage-grid">
+      <!-- Direction A: Apple Professional -->
+      <article class="dir-card" data-dir="a">
+        <div class="dir-meta-head">
+          <div class="dir-meta-top">
+            <h2 class="dir-meta-title">方向 A · Apple Professional</h2>
+            <span class="pill">评分 8.42 / 10</span>
+          </div>
+          <p class="dir-meta-sub">浅色极简 · #F5F5F7 / #FFFFFF · 40px 舒适行高 · 大留白阅读友好</p>
+        </div>
+        <div class="mockup-frame scope-a">
+          <div class="m-bar">
+            <span style="font-weight:700;">QuantPilot · 证券研究</span>
+            <div style="display:flex;gap:4px;">
+              <button class="m-tf-btn active" data-card-tf="a:1d" type="button">1d</button>
+              <button class="m-tf-btn" data-card-tf="a:4h" type="button">4h</button>
+            </div>
+          </div>
+          <div class="m-macro num">
+            <span>US10Y <strong>4.24%</strong></span>
+            <span>VIX <strong class="m-up">15.80 ▼</strong></span>
+            <span>DXY <strong>106.42</strong></span>
+            <span class="m-muted">2026-12-11 快照</span>
+          </div>
+          <div class="m-body">
+            <div class="m-panel m-chart-panel">
+              <div class="m-panel-head">
+                <div>
+                  <strong class="mono" style="font-size:14px;">NVDA</strong>
+                  <span class="m-muted" style="margin-left:5px;">英伟达</span>
+                  <strong class="num" style="margin-left:8px;font-size:15px;">$179.42</strong>
+                  <span class="m-up num" style="margin-left:4px;">▲ +2.34%</span>
+                </div>
+                <span class="m-tag">锚点 $129.72</span>
+              </div>
+              <div class="m-chart-box">
+                <canvas id="canvasA" class="m-canvas"></canvas>
+              </div>
+            </div>
+
+            <div class="m-panel">
+              <div class="m-row">
+                <div><strong>客观体制：</strong><span class="m-muted">Trend Up × Normal Vol</span></div>
+                <span class="m-tag acc">UP_NORMAL</span>
+              </div>
+              <div class="m-row">
+                <div><span class="mono">short_term_momentum</span> · <span class="mono">price_volume_resonance</span></div>
+                <span class="m-down" style="font-size:11px;">0/6 Validated</span>
+              </div>
+              <div class="m-row">
+                <div>
+                  SEC FY2026 营收 <strong class="num">$215.94B</strong>
+                  <button class="m-cite" data-cite-toggle="citeA" type="button">[E1]</button>
+                </div>
+                <span class="m-muted num">Q3 OCF $48.25B</span>
+              </div>
+              <div id="citeA" class="cite-drawer" style="margin:0 10px 8px;">
+                <strong>[E1] 10-K / 0001045810-26-000014：</strong>FY2026 Revenue $215.94B, Net Income $120.07B, OCF $102.72B。
+              </div>
+              <div class="m-row">
+                <span class="m-tag">A06 手工：现金 $704 · 3股 NVDA · 净值 $1,010</span>
+                <span class="m-tag acc">模拟盘 $10,642</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Direction B: Financial Terminal -->
+      <article class="dir-card" data-dir="b">
+        <div class="dir-meta-head">
+          <div class="dir-meta-top">
+            <h2 class="dir-meta-title">方向 B · Financial Terminal</h2>
+            <span class="pill">评分 8.15 / 10</span>
+          </div>
+          <p class="dir-meta-sub">暗色优先 · #0B0E14 / #131722 · 28px 极紧行高 · 极限图表与网格密度</p>
+        </div>
+        <div class="mockup-frame scope-b">
+          <div class="m-bar mono">
+            <span>QP_TERM // NVDA.US [CLOSED_BARS]</span>
+            <div style="display:flex;gap:3px;">
+              <button class="m-tf-btn active" data-card-tf="b:1d" type="button">1D</button>
+              <button class="m-tf-btn" data-card-tf="b:4h" type="button">4H</button>
+            </div>
+          </div>
+          <div class="m-macro mono num">
+            <span>US10Y 4.24%</span>
+            <span>VIX <span class="m-up">15.80 ▼</span></span>
+            <span>DXY 106.42</span>
+            <span>ARENA 0/6</span>
+          </div>
+          <div class="m-body">
+            <div class="m-panel m-chart-panel">
+              <div class="m-panel-head mono">
+                <span><strong>NVDA</strong> $179.42 <span class="m-up">▲+2.34%</span> · BASE $129.72</span>
+                <span class="m-muted">EMA20 171.86</span>
+              </div>
+              <div class="m-chart-box">
+                <canvas id="canvasB" class="m-canvas"></canvas>
+              </div>
+            </div>
+
+            <div class="m-panel mono">
+              <div class="m-row">
+                <span><strong>客观体制：</strong><span class="m-muted">Trend Up × Normal Vol</span></span>
+                <span class="m-tag acc">UP_NORMAL</span>
+              </div>
+              <div class="m-row">
+                <span>STRAT: short_term_momentum / pv_res</span>
+                <span class="m-down">0/6 VALIDATED</span>
+              </div>
+              <div class="m-row">
+                <span>SEC FY26 REV $215.94B · NI $120.07B <button class="m-cite" data-cite-toggle="citeB" type="button">[E1]</button></span>
+                <span>OCF $102.72B</span>
+              </div>
+              <div id="citeB" class="cite-drawer" style="margin:0 8px 6px;">
+                [E1] 10-K / 0001045810-26-000014 · Q3 OCF $48.25B (YTD-Subtracted PIT)
+              </div>
+              <div class="m-row">
+                <span>A06 手工：现金 $704 · 3 NVDA · 净值 $1,010</span>
+                <span>模拟盘 $10,642</span>
+              </div>
+            </div>
+
+            <div class="m-panel mono m-term-strip">
+              <div class="m-row num">
+                <span>TELEM: RSI14 <strong>62.8</strong> · ATR% <strong>2.71%</strong> · VOL <strong>1.42x</strong></span>
+                <span class="m-muted">PIT_EDGAR</span>
+              </div>
+              <div class="m-row num">
+                <span>WATCH: AVGO <span class="m-up">+2.86%</span> · TSM <span class="m-up">+1.46%</span> · SPY <span class="m-up">+0.54%</span></span>
+                <span class="m-muted">SOX <span class="m-up">▲+2.48%</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Direction C: Hybrid Workbench (Recommended 9.18/10) -->
+      <article class="dir-card recommended" data-dir="c">
+        <div class="dir-meta-head">
+          <div class="dir-meta-top">
+            <h2 class="dir-meta-title">方向 C · Hybrid Workbench</h2>
+            <span class="pill accent">正式推荐 · 9.18 / 10</span>
+          </div>
+          <p class="dir-meta-sub">Apple 桌面壳层 + 终端数据面 · 44px 顶栏 · 34/40px 双密度</p>
+        </div>
+        <div class="mockup-frame scope-c">
+          <div class="m-bar">
+            <div style="display:flex;align-items:center;gap:7px;">
+              <span style="display:inline-flex;gap:4px;"><i style="width:8px;height:8px;border-radius:50%;background:#ff5f57;display:inline-block;"></i><i style="width:8px;height:8px;border-radius:50%;background:#febc2e;display:inline-block;"></i><i style="width:8px;height:8px;border-radius:50%;background:#28c840;display:inline-block;"></i></span>
+              <strong style="letter-spacing:-0.01em;">NVDA · 4h / 1d 工作区</strong>
+            </div>
+            <div style="display:flex;gap:4px;">
+              <button class="m-tf-btn active" data-card-tf="c:1d" type="button">1d</button>
+              <button class="m-tf-btn" data-card-tf="c:4h" type="button">4h</button>
+            </div>
+          </div>
+          <div class="m-macro num">
+            <span>US10Y <strong>4.24%</strong></span>
+            <span>VIX <strong class="m-up">15.80 ▼</strong></span>
+            <span>DXY <strong>106.42</strong></span>
+            <span class="m-tag">仅本机离线就绪</span>
+          </div>
+          <div class="m-shell-c">
+            <div class="m-rail-c" aria-hidden="true">
+              <span class="m-rail-dot">01</span>
+              <span class="m-rail-dot">02</span>
+              <span class="m-rail-dot active">03</span>
+              <span class="m-rail-dot">04</span>
+              <span class="m-rail-dot">05</span>
+              <span class="m-rail-dot">06</span>
+            </div>
+            <div class="m-body">
+              <div class="m-panel m-chart-panel">
+                <div class="m-panel-head">
+                  <div>
+                    <strong class="mono" style="font-size:13.5px;">NVDA</strong>
+                    <strong class="num" style="margin-left:6px;font-size:14.5px;">$179.42</strong>
+                    <span class="m-up num" style="margin-left:4px;">▲ +2.34%</span>
+                  </div>
+                  <span class="m-muted num" style="font-size:10.5px;">实证锚点 $129.72 · EMA20 $171.86</span>
+                </div>
+                <div class="m-chart-box">
+                  <canvas id="canvasC" class="m-canvas"></canvas>
+                </div>
+              </div>
+
+              <div class="m-panel">
+                <div class="m-row">
+                  <div><strong>客观体制：</strong><span class="m-muted">Trend Up × Normal Vol</span></div>
+                  <span class="m-tag acc">UP_NORMAL</span>
+                </div>
+                <div class="m-row">
+                  <div><span class="mono">short_term_momentum</span> / <span class="mono">price_volume_resonance</span></div>
+                  <span class="m-down" style="font-size:11px;">0/6 Validated</span>
+                </div>
+                <div class="m-row">
+                  <div>SEC FY26 营收 <strong class="num">$215.94B</strong> <button class="m-cite" data-cite-toggle="citeC" type="button">[E1]</button></div>
+                  <span class="m-muted num">Q3 OCF $48.25B</span>
+                </div>
+                <div id="citeC" class="cite-drawer" style="margin:0 10px 7px;">
+                  <strong>[E1] 10-K / 0001045810-26-000014：</strong>FY2026 Revenue $215.94B · Net Income $120.07B；Q3 单季 OCF $48.25B 通过 9M−6M YTD 相减严格得出。
+                </div>
+                <div class="m-row">
+                  <span class="m-tag">A06 手工：现金 $704 · 3股 NVDA · 净值 $1,010</span>
+                  <span class="m-tag acc">模拟盘 $10,642</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- WCAG AA Contrast & Viewport Density Comparison Matrix -->
+    <section class="matrix-card">
+      <div class="matrix-head">
+        <div>
+          <strong style="font-size:15px;letter-spacing:-0.02em;">WCAG AA 对比度、视口密度与桌面评审对比表</strong>
+          <div style="font-size:12px;color:var(--page-muted);margin-top:2px;">
+            综合评估 Apple 审美约束、多周期行情信息密度、1024×768–1536×960 零横向溢出与全天盯盘耐疲劳度
+          </div>
+        </div>
+        <a href="./index.html" class="btn-primary">进入方向 C 完整桌面原型 →</a>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th>评审维度</th>
+              <th>方向 A · Apple Professional</th>
+              <th>方向 B · Financial Terminal</th>
+              <th>方向 C · Hybrid Workbench（正式推荐）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>表面色板（浅 / 深）</strong></td>
+              <td>仅浅色优先 <span class="mono">#F5F5F7 / #FFFFFF</span></td>
+              <td>仅深色优先 <span class="mono">#0B0E14 / #131722</span></td>
+              <td class="hl">双主题一等公民：浅 <span class="mono">#F5F5F7 / #FFFFFF</span> · 深 <span class="mono">#0B0F17 / #141923</span></td>
+            </tr>
+            <tr>
+              <td><strong>WCAG AA 文本与语义色对比度</strong></td>
+              <td>正文 16.8:1 · 强调蓝字 <span class="mono">#0066CC</span> (5.57:1) · 涨跌 ≥4.97:1</td>
+              <td>正文 15.1:1 · 辅助灰字在小字号 11px 下易接近 4.6:1 边缘</td>
+              <td class="hl">双主题正文 ≥15.6:1 · 强调字 5.57:1 (浅) / 6.96:1 (深) · 全量配合 ▲/▼ 形状符号</td>
+            </tr>
+            <tr>
+              <td><strong>表格密度与 Chrome 高度</strong></td>
+              <td>48px 顶栏 · 固定 40px 宽松行高（单屏仅 11–13 行）</td>
+              <td>34px 顶栏 · 固定 28px 极紧行高（长时间投研阅读易疲劳）</td>
+              <td class="hl">44px 粘性顶栏 + 56/184px 折叠导航轨 · 紧凑 34px / 舒适 40px 可一键切换</td>
+            </tr>
+            <tr>
+              <td><strong>1024×768–1440×900 主图视口占比</strong></td>
+              <td>留白占比较高，1024 宽下主图易被挤压至 ~48%</td>
+              <td>主图可达 ~64%，但缺少清晰的 Apple 级层级与证据阅读呼吸感</td>
+              <td class="hl">1px 发丝可拖拽停靠分隔条，1024–1536 全视口强制主图 ≥55%（零横向溢出）</td>
+            </tr>
+            <tr>
+              <td><strong>玻璃材质克制纪律</strong></td>
+              <td>严格 3 处白名单（顶栏 / 弹层 / 主 CTA）</td>
+              <td>无玻璃层次，全扁平高密度网格</td>
+              <td class="hl">严格遵守 apple-design-skill 3 处玻璃白名单，数据面 100% 实底 + 1px 发丝线</td>
+            </tr>
+            <tr>
+              <td><strong>综合加权评审得分</strong></td>
+              <td class="num">8.42 / 10（投研阅读极佳，短线密度不足）</td>
+              <td class="num">8.15 / 10（盯盘高效，财务/AI证据可读性弱）</td>
+              <td class="hl num">9.18 / 10（正式锁定为 QuantPilot AI 2.0 桌面默认方案）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Deterministic NVDA recorded snapshot series ($129.72 anchor -> $179.42 close)
+      function genSeries(tf) {
+        const count = 48;
+        const start = tf === '4h' ? 163.40 : 122.10;
+        const midIdx = tf === '4h' ? 18 : 14;
+        const midPrice = tf === '4h' ? 171.95 : 129.72;
+        const end = 179.42;
+        let s = tf === '4h' ? 211 : 101;
+        function rand() { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; }
+
+        const raw = [];
+        let p = start;
+        for (let i = 0; i < count; i++) {
+          p = p * (1 + Math.sin(i * 0.27) * 0.012 + (rand() - 0.47) * 0.022);
+          raw.push(p);
+        }
+        const anchored = raw.map((v, i) => {
+          if (i <= midIdx) {
+            const t = i / midIdx;
+            return v * ((start / raw[0]) * (1 - t) + (midPrice / raw[midIdx]) * t);
+          }
+          const t = (i - midIdx) / (count - 1 - midIdx);
+          return v * ((midPrice / raw[midIdx]) * (1 - t) + (end / raw[count - 1]) * t);
+        });
+        anchored[midIdx] = midPrice;
+        anchored[count - 1] = end;
+
+        let ema = anchored[0];
+        const k = 2 / 15;
+        return anchored.map((c, i) => {
+          const prev = i === 0 ? c * 0.992 : anchored[i - 1];
+          const o = prev * (1 + (rand() - 0.5) * 0.008);
+          const h = Math.max(o, c) * (1 + rand() * 0.014);
+          const l = Math.min(o, c) * (1 - rand() * 0.014);
+          ema = c * k + ema * (1 - k);
+          return { o, h, l, c, ema, isAnchor: i === midIdx };
+        });
+      }
+
+      const tfState = { a: '1d', b: '1d', c: '1d' };
+
+      function drawCardChart(canvasId, scopeEl, tf) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas || !scopeEl) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width < 40) return;
+        const w = Math.floor(rect.width);
+        const h = Math.floor(rect.height);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const cs = getComputedStyle(scopeEl);
+        const bg = cs.getPropertyValue('--m-surf').trim();
+        const gridColor = cs.getPropertyValue('--m-grid').trim() || cs.getPropertyValue('--m-line').trim();
+        const axisColor = cs.getPropertyValue('--m-axis').trim() || cs.getPropertyValue('--m-muted').trim();
+        const up = cs.getPropertyValue('--m-up').trim();
+        const down = cs.getPropertyValue('--m-down').trim();
+        const accent = cs.getPropertyValue('--m-accent-ink').trim();
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        const bars = genSeries(tf);
+        let minP = Infinity, maxP = -Infinity;
+        bars.forEach(b => { if (b.l < minP) minP = b.l; if (b.h > maxP) maxP = b.h; });
+        const span = maxP - minP || 1;
+        minP -= span * 0.1;
+        maxP += span * 0.1;
+
+        const padL = 8, padR = 46, padT = 12, padB = 14;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+        const stepX = plotW / bars.length;
+        const yOf = p => padT + ((maxP - p) / (maxP - minP)) * plotH;
+
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = gridColor;
+        ctx.fillStyle = axisColor;
+        ctx.font = '500 9.5px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        for (let i = 0; i <= 3; i++) {
+          const p = minP + ((maxP - minP) * i) / 3;
+          const y = Math.floor(yOf(p)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+          ctx.fillText(p.toFixed(1), w - padR + 6, y);
+        }
+        ctx.restore();
+
+        const rawCw = Math.max(3, Math.min(7, Math.floor(stepX * 0.64)));
+        const cw = rawCw % 2 === 0 ? rawCw - 1 : rawCw;
+        const halfBody = (cw - 1) / 2;
+
+        bars.forEach((b, i) => {
+          const cx = Math.floor(padL + (i + 0.5) * stepX) + 0.5;
+          const col = b.c >= b.o ? up : down;
+          const yHigh = Math.floor(yOf(b.h));
+          const yLow = Math.ceil(yOf(b.l));
+          const yOpen = yOf(b.o);
+          const yClose = yOf(b.c);
+          const bodyTop = Math.floor(Math.min(yOpen, yClose));
+          const bodyBot = Math.ceil(Math.max(yOpen, yClose));
+          const bodyH = Math.max(2, bodyBot - bodyTop);
+          const bodyX = Math.floor(cx) - halfBody;
+
+          ctx.strokeStyle = col;
+          ctx.fillStyle = col;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx, yHigh);
+          ctx.lineTo(cx, yLow);
+          ctx.stroke();
+
+          ctx.fillRect(bodyX, bodyTop, cw, bodyH);
+
+          if (b.isAnchor) {
+            ctx.fillStyle = accent;
+            ctx.font = '600 9.5px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
+            ctx.textBaseline = 'alphabetic';
+            const label = tf === '1d' ? '$129.72' : '$171.95';
+            const lx = Math.max(padL, Math.min(w - padR - 44, Math.floor(cx) - 18));
+            const ly = Math.min(h - 3, yLow + 11);
+            ctx.fillText(label, lx, ly);
+          }
+        });
+
+        ctx.save();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        bars.forEach((b, i) => {
+          const cx = Math.floor(padL + (i + 0.5) * stepX) + 0.5;
+          const cy = yOf(b.ema);
+          if (i === 0) ctx.moveTo(cx, cy);
+          else ctx.lineTo(cx, cy);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function redrawAll() {
+        drawCardChart('canvasA', document.querySelector('.scope-a'), tfState.a);
+        drawCardChart('canvasB', document.querySelector('.scope-b'), tfState.b);
+        drawCardChart('canvasC', document.querySelector('.scope-c'), tfState.c);
+      }
+
+      // View Switcher
+      const grid = document.getElementById('stageGrid');
+      document.querySelectorAll('[data-view]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-view]').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          const v = btn.getAttribute('data-view');
+          grid.classList.toggle('single', v !== 'all');
+          document.querySelectorAll('.dir-card').forEach(card => {
+            const d = card.getAttribute('data-dir');
+            card.classList.toggle('hidden', v !== 'all' && d !== v);
+          });
+          setTimeout(redrawAll, 20);
+        });
+      });
+
+      // Per-card 1d / 4h toggles
+      document.querySelectorAll('[data-card-tf]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const [dir, tf] = btn.getAttribute('data-card-tf').split(':');
+          tfState[dir] = tf;
+          btn.parentElement.querySelectorAll('.m-tf-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          redrawAll();
+        });
+      });
+
+      // Clickable [E1] citation drawers
+      document.querySelectorAll('[data-cite-toggle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const el = document.getElementById(btn.getAttribute('data-cite-toggle'));
+          if (el) {
+            el.classList.toggle('open');
+            requestAnimationFrame(redrawAll);
+          }
+        });
+      });
+
+      // Theme & Market Colors
+      document.getElementById('btnToggleTheme').addEventListener('click', e => {
+        const html = document.documentElement;
+        const next = html.getAttribute('data-page-theme') === 'light' ? 'dark' : 'light';
+        html.setAttribute('data-page-theme', next);
+        e.currentTarget.textContent = next === 'light' ? '主题：浅色' : '主题：深色';
+        redrawAll();
+      });
+
+      document.getElementById('btnToggleColors').addEventListener('click', e => {
+        const html = document.documentElement;
+        const next = html.getAttribute('data-market-colors') === 'us' ? 'cn' : 'us';
+        html.setAttribute('data-market-colors', next);
+        e.currentTarget.textContent = next === 'us' ? '美股绿涨红跌' : 'A股红涨绿跌';
+        redrawAll();
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => requestAnimationFrame(redrawAll));
+        document.querySelectorAll('.m-chart-box').forEach(el => ro.observe(el));
+      }
+
+      window.addEventListener('resize', () => setTimeout(redrawAll, 60));
+      window.addEventListener('DOMContentLoaded', redrawAll);
+      setTimeout(redrawAll, 40);
+    })();
+  </script>
+</body>
+</html>

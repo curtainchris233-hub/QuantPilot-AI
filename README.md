@@ -1,172 +1,235 @@
 <p align="center">
-  <img src="frontend/public/images/quantpilot-logo-mark.png" width="72" alt="QuantPilot AI 标志">
+  <img src="frontend/public/images/quantpilot-app-icon.png" width="84" alt="QuantPilot AI 2.0 应用图标">
 </p>
 
-<h1 align="center">QuantPilot AI</h1>
+<h1 align="center">QuantPilot AI 2.0</h1>
 
 <p align="center">
-  <a href="https://quantpilot-web.curtainchris233.workers.dev/">在线体验（公开站）</a> ·
+  <strong>本地优先 · 统计诚实 · 证据驱动的个人系统化投研桌面工作台</strong>
+</p>
+
+<p align="center">
+  <a href="#项目定位">项目定位</a> ·
   <a href="#能力现状">能力现状</a> ·
   <a href="#核心功能">核心功能</a> ·
-  <a href="#验证与质量">验证与质量</a> ·
+  <a href="#实机性能与体积对比">实机性能</a> ·
+  <a href="#验证与安全底线">验证与安全</a> ·
   <a href="#快速开始">快速开始</a> ·
+  <a href="#技术架构">技术架构</a> ·
   <a href="#开发与贡献">开发与贡献</a>
 </p>
 
-QuantPilot AI 是一个面向个人投资研究者和策略开发者的多市场研究工作台。你可以在同一处查看市场和自选股、追溯个股研报的依据，并用历史回测和模拟盘检验策略。网页版开放公开行情研究、单股与组合回测以及浏览器本地沙箱试跑，本地也可从源码运行。
-
-> **版本核对**　网页的「系统设置」会显示前端构建版本。后端可通过 [服务状态](https://quantpilot-backend-production.up.railway.app/healthz) 的 `git_sha` 核对。请以实际运行版本为准。
+QuantPilot AI 2.0 是一个离线优先的个人量化与基本面投研桌面工作台，基于 `Electron 35 + Vite 6 / React 19 + Lightweight Charts v5` 前端与 `FastAPI + Polars 2.2 + SQLite WAL + 26 列 RAW Parquet` 本地侧车引擎构建。它面向管理美股高流动性标的（兼顾港股、A 股与主流加密现货）的个人研究者，在同一本地工作台内完成每日变化分诊、多周期防前视 K 线回放、SEC EDGAR 四维时点（PIT）财报核验、多策略五维横向对照、因果因子实验与隔离账本组合优化。所有核心研究均可在零云端依赖下独立运行，可选的 2 核 / 2.5 GB VPS 离机插件默认关闭（`UNCONFIGURED`），真实资金委托在数据库与配置双层永久锁定关闭。
 
 ## 项目定位
 
-适合管理多市场自选股、复盘行情、验证有明确规则的交易策略，并在隔离的模拟交易（自动影子盘）中持续跟踪买卖机会。在线演示站默认以「公开浏览 + 浏览器本地沙箱」运行：访客无需登录即可看盘、管理浏览器本地自选、运行五维量化体检与 AI 策略回测试跑，并查看站内生成的每日早晚报与内置多策略模拟盘战况；共享模拟盘写入、外发邮件提醒配置、定时调度与券商风控设置均受管理员登录与独立权限边界保护，真实资金委托默认关闭。
+- **适用场景**：个人跨市场行情研究、多周期历史逐根复盘、严格扣除交易摩擦的策略回测与样本外（OOS）检验、因果因子截面分析、结构化交易假设记录，以及隔离账本下的模拟组合与风控推演。
+- **不适用场景**：不支持高频逐笔撮合、实盘自动下单或托管他人资金；不提供免付费授权的全美实时逐笔流（US SIP）、期权链实时流（OPRA）或 L2/L3 深度盘口（接口契约已预埋且严禁静默降级冒充）。
+- **核心原则（零主观综合分）**：主界面、选股排序、机会扫描与策略留存裁决全部禁用主观拼盘总分，仅展示可核验的**客观证据三元组**（客观市场体制 `Regime` + 策略规则与样本外/前向证据 + 单一 Wilder 数学真源硬指标）。
+- **当前版本与渠道说明**：2.0 桌面安装包已在 Apple Silicon（Mac mini M4，macOS 26.2 `arm64`）完成构建、打包卫生校验与全栈验证；当前分发渠道为**未签名内部测试构建（`INTERNAL_TEST_BUILD`）**，未开启自动更新，Apple Developer ID 公证与 Windows x64 真机安装尚待后续完成。
 
 ## 产品展示
 
-![投资工作台显示市场概览、核心观察池和研究入口](docs/screenshots/readme-workbench.jpg)
+![今日简报工作台：展示客观市场体制、宏观脉搏与当日变化流](docs/screenshots/v2-today.png)
 
-投资工作台首屏优先展示今日市场要点、宏观风险、核心观察池 / 本地自选双视图，以及模拟交易精简摘要与热门主线。查看具体标的时，可以核对数据来源、时区与更新时间。
+「今日简报」首屏采用高信噪比桌面编排，优先展示当日客观市场体制、核心宏观指标（本地未缓存时诚实留空，不填模拟值）与按事件归类的变化动态流，点击任意条目即可直达对应证券研究视图。
 
 ## 能力现状
 
 | 功能模块 | 状态 | 说明 |
 | --- | --- | --- |
-| 投资工作台与选股雷达（5+1 信息架构） | 已实现 | 覆盖美股、港股、A 股和加密现货。导航精简为 5 大一级工作台（工作台 `/`、选股雷达 `/screener`、策略中心 `/strategy`、信号中心 `/signals`、模拟交易 `/trading`）+ 底部「系统设置 `/settings`」与统一个股研究 `/stock/[symbol]`（旧 `/trend`、`/predictions`、`/research` 自动跳到对应的统一个股页签；`/research` 走 308，其余为客户端跳转）。首屏展示 4 市场基准指数、核心自选、模拟账户摘要、行业热力与财经快讯；公开站默认读取脱敏收盘快照与加密 1h/4h 真实闭合 K 线。 |
-| 统一个股研究与 10 年历史回测 | 已实现 | `/stock/[symbol]` 严格按真实 URL 路由解析标的（消除静态壳串标），支持 1h/4h/日/周/月 真实周期（无真实分钟/小时闭合数据时明确返回 `422 INTERVAL_UNAVAILABLE`，绝不以日线冒充），支持最高 **10 年（`10y`）** 复权日线浏览与策略/组合/因子回测；已平仓交易不足 10 笔时强制隐藏统计胜率并标明样本不足；5 年概率预测未通过样本外门槛时隐藏方向概率与点位外推。 |
-| 统一策略、扫描、标记与提醒 | 已实现 | 同一注册信号的条件、生效参数和闭合 K 线口径同时用于全池扫描、图表历史标记、历史回测与条件提醒；已保存的 DSL 条件规则可直接创建每日提醒，再次扫描同一闭合 K 线不重复记一条触发。股票池范围（限定前 N 只 / 全量）随规则声明并冻结到提醒，超出入口能力上限时明确拒绝而不是静默少算；提醒创建后只读冻结的规则版本，编辑策略不会让旧提醒漂移，需显式升级才切换。提醒账本显示最近成功、失败原因、连续失败次数与下次计划时间，图表按订阅、标的与日期范围查询真实触发。 |
-| K 线关键价位（PO3 结构位） | 已实现 | 个股 K 线自动标注前一交易日高低、开盘首小时区间、20 日区间、等高/等低，以及“扫过又收回”的流动性事实；加密另给纽约午夜开盘与亚洲区间。只做结构标注，不判定 accumulation/manipulation/distribution 阶段，不参与评分与仓位。 |
-| 全云端架构（Cloudflare + Railway + Neon） | 已部署 | Cloudflare 提供网页与公开快照，私人工作台由 Cloudflare Access 保护。实时研究和回测交给 Railway 上的 Python 服务，数据库使用 Neon PostgreSQL。GitHub Actions 定时刷新公开数据。|
-| 模拟交易（自动影子盘）与信号中心 | 已实现 | 内置跨市场自动影子盘策略、18 条风控铁律与全局急停（Kill-Switch），按已闭合日线次日开盘价与真实市场费用自动记账；同一配置重复提交会复用原会话并保留原前向证据，用户明确要求时才另建一条。信号中心统一呈现今日机会、早晚报、异动扫描、条件提醒运行状态与历史胜率账本。管理员配置已验证域名的 Resend 发信渠道后可启用早报与告警邮件推送（未配置时仅站内生成）。 |
-| 数据准入与行情可信度 | 已实现 | 对已收盘/形成中 K 线、日线冒充 4h、未来 bar 标 closed、盘后/午休桶等异常做写入/快照/读取三层准入：非法序列隔离并标注原因，形成中末根只剔除不服务；NVDA 1h 版本回退时回退到 manifest 归档；1d 新鲜度按交易所日历判定；接口披露覆盖、复权与质量，不再用实时报价掩盖历史缺口。 |
-| 模拟账本、报表与风控口径 | 已实现 | 日报、周报与组合摘要统一读部署虚拟账本（10 个部署 / 49 条持仓 / 129 笔 FILLED 的独立复算 0 FAIL），legacy 模拟账户降为只读；同一篇周报只保留一个舰队净值；25 笔无法归属的成交显式隔离为 `ORDER_MISSING`，不再计入有效成交；部署虚拟盘下单经过 RiskGuard（权益/行情不可信、集中度、回撤、A 股手数/T+1、加密最小名义）；过期信号由每日任务转为 EXPIRED。 |
-| Apple 风格设计系统与七页精修 | 已实现 | 背景/表面/hairline/文字/强调色改为单源 Apple 体系（强调色拆填充与文字两令牌，文字对比度达标）；玻璃仅保留 sticky 顶栏、弹层与彩色 CTA；七页统一为面板 + 细分隔线，去掉彩色渐变竖条与碎片卡片；保留五个导航、七页结构、真实数据与关键操作；28 张 Darwin/Linux 浅深基线；仓库 axe 门禁扩到七页×深浅×1366/390，0 serious。 |
-| 真实资金交易 | 未实现 / 未开放 | 仓库保留券商适配接口与独立管理员权限边界；生产与本地均锁定 `TRADING_LIVE_ENABLED=false`，禁止真实资金委托。 |
-| 桌面安装包 | 待验证 | 仓库包含 Electron 桌面壳与打包检查，目前处于未签名规划阶段，macOS/Windows 真机安装以发布记录为准。 |
+| 今日简报与市场发现（`/`、`/market`） | 已实现 | 覆盖美股、港股、A 股与加密现货；本机研究湖实测已填充 `29` 个标的共 `60,049` 行 Parquet 数据，市场发现页展示板块热力、9 大前沿产业主题入口（仅发现用途，不作策略过滤）及客观硬指标可排序横截面表，零主观拼盘总分。 |
+| 证券研究终端与防前视回放（`/stock/:symbol`） | 已实现 | 唯一 `Lightweight Charts v5` 图表引擎，支持单图与 `1d+4h` 双图同步、因果 `AVWAP`、柱内近似成交量分布（`VP`）、持久化水平线/趋势线、逐根 K 线回放控制条（`-1` / 播放 / `+1` / `1×/2×/4×`）及全局 `ReplayBarrierContext` 零未来泄露；右侧四签集成客观体制、SEC EDGAR 四维 PIT 财报、AI 证据链与结构化交易计划。 |
+| SEC EDGAR 四维 PIT 法定财报 | 已实现 | 本机实测已填充 `NVDA`、`AAPL`、`MSFT`、`AVGO`、`AMD`、`AMZN`、`GOOGL`、`META` 8 只核心美股共 `5,676` 条四维 PIT 事实，保留首次披露日（防止后年报比较栏覆盖）并自动完成单季现金流 YTD 差分还原。 |
+| 策略库、回测工坊与因果因子实验室（`/strategy`） | 已实现 | 6 大策略家族五维并排对比并诚实展示当前样本外门禁状态（`0/6 Validated`）与淘汰墓志铭；支持自然语言 `NL → L1 dsl_ast` 静态量纲/零前视草稿编译（永久锁为 `RESEARCH_DRAFT`）、统一撮合 1×/2×/3× 成本压力三序列资金曲线、最多 25 格 Walk-Forward 二维参数高原，以及 Polars 因果因子评估（Rank IC / ICIR / HAC / `VIF > 5.0` 拦截 / BH FDR）。 |
+| A09 交易机会中心与双轨记分卡（`/opportunities`） | 已实现 | 基于已收盘 K 线规则输出 `Triggered / Near / Watch / Expired` 状态与确定性 Wilder ATR 距离，一键带入证券研究计划线；双轨记分卡严格隔离新旧统计口径，已平仓样本 `< 10` 笔时强制隐藏胜率百分比。 |
+| 四账本隔离与 `skfolio` 组合优化（`/portfolio`） | 已实现 | 6 表不可变复式账本按 `SHADOW_VIRTUAL` / `LOCAL_PAPER` / `MANUAL_IMPORTED` / `BROKER_READONLY` 四类 `book_type` 硬隔离，严禁跨账本加总；支持手工 CSV 幂等导入、三态归因隔离、行业集中度 45% 监控与单一 `skfolio` 组合优化（等权 / 反波动率 / 风险平价 / HRP / 最小 CVaR），以及不可变假设账本与盘后复盘。 |
+| 分层数据源与 A34 沙箱恢复演练（`/settings`） | 已实现 | 诚实区分 Tier 0 免费/官方源（含 FRED 强制禁入云端 AI/ML）与 `$0/月` 预埋的 Tier 1 付费授权接口契约（零静默降级）；内置 A34 WAL 在线备份与四关只读沙箱恢复演练（SHA-256 → SQLite 完整性 → Schema → 五重账本守恒），脏备份自动拦截并禁止热切换，运行中主库零改动。 |
+| 可选 2c / 2.5 GB VPS 离机插件 | 已实现（默认关闭） | 100% 非强制单向插件，未配置时保持 `UNCONFIGURED` 零界面噪音；严禁 SQLite 双向同步，仅支持单向 `FrozenWorkerBundle` 推送与过载配额硬拦截（`HTTP 422`）。 |
+| Apple Silicon 桌面安装包（`macOS arm64`） | 已实现（内部测试构建） | 已在 Mac mini M4（macOS 26.2 `arm64`）完成冻结打包、冷启、零孤儿看门狗与全端冒烟验证；当前为未签名 `INTERNAL_TEST_BUILD` 渠道。 |
+| macOS 公证与 Windows x64 桌面安装包 | 待验证 | 尚未接入 Apple Developer ID 签名公证；Windows x64 打包脚本已保留，真机安装与全链路闭环待实际验证。 |
+| 真实资金交易委托 | 未实现 / 未开放 | 数据库级 `live_execution_locked_off = 1` 与环境变量 `TRADING_LIVE_ENABLED=false` 双重永久锁闭；旧 `POST /api/signals/confirm-order` 接口已物理退役（返回 `410 Gone`）。 |
 
 ## 核心功能
 
-### 投资工作台与选股雷达
+### 证券研究终端与防前视逐根回放（`/stock/:symbol`）
 
-- 工作台首屏按决策顺序组织：先展示今日市场要点、宏观风险提示与快捷直达，紧接「核心观察池 / 本地自选」双 Tab 查价，随后呈现模拟交易（影子盘）精简摘要（支持人民币 `CNY ¥` / 美元 `USD $` 切换与 `⌘/Ctrl+Shift+H` 隐私遮罩），下方提供行业热度、主线轮动与财经快讯多空影响分析。
-- 顶部全局搜索会同时查询个人目录与内置目录，显示规范代码、原始代码、市场、资产类型和支持状态；待支持品种进入明确占位，不会跳到错误市场。登录后可在选股雷达查看 A 目录收录、B 最新报价、C 历史可分析、D 模拟准入四级覆盖及逐项排除原因。
-- 在选股雷达选择市场池、产业主题池或自选主题分组，直接按后端返回的实时权重规则筛选排序，再进入个股详情。报价和财务指标的可用性随市场与数据源而异。
-- 在「36 种 K 线与量价结构形态雷达」勾选单根 K 线、多根组合、趋势突破或量价形态扫描今日命中标的，并可检验该形态组合近 2 年历史胜率（仅观察参考，不构成买卖建议）。
+在同一全宽工作区查看多周期行情、结构位、法定财报与客观规则证据，支持多标签（含固定与 `⌘⇧T` 恢复）、深浅主题 `0` 次销毁重建切换与独立副窗同步。
 
-![选股雷达展示市场股票池、评分和筛选结果](docs/screenshots/readme-screener.jpg)
+- **单一 `Lightweight Charts v5` 引擎**：支持单图与 `1d+4h` 双图十字光标联动，按需叠加因果 `AVWAP`、柱内近似成交量分布（`VP`，标注 `BAR_APPROXIMATION` 与 `POC`）、PO3 结构位参考（[口径说明](docs/PO3结构位说明.md)）及持久化水平线/趋势线。
+- **逐根 K 线回放与因果屏障（`R`）**：开启回放后底部停靠播放控制条（`上一根 -1` / `播放` / `下一根 +1` / `1× 2× 4×` 倍速与时间游标），主副图、右侧体制与指标均严格按 `available_at_utc <= cutoff` 截断重算，自动隐藏未来计划线并屏蔽非 PIT 数据。
+- **右侧四签深度检视**：依次提供「概览（客观市场体制与因果策略规则清单）」「财务（SEC EDGAR 四维 PIT 还原财报与同业对照）」「AI（绑定 `EvidenceRef` 证据索引，默认本地零外泄）」「计划（入场/止损/目标 R 倍数测算与不可变假设冻结）」。
 
-### 信号与交易机会中心
+![证券研究终端：1d+4h 双图联动、防前视回放与逐根播放控制条](docs/screenshots/v2-research-replay.png)
 
-- 围绕日常决策组织为「今日买卖机会」「实战早晚报」「盘中异动与扫描」「历史胜率账本」四个页签：免登录即可查看通俗买卖机会卡（标明触发理由、收盘参考价、目标仓位、波幅止损位与 1/5/20 日事后涨跌追踪）、自动影子盘模拟成交，以及严格拆清的四类计数（正式交易信号 / 研究观察 / 风控拦截 / 模拟成交）。
-- 首页高风险提醒通过 `/signals?tab=risk` 直达风险焦点视图；早晚报页面明确区分「站内已生成 / 未配置外发 / 等待发送 / 服务商已接收 / 已送达 / 退信」投递阶段。在线演示站默认仅站内生成早晚报；管理员登录后可在环境变量或设置页配置发信渠道与收件邮箱（服务端对称加密保存、只写不回显、每日限流并记录审计日志）。
-- 在「盘中异动与扫描」查看自动影子盘止损/调仓事件与跨市场放量跳空异动观察，或切换至「19 分组实战信号扫描」检验缩量挤压、量价资金共振、放量突破前高等 6 类信号近 2 年历史胜率与滚动样本外参数。
-- 条件规则保存后可直接创建服务端提醒。每次运行都会记录最近成功、失败原因、连续失败次数和下次计划时间；同一标的、同一闭合 K 线只新增一条触发记录，避免定时任务重复推送。每次结果同时返回请求数、取得行情数、缺行情与预热不足数量，并区分「真实零命中」和「没有数据」。
-- 提醒创建时冻结策略源码、规则版本、股票池与扫描范围（`scope_mode` / `scope_limit`），之后编辑策略只影响新提醒；旧提醒需要主动点「升级提醒版本」才整体切换。全局最近 40 条触发不再决定图表显示，图表按订阅、标的和当前图区日期分页读取全部触发；达到防御上限或存在无法映射的记录时会明确提示，小时线和跨周期标记会落到真实 K 线。
+![证券研究终端深色模式：Lightweight Charts v5 暗色画布、Wilder 均线与客观体制清单](docs/screenshots/v2-research-dark.png)
 
-![信号中心的晨报视图与市场摘要](docs/screenshots/readme-daily-brief.jpg)
+### 策略库、回测工坊与因果因子实验室（`/strategy`）
 
-这份晨报在独立本地环境生成，投递状态为仅站内生成。
+围绕单一 `StrategySpec v2 → CompiledStrategyIR` 编译链与唯一真实成本撮合入口（`execution_model.py`），将横向对照、单策略实验与多因子因果审计收敛在三个平级视图内。
 
-### 投研分析与 K 线趋势
+- **策略对比库**：并排比较 6 大策略家族的样本区间、1×/2×/3× 成本压力、样本外夏普与多重检验、四类市场体制适应性及前向模拟留存裁决，同时完整保留策略淘汰墓志铭与累计试验次数（`N_trials`）。
+- **策略工坊与回测**：支持自然语言描述编译为经静态量纲与零前视审计的 `L1 dsl_ast` 规则草稿（永久锁定 `RESEARCH_DRAFT`，禁止生成任意 Python 代码）；点击运行因果回测后即时输出多周期三序列资金曲线，并可展开 Walk-Forward（70% IS / 30% OOS）与最多 25 格二维参数高原热力图，直观辨别稳健高原与脆弱孤峰。
+- **Polars 因果因子实验室**：直接扫描本机 Parquet 日线分区计算截面 Rank IC、ICIR、HAC t-stat、1d/3d/5d/10d 衰减、Q1→Q5 单调性、`VIF > 5.0` 共线性拦截与 Benjamini-Hochberg FDR 校正；当股票池退市历史覆盖率 `< 95%` 时在顶部强制显示 `EXPLORATORY_SURVIVORSHIP_BIASED` 诚实警示。
 
-- 在「投研分析」默认直达「五维量化体检」（顶部可携当前标的无缝切至「AI 证据链研报」或「5 年概率与情景」）：按市场或产业池并发扫描五维量化得分（趋势结构、动量强弱、量价资金、波动回撤、关键价位），查看 6 大实战信号近 2 年次日开盘价真实胜率，访客可将策略草案保存至浏览器本地沙箱，管理员可一键投入共享模拟盘。
-- 在「K 线趋势」切换时间周期，查看走势结构，回到历史时点按截断切片复盘，或叠加内置/自定义指标曲线及已入账的策略信号点位（回放时自动隐藏截断点之后的信号）。订单流页面会标明数据来自逐笔成交还是 K 线估算。
-- 个股图可选择同一信号库中的信号标记。标记由扫描与回测共用的布尔规则投影生成，只落在真实已加载 K 线上；条件规则深链还可叠加该订阅已经记录的触发点。
-- 个股 K 线自动叠加 PO3 结构位：只画现价上下各 3 条最近价位——前一交易日高/低、开盘首小时区间、20 日区间、等高/等低，破位后标“反压”；价位全部来自已收盘 K 线，1h 时段数据不可用时明确降级，不编造。只作结构参考，不预测阶段。[口径与边界](docs/PO3结构位说明.md)
-  ![个股 K 线叠加 PO3 结构位：前日高低、开盘首小时与等高/等低](docs/screenshots/readme-po3-levels.png)
-- 在「投研分析 → AI 证据链研报」或从个股详情进入深度研报，查看结论、风险和证据来源。基础研究使用内置确定性规则，配置大模型服务后启用深度解读。
+![策略工坊与因果回测：NL 草稿、多周期资金曲线与 5×5 二维参数高原热力图](docs/screenshots/v2-strategy-workshop.png)
 
-![AI 研报展示个股结论、证据和风险说明](docs/screenshots/readme-research.jpg)
+### A09 交易机会中心与双轨记分卡（`/opportunities`）
 
-### 策略中心
+将每日扫描结果收敛为确定性规则事件流，严格区分「研究观察」「接近触发」「正式触发」与「已过期」。
 
-- 在「AI 一句话写策略」用自然中文描述市场、买点、持仓数量与最大回撤红线（或点击内置示例思路），系统生成经安全语法白名单校验的选股规则、展示通俗规则拆解与弱势行情风险提示，并即时运行 1 倍与 2 倍交易成本压力对比；访客可将草案保存在浏览器本地沙箱，管理员登录后可一键投入共享自动影子盘（历史回测不暗示未来收益）。
-- 自然语言只负责生成可审阅的确定性规则；最终执行仍经过 DSL 白名单编译、回测与模拟验证。回测结果绑定提交时的标的、策略、周期、成本和风控参数，表单随后改动时页面会明确提示下方仍是上一次运行快照。
-- 策略验证报告需与当前规则和参数相符，并保留验证标的和行情依据。无法核实的旧报告会提示重新验证，不再作为正式提醒的依据。因子实验结果只用于研究。
-- 顶部提供「选规则跑历史回测 → 样本外与双倍成本抗压 → 前向独立模拟盘验证 → 正式提醒与守护暂停」四步路线与通俗状态标签。
-- 在「多标组合回测 & 进化」运行多标的周期调仓回测（含 A 股 T+1、涨跌停锁定、港股整手与 1 倍/2 倍成本对比），支持「样本内 → 滚动样本外 → 盲测保留区」三段防过拟合寻优与不可篡改试验台账。
-- 在「单股深度回测」选择标的、策略和区间，查看净值曲线、最大回撤、模拟成交记录及动态区间建议，高阶检验（滚动样本外、参数高原与蒙特卡洛、双轨底仓停泊等）可按需展开。
-- 在「因子实验室」检验 20 项透明跨市场因子的截面覆盖率、信息系数（IC/ICIR）、多持有期衰减、五分位次日开盘扣费净值曲线及秩相关矩阵；缺失值保留空值，不以当前静态估值回填历史。
-- 在「策略工坊」浏览 12 套策略模板与 8 套图表信号指标，支持滑块调参、声明式规则试跑及隔离沙箱代码检查。
+- **Wilder ATR 确定性距离**：每条机会明示策略规则、已收盘 K 线日期、距突破/触发的 ATR 距离、参考入场/止损/目标位与盈亏比，点击「研究与计划线 →」直接携带价位打开对应证券研究视图。
+- **双轨记分卡**：将 `v2` 多周期前向样本与 `v1` 历史归档严格分轨统计，严禁历史回填（`BACKFILL`）数据混入前向评估；已平仓样本少于 10 笔时自动隐藏胜率。
 
-![策略中心的 SPY 历史回测和净值曲线](docs/screenshots/readme-backtest.jpg)
+![A09 交易机会中心：客观规则触发、Wilder ATR 确定性距离与研究计划直达](docs/screenshots/v2-opportunities-a09.png)
 
-### 模拟交易（自动影子盘）与风控中心
+### 物理隔离账本、组合优化与复盘假设（`/portfolio`）
 
-- 免登录即可查看「模拟交易竞技场」排行、各策略健康分、回撤预算占用、5 日事后胜率、多策略共振焦点标的、独立虚拟账本、滑点偏差审计、跨市场组合情景压测和链上现货风控模拟器。
-- 管理员登录后可触发实时行情推演、管理落后策略启停、发送精选速报邮件，并管理券商接入与全局急停风控；真实资金下单默认锁定关闭。
+以不可变复式记账保证每一笔模拟或手工导入成交都可独立核对，并提供凸优化组合配置工具与盘后复盘账本。
 
-![独立本地环境中的模拟账户与交易安全档位](docs/screenshots/readme-paper-trading.jpg)
+- **四类账本物理隔离**：`SHADOW_VIRTUAL`（自动影子盘）、`LOCAL_PAPER`（本地模拟盘）、`MANUAL_IMPORTED`（手工 CSV 幂等导入）与 `BROKER_READONLY`（只读券商快照）严格分账展示、严禁合并加总；手工未归因成交恒存独立归因状态，不污染策略淘汰评估。
+- **`skfolio` 组合再平衡工坊**：内置等权（1/N）、反波动率、风险平价（ERC）、层次风险平价（HRP）与最小 CVaR 五种方法，支持单标上下限与换手约束；换手摩擦由统一撮合模型核算，约束冲突时显式报告 `INFEASIBLE`。
+- **假设账本与盘后复盘**：立论冻结后生成不可篡改哈希，允许事后补充归因标签与反思，禁止篡改原始判断。
 
-图中金额是本机示例账户的初始虚拟资金。
+![隔离账本与组合再平衡工坊：本地模拟盘、实盘永久锁闭与风险平价优化](docs/screenshots/v2-portfolio-books.png)
 
-## 验证与质量
+### 市场发现与设置 / 数据源中心（`/market`、`/settings`）
 
-- [最近的测试与发布记录](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml)。查看主分支对应的发布作业，确认网页、后端、数据库和实际回测均通过验证。拉取请求只做检查。
-- CI 每次推送执行安全与密钥扫描、后端 pytest、前端类型检查/单测/构建/Playwright 布局合同与视觉回归；当前状态见 [CI 流水线](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml)。
-- 2026-12-09 的隔离环境验收覆盖七个一级页面主视图，并在 `1536×864`、`1366×768`、`1024×768`、`390×844` 与深浅主题下形成 56 张实际截图；主操作可完成，无非预期整页横向溢出。`/strategy`、`/stock/NVDA`、信号 Hub 与指定影子盘深链作为四个重点流程单独验证。局部长文本会按设计规则省略，仍需结合页面合同阅读。选股雷达已把大股票池改为后台任务：重复实测 721 只分别耗时 374.46 秒和 413.96 秒，成功评估 720/721 与 719/721，缺失行情逐只披露，页面不再因同步超时返回 502；首次 20 秒级等待只是早期冷缓存观察，预热后的 21 只扫描现为首次约 0.693 秒、后续约 0.006–0.008 秒。启动预热耗时随环境变化，后台执行且不阻塞服务启动；完整 721 只仍需继续优化。
-- 影子盘使用隔离数据库完成真实创建、同配置复用、强制新建和会话深链定位；公开计算路由覆盖 15 条后端代理路径，并验证正常、上游错误、不可达、未配置与矛盾配置五种结果。
-- 仓库提供四个独立复算/审计脚本：账本与回测用独立实现重算，指标用独立数学实现复算，因子用前缀不变性审计未来函数——[verify_ledger_independent.py](scripts/verify_ledger_independent.py)、[verify_backtest_independent.py](scripts/verify_backtest_independent.py)、[verify_indicators_independent.py](scripts/verify_indicators_independent.py)、[verify_factor_causality.py](scripts/verify_factor_causality.py)。
-- 行情只用已收盘 K 线参与评级与信号；缺数据返回空值，不以 0 或中性常量冒充；胜率类指标有最小样本门槛。
-- 研究结论、观察提醒、正式信号、模拟成交与真实资金严格分层；真实资金委托默认关闭。
-- 组合目标仓位预览支持单标的上限、现金缓冲、总敞口、换手、最小名义额、交易单位等完整约束链；当前历史回测与模拟交易运行时共同接入的是“单标的上限＋超限留现金”。其余约束尚未全量进入运行时，接口会返回 `consistency.same=false` 和逐标的差异，不能把它表述为全约束已经统一。
+- **市场发现（`/market`）**：提供按市场（全部 / 美股 / 港股 / A 股 / 加密）、行业板块热力块与 9 大前沿产业主题的快速发现入口，支持 `J / K / Enter` 键盘浏览与客观 Wilder 指标横截面排序。
+- **设置与数据源（`/settings`）**：一览 Tier 0 免费/官方数据源通道健康与合规条款（明确阻断 FRED 进入云端 AI/ML）、`$0/月` 预埋的 Tier 1 付费授权接口契约（`US SIP` / `OPRA` / `Nasdaq ITCH L2`）、本机 Parquet 分区缺口检查、A34 WAL 备份与四关只读沙箱恢复演练，以及默认静默的可选 2c / 2.5 GB VPS 插件配额测试。
+
+## 实机性能与体积对比
+
+以下为 `2026-12-13` 在 **Apple Mac mini M4（macOS 26.2 `arm64`，Python `3.12.13`，Electron `35.7.5`，Vite `6.4.6`）** 上对全新构建的冻结桌面应用与本地引擎实测结果（对比仓库旧版 `v4.6.0` 同机基线）：
+
+| 实测维度 | `v4.6.0` 同机基线 | **QuantPilot AI 2.0 实测** | 变化与说明 |
+| --- | :---: | :---: | --- |
+| 解包 `QuantPilot AI.app` 体积 | `1.02 GB` | **`702 MB`** | **`-31.6%`**；内置 `960 KB` 原生 Apple-HIG Squircle 10 档 Retina 图标 |
+| 安装包 `.dmg` 体积 | `350 MB` | **`237 MB`** | **`-32.3%`**（未签名 `INTERNAL_TEST_BUILD` 内部测试渠道） |
+| 前端打包产物（`frontend-dist`） | `154 MB`（`4,030` 文件） | **`1.1 MB`** | **`-99.3%`**；纯 Vite 6 SPA，**`0` `node_modules`**，独立前端 Node 进程归零 |
+| 冻结后端侧车（`python-sidecar`） | `605 MB` | **`443 MB`** | **`-162 MB`**；保留 `lxml 6.2.1` + `polars 2.2.0` + `skfolio 1.15.10`，移除冗余重包 |
+| 冻结侧车 5× 冷启动耗时 | `2.454 – 3.092 s` | **`1.163 – 1.255 s`** | 首次初始化 `1.255 s`，较 `3.092 s` **提速 2.5×** |
+| 冻结侧车空闲常驻内存（RSS） | `~350 MB`（另加独立前端 `~245 MB`） | **`215.8 MB`**（Electron 实机内 **`195.8 MB`**） | 前端独立 Node 内存归零（`0 MB`） |
+| `kill -9` 父进程零孤儿看门狗 | 缺失 | **`0.166 s` 自动退出** | **`0` 孤儿进程**残留 |
+| 500 标 × 5 年（`630,000` 行）本地分块扫描 | `374 – 414 s`（旧全池链路） | **`67.73 ms`** | Polars 分块扫描子进程峰值 RSS **`197.45 MB`** |
+| 本机已填充研究湖规模 | — | **`60,049` 行 Parquet / `29` 标的** | 含 21 只美股 5 年日线（0 缺口）、21 只美股 RTH 4h、港/A/加密 `1d/4h/1h` + **`5,676` 条 SEC EDGAR 四维 PIT 事实**（8 核心美股） |
+
+## 验证与安全底线
+
+为避免主引擎自证，仓库维护 4 项零主引擎耦合的独立复算/因果审计脚本，并与全仓测试及静态门禁一并纳入检查（以下为 `2026-12-13` 实测结果）：
+
+- **四项独立复算与因果审计（全部 PASS）**：
+  - [verify_indicators_independent.py](scripts/verify_indicators_independent.py)：`28/28 PASS`（Python 与前端离线镜像 Wilder 指标跨语言误差 `< 1e-10`，预热期严格返回空值）。
+  - [verify_backtest_independent.py](scripts/verify_backtest_independent.py)：`21/21 PASS`（独立重放次日开盘撮合、市场费用、滑点与下级周期保守消歧）。
+  - [verify_ledger_independent.py](scripts/verify_ledger_independent.py)：`0 FAIL`（纯 SQL + Python 独立审计复式账本五重守恒，同时驱动 `/settings` A34 沙箱恢复演练）。
+  - [verify_factor_causality.py](scripts/verify_factor_causality.py)：`4/4 PASS`（前缀截断与未来扰动审计，`lookahead_flips == 0`）。
+- **全仓自动化测试与治理门禁**：
+  - 后端 `pytest`：**`440/440 PASS`**（含 `e2e_v45` 隔离、退役与安全回归 `292/292`）。
+  - 前端 Vitest：**`63/63 PASS`**；桌面壳 Node 测试：**`8/8 PASS`**。
+  - Playwright 6 视口 × 深浅主题布局合同与 `@axe-core/playwright` 无障碍检查：**`50/50 PASS`**（`0 critical` / `0 serious`）。
+  - 接口与安全门禁：OpenAPI `347` 操作 / `444` Schema **`0` 漂移**；`security_scan.py` `0` 问题；`check_indicator_singletons.py` **`0` 豁免**；`check_score_bands.py` `0` 违例。
+- **交易安全与统计诚实硬约束**：
+  - 真实资金委托在数据库级（`live_execution_locked_off = 1`）与运行配置（`TRADING_LIVE_ENABLED=false`）双重永久锁死，旧下单确认接口 `POST /api/signals/confirm-order` 已物理退役（`410 Gone`）。
+  - 未收盘 K 线默认不参与评级、扫描与正式策略信号；历史缺失值保留 `null`/`NaN`，绝不以 `0` 或中性常量填补。
 
 ## 快速开始
 
-### 网页体验
+### 环境要求
 
-打开在线公开站即可免登录体验跨市场看盘、选股雷达、个股研究（含 1h/4h 加密真实闭合 K 线与 10 年历史回测）以及浏览器本地 BYOK 沙箱。私人工作台使用 Cloudflare Access 邮件验证码，登录后可管理私有模拟账户和服务密钥。[打开私人工作台](https://quantpilot-web.curtainchris233.workers.dev/admin) · [打开公开工作台](https://quantpilot-web.curtainchris233.workers.dev/) · [打开策略中心](https://quantpilot-web.curtainchris233.workers.dev/strategy)
+- 操作系统：macOS（Apple Silicon 已实机验证）；Linux 源码开发可用；Windows x64 桌面打包尚未完成真机安装验收。
+- 运行环境：Python `3.12`、Node.js `22`。
+- 个人数据库、Parquet 行情湖与备份默认存放在仓库之外（`~/.quantpilot` 或自定义 `QUANTPILOT_USER_DATA_DIR`），不污染 Git 仓库；环境变量模板见 [.env.example](.env.example)。
 
-### 从源码启动（推荐：方案 A 本地主力工作站）
-
-以下步骤在 macOS 与 Linux 上使用 Python 3.12 和 Node.js 22 验证（Windows 真机启动待验证）。默认研究数据、SQLite WAL、本地 Parquet 缓存与通达信盘后包保存在仓库之外的 `~/.quantpilot`，确保个人数据与 Git 仓库隔离。
+### 1. 安装依赖
 
 ```bash
 git clone https://github.com/curtainchris233-hub/QuantPilot-AI.git
 cd QuantPilot-AI
-./scripts/qp_local.sh start      # 一键启动本地 FastAPI (:8000) + 前端 (:3000)，默认启用 toolkits_v2 数据配置
-./scripts/qp_local.sh status     # 查看本地引擎与可选 Cloudflare Tunnel 运行状态
-./scripts/qp_local.sh publish-r2 # 可选：发布脱敏公开快照到 Cloudflare R2 供本机休眠时边缘兜底
-./scripts/qp_local.sh stop
-```
 
-也可以分终端手动启动：
-
-```bash
-cd QuantPilot-AI/backend
+# 安装后端 Python 依赖
+cd backend
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+
+# 安装前端依赖
+cd ../frontend
+npm ci
+cd ..
+```
+
+### 2. 填充本机 Parquet 研究湖与 SEC EDGAR PIT 财报（推荐）
+
+在仓库根目录执行一次性增量填充脚本（支持幂等续跑，全部通过 `LocalMarketStore.commit_bars()` 单写入口落盘）：
+
+```bash
+backend/.venv/bin/python scripts/hydrate_local_research_lake.py
+```
+
+默认拉取 24 只跨市场核心标的的 5 年 `1d`、1 年 RTH 感知 `4h` / `1h` 已收盘 K 线，以及 8 只美股核心标的（`NVDA`、`AAPL`、`MSFT`、`AVGO`、`AMD`、`AMZN`、`GOOGL`、`META`）的 SEC EDGAR 四维 PIT 财报事实。
+
+### 3. 启动本地全栈工作台
+
+终端 1（启动本地 FastAPI 量化侧车，端口 `8000`）：
+
+```bash
+cd backend
 ENABLE_SCHEDULER=false .venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-另开一个终端，在仓库目录运行以下命令启动前端。
+终端 2（启动 Vite 6 前端开发服务，端口 `5173`）：
 
 ```bash
-cd QuantPilot-AI/frontend
-npm ci
-npm run dev -- --hostname 127.0.0.1
+cd frontend
+npm run dev
 ```
 
-打开 [本地工作台](http://127.0.0.1:3000/) 即可体验本地研究与 SPY 回测。线上服务与本地环境相互独立，详见[云端部署指南](docs/DEPLOYMENT.md)。
+打开浏览器访问 `http://127.0.0.1:5173/`。
 
-## 数据与配置
+**首次使用验证**：点击右上角进入 `/stock/NVDA`，确认 5 年日线 K 线与右侧客观市场体制加载完成；点击顶部「双图」与「回放」检验 `1d+4h` 因果截断与底部播放条，并切换右侧「财务」页签核对 SEC EDGAR PIT 财报披露日期与单季还原指标。
 
-- 行情、公告和财务数据来自不同提供方。本地研究模式可通过 `QUANTPILOT_DATA_PROFILE=toolkits_v2` 启用基于 `global-stock-data`（`v2.3.0`）与 `a-stock-data`（`v3.10.5`）的完整一/二期免费多源能力：覆盖美/港/A 股多源行情与真实成交额/换手率、科创板 `688/689` 股数口径修正、通达信盘后包单日缓存、新浪正股/ETF 精确复权因子、腾讯 A 股当日逐笔成交对账、A 股涨跌停四池情绪/龙虎榜/可转债/国内期货与黄金现货/沪深互动问答、CBOE VIX 期限结构与延迟期权链、FINRA Reg SHO 每日空头成交量、SEC Form 4（含 `10b5-1`）与 13F 持仓、台股 TWSE/TPEx 官方 OpenAPI、BLS 宏观与日历、BIS/ECB 全球利率、EIA 能源库存，以及巨潮公告、财联社电报与华尔街见闻快讯。研究和回测前请核对页面里的时间、来源和延迟标记；部分第三方站点接口仅限个人本地研究环境启用，公网多用户生产直连保持默认隔离。
-- 邮件提醒支持服务端环境变量配置（`RESEND_API_KEY`、`ALERT_EMAIL_TO` 或 SMTP），也可由管理员在设置页加密保存至数据库（前端只写不回显明文密钥）。[配置示例](.env.example)
-- 浅色/深色外观、红涨绿跌与绿涨红跌配色习惯、毛玻璃/高对比清晰度、默认折算币种（默认 `CNY ¥`）以及金额隐私遮罩（`⌘/Ctrl+Shift+H`）均可在「系统设置」中免登录实时切换并保存在当前浏览器。
-- 本地适合行情研究、回放、回测与本机影子盘验证。云端管理入口需要通过邮箱验证，线上服务可独立运行。
+### 4. 构建 macOS Apple Silicon 桌面安装包（可选）
+
+```bash
+# 1. 构建纯静态前端 SPA（约 1.1 MB）
+cd frontend && npm run build && cd ..
+
+# 2. 编排桌面壳、冻结 Python 侧车、执行打包卫生门禁并生成 .dmg
+cd desktop
+npm ci
+npm run build
+npm run stage:frontend
+npm run stage:sidecar
+npm run verify:bundle
+npm run dist:mac
+```
+
+构建产物位于 `desktop/release/`，当前为未签名 `INTERNAL_TEST_BUILD` 内部测试包，仅用于本机实测验证。
 
 ## 技术架构
 
-Next.js 和 React 构建网页，Cloudflare Workers 分发页面并管理访问权限。FastAPI 处理实时查询、策略、信号和回测，Neon PostgreSQL 保存云端数据。公开计算服务不可用时会报告错误。本地工作站使用 SQLite、Parquet 和 DuckDB。GitHub Actions 负责测试、发布和定时刷新公开快照。[前端](frontend/) · [后端](backend/) · [桌面端](desktop/) · [架构图与发布流程](docs/DEPLOYMENT.md)
+QuantPilot AI 2.0 收敛为单一本地优先桌面栈，不依赖外部云端数据库或托管边缘服务：
+
+- **桌面与前端（[desktop/](desktop/)、[frontend/](frontend/)）**：`Electron 35` 安全壳（`app://quantpilot.local` 协议与无感本机 Token 注入、双保险父进程看门狗）+ `Vite 6 + React 19` 纯 SPA + 唯一图表引擎 `Lightweight Charts v5` + `BroadcastChannel` 跨窗同步。
+- **本地量化侧车（[backend/](backend/)）**：`FastAPI` 提供本地只环回 API，核心指标统一收敛于 `backend/quant_core/indicators.py`（前端离线镜像跨语言 `< 1e-10` 锁定），统一撮合与风控收敛于 `backend/backtest/execution_model.py`，组合优化收敛于 `backend/quant_core/portfolio_optimizer.py`（`skfolio`）。
+- **本地存储与数据网关**：`SQLite WAL` 承载控制面、6 表不可变复式账本、3 表不可变假设账本与 SEC 四维 PIT 财报；单标年度分区 26 列 `RAW` Parquet 由 `Polars 2.2 + PyArrow` 分块扫描，所有 Parquet 写入锁定单一入口。
+- **完整架构文档与验证报告**：[QuantPilot AI 2.0 总架构蓝图](docs/v2_architecture/README.md) · [独立技术验证实测与验收矩阵](docs/v2_architecture/15_independent_technical_validation_and_acceptance.md)
 
 ## 开发与贡献
 
-使用仓库开发约定中的检查命令。修改 README 时，按写作规范核对功能状态、截图和可复制的启动步骤。问题反馈请附上使用环境、复现步骤和脱敏后的结果。[开发约定](AGENTS.md) · [README 编写规范](docs/README_GUIDELINES.md) · [问题反馈](https://github.com/curtainchris233-hub/QuantPilot-AI/issues) · [自动检查](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/workflows/ci.yml)
+提交修改前，请按 [开发宪章](AGENTS.md) 中的门禁清单执行安全扫描、单一真源检查、四项独立复算脚本与前后端测试；修改本说明文档时请遵守 [README 编写规范](docs/README_GUIDELINES.md)。
 
-## 路线图与更新
+- [开发宪章（AGENTS.md）](AGENTS.md) · [README 编写规范](docs/README_GUIDELINES.md) · [问题反馈](https://github.com/curtainchris233-hub/QuantPilot-AI/issues) · [CI 流水线](.github/workflows/ci.yml)
 
-近期交付：V2.1 阶段一至四——闭合 K 线统一口径与独立复算、数据准入与行情可信度、统一部署账本与日报/周报、部署风控与信号过期、邮件回执状态机、Apple 风格七页与跨平台视觉基线。仍在进行：阶段五专业研究（AI 证据、多因子、六类候选策略与统一验证流程）与阶段六持续运行观察（72 小时 + 5 个交易日）。部署时须保留生产的访问验证、数据绑定与域名配置。[统一策略与信号开发手册](docs/UNIFIED_STRATEGY_SIGNAL_MANUAL_V5.md) · [路线图](docs/ROADMAP.md) · [商业产品对标证据](docs/audit/01A_商业产品对标证据.md) · [市场情报交付记录](docs/V46_MARKET_INTELLIGENCE_DELIVERY.md) · [开发档案](docs/V45_HANDOFF_PROGRESS.md)
+## 路线图与已知限制
+
+以下事项尚未交付，明确与现有能力区分：
+
+- **桌面签名与跨平台验收**：接入 Apple Developer ID `codesign` + `notarytool` 正式公证渠道，并在 Windows x64 真机完成安装、离线重启与全链路闭环验收。
+- **历史退市覆盖扩充**：当前 Tier 0 免费美股股票池以活跃标的为主，因子实验室已自动披露幸存者覆盖率告警，后续计划补齐可验证的历史退市标的 PIT 序列。
+- **Tier 1 授权数据源实接**：已在 `backend/data_gateway/contracts.py` 预埋 `US SIP` / `OPRA` / `Nasdaq ITCH L2` 协议契约与能力门禁，待个人接入合规授权源后启用。
 
 ## 许可与风险说明
 
-本项目采用 MIT 许可证，第三方依赖及其使用条件见致谢文件。研究、观察提醒、正式策略信号、回测与自动影子模拟成交仅供个人学习与策略验证，不构成投资建议，也不会自动动用真实券商资金。交易决策及风险由使用者自行承担。[MIT 许可证](LICENSE) · [第三方致谢](NOTICE)
+本项目采用 [MIT 许可证](LICENSE)，第三方依赖与数据源条款说明见 [第三方致谢](NOTICE)。
+
+**风险提示**：本软件产出的行情分析、市场体制判断、研究观察、交易机会提醒、历史回测、因子实验与模拟账本成交仅供个人学习与系统化研究验证，不构成任何投资建议，也不暗示未来收益。本软件在数据库与运行配置层面永久锁定关闭真实资金交易委托，任何投资决策及相应风险均由使用者自行承担。
