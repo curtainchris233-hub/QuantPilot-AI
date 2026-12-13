@@ -25,6 +25,7 @@ from sqlalchemy.orm import sessionmaker
 
 from models.local_job import LocalResearchJob
 from security.local_auth import QuantPilotHttpError
+from security.win_job_object import assign_child_pid_to_job
 
 logger = logging.getLogger(__name__)
 
@@ -1106,6 +1107,8 @@ def spawn_isolated_job_worker(
         errors="replace",
         start_new_session=(os.name != "nt"),
     )
+    # On Windows, bind child worker to Win32 Job Object (KILL_ON_JOB_CLOSE) for 0 orphans (ADR-03).
+    assign_child_pid_to_job(proc.pid)
 
     stdout_chunks: List[str] = []
     stderr_chunks: List[str] = []

@@ -210,6 +210,30 @@ def _start_parent_watchdog(
     return watchdog
 
 
+def _init_windows_job_object_guard() -> Any:
+    """Initialize process-wide Win32 Job Object guard (KILL_ON_JOB_CLOSE) on Windows (ADR-03).
+
+    Guarantees any child `--job-worker` process spawned by the sidecar is terminated
+    immediately by the Windows kernel if the sidecar exits or crashes. Safe no-op on POSIX.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        from security.win_job_object import get_process_job_guard
+
+        return get_process_job_guard()
+    except Exception:
+        return None
+
+
+def assign_worker_pid_to_job(pid: int) -> bool:
+    """Bind a spawned worker PID to the Windows Job Object guard (no-op on POSIX)."""
+    guard = _init_windows_job_object_guard()
+    if guard is None:
+        return False
+    return bool(guard.assign_pid(pid))
+
+
 def _sanitize_json_value(obj: Any) -> Any:
     """Recursively replace non-finite floats and NumPy scalars for strict JSON output."""
     if obj is None or isinstance(obj, (bool, str, int)):
@@ -742,6 +766,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run_self_check()
 
     _start_parent_watchdog(args.parent_pid, watch_stdin=bool(args.watch_stdin))
+    _init_windows_job_object_guard()
 
     import uvicorn
     import main as qp_main

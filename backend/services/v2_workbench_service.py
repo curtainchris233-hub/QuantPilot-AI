@@ -18,10 +18,12 @@ Design invariants:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import logging
 import math
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -468,6 +470,281 @@ _SCAN_COLUMNS: Tuple[str, ...] = (
     "market",
 )
 
+# ---------------------------------------------------------------------------
+# SQLite FTS5 Offline Global Search Index Helpers (ADR-04)
+# ---------------------------------------------------------------------------
+
+FTS5_TABLE_NAME = "v2_global_search_fts"
+FTS5_CREATE_TABLE_SQL = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS v2_global_search_fts "
+    "USING fts5("
+    "entity_type UNINDEXED, "
+    "entity_id UNINDEXED, "
+    "title, "
+    "subtitle, "
+    "keywords, "
+    "tokenize='unicode61'"
+    ")"
+)
+
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_FTS5_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_FTS5_STATE_LOCK = threading.RLock()
+_FTS5_SYNC_STATE: Dict[str, Tuple[str, int]] = {}
+
+
+def _contains_cjk(text_val: str) -> bool:
+    return bool(_CJK_CHAR_RE.search(text_val or ""))
+
+
+def _build_fts5_match_expr(raw_query: str) -> Optional[str]:
+    """Build a safe SQLite FTS5 prefix MATCH expression (`\"term\"* ...`) from user input."""
+    tokens = _FTS5_TOKEN_RE.findall(str(raw_query or "").lower())
+    if not tokens:
+        return None
+    deduped: List[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        clean = tok.replace('"', "").strip()
+        if not clean or clean in seen:
+            continue
+        seen.add(clean)
+        deduped.append(clean)
+        if len(deduped) >= 12:
+            break
+    if not deduped:
+        return None
+    return " ".join(f'"{tok}"*' for tok in deduped)
+
+
+def _exec_sqlite(conn: Any, sql: str, params: Any = None) -> Any:
+    """Execute SQL on either a SQLAlchemy Connection or raw sqlite3.Connection."""
+    if hasattr(conn, "exec_driver_sql"):
+        return conn.exec_driver_sql(sql, params) if params is not None else conn.exec_driver_sql(sql)
+    return conn.execute(sql, params) if params is not None else conn.execute(sql)
+
+
+def _exec_sqlite_many(conn: Any, sql: str, rows: Sequence[Tuple[str, str, str, str, str]]) -> None:
+    if not rows:
+        return
+    if hasattr(conn, "exec_driver_sql"):
+        conn.exec_driver_sql(sql, list(rows))
+    else:
+        conn.executemany(sql, list(rows))
+
+
+def _sqlite_fts5_supported(conn: Any) -> bool:
+    try:
+        row = _exec_sqlite(conn, "SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()
+        return bool(row and int(row[0]) == 1)
+    except Exception:
+        return False
+
+
+def _sqlite_table_exists(conn: Any, table_name: str) -> bool:
+    try:
+        row = _exec_sqlite(
+            conn,
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+            (table_name,),
+        ).fetchone()
+        return row is not None
+    except Exception:
+        return False
+
+
+def _fts5_conn_cache_key(conn: Any) -> str:
+    try:
+        rows = _exec_sqlite(conn, "PRAGMA database_list").fetchall()
+        for row in rows:
+            if str(row[1]).lower() == "main":
+                file_path = str(row[2] or "").strip()
+                if file_path:
+                    return f"file:{Path(file_path).resolve()}"
+    except Exception:
+        pass
+    return f"mem:{id(conn)}"
+
+
+def _extract_fts5_rows(
+    symbols_docs: Sequence[Mapping[str, Any]],
+    theme_docs: Sequence[Mapping[str, Any]],
+    strategy_docs: Sequence[Mapping[str, Any]],
+    hypothesis_docs: Sequence[Mapping[str, Any]],
+    command_docs: Sequence[Mapping[str, Any]],
+) -> List[Tuple[str, str, str, str, str]]:
+    rows: List[Tuple[str, str, str, str, str]] = []
+    groups = (
+        ("symbol", symbols_docs),
+        ("theme", theme_docs),
+        ("strategy", strategy_docs),
+        ("hypothesis", hypothesis_docs),
+        ("command", command_docs),
+    )
+    for entity_type, docs in groups:
+        for doc in docs:
+            rows.append(
+                (
+                    entity_type,
+                    str(doc.get("entity_id") or ""),
+                    str(doc.get("title") or ""),
+                    str(doc.get("subtitle") or ""),
+                    str(doc.get("keywords") or ""),
+                )
+            )
+    return rows
+
+
+def _compute_fts5_docs_fingerprint(
+    symbols_docs: Sequence[Mapping[str, Any]],
+    theme_docs: Sequence[Mapping[str, Any]],
+    strategy_docs: Sequence[Mapping[str, Any]],
+    hypothesis_docs: Sequence[Mapping[str, Any]],
+    command_docs: Sequence[Mapping[str, Any]],
+) -> str:
+    h = hashlib.sha256()
+    for etype, eid, title, subtitle, keywords in _extract_fts5_rows(
+        symbols_docs,
+        theme_docs,
+        strategy_docs,
+        hypothesis_docs,
+        command_docs,
+    ):
+        h.update(f"{etype}|{eid}|{title}|{subtitle}|{keywords}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _ensure_and_sync_fts5_index(
+    conn: Any,
+    symbols_docs: Sequence[Mapping[str, Any]],
+    theme_docs: Sequence[Mapping[str, Any]],
+    strategy_docs: Sequence[Mapping[str, Any]],
+    hypothesis_docs: Sequence[Mapping[str, Any]],
+    command_docs: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """Create `v2_global_search_fts` if supported and refresh only when entity fingerprint changes."""
+    if not _sqlite_fts5_supported(conn):
+        return {
+            "ready": False,
+            "rebuilt": False,
+            "fingerprint": None,
+            "indexed_rows": 0,
+        }
+
+    fingerprint = _compute_fts5_docs_fingerprint(
+        symbols_docs,
+        theme_docs,
+        strategy_docs,
+        hypothesis_docs,
+        command_docs,
+    )
+    cache_key = _fts5_conn_cache_key(conn)
+    table_exists = _sqlite_table_exists(conn, FTS5_TABLE_NAME)
+
+    with _FTS5_STATE_LOCK:
+        cached = _FTS5_SYNC_STATE.get(cache_key)
+        if table_exists and cached is not None and cached[0] == fingerprint:
+            return {
+                "ready": True,
+                "rebuilt": False,
+                "fingerprint": fingerprint,
+                "indexed_rows": cached[1],
+            }
+
+    if not table_exists:
+        _exec_sqlite(conn, FTS5_CREATE_TABLE_SQL)
+
+    rows = _extract_fts5_rows(
+        symbols_docs,
+        theme_docs,
+        strategy_docs,
+        hypothesis_docs,
+        command_docs,
+    )
+    _exec_sqlite(conn, f"DELETE FROM {FTS5_TABLE_NAME}")
+    _exec_sqlite_many(
+        conn,
+        f"INSERT INTO {FTS5_TABLE_NAME} (entity_type, entity_id, title, subtitle, keywords) "
+        "VALUES (?, ?, ?, ?, ?)",
+        rows,
+    )
+
+    with _FTS5_STATE_LOCK:
+        if len(_FTS5_SYNC_STATE) > 256:
+            _FTS5_SYNC_STATE.clear()
+        _FTS5_SYNC_STATE[cache_key] = (fingerprint, len(rows))
+
+    return {
+        "ready": True,
+        "rebuilt": True,
+        "fingerprint": fingerprint,
+        "indexed_rows": len(rows),
+    }
+
+
+def _query_fts5_matches(
+    conn: Any,
+    match_expr: str,
+    *,
+    limit: int = 200,
+) -> Dict[Tuple[str, str], float]:
+    rows = _exec_sqlite(
+        conn,
+        f"SELECT entity_type, entity_id, bm25({FTS5_TABLE_NAME}) AS score "
+        f"FROM {FTS5_TABLE_NAME} "
+        f"WHERE {FTS5_TABLE_NAME} MATCH ? "
+        "ORDER BY score ASC LIMIT ?",
+        (match_expr, int(limit)),
+    ).fetchall()
+    hits: Dict[Tuple[str, str], float] = {}
+    for etype, eid, score in rows:
+        key = (str(etype), str(eid))
+        val = float(score) if score is not None else 0.0
+        if key not in hits or val < hits[key]:
+            hits[key] = val
+    return hits
+
+
+def get_fts5_status(target_engine: Optional[Any] = None) -> Dict[str, Any]:
+    """Inspect SQLite FTS5 virtual table existence, row count, and sync fingerprint."""
+    eng = target_engine
+    if eng is None:
+        import database
+
+        eng = database.engine
+
+    dialect_name = str(getattr(eng.dialect, "name", "unknown") or "unknown").lower()
+    if dialect_name != "sqlite":
+        return {
+            "dialect": dialect_name,
+            "fts5_supported": False,
+            "table_name": FTS5_TABLE_NAME,
+            "table_exists": False,
+            "indexed_rows": 0,
+            "fingerprint": None,
+            "tokenizer": "unicode61",
+        }
+
+    with eng.connect() as conn:
+        supported = _sqlite_fts5_supported(conn)
+        exists = _sqlite_table_exists(conn, FTS5_TABLE_NAME) if supported else False
+        indexed_rows = 0
+        if exists:
+            row = _exec_sqlite(conn, f"SELECT COUNT(*) FROM {FTS5_TABLE_NAME}").fetchone()
+            indexed_rows = int(row[0]) if row and row[0] is not None else 0
+        cache_key = _fts5_conn_cache_key(conn)
+        with _FTS5_STATE_LOCK:
+            cached = _FTS5_SYNC_STATE.get(cache_key)
+        return {
+            "dialect": dialect_name,
+            "fts5_supported": supported,
+            "table_name": FTS5_TABLE_NAME,
+            "table_exists": exists,
+            "indexed_rows": indexed_rows,
+            "fingerprint": cached[0] if cached is not None else None,
+            "tokenizer": "unicode61",
+        }
+
 
 # ---------------------------------------------------------------------------
 # Pure Utility & Objective Indicator Helpers (quant_core.indicators ONLY)
@@ -902,6 +1179,12 @@ class V2WorkbenchService:
         self._job_manager = job_manager
         self._search_cache_lock = threading.RLock()
         self._search_quote_cache: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        self._fts5_ready_engine_id: Optional[int] = None
+        self._fts5_ready_fingerprint: Optional[str] = None
+
+    def get_fts5_status(self) -> Dict[str, Any]:
+        """Return SQLite FTS5 index status for this workbench service's bound engine."""
+        return get_fts5_status(self._get_engine())
 
     def _get_store(self) -> LocalMarketStore:
         return self._market_store if self._market_store is not None else local_market_store
@@ -941,10 +1224,15 @@ class V2WorkbenchService:
         eng = self._get_engine()
         LocalResearchJob.__table__.create(bind=eng, checkfirst=True)
 
-    def _discover_local_manifest_entries(self, interval: str = "1d") -> Dict[str, Dict[str, Any]]:
+    def _discover_local_manifest_entries(
+        self,
+        interval: str = "1d",
+        *,
+        tables: Optional[set[str]] = None,
+    ) -> Dict[str, Dict[str, Any]]:
         """Read latest local ParquetSnapshotManifest metadata keyed by canonical symbol."""
-        tables = self._existing_tables()
-        if "parquet_snapshot_manifests" not in tables:
+        existing = tables if tables is not None else self._existing_tables()
+        if "parquet_snapshot_manifests" not in existing:
             return {}
         db = self._open_session()
         try:
@@ -1724,16 +2012,16 @@ class V2WorkbenchService:
     # -----------------------------------------------------------------------
 
     def search_global(self, q: str = "", limit: int = 20) -> Dict[str, Any]:
-        """Fast offline local search (<=15ms) across symbols, 9 themes, 6 families, hypotheses & commands."""
+        """Fast offline local search (<=15ms) accelerated by SQLite FTS5 + CJK hybrid matching."""
         t0 = time.perf_counter()
         raw_q = str(q or "").strip()
         ql = raw_q.lower()
         eff_limit = max(1, min(int(limit), 50))
 
         tables = self._existing_tables()
-        local_manifests = self._discover_local_manifest_entries(interval="1d")
+        local_manifests = self._discover_local_manifest_entries(interval="1d", tables=tables)
 
-        # 1. Symbols (local stored symbols prioritized, plus curated universe)
+        # 1. Build symbol documents (local stored symbols prioritized, plus curated universe)
         candidate_symbols: List[str] = []
         seen_syms: set[str] = set()
         for sym in sorted(local_manifests.keys()):
@@ -1749,18 +2037,256 @@ class V2WorkbenchService:
                 seen_syms.add(sym)
                 candidate_symbols.append(sym)
 
-        matched_symbols: List[Dict[str, Any]] = []
+        symbols_docs: List[Dict[str, Any]] = []
         for sym in candidate_symbols:
             m_entry = local_manifests.get(sym)
             info = _infer_instrument_info(sym, market_hint=m_entry["market"] if m_entry else None)
-            haystack = (
-                f"{info['symbol']} {info['name']} {info['name_zh']} {info['pinyin']} "
-                f"{info['sector']} {info['sector_zh']} {' '.join(info['themes'])}"
-            ).lower()
-            if ql and ql not in haystack:
-                continue
-            rank = 0
+            title = f"{info['symbol']} {info['name']} {info['name_zh']}"
+            subtitle = f"{info['sector']} {info['sector_zh']} {info['market']}"
+            keywords = f"{info['pinyin']} {' '.join(info['themes'])}"
+            symbols_docs.append(
+                {
+                    "entity_id": info["symbol"],
+                    "title": title,
+                    "subtitle": subtitle,
+                    "keywords": keywords,
+                    "haystack": f"{title} {subtitle} {keywords}".lower(),
+                    "info": info,
+                    "manifest": m_entry,
+                }
+            )
+
+        # 2. Build all 9 canonical frontier theme documents (EVERY entry is_discovery_only=True)
+        theme_docs: List[Dict[str, Any]] = []
+        for theme in CANONICAL_FRONTIER_THEMES:
+            title = f"{theme['name_zh']} {theme['name_en']}"
+            subtitle = str(theme["description_zh"])
+            keywords = f"{theme['slug']} {' '.join(theme['keywords'])} {' '.join(theme['symbols'])}"
+            theme_docs.append(
+                {
+                    "entity_id": theme["slug"],
+                    "title": title,
+                    "subtitle": subtitle,
+                    "keywords": keywords,
+                    "haystack": f"{title} {subtitle} {keywords}".lower(),
+                    "payload": {
+                        "slug": theme["slug"],
+                        "theme_id": theme["theme_id"],
+                        "name_zh": theme["name_zh"],
+                        "name_en": theme["name_en"],
+                        "description_zh": theme["description_zh"],
+                        "symbols": list(theme["symbols"]),
+                        "is_discovery_only": True,
+                        "discovery_only_notice_zh": DISCOVERY_ONLY_NOTICE_ZH,
+                        "route": f"/market?view=themes&theme={theme['slug']}",
+                    },
+                }
+            )
+
+        # 3. Build 6 canonical strategy family documents
+        strategy_docs: List[Dict[str, Any]] = []
+        for fam in CANONICAL_STRATEGY_FAMILIES:
+            title = f"{fam['name_zh']} {fam['name_en']} {fam['code']}"
+            subtitle = f"{fam['representative_model']} {fam['description_zh']}"
+            keywords = f"{fam['family_id']} {' '.join(fam['keywords'])}"
+            strategy_docs.append(
+                {
+                    "entity_id": fam["family_id"],
+                    "title": title,
+                    "subtitle": subtitle,
+                    "keywords": keywords,
+                    "haystack": f"{title} {subtitle} {keywords}".lower(),
+                    "payload": {
+                        "family_id": fam["family_id"],
+                        "code": fam["code"],
+                        "name_zh": fam["name_zh"],
+                        "name_en": fam["name_en"],
+                        "representative_model": fam["representative_model"],
+                        "holding_horizon": fam["holding_horizon"],
+                        "description_zh": fam["description_zh"],
+                        "route": f"/strategy?family={fam['family_id']}",
+                    },
+                }
+            )
+
+        # 4. Build saved hypothesis documents (from investment_hypotheses and/or rd_hypotheses)
+        hypothesis_docs: List[Dict[str, Any]] = []
+        if "investment_hypotheses" in tables or "rd_hypotheses" in tables:
+            db = self._open_session()
+            try:
+                if "investment_hypotheses" in tables:
+                    col_rows = db.execute(text("PRAGMA table_info(investment_hypotheses)")).fetchall()
+                    col_names = {str(r[1]) for r in col_rows}
+                    id_col = "hypothesis_id" if "hypothesis_id" in col_names else "id"
+                    thesis_col = "thesis_markdown" if "thesis_markdown" in col_names else "thesis_text"
+                    rows = db.execute(
+                        text(
+                            f"SELECT {id_col}, symbol, book_type, {thesis_col}, status, created_at_utc "
+                            "FROM investment_hypotheses ORDER BY created_at_utc DESC LIMIT 100"
+                        )
+                    ).fetchall()
+                    for h_id, h_sym, h_book, h_thesis, h_status, h_created in rows:
+                        sym_u = str(h_sym or "").upper()
+                        title_str = str(h_thesis or "")[:120]
+                        subtitle_str = f"{sym_u} {h_status or 'ACTIVE'} {h_book or 'RESEARCH_ONLY'}"
+                        kw_str = f"{h_id} {h_sym} {h_thesis} {h_status}"
+                        hypothesis_docs.append(
+                            {
+                                "entity_id": f"inv:{h_id}",
+                                "title": title_str,
+                                "subtitle": subtitle_str,
+                                "keywords": kw_str,
+                                "haystack": kw_str.lower(),
+                                "payload": {
+                                    "hypothesis_id": str(h_id),
+                                    "symbol": sym_u,
+                                    "book_type": str(h_book or "RESEARCH_ONLY"),
+                                    "title": title_str,
+                                    "status": str(h_status or "ACTIVE"),
+                                    "created_at_utc": str(h_created or ""),
+                                    "source_table": "investment_hypotheses",
+                                    "route": f"/stock/{sym_u}?rightTab=plan&hypothesis_id={h_id}",
+                                },
+                            }
+                        )
+
+                if "rd_hypotheses" in tables:
+                    from models.strategy_registry import RDHypothesis
+
+                    rd_rows = (
+                        db.query(RDHypothesis)
+                        .order_by(RDHypothesis.id.desc())
+                        .limit(50)
+                        .all()
+                    )
+                    for rd in rd_rows:
+                        title_str = str(rd.title_zh or rd.hypothesis_uid)
+                        subtitle_str = f"{rd.family or ''} {rd.verdict or 'RESEARCH'}"
+                        kw_str = (
+                            f"{rd.hypothesis_uid} {rd.title_zh} {rd.family} "
+                            f"{rd.economic_rationale} {rd.verdict}"
+                        )
+                        hypothesis_docs.append(
+                            {
+                                "entity_id": f"rd:{rd.hypothesis_uid}",
+                                "title": title_str,
+                                "subtitle": subtitle_str,
+                                "keywords": kw_str,
+                                "haystack": kw_str.lower(),
+                                "payload": {
+                                    "hypothesis_id": str(rd.hypothesis_uid),
+                                    "symbol": None,
+                                    "book_type": "RESEARCH_ONLY",
+                                    "title": title_str,
+                                    "status": str(rd.verdict or "RESEARCH"),
+                                    "created_at_utc": (
+                                        rd.created_at.isoformat() + "Z" if rd.created_at else None
+                                    ),
+                                    "source_table": "rd_hypotheses",
+                                    "route": f"/strategy?hypothesis={rd.hypothesis_uid}",
+                                },
+                            }
+                        )
+            finally:
+                db.close()
+
+        # 5. Build desktop navigation command documents
+        command_docs: List[Dict[str, Any]] = []
+        for cmd in DESKTOP_NAVIGATION_COMMANDS:
+            title = str(cmd["title"])
+            subtitle = f"{cmd['shortcut']} {cmd['route']} {cmd['category']}"
+            keywords = f"{cmd['command_id']} {' '.join(cmd['keywords'])}"
+            command_docs.append(
+                {
+                    "entity_id": cmd["command_id"],
+                    "title": title,
+                    "subtitle": subtitle,
+                    "keywords": keywords,
+                    "haystack": f"{cmd['command_id']} {title} {cmd['shortcut']} {cmd['route']} {' '.join(cmd['keywords'])}".lower(),
+                    "payload": {
+                        "command_id": cmd["command_id"],
+                        "title": cmd["title"],
+                        "shortcut": cmd["shortcut"],
+                        "route": cmd["route"],
+                        "category": cmd["category"],
+                    },
+                }
+            )
+
+        # 6. SQLite FTS5 sync (fingerprint-cached) & prefix MATCH query
+        fts5_used = False
+        fts5_scores: Dict[Tuple[str, str], float] = {}
+        fts5_match_expr = _build_fts5_match_expr(raw_q) if raw_q else None
+        eng = self._get_engine()
+        if getattr(eng.dialect, "name", "") == "sqlite":
+            fingerprint = _compute_fts5_docs_fingerprint(
+                symbols_docs,
+                theme_docs,
+                strategy_docs,
+                hypothesis_docs,
+                command_docs,
+            )
+            eng_id = id(eng)
+            fts5_limit = max(250, eff_limit * 6)
+            fast_hit = (
+                self._fts5_ready_engine_id == eng_id
+                and self._fts5_ready_fingerprint == fingerprint
+                and FTS5_TABLE_NAME in tables
+            )
+            if fast_hit:
+                try:
+                    fts5_used = True
+                    if fts5_match_expr is not None:
+                        with eng.connect() as conn:
+                            fts5_scores = _query_fts5_matches(
+                                conn, fts5_match_expr, limit=fts5_limit
+                            )
+                except Exception:
+                    fast_hit = False
+                    fts5_used = False
+
+            if not fast_hit:
+                try:
+                    with eng.begin() as conn:
+                        sync_res = _ensure_and_sync_fts5_index(
+                            conn,
+                            symbols_docs,
+                            theme_docs,
+                            strategy_docs,
+                            hypothesis_docs,
+                            command_docs,
+                        )
+                        if sync_res["ready"]:
+                            self._fts5_ready_engine_id = eng_id
+                            self._fts5_ready_fingerprint = sync_res["fingerprint"]
+                            fts5_used = True
+                            if fts5_match_expr is not None:
+                                fts5_scores = _query_fts5_matches(
+                                    conn, fts5_match_expr, limit=fts5_limit
+                                )
+                except Exception as exc:
+                    logger.debug("SQLite FTS5 search fallback to substring scan: %s", exc)
+                    fts5_used = False
+
+        # Combine FTS5 MATCH with CJK substring matching (and fallback when query has no tokens/hits)
+        has_cjk = _contains_cjk(raw_q)
+        use_substring = (
+            (not fts5_used)
+            or has_cjk
+            or (fts5_match_expr is None)
+            or (bool(ql) and len(fts5_scores) == 0)
+        )
+
+        # Resolve matched symbols
+        matched_symbols: List[Dict[str, Any]] = []
+        for doc in symbols_docs:
+            info = doc["info"]
+            m_entry = doc["manifest"]
+            fts_score = fts5_scores.get(("symbol", doc["entity_id"]))
             if ql:
+                is_hit = (fts_score is not None) or (use_substring and ql in doc["haystack"])
+                if not is_hit:
+                    continue
                 if info["symbol"].lower() == ql:
                     rank = 0
                 elif info["symbol"].lower().startswith(ql):
@@ -1771,9 +2297,16 @@ class V2WorkbenchService:
                     rank = 3
             else:
                 rank = 0 if m_entry is not None else 1
-            matched_symbols.append({"_rank": rank, "info": info, "manifest": m_entry})
+            matched_symbols.append(
+                {
+                    "_rank": rank,
+                    "_bm25": fts_score if fts_score is not None else 0.0,
+                    "info": info,
+                    "manifest": m_entry,
+                }
+            )
 
-        matched_symbols.sort(key=lambda x: (x["_rank"], x["info"]["symbol"]))
+        matched_symbols.sort(key=lambda x: (x["_rank"], x["_bm25"], x["info"]["symbol"]))
         symbol_hits: List[Dict[str, Any]] = []
         for entry in matched_symbols[:eff_limit]:
             info = entry["info"]
@@ -1799,134 +2332,29 @@ class V2WorkbenchService:
                 }
             )
 
-        # 2. All 9 canonical frontier themes (EVERY entry explicitly is_discovery_only=True)
-        theme_hits: List[Dict[str, Any]] = []
-        for theme in CANONICAL_FRONTIER_THEMES:
-            haystack = (
-                f"{theme['slug']} {theme['name_zh']} {theme['name_en']} {theme['description_zh']} "
-                f"{' '.join(theme['keywords'])} {' '.join(theme['symbols'])}"
-            ).lower()
-            if ql and ql not in haystack:
-                continue
-            theme_hits.append(
-                {
-                    "slug": theme["slug"],
-                    "theme_id": theme["theme_id"],
-                    "name_zh": theme["name_zh"],
-                    "name_en": theme["name_en"],
-                    "description_zh": theme["description_zh"],
-                    "symbols": list(theme["symbols"]),
-                    "is_discovery_only": True,
-                    "discovery_only_notice_zh": DISCOVERY_ONLY_NOTICE_ZH,
-                    "route": f"/market?view=themes&theme={theme['slug']}",
-                }
-            )
+        def _collect_group(
+            entity_type: str,
+            docs: Sequence[Dict[str, Any]],
+            *,
+            cap: Optional[int] = None,
+        ) -> List[Dict[str, Any]]:
+            scored: List[Tuple[float, int, Dict[str, Any]]] = []
+            for idx, doc in enumerate(docs):
+                fts_score = fts5_scores.get((entity_type, doc["entity_id"]))
+                if ql:
+                    is_hit = (fts_score is not None) or (use_substring and ql in doc["haystack"])
+                    if not is_hit:
+                        continue
+                scored.append((fts_score if fts_score is not None else 0.0, idx, doc["payload"]))
+            if ql:
+                scored.sort(key=lambda row: (row[0], row[1]))
+            out = [row[2] for row in scored]
+            return out[:cap] if cap is not None else out
 
-        # 3. 6 canonical strategy families (+ persisted versions if matched)
-        strategy_hits: List[Dict[str, Any]] = []
-        for fam in CANONICAL_STRATEGY_FAMILIES:
-            haystack = (
-                f"{fam['family_id']} {fam['code']} {fam['name_zh']} {fam['name_en']} "
-                f"{fam['representative_model']} {fam['description_zh']} {' '.join(fam['keywords'])}"
-            ).lower()
-            if ql and ql not in haystack:
-                continue
-            strategy_hits.append(
-                {
-                    "family_id": fam["family_id"],
-                    "code": fam["code"],
-                    "name_zh": fam["name_zh"],
-                    "name_en": fam["name_en"],
-                    "representative_model": fam["representative_model"],
-                    "holding_horizon": fam["holding_horizon"],
-                    "description_zh": fam["description_zh"],
-                    "route": f"/strategy?family={fam['family_id']}",
-                }
-            )
-
-        # 4. Saved hypotheses (from investment_hypotheses and/or rd_hypotheses if present)
-        hypothesis_hits: List[Dict[str, Any]] = []
-        if "investment_hypotheses" in tables or "rd_hypotheses" in tables:
-            db = self._open_session()
-            try:
-                if "investment_hypotheses" in tables:
-                    col_rows = db.execute(text("PRAGMA table_info(investment_hypotheses)")).fetchall()
-                    col_names = {str(r[1]) for r in col_rows}
-                    id_col = "hypothesis_id" if "hypothesis_id" in col_names else "id"
-                    thesis_col = "thesis_markdown" if "thesis_markdown" in col_names else "thesis_text"
-                    rows = db.execute(
-                        text(
-                            f"SELECT {id_col}, symbol, book_type, {thesis_col}, status, created_at_utc "
-                            "FROM investment_hypotheses ORDER BY created_at_utc DESC LIMIT 100"
-                        )
-                    ).fetchall()
-                    for h_id, h_sym, h_book, h_thesis, h_status, h_created in rows:
-                        hay = f"{h_id} {h_sym} {h_thesis} {h_status}".lower()
-                        if ql and ql not in hay:
-                            continue
-                        sym_u = str(h_sym or "").upper()
-                        hypothesis_hits.append(
-                            {
-                                "hypothesis_id": str(h_id),
-                                "symbol": sym_u,
-                                "book_type": str(h_book or "RESEARCH_ONLY"),
-                                "title": str(h_thesis or "")[:120],
-                                "status": str(h_status or "ACTIVE"),
-                                "created_at_utc": str(h_created or ""),
-                                "source_table": "investment_hypotheses",
-                                "route": f"/stock/{sym_u}?rightTab=plan&hypothesis_id={h_id}",
-                            }
-                        )
-                        if len(hypothesis_hits) >= eff_limit:
-                            break
-
-                if "rd_hypotheses" in tables and len(hypothesis_hits) < eff_limit:
-                    from models.strategy_registry import RDHypothesis
-
-                    rd_rows = (
-                        db.query(RDHypothesis)
-                        .order_by(RDHypothesis.id.desc())
-                        .limit(50)
-                        .all()
-                    )
-                    for rd in rd_rows:
-                        hay = f"{rd.hypothesis_uid} {rd.title_zh} {rd.family} {rd.economic_rationale} {rd.verdict}".lower()
-                        if ql and ql not in hay:
-                            continue
-                        hypothesis_hits.append(
-                            {
-                                "hypothesis_id": str(rd.hypothesis_uid),
-                                "symbol": None,
-                                "book_type": "RESEARCH_ONLY",
-                                "title": str(rd.title_zh or rd.hypothesis_uid),
-                                "status": str(rd.verdict or "RESEARCH"),
-                                "created_at_utc": (
-                                    rd.created_at.isoformat() + "Z" if rd.created_at else None
-                                ),
-                                "source_table": "rd_hypotheses",
-                                "route": f"/strategy?hypothesis={rd.hypothesis_uid}",
-                            }
-                        )
-                        if len(hypothesis_hits) >= eff_limit:
-                            break
-            finally:
-                db.close()
-
-        # 5. Desktop navigation commands
-        command_hits: List[Dict[str, Any]] = []
-        for cmd in DESKTOP_NAVIGATION_COMMANDS:
-            hay = f"{cmd['command_id']} {cmd['title']} {cmd['shortcut']} {cmd['route']} {' '.join(cmd['keywords'])}".lower()
-            if ql and ql not in hay:
-                continue
-            command_hits.append(
-                {
-                    "command_id": cmd["command_id"],
-                    "title": cmd["title"],
-                    "shortcut": cmd["shortcut"],
-                    "route": cmd["route"],
-                    "category": cmd["category"],
-                }
-            )
+        theme_hits = _collect_group("theme", theme_docs)
+        strategy_hits = _collect_group("strategy", strategy_docs)
+        hypothesis_hits = _collect_group("hypothesis", hypothesis_docs, cap=eff_limit)
+        command_hits = _collect_group("command", command_docs)
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         total_hits = (
