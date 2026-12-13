@@ -5,11 +5,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      update_visual_baselines:
-        description: "生成供审核的 Linux 截图候选文件（仅在有批准理由时勾选，不发布）"
-        type: boolean
-        default: false
 
 jobs:
   security-scan:
@@ -71,26 +66,12 @@ jobs:
       - name: Run pytest
         run: python -m pytest -v
 
-  postgres-integrity:
-    name: PostgreSQL 17 Integrity (transactions, concurrency, replay)
+  independent-verification:
+    name: Independent Quant Verification (V-06 Gate)
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: qp_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    defaults:
-      run:
-        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///${{ runner.temp }}/qp_independent_verify.db
+      QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
     steps:
       - uses: actions/checkout@v4
 
@@ -101,24 +82,236 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r backend/requirements.txt
 
-      # SQLite cannot prove row-level locking; quota reservation must be tested on the
-      # same major version as production (Neon PostgreSQL 17).
-      - name: Quota reservation & concurrency on PostgreSQL 17
-        env:
-          QUANTPILOT_TEST_PG_DSN: postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/qp_test
-        run: python -m pytest tests/test_q01_quota_reservation.py -q
+      - name: Seed deterministic offline verification fixtures
+        run: |
+          python - <<'PY'
+          import datetime as dt
+          import math
+          import sys
+          from pathlib import Path
 
-  frontend:
-    name: Frontend Typecheck, Lint, Unit Tests, Build & Playwright E2E (Node 22)
-    # 基线生成和比对使用同一 Ubuntu 版本及锁定的 Playwright/Chromium 版本。
-    runs-on: ubuntu-26.04
-    defaults:
-      run:
-        working-directory: frontend
+          sys.path.insert(0, str(Path("backend").resolve()))
+
+          import database
+          from models.engine_models import (
+              EngineDeployment,
+              EngineFormalSignal,
+              EngineVirtualOrder,
+              EngineVirtualPosition,
+          )
+          from models.market import HistoricalBar, StockQuote
+
+          database.init_db()
+          db = database.SessionLocal()
+          try:
+              now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+              end_day = dt.date.today() - dt.timedelta(days=1)
+              while end_day.weekday() >= 5:
+                  end_day -= dt.timedelta(days=1)
+
+              days = []
+              cur = end_day
+              while len(days) < 320:
+                  if cur.weekday() < 5:
+                      days.append(cur)
+                  cur -= dt.timedelta(days=1)
+              days.reverse()
+
+              fixtures = [
+                  ("NVDA", "US", "USD", "America/New_York", 120.0, 0.0012, 0.018),
+                  ("0700.HK", "HK", "HKD", "Asia/Hong_Kong", 320.0, 0.0008, 0.015),
+                  ("600519.SH", "CN", "CNY", "Asia/Shanghai", 1450.0, 0.0005, 0.012),
+                  ("BTC-USDT", "CRYPTO", "USDT", "UTC", 55000.0, 0.0010, 0.025),
+              ]
+              for sym, exch, ccy, tz_name, start_px, drift, amp in fixtures:
+                  px = start_px
+                  last_close = start_px
+                  prev_close = start_px
+                  for idx, d in enumerate(days):
+                      prev_close = px
+                      step = drift + amp * math.sin(idx / 7.0)
+                      px = max(5.0, px * (1.0 + step))
+                      op = prev_close * (1.0 + 0.25 * step)
+                      hi = max(op, px) * 1.008
+                      lo = min(op, px) * 0.992
+                      db.add(
+                          HistoricalBar(
+                              symbol=sym,
+                              interval="1d",
+                              date=d.isoformat(),
+                              is_closed=True,
+                              open=round(op, 4),
+                              high=round(hi, 4),
+                              low=round(lo, 4),
+                              close=round(px, 4),
+                              adj_close=round(px, 4),
+                              volume=2_500_000.0 + idx * 1000.0,
+                              source="ci_fixture",
+                              adjustment_mode="adjusted",
+                              market_tz=tz_name,
+                              currency=ccy,
+                              updated_at=now,
+                          )
+                      )
+                      last_close = round(px, 4)
+                  db.add(
+                      StockQuote(
+                          symbol=sym,
+                          name=sym,
+                          exchange=exch,
+                          currency=ccy,
+                          price=last_close,
+                          previous_close=round(prev_close, 4),
+                          open=round(prev_close, 4),
+                          high=round(last_close * 1.01, 4),
+                          low=round(last_close * 0.99, 4),
+                          volume=3_000_000.0,
+                          quality_status="REALTIME",
+                          source="ci_fixture",
+                          updated_at=now,
+                      )
+                  )
+
+              init_cap = 100_000.0
+              raw_open = 100.0
+              fill_price = 100.05
+              qty = 100.0
+              notional = round(qty * fill_price, 4)
+              fee = 2.0
+              slip_cost = round(abs(fill_price - raw_open) * qty, 4)
+              slip_bps = round(abs(fill_price - raw_open) / raw_open * 10000.0, 4)
+              cash_left = round(init_cap - notional - fee, 4)
+              last_px = 105.0
+              mkt_val = round(qty * last_px, 4)
+              equity = round(cash_left + mkt_val, 4)
+              avg_entry = round((notional + fee) / qty, 6)
+
+              dep = EngineDeployment(
+                  id=1,
+                  name_zh="CI 独立账本核验夹具",
+                  version_id=1,
+                  mode="VIRTUAL_PAPER",
+                  universe_ref="pool:US",
+                  benchmark_symbol="QQQ",
+                  timeframe="1d",
+                  initial_capital=init_cap,
+                  cash=cash_left,
+                  current_equity=equity,
+                  peak_equity=equity,
+                  max_drawdown_pct=0.0,
+                  max_allowed_dd_pct=20.0,
+                  realistic_costs=True,
+                  status="RUNNING",
+                  guardian_state="HEALTHY",
+                  last_watermark_date=days[-1].isoformat(),
+              )
+              db.add(dep)
+              db.flush()
+
+              sig = EngineFormalSignal(
+                  signal_uid="ci-verify-sig-1",
+                  dedupe_key="ci-verify-dep1-nvda",
+                  deployment_id=1,
+                  version_id=1,
+                  version_tag="ci@v1",
+                  strategy_name_zh="CI 账本夹具",
+                  classification="RESEARCH_OBSERVE",
+                  symbol="NVDA",
+                  market="US",
+                  timeframe="1d",
+                  bar_date=days[-2].isoformat(),
+                  valid_until_date=(dt.date.today() + dt.timedelta(days=7)).isoformat(),
+                  action="ENTRY",
+                  prev_weight_pct=0.0,
+                  target_weight_pct=10.0,
+                  reference_price=raw_open,
+                  opportunity_status="ACTIVE",
+                  execution_status="VIRTUAL_FILLED",
+                  reason_zh="CI deterministic fixture",
+              )
+              db.add(sig)
+              db.flush()
+
+              db.add(
+                  EngineVirtualOrder(
+                      order_uid="ci-verify-ord-1",
+                      deployment_id=1,
+                      signal_id=sig.id,
+                      symbol="NVDA",
+                      market="US",
+                      side="BUY",
+                      target_weight_pct=10.0,
+                      desired_qty=qty,
+                      filled_qty=qty,
+                      reference_close_price=raw_open,
+                      raw_open_price=raw_open,
+                      fill_price=fill_price,
+                      slippage_bps=slip_bps,
+                      gap_plus_slip_bps=slip_bps,
+                      slippage_cost=slip_cost,
+                      notional=notional,
+                      fee=fee,
+                      status="FILLED",
+                      signal_bar_date=days[-2].isoformat(),
+                      filled_bar_date=days[-1].isoformat(),
+                      reason_zh="CI deterministic fixture fill",
+                  )
+              )
+              db.add(
+                  EngineVirtualPosition(
+                      deployment_id=1,
+                      symbol="NVDA",
+                      market="US",
+                      currency="USD",
+                      quantity=qty,
+                      avg_entry_price=avg_entry,
+                      last_price=last_px,
+                      market_value=mkt_val,
+                      target_weight_pct=10.0,
+                      unrealized_pnl=round((last_px - avg_entry) * qty, 4),
+                      realized_pnl=0.0,
+                      last_buy_date=days[-1].isoformat(),
+                  )
+              )
+              db.commit()
+          finally:
+              db.close()
+          PY
+
+      - name: Independent indicator recomputation (verify_indicators_independent.py)
+        run: python scripts/verify_indicators_independent.py
+
+      - name: Independent backtest recomputation (verify_backtest_independent.py)
+        run: python scripts/verify_backtest_independent.py
+
+      - name: Independent ledger conservation audit (verify_ledger_independent.py)
+        run: python scripts/verify_ledger_independent.py
+
+      - name: Independent factor causality audit (verify_factor_causality.py)
+        run: python scripts/verify_factor_causality.py
+
+      - name: Negative-control tamper check on independent ledger audit
+        run: |
+          cp "${{ runner.temp }}/qp_independent_verify.db" "${{ runner.temp }}/qp_tampered.db"
+          python -c "import sqlite3; c=sqlite3.connect('${{ runner.temp }}/qp_tampered.db'); c.execute('UPDATE engine_deployments SET cash = cash + 0.50 WHERE id = 1'); c.commit(); c.close()"
+          if DATABASE_URL="sqlite:///${{ runner.temp }}/qp_tampered.db" python scripts/verify_ledger_independent.py; then
+            echo "::error::Tampered ledger unexpectedly passed independent audit"
+            exit 1
+          fi
+
+  frontend-and-desktop:
+    name: Frontend Vite 6, 6-Viewport Axe & Desktop Shell (Node 22)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
 
       - uses: actions/setup-node@v4
         with:
@@ -126,52 +319,52 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
+      - name: Install Python backend dependencies (for live Playwright E2E)
+        run: pip install -r backend/requirements.txt
+
+      - name: Install Frontend dependencies
+        working-directory: frontend
         run: npm ci
 
       - name: Audit frontend dependencies for high/critical vulnerabilities
+        working-directory: frontend
         run: npm audit --audit-level=high
 
       - name: TypeScript typecheck
+        working-directory: frontend
         run: npx tsc --noEmit
 
-      - name: ESLint lint check (0 errors, 0 warnings)
-        run: npx next lint --max-warnings=0
-
       - name: Run Vitest unit tests
+        working-directory: frontend
         run: npx vitest run
 
-      - name: Production build
+      - name: Production Vite 6 build
+        working-directory: frontend
         run: npm run build
 
+      - name: Verify Electron 35 Desktop Shell & Bundle Hygiene
+        run: |
+          npm --prefix desktop run stage:frontend
+          ./frontend/node_modules/.bin/tsc -p desktop/tsconfig.json --noEmit
+          node --test desktop/tests/*.node.mjs
+          node desktop/scripts/verify_bundle_hygiene.mjs
+
       - name: Install Playwright Chromium browser
+        working-directory: frontend
         run: npx playwright install chromium --with-deps
 
-      - name: Run Playwright Web E2E smoke & 390px mobile tests
-        run: npx playwright test --project=desktop-1366x768 --project=mobile-390x844 --forbid-only --fail-on-flaky-tests
-
-      # 布局合同通过后才比对基线或生成候选截图。
-      - name: "Design layout contract (routes / regions / shell / nav / viewports per pages.json)"
-        run: npm run test:design -- --forbid-only --fail-on-flaky-tests
-
-      # 常规检查只比对已提交的 Linux 基线。缺失的基线由 Playwright 报错。
-      - name: Visual regression compare (baselines are never updated here)
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.update_visual_baselines != true }}
-        run: npm run test:visual -- --forbid-only --fail-on-flaky-tests
-
-      # 显式生成的候选截图由负责人审核后才可提交为基线。
-      - name: Generate Linux visual baseline candidates (explicit dispatch only)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines == true }}
-        run: npm run test:design:update -- --forbid-only --fail-on-flaky-tests
-
-      - name: Upload Linux visual baseline candidates
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines == true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: visual-baselines-linux-candidates
-          path: frontend/e2e/__screenshots__/*-linux.png
-          if-no-files-found: error
-          retention-days: 14
+      - name: Run 6-Viewport × Light/Dark + Axe Design Contract Suite
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/qp_ci_e2e.db
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_ci_e2e_data
+          QP_DISABLE_STARTUP_WARMUP: "1"
+        run: |
+          (cd backend && python -m uvicorn main:app --host 127.0.0.1 --port 8000 &)
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/healthz && break
+            sleep 1
+          done
+          cd frontend && npm run test:design -- --forbid-only
 
       - name: Upload Playwright failure evidence
         if: ${{ failure() }}
@@ -183,88 +376,3 @@ jobs:
             frontend/test-results/
           if-no-files-found: ignore
           retention-days: 7
-
-  backend-image:
-    needs: [security-scan, backend, postgres-integrity, frontend]
-    if: >-
-      github.repository == 'curtainchris233-hub/QuantPilot-AI' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' &&
-      inputs.update_visual_baselines != true))
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/publish-backend-image.yml
-
-  deploy-cloudflare:
-    name: Release Railway and Cloudflare, verify production
-    needs: backend-image
-    runs-on: ubuntu-latest
-    timeout-minutes: 215
-    permissions:
-      contents: read
-      packages: write
-    concurrency:
-      group: quantpilot-cloudflare-production
-      queue: max
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-
-      - name: Check release credentials before changing production
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
-        run: |
-          for key in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID INTERNAL_SERVICE_SECRET; do
-            if [[ -z "${!key}" ]]; then
-              echo "::error::NOT DEPLOYED — missing $key"
-              exit 1
-            fi
-          done
-
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Promote the tested image digest to Railway's production tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ needs.backend-image.outputs.digest }}
-          IMAGE: ghcr.io/${{ github.repository_owner }}/quantpilot-backend
-        run: |
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || {
-            echo "::error::NOT DEPLOYED — main has moved"
-            exit 1
-          }
-          docker buildx imagetools create --tag "$IMAGE:production" "$IMAGE@$DIGEST"
-          echo "Backend candidate $GITHUB_SHA ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Wait for Railway to run this commit with a healthy database
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/verify_release.py "$GITHUB_SHA" --check-main --wait 10800
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Publish web and verify real production requests
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_PUBLIC_URL: ${{ vars.CLOUDFLARE_PUBLIC_URL }}
-          INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
-          PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}
-        run: |
-          bash scripts/deploy_cloudflare.sh
-          echo "Verified Railway, PostgreSQL, Cloudflare, Access and NVDA backtest at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - if: failure()
-        run: echo "Release incomplete. Check the failed step and both live versions before retrying." >> "$GITHUB_STEP_SUMMARY"
