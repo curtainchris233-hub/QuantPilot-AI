@@ -255,6 +255,10 @@ export interface OnBeforeSendHeadersListenerDetails {
   url: string;
   method: string;
   requestHeaders: Record<string, string>;
+  frame?: WebFrameMain | { url?: string } | null;
+  referrer?: string;
+  webContents?: WebContents;
+  resourceType?: string;
 }
 
 export interface BeforeSendResponse {
@@ -267,6 +271,10 @@ export interface OnHeadersReceivedListenerDetails {
   method: string;
   statusCode: number;
   responseHeaders?: Record<string, string[]>;
+  resourceType?: string;
+  frame?: WebFrameMain | { url?: string } | null;
+  referrer?: string;
+  webContents?: WebContents;
 }
 
 export interface HeadersReceivedResponse {

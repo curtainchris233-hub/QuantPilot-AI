@@ -784,8 +784,10 @@ def test_t4_w14_upgrade_migration_backup_restore_drill_and_honest_a01_a48_pilot_
         "scripts/generate_sbom.py", ["--out", str(tmp_path / "w14_sbom.json")]
     ).returncode == 0
 
-    bench_doc = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
-    acc_doc = v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    bench_archived = v45_helpers.REPO_ROOT / "docs" / "archive" / "V45_BASELINE_AND_BENCHMARKS.md"
+    acc_archived = v45_helpers.REPO_ROOT / "docs" / "archive" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    bench_doc = bench_archived if bench_archived.is_file() else (v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md")
+    acc_doc = acc_archived if acc_archived.is_file() else (v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md")
     assert bench_doc.is_file() and acc_doc.is_file()
     acc_txt = acc_doc.read_text(encoding="utf-8")
     for idx in range(1, 49):

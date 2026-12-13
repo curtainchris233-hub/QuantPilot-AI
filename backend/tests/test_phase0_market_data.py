@@ -541,36 +541,43 @@ def test_gateway_provenance_exposes_freshness_and_downgrades_stale_quality():
 
 
 # ---------------------------------------------------------------------------
-# P1-4  scheduler lease + cron/MODE consistency
+# P1-4  scheduler lease + worker mode consistency (2.0 retired cloud cron)
 # ---------------------------------------------------------------------------
 
 
-def _schedule_crons(workflow_path: Path):
-    text = workflow_path.read_text(encoding="utf-8")
-    crons = []
-    in_schedule = False
-    for line in text.splitlines():
-        if line.strip() == "schedule:":
-            in_schedule = True
-            continue
-        if in_schedule:
-            stripped = line.strip()
-            if stripped.startswith("- cron:"):
-                crons.append(stripped.split("cron:", 1)[1].strip().strip(chr(34)))
-            elif stripped and not stripped.startswith("#") and not stripped.startswith("- cron"):
-                if not line.startswith("    "):
-                    in_schedule = False
-    return text, crons
-
-
 def test_quant_worker_cron_expressions_have_a_matching_mode_branch():
-    text, crons = _schedule_crons(REPO_ROOT / ".github" / "workflows" / "quant_worker.yml")
-    assert "15 21 * * 5" in crons, crons
-    assert "0 1 * * 6" in crons, crons
-    for cron in crons:
-        assert f'= "{cron}"' in text, f"cron {cron!r} has no MODE mapping branch"
-    train_branch = text.split('= "15 21 * * 5"', 1)[1][:120]
-    assert 'MODE="train-ml"' in train_branch, "the Friday cron must map to train-ml"
+    # QuantPilot AI 2.0 physically retired `.github/workflows/quant_worker.yml` and
+    # `.github/workflows/cron-daily-pipeline.yml`, while preserving all CLI worker modes in
+    # `backend/worker.py` and isolated compute worker modes in `desktop/scripts/sidecar_entrypoint.py`.
+    wf_dir = REPO_ROOT / ".github" / "workflows"
+    assert not (wf_dir / "quant_worker.yml").exists(), "Retired 1.x quant_worker.yml must remain absent in 2.0"
+    assert not (wf_dir / "cron-daily-pipeline.yml").exists(), (
+        "Retired 1.x cron-daily-pipeline.yml must remain absent in 2.0"
+    )
+
+    worker_src = (REPO_ROOT / "backend" / "worker.py").read_text(encoding="utf-8")
+    expected_modes = (
+        "sync",
+        "autopilot",
+        "brief",
+        "daily-report",
+        "weekly-digest",
+        "train-ml",
+        "rd-discover",
+        "universe-scan",
+        "publish-r2-snapshot",
+        "monitor",
+    )
+    for mode in expected_modes:
+        assert f'"{mode}"' in worker_src, f"worker.py missing --mode choice {mode!r}"
+        assert f'args.mode == "{mode}"' in worker_src, f"worker.py missing dispatch branch for --mode {mode!r}"
+    assert '"daemon"' in worker_src and "run_daemon(" in worker_src
+    train_branch = worker_src.split('if args.mode == "train-ml":', 1)[1][:120]
+    assert "run_train_ml(" in train_branch
+
+    sidecar_src = (REPO_ROOT / "desktop" / "scripts" / "sidecar_entrypoint.py").read_text(encoding="utf-8")
+    for job_mode in ("ping_sleep", "backtest", "factor_scan"):
+        assert f'job_type == "{job_mode}"' in sidecar_src, f"sidecar_entrypoint.py missing --job-worker mode {job_mode!r}"
 
 
 def test_market_sync_job_skips_when_lease_is_held(monkeypatch):

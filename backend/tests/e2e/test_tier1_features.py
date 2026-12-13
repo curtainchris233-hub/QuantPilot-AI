@@ -180,21 +180,37 @@ def test_t1_f4_02_us_fallback_cascade_to_tencent(client, provider_harness):
 
 
 def test_t1_f4_03_us_fallback_to_stooq_csv(client, provider_harness):
-    from data_gateway.gateway import gateway
+    from data_gateway.gateway import RETIRED_AUTO_PROVIDERS, gateway
+    from data_gateway.providers import fetch_stooq_bars
+    from data_gateway.quality import QualityStatus
+    from data_gateway.symbols import resolve_symbol_identity
 
+    # QuantPilot 2.0 ADR-05: Stooq automated CSV fetching is permanently retired from
+    # active gateway fallback chains (live stooq.com JS anti-bot challenge). When all
+    # active US live providers fail, the gateway must skip retired stooq and fail honestly.
+    assert "stooq" in RETIRED_AUTO_PROVIDERS
     provider_harness.fail_provider("yahoo_v8", error=503, symbol="NVDA")
     provider_harness.fail_provider("yfinance", error=RuntimeError("yf unavailable"), symbol="NVDA")
     provider_harness.fail_provider("tencent", error=502, symbol="NVDA")
 
     bars, prov = gateway.get_bars_with_provenance("NVDA", period="6mo", force_refresh=True)
-    assert len(bars) >= 60
-    assert prov["source"] == "stooq"
-    assert all(math.isfinite(b["close"]) and b["close"] > 0 for b in bars)
-    assert all(b["low"] <= min(b["open"], b["close"]) <= max(b["open"], b["close"]) <= b["high"] for b in bars)
+    assert bars == []
+    assert "stooq" not in prov["fallback_chain_tried"]
+    assert prov["quality_status"] == QualityStatus.UNAVAILABLE
 
     res = client.get("/api/market/bars/NVDA?period=6mo")
-    assert res.status_code == 200
-    assert len(res.json()) >= 60
+    assert res.status_code == 404
+    assert res.json()["detail"]["code"] == "BARS_UNAVAILABLE"
+
+    # Direct Stooq CSV parser remains intact for explicit offline/manual CSV validation.
+    stooq_res = fetch_stooq_bars(resolve_symbol_identity("NVDA"))
+    assert stooq_res.source == "stooq"
+    assert len(stooq_res.bars) >= 60
+    assert all(math.isfinite(b["close"]) and b["close"] > 0 for b in stooq_res.bars)
+    assert all(
+        b["low"] <= min(b["open"], b["close"]) <= max(b["open"], b["close"]) <= b["high"]
+        for b in stooq_res.bars
+    )
 
 
 def test_t1_f4_04_a_share_prefers_tencent_first(client, provider_harness):
@@ -1486,83 +1502,85 @@ def test_t1_f17_03_scoring_preserves_flat_score_result_shape(client):
 
 
 def test_t1_f17_04_frontend_api_ts_preserves_19_exports_plus_fetch_research(e2e_helpers):
-    api_ts = (e2e_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
-    existing_19 = [
-        "fetchMarketOverview", "fetchQuote", "fetchBatchQuotes", "fetchBars",
-        "fetchDataStatus", "fetchScore", "fetchActiveSignals", "fetchDailyBrief",
-        "generateTradePlan", "confirmOrder", "fetchPortfolio", "fetchStrategies",
-        "runBacktest", "fetchScreenerUniverse", "fetchScreener", "fetchHealth",
-        "fetchAdaptersStatus", "fetchConfig", "updateConfig",
+    # QuantPilot 2.0 (ADR-01): Vite 6 / React 19 SPA replaced retired 1.x api.ts with typed apiV2.ts.
+    api_v2_path = e2e_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "apiV2.ts"
+    assert api_v2_path.is_file(), f"Missing QuantPilot 2.0 frontend API client: {api_v2_path}"
+    api_ts = api_v2_path.read_text(encoding="utf-8")
+
+    required_v2_exports = [
+        "fetchTodayBrief",
+        "searchLocal",
+        "fetchMarketDiscovery",
+        "fetchDataManagerOverview",
+        "enqueueBackfill",
+        "fetchJobs",
+        "cancelJob",
+        "fetchStrategyRegistry",
+        "compareStrategies",
+        "validateStrategySpec",
+        "runStrategyBacktest",
+        "fetchStrategyMortality",
+        "fetchSecurityResearch",
+        "fetchHypotheses",
+        "createHypothesis",
+        "saveHypothesisPostmortem",
+        "fetchAiPrivacyStatus",
+        "fetchPortfolioBooks",
+        "fetchPortfolioBookDetail",
+        "importManualCsv",
+        "allocatePortfolio",
+        "fetchPortfolioJournal",
+        "updateJournalNote",
+        "fetchPortfolioBackups",
+        "createPortfolioBackup",
+        "runRestoreDryRun",
+        "evaluateFactorLab",
+        "retireStrategyMortality",
+        "draftStrategyFromNl",
+        "runStrategyPlateau",
+        "fetchA09Opportunities",
+        "fetchVpsStatus",
+        "admitVpsWorkload",
     ]
-    for fn in existing_19:
+    for fn in required_v2_exports:
         assert re.search(rf"\bexport\s+(?:(?:async\s+)?function|const)\s+{fn}\b", api_ts), (
-            f"Missing export {fn} in api.ts"
+            f"Missing export {fn} in apiV2.ts"
         )
-    assert re.search(r"\bexport\s+(?:(?:async\s+)?function|const)\s+fetchResearch\b", api_ts), (
-        "Missing fetchResearch in api.ts"
-    )
-    assert "/api/research/" in api_ts
+    for route_prefix in ("/api/v2/today/brief", "/api/v2/research/", "/api/v2/strategies/", "/api/v2/portfolio/"):
+        assert route_prefix in api_ts, f"Missing route prefix {route_prefix} in apiV2.ts"
 
 
 def test_t1_f17_05_frontend_honesty_labels_eod_and_measured_v2(e2e_helpers):
     def _strip_ts_comments(src: str) -> str:
         return re.sub(r"/\*[\s\S]*?\*/|(?<!:)//[^\n]*", "", src)
 
-    ui_code = _strip_ts_comments(
-        (e2e_helpers.REPO_ROOT / "frontend" / "src" / "components" / "ui.tsx").read_text(encoding="utf-8")
-    )
-    page_code = _strip_ts_comments(
-        (e2e_helpers.REPO_ROOT / "frontend" / "src" / "app" / "page.tsx").read_text(encoding="utf-8")
-    )
-    stock_code = _strip_ts_comments(
-        (e2e_helpers.REPO_ROOT / "frontend" / "src" / "app" / "stock" / "[symbol]" / "page.tsx").read_text(encoding="utf-8")
-    )
-    # V2.0 HOME-01: 整页状态改为「每市场独立判定」，EOD 的显式文案与映射移到
-    # homeTruthfulness.ts（有独立单测），页面必须真的调用它，否则仍算缺 EOD 诚实标注。
-    home_truthfulness_code = _strip_ts_comments(
-        (e2e_helpers.REPO_ROOT / "frontend" / "src" / "features" / "home" / "homeTruthfulness.ts").read_text(
-            encoding="utf-8"
-        )
-    )
+    # QuantPilot 2.0 (ADR-01 / ADR-09): Vite 6 pages & components own explicit data-honesty labels.
+    pages_dir = e2e_helpers.REPO_ROOT / "frontend" / "src" / "pages"
+    components_dir = e2e_helpers.REPO_ROOT / "frontend" / "src" / "components"
+
+    research_code = _strip_ts_comments((pages_dir / "ResearchPage.tsx").read_text(encoding="utf-8"))
+    settings_code = _strip_ts_comments((pages_dir / "SettingsPage.tsx").read_text(encoding="utf-8"))
+    strategy_code = _strip_ts_comments((pages_dir / "StrategyPage.tsx").read_text(encoding="utf-8"))
+    task_sheet_code = _strip_ts_comments((components_dir / "TaskAndDataSheet.tsx").read_text(encoding="utf-8"))
 
     eod_key_re = re.compile(r"""(?:['"]EOD['"]|\bEOD)\s*:""")
-    assert eod_key_re.search(ui_code), "ui.tsx QUALITY_LABEL must explicitly map EOD"
-
-    # Workbench must map EOD in BOTH QUALITY_META and TrustPanel (inline or modularized under features/workbench/)
-    workbench_dir = e2e_helpers.REPO_ROOT / "frontend" / "src" / "features" / "workbench"
-    trust_parts = re.split(r"\b(?:function|const)\s+TrustPanel\b", page_code, maxsplit=1)
-    if len(trust_parts) == 2:
-        page_before_trust, page_trust = trust_parts
-    else:
-        bottom_row_path = workbench_dir / "WorkbenchBottomRow.tsx"
-        helpers_path = workbench_dir / "workbenchHelpers.ts"
-        trust_panel_path = workbench_dir / "TrustPanel.tsx"
-        assert trust_panel_path.is_file(), "Modularized TrustPanel.tsx must exist"
-        bottom_row_code = _strip_ts_comments(bottom_row_path.read_text(encoding="utf-8")) if bottom_row_path.is_file() else ""
-        helpers_code = _strip_ts_comments(helpers_path.read_text(encoding="utf-8")) if helpers_path.is_file() else ""
-        assert (
-            re.search(r"""\bTrustPanel\b""", page_code)
-            or (re.search(r"""\bWorkbenchBottomRow\b""", page_code) and re.search(r"""\bTrustPanel\b""", bottom_row_code))
-            or re.search(r"""quality\.has\(\s*['"]EOD['"]\s*\)""", page_code)
-            or (
-                re.search(r"""\bsummarizeMarketStatuses\b|\bmarketStatusPhrase\b""", page_code)
-                and eod_key_re.search(home_truthfulness_code)
-            )
-        ), "page.tsx must render TrustPanel or explicit EOD quality honesty badge"
-        page_before_trust = page_code + "\n" + helpers_code + "\n" + home_truthfulness_code
-        page_trust = _strip_ts_comments(trust_panel_path.read_text(encoding="utf-8"))
-    assert eod_key_re.search(page_before_trust), "workbench QUALITY_META must explicitly map EOD"
-    assert re.search(r"""(?:['"]EOD['"]|\bEOD)\s*:|===\s*['"]EOD['"]|\.EOD\b""", page_trust), (
-        "TrustPanel must explicitly count/render EOD"
+    assert eod_key_re.search(research_code), "ResearchPage.tsx must explicitly map EOD latency honesty label"
+    assert eod_key_re.search(settings_code), "SettingsPage.tsx must explicitly map EOD latency honesty label"
+    assert re.search(r"""(?:['"]DELAYED_15M['"]|\bDELAYED_15M)\s*:""", research_code), (
+        "ResearchPage.tsx must explicitly map DELAYED_15M honesty label"
     )
-
-    # 个股详情已按批准设计拆分为 features/stock/*，页面只做组装；
-    # 能力要求不变：measured_v2 标签必须在「页面及其 feature 模块」的可执行 TS 代码里被处理。
-    stock_feature_dir = e2e_helpers.REPO_ROOT / "frontend" / "src" / "features" / "stock"
-    stock_feature_code = "\n".join(
-        _strip_ts_comments(path.read_text(encoding="utf-8"))
-        for path in sorted(stock_feature_dir.glob("*.ts*"))
-    ) if stock_feature_dir.is_dir() else ""
-    assert re.search(r"""['"]measured_v2['"]""", stock_code + "\n" + stock_feature_code), (
-        "stock/[symbol]/page.tsx（或其 features/stock 模块）必须处理 measured_v2 组件标签"
+    assert re.search(r"""['"]UNAVAILABLE['"]""", research_code), (
+        "ResearchPage.tsx must explicitly handle UNAVAILABLE state without faking values"
+    )
+    assert re.search(r"""['"]INSUFFICIENT_WARMUP['"]""", research_code), (
+        "ResearchPage.tsx must explicitly handle INSUFFICIENT_WARMUP state without faking 0/50"
+    )
+    assert re.search(r"""['"]STALE['"]""", settings_code), (
+        "SettingsPage.tsx must explicitly classify STALE status"
+    )
+    assert re.search(r"""EXPLORATORY_SURVIVORSHIP_BIASED""", strategy_code), (
+        "StrategyPage.tsx must explicitly surface EXPLORATORY_SURVIVORSHIP_BIASED survivorship honesty gate"
+    )
+    assert re.search(r"""['"]QUEUED_OFFLINE_WAITING_NETWORK['"]""", task_sheet_code), (
+        "TaskAndDataSheet.tsx must explicitly surface QUEUED_OFFLINE_WAITING_NETWORK offline honesty state"
     )

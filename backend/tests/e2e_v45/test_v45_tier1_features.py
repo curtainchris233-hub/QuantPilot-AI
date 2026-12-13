@@ -45,6 +45,11 @@ def _build_csv_bytes(bars: List[Dict[str, Any]]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def _resolve_v45_dossier(repo_root: Path, filename: str) -> Path:
+    archived = repo_root / "docs" / "archive" / filename
+    return archived if archived.is_file() else repo_root / "docs" / filename
+
+
 # ===========================================================================
 # Feature F01: Electron + Next Standalone + Bundled Python Prototype (5 tests)
 # ===========================================================================
@@ -1061,10 +1066,13 @@ def test_t1_f09_05_gitignore_agents_version_sync_and_v38_baseline_dossier(v45_he
     )
     assert chk.returncode == 0, ".gitignore must ignore .agents/ directory"
 
+    canonical_version = (v45_helpers.REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
     env_ex = (v45_helpers.REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "4.5" in env_ex, ".env.example must declare v4.5 version metadata"
+    assert f"APP_VERSION={canonical_version}" in env_ex, (
+        f".env.example must declare canonical APP_VERSION={canonical_version} matching VERSION"
+    )
 
-    dossier = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
+    dossier = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_BASELINE_AND_BENCHMARKS.md")
     assert dossier.is_file(), f"Missing M1 baseline & v3.8 verification dossier: {dossier}"
     text = dossier.read_text(encoding="utf-8")
     assert "efb445d" in text
@@ -1450,7 +1458,7 @@ def test_t1_f13_01_bench_baseline_cli_quick_mode_emits_six_workloads_and_percent
 
 @pytest.mark.tier1
 def test_t1_f13_02_baseline_benchmark_dossier_records_real_metrics_and_hardware_scope(v45_helpers):
-    doc = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
+    doc = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_BASELINE_AND_BENCHMARKS.md")
     assert doc.is_file(), f"Missing baseline benchmark dossier: {doc}"
     text = doc.read_text(encoding="utf-8")
     for tok in ("p50", "p95", "rss"):
@@ -1526,7 +1534,7 @@ def test_t1_f13_04_walk_forward_and_param_heatmap_trade_by_trade_parity(local_re
 
 @pytest.mark.tier1
 def test_t1_f13_05_hotspot_adoption_evidence_gate_documented_and_enforced(v45_helpers):
-    doc = v45_helpers.REPO_ROOT / "docs" / "V45_BASELINE_AND_BENCHMARKS.md"
+    doc = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_BASELINE_AND_BENCHMARKS.md")
     assert doc.is_file(), f"Missing hotspot benchmark decision dossier: {doc}"
     text = doc.read_text(encoding="utf-8")
     assert "Polars" in text or "polars" in text
@@ -1924,9 +1932,12 @@ def test_t1_f16_05_scorecard_bidirectional_replay_cutoff_utc_chart_deeplink(
         "ResearchPage.tsx closure must parse replay_cutoff_utc deep-links into anti-lookahead Replay mode"
     )
     assert "handleFreezeJudgment" in res_tokens and "frozen_judgment_hash" in res_tokens
-    assert "冻结方向记分卡" in port_tokens and "frozen_judgment_hash" in port_tokens
-    assert "openSymbol" in portfolio_closure["calls"], (
-        "PortfolioPage.tsx frozen direction scorecard must link back into /stock/:symbol research chart"
+    assert "双轨记分卡与冻结判断" in port_tokens and "frozen_judgment_hash" in port_tokens
+    assert {"v2_multi_h", "v1_legacy_12bar", "replay_jump_url"}.issubset(port_tokens), (
+        "PortfolioPage.tsx must wire 2.0 dual-track scorecard (v2_multi_h / v1_legacy_12bar) and replay_jump_url deeplink"
+    )
+    assert "openSymbol" in portfolio_closure["calls"] and "navigate" in portfolio_closure["calls"], (
+        "PortfolioPage.tsx dual-track scorecard & journal must link back into /stock/:symbol research chart and replay cutoff"
     )
 
 
@@ -2374,13 +2385,51 @@ def test_t1_f20_04_worker_cli_daily_report_and_monitor_modes_persist_durable_job
 
 @pytest.mark.tier1
 def test_t1_f20_05_quant_worker_workflow_declares_honest_shared_db_and_secret_guards(v45_helpers):
-    wf, triggers, raw = v45_helpers.load_workflow_yaml(".github/workflows/quant_worker.yml")
-    assert "schedule" in triggers
-    assert "HAS_SHARED_DB" in raw
-    assert "--no-alerts" in raw
-    assert "GITHUB_STEP_SUMMARY" in raw, (
-        "M4 quant_worker.yml must report honest secret/shared-DB delivery status to GITHUB_STEP_SUMMARY"
+    # QuantPilot AI 2.0 permanently retired 1.x cloud GitHub cron workflows in favor of the
+    # local isolated sidecar job worker (`--job-worker`) and optional 2c/2.5GB systemd VPS templates.
+    workflows_dir = v45_helpers.REPO_ROOT / ".github" / "workflows"
+    assert not (workflows_dir / "quant_worker.yml").exists(), (
+        "Retired 1.x cloud workflow `.github/workflows/quant_worker.yml` must remain physically absent in 2.0"
     )
+    assert not (workflows_dir / "cron-daily-pipeline.yml").exists(), (
+        "Retired 1.x cloud workflow `.github/workflows/cron-daily-pipeline.yml` must remain physically absent in 2.0"
+    )
+    assert sorted(p.name for p in workflows_dir.glob("*.yml")) == ["ci.yml", "desktop_packaging.yml"]
+
+    _wf, _triggers, ci_raw = v45_helpers.load_workflow_yaml(".github/workflows/ci.yml")
+    assert "python scripts/security_scan.py" in ci_raw
+    assert "python scripts/check_noqa_budget.py" in ci_raw
+    assert "python scripts/check_openapi_sync.py" in ci_raw
+    assert "sqlite:///${{ runner.temp }}/qp_independent_verify.db" in ci_raw
+
+    sidecar_src = (v45_helpers.REPO_ROOT / "desktop" / "scripts" / "sidecar_entrypoint.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"--job-worker"' in sidecar_src
+    assert 'ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})' in sidecar_src
+    assert 'os.environ["RUNTIME_MODE"] = "local_research"' in sidecar_src
+    assert 'os.environ["ENABLE_SCHEDULER"] = "false"' in sidecar_src
+    assert "os.nice(10)" in sidecar_src
+
+    runner_src = (v45_helpers.REPO_ROOT / "backend" / "jobs" / "runner.py").read_text(encoding="utf-8")
+    assert "class LocalJobManager" in runner_src
+    assert "_PATH_REDACT_RE" in runner_src
+
+    vps_worker = (v45_helpers.REPO_ROOT / "deploy" / "vps" / "quantpilot-vps-worker.service").read_text(
+        encoding="utf-8"
+    )
+    vps_api = (v45_helpers.REPO_ROOT / "deploy" / "vps" / "quantpilot-vps-api.service").read_text(
+        encoding="utf-8"
+    )
+    vps_readme = (v45_helpers.REPO_ROOT / "deploy" / "vps" / "README.md").read_text(encoding="utf-8")
+    assert 'Environment="RUNTIME_MODE=vps_worker"' in vps_worker
+    assert 'Environment="TRADING_LIVE_ENABLED=false"' in vps_worker
+    assert 'Environment="ENABLE_SCHEDULER=false"' in vps_worker
+    assert "--job-worker" in vps_worker
+    assert "EnvironmentFile=-/etc/quantpilot-vps/env" in vps_worker
+    assert "NoNewPrivileges=true" in vps_worker and "ProtectSystem=strict" in vps_worker
+    assert "--host 127.0.0.1" in vps_api and 'Environment="TRADING_LIVE_ENABLED=false"' in vps_api
+    assert "Zero Bidirectional SQLite Sync" in vps_readme
 
 
 # ===========================================================================
@@ -2676,7 +2725,7 @@ def test_t1_f23_04_sqlite_migration_backup_and_restore_drill_cli_passes(tmp_path
 
 @pytest.mark.tier1
 def test_t1_f23_05_pilot_acceptance_matrix_dossier_covers_all_a01_to_a48_honestly(v45_helpers):
-    mat = v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    mat = _resolve_v45_dossier(v45_helpers.REPO_ROOT, "V45_ACCEPTANCE_MATRIX_A01_A48.md")
     assert mat.is_file(), f"Missing M7 acceptance matrix dossier: {mat}"
     text = mat.read_text(encoding="utf-8")
     for idx in range(1, 49):

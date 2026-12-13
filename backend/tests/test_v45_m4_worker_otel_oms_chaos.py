@@ -570,17 +570,45 @@ def test_f20_signal_tier_rank_strict_c03_preservation(isolated_m4_db):
 
 
 def test_f20_quant_worker_workflow_honest_secret_and_shared_db_guards():
-    wf_path = REPO_ROOT / ".github" / "workflows" / "quant_worker.yml"
-    raw = wf_path.read_text(encoding="utf-8")
-    parsed = yaml.safe_load(raw)
-    triggers = parsed.get("on") or parsed.get(True) or {}
-    assert "schedule" in triggers
-    assert "workflow_dispatch" in triggers
-    assert "HAS_SHARED_DB" in raw
-    assert "HAS_EMAIL_CONFIG" in raw
-    assert "HAS_R2_CONFIG" in raw
-    assert "--no-alerts" in raw
-    assert "GITHUB_STEP_SUMMARY" in raw
+    # QuantPilot AI 2.0 retired 1.x cloud GitHub cron workflows in favor of the local isolated
+    # sidecar `--job-worker`, optional 2c/2.5GB systemd VPS templates, and strict CI gates.
+    wf_dir = REPO_ROOT / ".github" / "workflows"
+    assert not (wf_dir / "quant_worker.yml").exists(), "Retired 1.x quant_worker.yml must remain absent in 2.0"
+    assert not (wf_dir / "cron-daily-pipeline.yml").exists(), (
+        "Retired 1.x cron-daily-pipeline.yml must remain absent in 2.0"
+    )
+    assert sorted(p.name for p in wf_dir.glob("*.yml")) == ["ci.yml", "desktop_packaging.yml"]
+
+    ci_raw = (wf_dir / "ci.yml").read_text(encoding="utf-8")
+    ci_parsed = yaml.safe_load(ci_raw)
+    ci_triggers = ci_parsed.get("on") or ci_parsed.get(True) or {}
+    assert "workflow_dispatch" in ci_triggers
+    assert "schedule" not in ci_triggers
+    assert "python scripts/security_scan.py" in ci_raw
+    assert "python scripts/check_noqa_budget.py" in ci_raw
+    assert "python scripts/check_openapi_sync.py" in ci_raw
+    assert "sqlite:///${{ runner.temp }}/qp_independent_verify.db" in ci_raw
+
+    sidecar_src = (REPO_ROOT / "desktop" / "scripts" / "sidecar_entrypoint.py").read_text(encoding="utf-8")
+    assert '"--job-worker"' in sidecar_src
+    assert 'ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})' in sidecar_src
+    assert 'os.environ["RUNTIME_MODE"] = "local_research"' in sidecar_src
+    assert 'os.environ["ENABLE_SCHEDULER"] = "false"' in sidecar_src
+    assert "os.nice(10)" in sidecar_src
+    assert "signal.SIGTERM" in sidecar_src
+
+    vps_worker = (REPO_ROOT / "deploy" / "vps" / "quantpilot-vps-worker.service").read_text(encoding="utf-8")
+    vps_api = (REPO_ROOT / "deploy" / "vps" / "quantpilot-vps-api.service").read_text(encoding="utf-8")
+    vps_readme = (REPO_ROOT / "deploy" / "vps" / "README.md").read_text(encoding="utf-8")
+    assert 'Environment="RUNTIME_MODE=vps_worker"' in vps_worker
+    assert 'Environment="TRADING_LIVE_ENABLED=false"' in vps_worker
+    assert 'Environment="ENABLE_SCHEDULER=false"' in vps_worker
+    assert "--job-worker" in vps_worker
+    assert "EnvironmentFile=-/etc/quantpilot-vps/env" in vps_worker
+    assert "MemoryMax=1400M" in vps_worker
+    assert "NoNewPrivileges=true" in vps_worker and "ProtectSystem=strict" in vps_worker
+    assert "--host 127.0.0.1" in vps_api and 'Environment="TRADING_LIVE_ENABLED=false"' in vps_api
+    assert "Zero Bidirectional SQLite Sync" in vps_readme
 
 
 # ===========================================================================

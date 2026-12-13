@@ -36,24 +36,59 @@ def _cloud_headers(secret: str, role: str) -> dict[str, str]:
 
 
 def test_sec01_cron_route_fail_closed_and_backend_least_privilege(monkeypatch):
-    cron_ts = (REPO_ROOT / "frontend" / "src" / "app" / "api" / "cron" / "autopilot" / "route.ts").read_text(
-        encoding="utf-8"
+    # QuantPilot AI 2.0 physically retired the 1.x Next.js App Router cron route & next.config.mjs;
+    # fail-closed auth and least-privilege role guards are enforced directly in backend/security/
+    # and the Electron desktop securityPolicy.ts bridge.
+    assert not (REPO_ROOT / "frontend" / "src" / "app" / "api" / "cron" / "autopilot" / "route.ts").exists(), (
+        "Retired 1.x Next.js cron route must NOT exist in QuantPilot AI 2.0"
     )
-    assert "MIN_CRON_SECRET_LENGTH = 24" in cron_ts
-    assert "CRON_SECRET_NOT_CONFIGURED" in cron_ts
-    assert "timingSafeEqual" in cron_ts
-    assert '"X-QuantPilot-User-Role": "cron"' in cron_ts
+    assert not (REPO_ROOT / "frontend" / "next.config.mjs").exists(), (
+        "Retired 1.x next.config.mjs must NOT exist in QuantPilot AI 2.0"
+    )
 
-    next_cfg = (REPO_ROOT / "frontend" / "next.config.mjs").read_text(encoding="utf-8")
-    assert "cron/" in next_cfg
+    service_auth_src = (REPO_ROOT / "backend" / "security" / "service_auth.py").read_text(encoding="utf-8")
+    assert "hmac.compare_digest" in service_auth_src
+    assert "SERVICE_SECRET_NOT_CONFIGURED" in service_auth_src
+    assert '"/api/engine/autopilot/cron-tick"' in service_auth_src
+    assert "CRON_SCOPE_FORBIDDEN" in service_auth_src
+
+    local_auth_src = (REPO_ROOT / "backend" / "security" / "local_auth.py").read_text(encoding="utf-8")
+    assert "MIN_LOCAL_SESSION_TOKEN_LENGTH = 32" in local_auth_src
+    assert "hmac.compare_digest" in local_auth_src
+    assert "LOCAL_SESSION_UNAUTHORIZED" in local_auth_src
+    assert "ORIGIN_FORBIDDEN" in local_auth_src
+
+    security_policy_ts = (REPO_ROOT / "desktop" / "main" / "securityPolicy.ts").read_text(encoding="utf-8")
+    assert "app://quantpilot.local" in security_policy_ts or 'APP_PROTOCOL_HOST = "quantpilot.local"' in security_policy_ts
+    assert "attachLocalApiHeaderInjection" in security_policy_ts
+    assert "X-QuantPilot-Local-Token" in security_policy_ts
+    assert "nodeIntegration: false" in security_policy_ts
+    assert "contextIsolation: true" in security_policy_ts
+    assert "sandbox: true" in security_policy_ts
 
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     monkeypatch.setattr(settings, "RUNTIME_MODE", "cloud")
-    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "batch0-cron-secret-token")
 
     client = TestClient(app)
+
+    # Unconfigured service secret in cloud/production MUST fail closed (401)
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "")
+    assert client.post("/api/engine/autopilot/cron-tick", json={"mode": "if_stale"}).status_code == 401
+
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "batch0-cron-secret-token")
     cron_hdr = _cloud_headers("batch0-cron-secret-token", "cron")
     pub_hdr = _cloud_headers("batch0-cron-secret-token", "public")
+
+    # Missing or wrong service secret MUST fail closed (401)
+    assert client.post("/api/engine/autopilot/cron-tick", json={"mode": "if_stale"}).status_code == 401
+    assert (
+        client.post(
+            "/api/engine/autopilot/cron-tick",
+            json={"mode": "if_stale"},
+            headers=_cloud_headers("wrong-cron-secret-token", "cron"),
+        ).status_code
+        == 401
+    )
 
     # Anonymous public caller MUST NOT trigger cron-tick
     assert client.post("/api/engine/autopilot/cron-tick", json={"mode": "if_stale"}, headers=pub_hdr).status_code == 403

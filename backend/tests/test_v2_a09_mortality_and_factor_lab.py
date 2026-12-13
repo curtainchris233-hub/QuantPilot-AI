@@ -31,10 +31,12 @@ import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 import database
 from api import v2_strategy
 from backtest.execution_model import EXECUTION_MODEL_VERSION
+from factor_lab import polars_engine
 from factor_lab.polars_engine import (
     CANONICAL_FACTOR_NAMES,
     assert_causal_factor_expression,
@@ -46,12 +48,14 @@ from factor_lab.polars_engine import (
     ols_orthogonalize_in_sample_only,
     verify_prefix_invariance,
 )
+from models.market_manifest import ParquetSnapshotManifest
 from quant_engine.a09_signal_hub import (
     A09PermissionError,
     A09SignalHub,
     compute_a09_idempotency_key,
     evaluate_near_proximity,
 )
+from storage.local_market_store import LocalMarketStore
 from strategy_spec.schema_v2 import compile_and_audit_spec, parse_strategy_spec_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -661,7 +665,38 @@ def test_factor_lab_survivorship_gate_cost_stress_and_draft_compiler():
         assert isinstance(yaml.safe_load(draft["spec_yaml"]), dict)
 
 
-def test_live_fastapi_factor_lab_evaluate_with_real_parquet_bars():
+def test_live_fastapi_factor_lab_evaluate_with_real_parquet_bars(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Seed an isolated LocalMarketStore (tmp Parquet dir + isolated SQLite manifest DB)
+    # so the test passes deterministically in clean CI environments without host market_parquet/.
+    eng = _make_isolated_sqlite_engine(tmp_path, "factor_lab_manifest.db")
+    ParquetSnapshotManifest.__table__.create(bind=eng, checkfirst=True)
+    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=eng)
+
+    iso_store = LocalMarketStore(explicit_root=tmp_path / "market_parquet")
+    iso_store._open_session = staticmethod(lambda: session_factory())  # type: ignore[method-assign]
+
+    seed_symbols = ["NVDA", "AMD", "AVGO", "AAPL", "MSFT", "GOOGL"]
+    seed_panel = _build_synthetic_panel(n_days=75, symbols=seed_symbols, seed=2026)
+    for sym in seed_symbols:
+        sym_rows = (
+            seed_panel.filter(pl.col("symbol") == sym)
+            .select(["date", "open", "high", "low", "close", "volume"])
+            .to_dicts()
+        )
+        iso_store.commit_snapshot(
+            symbol=sym,
+            raw_bars=sym_rows,
+            interval="1d",
+            source_id="USER_IMPORTED",
+            adjustment="raw",
+        )
+
+    monkeypatch.setattr(v2_strategy, "local_market_store", iso_store)
+    monkeypatch.setattr(polars_engine, "local_market_store", iso_store)
+
     client = _make_client()
     resp = client.post(
         "/api/v2/strategies/factor-lab/evaluate",

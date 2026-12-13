@@ -412,7 +412,8 @@ def test_fallback_chain_order_by_market(monkeypatch):
     _cleanup_symbols(*test_syms)
     try:
         for raw_sym, expected_order in [
-            ("ZZUSX", ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "tencent", "stooq"]),
+            # ADR-05: stooq automated CSV fetching is permanently retired (live JS anti-bot gate)
+            ("ZZUSX", ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "tencent"]),
             ("9991.HK", ["yahoo_v8", "tencent", "yfinance"]),
             ("600991.SH", ["tencent", "yahoo_v8", "yfinance"]),
             ("^ZZIX", ["yahoo_v8", "yfinance"]),  # skips unsupported cboe/nasdaq/tencent/stooq

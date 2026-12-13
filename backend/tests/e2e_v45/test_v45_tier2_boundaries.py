@@ -2763,7 +2763,8 @@ def test_t2_f23_02_sbom_manifest_contains_no_empty_hashes_and_verifies_third_par
 
 @pytest.mark.tier2
 def test_t2_f23_03_pilot_acceptance_matrix_forbids_counting_unexecuted_as_passed(v45_helpers):
-    mat = v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    archived_mat = v45_helpers.REPO_ROOT / "docs" / "archive" / "V45_ACCEPTANCE_MATRIX_A01_A48.md"
+    mat = archived_mat if archived_mat.is_file() else (v45_helpers.REPO_ROOT / "docs" / "V45_ACCEPTANCE_MATRIX_A01_A48.md")
     assert mat.is_file(), f"Missing acceptance matrix dossier: {mat}"
     text = mat.read_text(encoding="utf-8")
     assert "未执行" in text or "待真机验证" in text or "UNEXECUTED" in text

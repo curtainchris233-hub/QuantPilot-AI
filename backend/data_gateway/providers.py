@@ -32,6 +32,29 @@ HTTP_HEADERS: Dict[str, str] = {
 
 logger = logging.getLogger(__name__)
 
+_yf_module: Any = None
+
+
+def _get_yf() -> Any:
+    """Lazily import yfinance on first use while honoring `providers.yf` monkeypatches."""
+    global _yf_module
+    override = globals().get("yf")
+    if override is not None:
+        return override
+    if _yf_module is None:
+        import yfinance as _yf_imported
+
+        _yf_module = _yf_imported
+    return _yf_module
+
+
+def __getattr__(name: str) -> Any:
+    if name == "yf":
+        mod = _get_yf()
+        globals()["yf"] = mod
+        return mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 MARKET_BAR_PROVIDERS: Dict[str, List[str]] = {
     "us_equity": ["yahoo_v8", "yfinance", "cboe_cdn", "nasdaq_api", "polygon", "alpha_vantage", "tencent", "stooq"],
     "hk_equity": ["yahoo_v8", "tencent", "yfinance"],
@@ -417,7 +440,7 @@ def fetch_yfinance_bars(
     *,
     prefer_raw: bool = False,
 ) -> BarFetchResult:
-    import yfinance as yf
+    yf = _get_yf()
 
     ticker = yf.Ticker(ident["yahoo"])
     hist = ticker.history(period=period, interval="1d", auto_adjust=not prefer_raw)
@@ -742,7 +765,7 @@ def _fast_get(fast: Any, *attr_names: str) -> Optional[float]:
 
 
 def fetch_yfinance_quote(ident: Dict[str, str]) -> Dict[str, Any]:
-    import yfinance as yf
+    yf = _get_yf()
 
     ticker = yf.Ticker(ident["yahoo"])
     fast = getattr(ticker, "fast_info", None)
@@ -1051,7 +1074,7 @@ def fetch_tencent_rt_quote(ident: Dict[str, str], timeout: float = 3.0) -> Dict[
 
 
 def fetch_yfinance_info(ident: Dict[str, str]) -> Dict[str, Any]:
-    import yfinance as yf
+    yf = _get_yf()
 
     ticker = yf.Ticker(ident["yahoo"])
     info = ticker.info
@@ -1344,7 +1367,7 @@ def fetch_yfinance_intraday_bars(
     interval: str = "60m",
 ) -> BarFetchResult:
     """Fetch 60m bars via yfinance and aggregate genuine four-hour bars locally."""
-    import yfinance as yf
+    yf = _get_yf()
 
     ticker = yf.Ticker(ident["yahoo"])
     iv_low = str(interval).strip().lower()
@@ -1507,7 +1530,7 @@ def fetch_yfinance_raw_bars(
         raise ValueError(f"Unsupported raw yfinance interval: {interval!r}")
 
     upstream_interval = "1d" if is_daily else "60m"
-    import yfinance as yf
+    yf = _get_yf()
 
     ticker = yf.Ticker(ident["yahoo"])
     hist = ticker.history(
