@@ -5,6 +5,10 @@ asar: true
 compression: maximum
 npmRebuild: false
 publish: null
+electronLanguages:
+  - en
+  - zh_CN
+  - zh_TW
 
 directories:
   buildResources: build

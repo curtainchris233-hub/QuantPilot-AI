@@ -111,6 +111,32 @@ def test_zero_duckdb_imports_in_storage_modules() -> None:
         assert "polars" in imported_roots, f"Expected polars import in {rel}"
 
 
+def test_adr06_duckdb_erased_from_manifests_and_all_backend_production_code() -> None:
+    """ADR-06 hard lock: zero DuckDB dependency declarations and zero production Python imports."""
+    for manifest_name in ("pyproject.toml", "requirements.txt", "requirements.lock"):
+        manifest_path = BACKEND_ROOT / manifest_name
+        assert manifest_path.is_file(), f"Missing backend manifest: {manifest_path}"
+        content_lower = manifest_path.read_text(encoding="utf-8").lower()
+        assert "duckdb" not in content_lower, f"Retired dependency 'duckdb' still appears in backend/{manifest_name}"
+
+    skip_dirs = {"tests", ".venv", "__pycache__", "build", "dist"}
+    offenders: List[str] = []
+    for py_file in sorted(BACKEND_ROOT.rglob("*.py")):
+        rel_parts = py_file.relative_to(BACKEND_ROOT).parts
+        if any(part in skip_dirs for part in rel_parts):
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "duckdb" or alias.name.startswith("duckdb."):
+                        offenders.append(f"{py_file.relative_to(BACKEND_ROOT).as_posix()}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "duckdb" or node.module.startswith("duckdb."):
+                    offenders.append(f"{py_file.relative_to(BACKEND_ROOT).as_posix()}:{node.lineno}")
+    assert offenders == [], f"Forbidden duckdb import(s) found in backend production modules: {offenders}"
+
+
 def test_quantpilot_local_spec_excludes_retired_and_keeps_core_packages() -> None:
     spec_path = BACKEND_ROOT / "quantpilot_local.spec"
     src = spec_path.read_text(encoding="utf-8")

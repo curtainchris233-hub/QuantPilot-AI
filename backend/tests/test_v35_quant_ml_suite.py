@@ -6,7 +6,7 @@ Covers:
 3. 15D Spacetime Cycle Projection: `BTC-USDT` 7×24 Natural-Day Axis vs Equity Weekday Axis & `<50ms` Re-Anchoring.
 4. Daily Static S/R Chip Anchors: Intraday `0.0` Drift, Provenance Tags, 5-State Polarity Flip & VIX Suppression.
 5. Pure-US-Equity 4D Market Thermometer: `0.0` Cross-Asset Contamination & `<= 50.0` Hard Risk Cap.
-6. OSS Quant Stack (`ParquetLake` + `DuckDB`, `ta`, `QuantStats`, `skfolio` HRP & Min-CVaR).
+6. OSS Quant Stack (`ParquetLake` + `Polars 2.2`, `ta`, `QuantStats`, `skfolio` HRP & Min-CVaR).
 7. FastAPI `/api/predictions/*`, `/api/market/sr-anchors/*`, `/api/market/temperature` & Hosted Gateway RBAC.
 """
 
@@ -352,12 +352,32 @@ def test_pure_equity_thermometer_zero_cross_asset_contamination_and_brake_cap():
 
 
 # ---------------------------------------------------------------------------
-# 6. OSS Quant Stack (`ParquetLake` + `DuckDB`, `ta`, `QuantStats`, `skfolio`)
+# 6. OSS Quant Stack (`ParquetLake` + `Polars 2.2`, `ta`, `QuantStats`, `skfolio`)
 # ---------------------------------------------------------------------------
 
 
-def test_oss_quant_stack_parquet_duckdb_ta_quantstats_and_skfolio(tmp_path: Path):
-    # A. ParquetLake + DuckDB column-pruned SQL query
+def test_oss_quant_stack_parquet_polars_ta_quantstats_and_skfolio(tmp_path: Path):
+    # A. ParquetLake + Polars 2.2 lazy Parquet pushdown (ADR-06: DuckDB retired)
+    import ast
+    import polars as pl
+
+    backend_root = Path(__file__).resolve().parents[1]
+    assert "duckdb" not in (backend_root / "requirements.txt").read_text(encoding="utf-8").lower()
+    assert "duckdb" not in (backend_root / "pyproject.toml").read_text(encoding="utf-8").lower()
+    lake_tree = ast.parse((backend_root / "storage" / "parquet_lake.py").read_text(encoding="utf-8"))
+    lake_imports = {
+        alias.name.split(".")[0]
+        for node in ast.walk(lake_tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {
+        node.module.split(".")[0]
+        for node in ast.walk(lake_tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert "polars" in lake_imports
+    assert "duckdb" not in lake_imports
+
     r2_local = R2StorageClient(local_root=tmp_path / "r2_lake")
     lake = ParquetLake(storage=r2_local)
     nvda_bars = _make_deterministic_bars(90, start_price=110.0, seed=31)
@@ -370,8 +390,23 @@ def test_oss_quant_stack_parquet_duckdb_ta_quantstats_and_skfolio(tmp_path: Path
     assert meta["rows"] == 270
 
     queried = lake.query_panel(symbols=["NVDA"], start_date=nvda_bars[20]["date"], columns=["date", "symbol", "close"])
+    assert list(queried.columns) == ["date", "symbol", "close"]
     assert set(queried["symbol"].unique()) == {"NVDA"}
     assert len(queried) == 70
+    assert str(queried["date"].min()) >= nvda_bars[20]["date"]
+
+    # Confirm Polars lazy Parquet predicate & projection pushdown parity directly
+    panel_files = list((tmp_path / "r2_lake").rglob("*.parquet"))
+    assert len(panel_files) == 1
+    pl_pushed = (
+        pl.scan_parquet(panel_files[0])
+        .filter((pl.col("symbol") == "NVDA") & (pl.col("date") >= nvda_bars[20]["date"]))
+        .select(["date", "symbol", "close"])
+        .sort(["symbol", "date"])
+        .collect()
+    )
+    assert pl_pushed.height == 70
+    assert pl_pushed.columns == ["date", "symbol", "close"]
 
     # B. `ta` indicators + short-history honesty
     ind_full = compute_technical_indicators(nvda_bars)

@@ -27,6 +27,8 @@ jobs:
         run: python scripts/check_indicator_singletons.py
       - name: Enforce single score-band table (ratchet)
         run: python scripts/check_score_bands.py
+      - name: Enforce ADR-09 zero subjective score in 2.0 core engine (AST guard)
+        run: python scripts/check_no_subjective_score_in_engine.py
 
   backend:
     name: Backend Tests (Python 3.12)
@@ -80,6 +82,9 @@ jobs:
 
       - name: Install Python dependencies
         run: pip install -r backend/requirements.txt
+
+      - name: Enforce ADR-09 zero subjective score in 2.0 core engine (AST guard)
+        run: python scripts/check_no_subjective_score_in_engine.py
 
       - name: Seed deterministic offline verification fixtures
         env:

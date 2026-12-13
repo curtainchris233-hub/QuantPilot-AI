@@ -2716,7 +2716,7 @@ def test_t2_f23_01_requirements_lock_forbids_unpinned_wildcards_git_urls_or_miss
         assert "git+http" not in ln.lower()
 
     joined = "\n".join(lines).lower()
-    for core_pkg in ("fastapi==", "pydantic==", "duckdb==", "pyarrow==", "numpy==", "pandas==", "hypothesis=="):
+    for core_pkg in ("fastapi==", "pydantic==", "polars==", "pyarrow==", "numpy==", "pandas==", "hypothesis=="):
         assert core_pkg in joined, f"backend/requirements.lock missing pinned {core_pkg}"
 
 

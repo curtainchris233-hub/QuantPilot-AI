@@ -237,7 +237,7 @@ def test_m5_pyinstaller_onedir_spec_and_sidecar_builder_cli(tmp_path: Path):
     }
     assert {"Analysis", "PYZ", "EXE", "COLLECT"}.issubset(call_names)
     assert "quantpilot-local-api" in spec_src
-    for pkg in ("fastapi", "uvicorn", "duckdb", "pyarrow", "polars", "sqlalchemy", "pydantic", "exchange_calendars"):
+    for pkg in ("fastapi", "uvicorn", "polars", "pyarrow", "sqlalchemy", "pydantic", "exchange_calendars"):
         assert pkg in spec_src.lower(), f"quantpilot_local.spec missing required dependency {pkg}"
 
     # CLI --help, --check, --dry-run

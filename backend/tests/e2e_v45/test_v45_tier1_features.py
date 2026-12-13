@@ -151,7 +151,7 @@ def test_t1_f01_04_pyinstaller_onedir_sidecar_spec_and_scientific_wheels(v45_hel
     builder_src = (v45_helpers.REPO_ROOT / "scripts" / "build_python_sidecar.py").read_text(encoding="utf-8")
     reqs_src = (v45_helpers.REPO_ROOT / "backend" / "requirements.txt").read_text(encoding="utf-8")
     combined_packaging = f"{spec_src}\n{builder_src}\n{reqs_src}".lower()
-    for pkg_name in ("fastapi", "uvicorn", "numpy", "pandas", "pyarrow", "duckdb"):
+    for pkg_name in ("fastapi", "uvicorn", "numpy", "pandas", "pyarrow", "polars"):
         assert pkg_name in combined_packaging, f"Sidecar spec/builder/requirements missing required package {pkg_name}"
 
 

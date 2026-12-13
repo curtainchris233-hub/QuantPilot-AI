@@ -49,7 +49,6 @@ REQUIRED_SCIENTIFIC_PACKAGES: Tuple[str, ...] = (
     "numpy",
     "pandas",
     "pyarrow",
-    "duckdb",
     "polars",
     "exchange_calendars",
 )
