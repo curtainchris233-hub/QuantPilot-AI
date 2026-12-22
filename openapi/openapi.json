@@ -26140,6 +26140,63 @@
         "title": "V2A09SignalEmitResponse",
         "type": "object"
       },
+      "V2AccountingAnomalies": {
+        "additionalProperties": false,
+        "properties": {
+          "gross_margin_deterioration_and_leverage_jump": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Deterioration And Leverage Jump"
+          },
+          "inventory_vs_cogs_divergence": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inventory Vs Cogs Divergence"
+          },
+          "profit_vs_ocf_divergence": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Vs Ocf Divergence"
+          },
+          "receivables_vs_revenue_divergence": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receivables Vs Revenue Divergence"
+          }
+        },
+        "required": [
+          "receivables_vs_revenue_divergence",
+          "inventory_vs_cogs_divergence",
+          "profit_vs_ocf_divergence",
+          "gross_margin_deterioration_and_leverage_jump"
+        ],
+        "title": "V2AccountingAnomalies",
+        "type": "object"
+      },
       "V2AiPrivacyStatusResponse": {
         "additionalProperties": true,
         "properties": {
@@ -26182,6 +26239,204 @@
           "macro_compliance_policy"
         ],
         "title": "V2AiPrivacyStatusResponse",
+        "type": "object"
+      },
+      "V2AlphaRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "replay_cutoff_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Cutoff Utc"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          }
+        },
+        "title": "V2AlphaRequest",
+        "type": "object"
+      },
+      "V2AlphaResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_mode": {
+            "const": "reference_only",
+            "default": "reference_only",
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/V2AlphaSpec"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest"
+          },
+          "live_execution_impact": {
+            "const": false,
+            "default": false,
+            "title": "Live Execution Impact",
+            "type": "boolean"
+          },
+          "reference_only": {
+            "const": true,
+            "default": true,
+            "title": "Reference Only",
+            "type": "boolean"
+          },
+          "screening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2AlphaScreen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "catalog",
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "vwap_basis": {
+            "anyOf": [
+              {
+                "const": "typical_price",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vwap Basis"
+          }
+        },
+        "required": [
+          "status",
+          "factors"
+        ],
+        "title": "V2AlphaResponse",
+        "type": "object"
+      },
+      "V2AlphaScreen": {
+        "additionalProperties": false,
+        "description": "Historical next-open association, BH at 5%, iterative VIF at 5. No out-of-sample claim.",
+        "properties": {
+          "fdr": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/V2FactorTest"
+            },
+            "title": "Fdr",
+            "type": "object"
+          },
+          "retained": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Retained",
+            "type": "array"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer"
+          },
+          "vif_filter": {
+            "$ref": "#/components/schemas/V2VifFilter"
+          }
+        },
+        "required": [
+          "trials",
+          "fdr",
+          "vif_filter",
+          "retained"
+        ],
+        "title": "V2AlphaScreen",
+        "type": "object"
+      },
+      "V2AlphaSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "min_bars": {
+            "title": "Min Bars",
+            "type": "integer"
+          },
+          "name_zh": {
+            "title": "Name Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name_zh",
+          "min_bars"
+        ],
+        "title": "V2AlphaSpec",
         "type": "object"
       },
       "V2Amihud": {
@@ -28475,6 +28730,376 @@
         "title": "V2DualTrackScorecardTrack",
         "type": "object"
       },
+      "V2DupontRequest": {
+        "additionalProperties": false,
+        "description": "Supply annual statements or normalized SEC facts with a disclosure cutoff.",
+        "properties": {
+          "annual_statements": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Statements"
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Market capitalization observed at the cutoff",
+            "title": "Market Cap"
+          },
+          "pit_records": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                "maxItems": 10000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pit Records"
+          }
+        },
+        "title": "V2DupontRequest",
+        "type": "object"
+      },
+      "V2DupontResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "anomalies": {
+            "$ref": "#/components/schemas/V2AccountingAnomalies"
+          },
+          "execution_mode": {
+            "const": "reference_only",
+            "default": "reference_only",
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "fundamental_factors": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fundamental Factors"
+          },
+          "live_execution_impact": {
+            "const": false,
+            "default": false,
+            "title": "Live Execution Impact",
+            "type": "boolean"
+          },
+          "reference_only": {
+            "const": true,
+            "default": true,
+            "title": "Reference Only",
+            "type": "boolean"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/V2DupontYear"
+            },
+            "title": "Series",
+            "type": "array"
+          }
+        },
+        "required": [
+          "series",
+          "anomalies"
+        ],
+        "title": "V2DupontResponse",
+        "type": "object"
+      },
+      "V2DupontYear": {
+        "additionalProperties": false,
+        "properties": {
+          "accrual_gap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accrual Gap"
+          },
+          "asset_turnover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Turnover"
+          },
+          "debt_to_assets": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debt To Assets"
+          },
+          "dio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dio"
+          },
+          "dso": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dso"
+          },
+          "ebit_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ebit Margin"
+          },
+          "equity_multiplier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Multiplier"
+          },
+          "gross_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin"
+          },
+          "identity_error_3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Error 3"
+          },
+          "identity_error_5": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Error 5"
+          },
+          "interest_burden": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Burden"
+          },
+          "net_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Margin"
+          },
+          "period_end": {
+            "title": "Period End",
+            "type": "string"
+          },
+          "roe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roe"
+          },
+          "roe_3_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roe 3 Factor"
+          },
+          "roe_5_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roe 5 Factor"
+          },
+          "tax_burden": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Burden"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "period_end",
+          "roe",
+          "net_margin",
+          "asset_turnover",
+          "equity_multiplier",
+          "tax_burden",
+          "interest_burden",
+          "ebit_margin",
+          "roe_3_factor",
+          "roe_5_factor",
+          "identity_error_3",
+          "identity_error_5",
+          "dso",
+          "dio",
+          "accrual_gap",
+          "gross_margin",
+          "debt_to_assets"
+        ],
+        "title": "V2DupontYear",
+        "type": "object"
+      },
       "V2EgressAuditEntry": {
         "additionalProperties": true,
         "properties": {
@@ -29356,6 +29981,56 @@
           "quantile"
         ],
         "title": "V2FactorQuantileBucket",
+        "type": "object"
+      },
+      "V2FactorTest": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "p_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Value"
+          },
+          "q_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q Value"
+          },
+          "rejected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected"
+          }
+        },
+        "required": [
+          "n",
+          "p_value",
+          "q_value",
+          "rejected"
+        ],
+        "title": "V2FactorTest",
         "type": "object"
       },
       "V2FamaMacBethRequest": {
@@ -34765,6 +35440,157 @@
         "title": "V2SpecAuditIssue",
         "type": "object"
       },
+      "V2SqlCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "compliance_code": {
+            "title": "Compliance Code",
+            "type": "string"
+          },
+          "execution_mode": {
+            "const": "reference_only",
+            "default": "reference_only",
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "fred_blocked": {
+            "const": true,
+            "title": "Fred Blocked",
+            "type": "boolean"
+          },
+          "live_execution_impact": {
+            "const": false,
+            "default": false,
+            "title": "Live Execution Impact",
+            "type": "boolean"
+          },
+          "reference_only": {
+            "const": true,
+            "default": true,
+            "title": "Reference Only",
+            "type": "boolean"
+          },
+          "restricted_table_count": {
+            "title": "Restricted Table Count",
+            "type": "integer"
+          },
+          "row_cap": {
+            "title": "Row Cap",
+            "type": "integer"
+          },
+          "tables": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Tables",
+            "type": "object"
+          }
+        },
+        "required": [
+          "tables",
+          "fred_blocked",
+          "compliance_code",
+          "restricted_table_count",
+          "row_cap"
+        ],
+        "title": "V2SqlCatalog",
+        "type": "object"
+      },
+      "V2SqlRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 500,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "sql": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "title": "V2SqlRequest",
+        "type": "object"
+      },
+      "V2SqlResult": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "execution_mode": {
+            "const": "reference_only",
+            "default": "reference_only",
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "live_execution_impact": {
+            "const": false,
+            "default": false,
+            "title": "Live Execution Impact",
+            "type": "boolean"
+          },
+          "reference_only": {
+            "const": true,
+            "default": true,
+            "title": "Reference Only",
+            "type": "boolean"
+          },
+          "row_cap": {
+            "title": "Row Cap",
+            "type": "integer"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "row_count",
+          "row_cap"
+        ],
+        "title": "V2SqlResult",
+        "type": "object"
+      },
       "V2SqliteStorageSummary": {
         "additionalProperties": true,
         "properties": {
@@ -35912,6 +36738,45 @@
           "z_stat"
         ],
         "title": "V2VarianceRatio",
+        "type": "object"
+      },
+      "V2VifFilter": {
+        "additionalProperties": false,
+        "properties": {
+          "dropped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dropped",
+            "type": "array"
+          },
+          "observations": {
+            "title": "Observations",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "vif": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Vif",
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "observations",
+          "dropped",
+          "vif"
+        ],
+        "title": "V2VifFilter",
         "type": "object"
       },
       "V2VolatilityCone": {
@@ -54140,6 +55005,154 @@
         "summary": "Patch V2 Portfolio Journal Note",
         "tags": [
           "v2-portfolio"
+        ]
+      }
+    },
+    "/api/v2/research/factors/alpha-catalog": {
+      "post": {
+        "description": "List GTJA definitions or evaluate closed local daily bars through the requested cutoff.",
+        "operationId": "alpha_catalog_api_v2_research_factors_alpha_catalog_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V2AlphaRequest",
+                "default": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2AlphaResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alpha Catalog",
+        "tags": [
+          "v2-research"
+        ]
+      }
+    },
+    "/api/v2/research/financial-quality/dupont": {
+      "post": {
+        "description": "Up to ten fiscal years, latest independent flags and, for dated inputs, six PIT factors.",
+        "operationId": "financial_quality_api_v2_research_financial_quality_dupont_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V2DupontRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2DupontResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Financial Quality",
+        "tags": [
+          "v2-research"
+        ]
+      }
+    },
+    "/api/v2/research/sql/catalog": {
+      "get": {
+        "description": "Return only visible tables and columns from the active local SQLite database.",
+        "operationId": "sql_catalog_api_v2_research_sql_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2SqlCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sql Catalog",
+        "tags": [
+          "v2-research"
+        ]
+      }
+    },
+    "/api/v2/research/sql/query": {
+      "post": {
+        "description": "Execute one bounded, authorized SELECT in a read-only SQLite snapshot.",
+        "operationId": "sql_query_api_v2_research_sql_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V2SqlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2SqlResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sql Query",
+        "tags": [
+          "v2-research"
         ]
       }
     },
