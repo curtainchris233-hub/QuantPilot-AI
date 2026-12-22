@@ -4,6 +4,7 @@
 做法：对每只标的取真实日线，按多个历史切点分别计算"只用切点前数据"的因子值，
 与"全量数据"算出的同一因子在同一天的值比较。只要有一个因子在过去某天用到了
 当天之后的数据，前缀值就会与全量值不同 —— 立即报 FAIL。
+对国泰君安子集另用双标的固定样本，逐位核对截断和改写未来行情后的整个历史前缀。
 
 用法：
     python3 scripts/verify_factor_causality.py [SYMBOL ...]
@@ -96,6 +97,44 @@ def check_symbol(symbol: str) -> dict:
     }
 
 
+def audit_alpha_prefixes() -> list[str]:
+    import polars as pl
+    from factor_lab.alpha_catalog import compute_alpha_factors
+
+    rng = np.random.default_rng(191)
+    days = 180
+    price = 100 + rng.normal(size=(days, 2)).cumsum(axis=0).ravel()
+    bars = pl.DataFrame({
+        "symbol": ["A", "B"] * days, "trade_date": np.repeat(np.arange(days), 2),
+        "open": price + rng.uniform(-1, 1, price.size), "close": price,
+        "high": price + 2, "low": price - 2, "volume": rng.integers(100, 10000, price.size),
+        "vwap": price + rng.uniform(-1, 1, price.size),
+    })
+    full = compute_alpha_factors(bars)
+    keys = ["symbol", "trade_date"]
+    names = [c for c in full.columns if c not in keys]
+    if len(names) != 24 or any(full[c].drop_nulls().is_empty() for c in names):
+        return ["因子数量不足或结果全空"]
+    errors = []
+    for t in (26, 79, 143):
+        known = pl.col("trade_date") <= t
+        expected = full.filter(known)
+        changed = bars.with_columns(
+            pl.when(known).then(pl.col(c)).otherwise(pl.col(c) * 3 + 7).alias(c)
+            for c in bars.columns if c not in keys
+        )
+        for mode, frame in [("截断", bars.filter(known)), ("改写", changed)]:
+            actual = compute_alpha_factors(frame).filter(known)
+            if not expected.select(keys).equals(actual.select(keys)):
+                errors.append(f"{mode} t={t} 标的或日期改变")
+                continue
+            for c in names:
+                if (not expected[c].is_null().equals(actual[c].is_null())
+                        or expected[c].to_numpy().tobytes() != actual[c].to_numpy().tobytes()):
+                    errors.append(f"{mode} t={t} {c}")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     symbols = list((argv or sys.argv)[1:] or DEFAULT_SYMBOLS)
     failed = 0
@@ -105,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     if not selfcheck_ok:
         print("\n结论：FAIL（审计器不可信，本次结果不作数）")
         return 1
+    errors = audit_alpha_prefixes()
+    print(f"[{'FAIL' if errors else 'PASS'}] 国泰君安 24 因子 · 双标的固定样本 · 3 个切点 · 前缀差异 {len(errors)} 处")
+    for error in errors:
+        print(f"        {error}")
     for symbol in symbols:
         try:
             outcome = check_symbol(symbol)
@@ -119,8 +162,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         for leak in outcome.get("detail") or []:
             print(f"        {leak}")
-    print(f"\n结论：{'PASS' if failed == 0 else 'FAIL'}（{len(symbols) - failed}/{len(symbols)} 只通过）")
-    return 0 if failed == 0 else 1
+    ok = not errors and not failed
+    print(f"\n结论：{'PASS' if ok else 'FAIL'}（{len(symbols) - failed}/{len(symbols)} 只通过）")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

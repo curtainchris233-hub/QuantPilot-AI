@@ -3829,6 +3829,12 @@ export interface components {
       transition_type: string;
       [key: string]: unknown;
     };
+    V2AccountingAnomalies: {
+      gross_margin_deterioration_and_leverage_jump: boolean | null;
+      inventory_vs_cogs_divergence: boolean | null;
+      profit_vs_ocf_divergence: boolean | null;
+      receivables_vs_revenue_divergence: boolean | null;
+    };
     V2AiPrivacyStatusResponse: {
       egress_audit_count?: number;
       egress_audit_log?: Array<components["schemas"]["V2EgressAuditEntry"]>;
@@ -3838,6 +3844,33 @@ export interface components {
       macro_compliance_policy: components["schemas"]["V2MacroCompliancePolicy"];
       ollama_guard: components["schemas"]["V2OllamaGuardStatus"];
       [key: string]: unknown;
+    };
+    V2AlphaRequest: {
+      replay_cutoff_utc?: string | null;
+      symbol?: string | null;
+    };
+    V2AlphaResponse: {
+      execution_mode?: "reference_only";
+      factors: Array<components["schemas"]["V2AlphaSpec"]>;
+      latest?: Record<string, number | null> | null;
+      live_execution_impact?: false;
+      reference_only?: true;
+      screening?: components["schemas"]["V2AlphaScreen"] | null;
+      status: "catalog" | "ok" | "insufficient_data";
+      symbol?: string | null;
+      trade_date?: string | null;
+      vwap_basis?: "typical_price" | null;
+    };
+    V2AlphaScreen: {
+      fdr: Record<string, components["schemas"]["V2FactorTest"]>;
+      retained: Array<string>;
+      trials: number;
+      vif_filter: components["schemas"]["V2VifFilter"];
+    };
+    V2AlphaSpec: {
+      id: string;
+      min_bars: number;
+      name_zh: string;
     };
     V2Amihud: {
       count: number;
@@ -4205,6 +4238,40 @@ export interface components {
       win_rate_pct?: number | null;
       [key: string]: unknown;
     };
+    V2DupontRequest: {
+      annual_statements?: Array<Record<string, string | number | boolean | null>> | null;
+      as_of_date?: string | null;
+      market_cap?: number | null;
+      pit_records?: Array<Record<string, string | number | boolean | null>> | null;
+    };
+    V2DupontResponse: {
+      anomalies: components["schemas"]["V2AccountingAnomalies"];
+      execution_mode?: "reference_only";
+      fundamental_factors?: Record<string, number | null> | null;
+      live_execution_impact?: false;
+      reference_only?: true;
+      series: Array<components["schemas"]["V2DupontYear"]>;
+    };
+    V2DupontYear: {
+      accrual_gap: number | null;
+      asset_turnover: number | null;
+      debt_to_assets: number | null;
+      dio: number | null;
+      dso: number | null;
+      ebit_margin: number | null;
+      equity_multiplier: number | null;
+      gross_margin: number | null;
+      identity_error_3: number | null;
+      identity_error_5: number | null;
+      interest_burden: number | null;
+      net_margin: number | null;
+      period_end: string;
+      roe: number | null;
+      roe_3_factor: number | null;
+      roe_5_factor: number | null;
+      tax_burden: number | null;
+      year: number;
+    };
     V2EgressAuditEntry: {
       audit_id: string;
       endpoint: string;
@@ -4347,6 +4414,12 @@ export interface components {
       observation_count?: number;
       quantile: string;
       [key: string]: unknown;
+    };
+    V2FactorTest: {
+      n: number;
+      p_value: number | null;
+      q_value: number | null;
+      rejected: boolean | null;
     };
     V2FamaMacBethRequest: {
       asset_returns: Array<Array<number | null>>;
@@ -5223,6 +5296,29 @@ export interface components {
       severity?: string;
       [key: string]: unknown;
     };
+    V2SqlCatalog: {
+      compliance_code: string;
+      execution_mode?: "reference_only";
+      fred_blocked: true;
+      live_execution_impact?: false;
+      reference_only?: true;
+      restricted_table_count: number;
+      row_cap: number;
+      tables: Record<string, Array<string>>;
+    };
+    V2SqlRequest: {
+      limit?: number;
+      sql: string;
+    };
+    V2SqlResult: {
+      columns: Array<string>;
+      execution_mode?: "reference_only";
+      live_execution_impact?: false;
+      reference_only?: true;
+      row_cap: number;
+      row_count: number;
+      rows: Array<Record<string, string | number | null>>;
+    };
     V2SqliteStorageSummary: {
       db_bytes?: number;
       dialect: string;
@@ -5412,6 +5508,12 @@ export interface components {
       horizon: number;
       ratio: number | null;
       z_stat: number | null;
+    };
+    V2VifFilter: {
+      dropped: Array<string>;
+      observations: number;
+      status: "ok" | "insufficient_data";
+      vif: Record<string, number>;
     };
     V2VolatilityCone: {
       status: "ok" | "insufficient_data";
@@ -6061,7 +6163,12 @@ export type V2A09OpportunityItem = components["schemas"]["V2A09OpportunityItem"]
 export type V2A09OpportunityListResponse = components["schemas"]["V2A09OpportunityListResponse"];
 export type V2A09SignalEmitRequest = components["schemas"]["V2A09SignalEmitRequest"];
 export type V2A09SignalEmitResponse = components["schemas"]["V2A09SignalEmitResponse"];
+export type V2AccountingAnomalies = components["schemas"]["V2AccountingAnomalies"];
 export type V2AiPrivacyStatusResponse = components["schemas"]["V2AiPrivacyStatusResponse"];
+export type V2AlphaRequest = components["schemas"]["V2AlphaRequest"];
+export type V2AlphaResponse = components["schemas"]["V2AlphaResponse"];
+export type V2AlphaScreen = components["schemas"]["V2AlphaScreen"];
+export type V2AlphaSpec = components["schemas"]["V2AlphaSpec"];
 export type V2Amihud = components["schemas"]["V2Amihud"];
 export type V2BacktestEquityPoint = components["schemas"]["V2BacktestEquityPoint"];
 export type V2BacktestHorizonRow = components["schemas"]["V2BacktestHorizonRow"];
@@ -6094,6 +6201,9 @@ export type V2Drawdown = components["schemas"]["V2Drawdown"];
 export type V2DrawdownEpisode = components["schemas"]["V2DrawdownEpisode"];
 export type V2DualTrackScorecardSummary = components["schemas"]["V2DualTrackScorecardSummary"];
 export type V2DualTrackScorecardTrack = components["schemas"]["V2DualTrackScorecardTrack"];
+export type V2DupontRequest = components["schemas"]["V2DupontRequest"];
+export type V2DupontResponse = components["schemas"]["V2DupontResponse"];
+export type V2DupontYear = components["schemas"]["V2DupontYear"];
 export type V2EgressAuditEntry = components["schemas"]["V2EgressAuditEntry"];
 export type V2EvidenceRef = components["schemas"]["V2EvidenceRef"];
 export type V2FactorDraftSpecSummary = components["schemas"]["V2FactorDraftSpecSummary"];
@@ -6105,6 +6215,7 @@ export type V2FactorLongOnlyCostSummary = components["schemas"]["V2FactorLongOnl
 export type V2FactorNetCurvePoint = components["schemas"]["V2FactorNetCurvePoint"];
 export type V2FactorOlsNeutralizationSummary = components["schemas"]["V2FactorOlsNeutralizationSummary"];
 export type V2FactorQuantileBucket = components["schemas"]["V2FactorQuantileBucket"];
+export type V2FactorTest = components["schemas"]["V2FactorTest"];
 export type V2FamaMacBethRequest = components["schemas"]["V2FamaMacBethRequest"];
 export type V2FamaMacBethResponse = components["schemas"]["V2FamaMacBethResponse"];
 export type V2FrontierThemeItem = components["schemas"]["V2FrontierThemeItem"];
@@ -6179,6 +6290,9 @@ export type V2SectorLeaderItem = components["schemas"]["V2SectorLeaderItem"];
 export type V2SecurityAnalytics = components["schemas"]["V2SecurityAnalytics"];
 export type V2SecurityResearchResponse = components["schemas"]["V2SecurityResearchResponse"];
 export type V2SpecAuditIssue = components["schemas"]["V2SpecAuditIssue"];
+export type V2SqlCatalog = components["schemas"]["V2SqlCatalog"];
+export type V2SqlRequest = components["schemas"]["V2SqlRequest"];
+export type V2SqlResult = components["schemas"]["V2SqlResult"];
 export type V2SqliteStorageSummary = components["schemas"]["V2SqliteStorageSummary"];
 export type V2StrategyHealthSummary = components["schemas"]["V2StrategyHealthSummary"];
 export type V2TailRisk = components["schemas"]["V2TailRisk"];
@@ -6194,6 +6308,7 @@ export type V2TwelveStageVerifyRequest = components["schemas"]["V2TwelveStageVer
 export type V2TwelveStageVerifyResponse = components["schemas"]["V2TwelveStageVerifyResponse"];
 export type V2ValidateSpecResponse = components["schemas"]["V2ValidateSpecResponse"];
 export type V2VarianceRatio = components["schemas"]["V2VarianceRatio"];
+export type V2VifFilter = components["schemas"]["V2VifFilter"];
 export type V2VolatilityCone = components["schemas"]["V2VolatilityCone"];
 export type V2VolatilityWindow = components["schemas"]["V2VolatilityWindow"];
 export type V2VpsAdmissionResponse = components["schemas"]["V2VpsAdmissionResponse"];
@@ -6269,6 +6384,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["V2PortfolioAllocateResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  alpha_catalog_api_v2_research_factors_alpha_catalog_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["V2AlphaRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2AlphaResponse"];
         };
       };
       "422": {
@@ -9262,6 +9401,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["V2FamaMacBethResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  financial_quality_api_v2_research_financial_quality_dupont_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2DupontRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2DupontResponse"];
         };
       };
       "422": {
@@ -13248,6 +13411,45 @@ export interface operations {
       };
     };
   };
+  sql_catalog_api_v2_research_sql_catalog_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2SqlCatalog"];
+        };
+      };
+    };
+  };
+  sql_query_api_v2_research_sql_query_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2SqlRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2SqlResult"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   stream_market_quotes_api_market_stream_get: {
     parameters: {
       path?: never;
@@ -14893,6 +15095,18 @@ export interface paths {
   };
   "/api/v2/portfolio/journal/{entry_id}/note": {
     patch: operations["patch_v2_portfolio_journal_note_api_v2_portfolio_journal__entry_id__note_patch"];
+  };
+  "/api/v2/research/factors/alpha-catalog": {
+    post: operations["alpha_catalog_api_v2_research_factors_alpha_catalog_post"];
+  };
+  "/api/v2/research/financial-quality/dupont": {
+    post: operations["financial_quality_api_v2_research_financial_quality_dupont_post"];
+  };
+  "/api/v2/research/sql/catalog": {
+    get: operations["sql_catalog_api_v2_research_sql_catalog_get"];
+  };
+  "/api/v2/research/sql/query": {
+    post: operations["sql_query_api_v2_research_sql_query_post"];
   };
   "/api/v2/research/{symbol}": {
     get: operations["get_v2_security_research_api_v2_research__symbol__get"];

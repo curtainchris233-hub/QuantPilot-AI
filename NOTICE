@@ -98,3 +98,18 @@ Commons-Clause, or unlicensed repositories are ever included:
   guardian state transitions). Implemented 100% clean-room from scratch in
   QuantPilot AI with zero source code, prompts, or formulas copied.
 
+4. Public Research Methods (Independent Implementation)
+-------------------------------------------------------
+The 24-factor subset uses public mathematical definitions in Guotai Junan
+Securities (2017), Short-Term Price-Volume Multi-Factor Stock Selection
+(Alpha 191), Table 6, https://guorn.com/static/upload/file/3/134065454575605.pdf .
+QuantPilot implemented these methods from scratch. No source code was copied
+or translated from unlicensed projects.
+
+Other methodological references: SEC EDGAR submissions and XBRL company facts,
+three- and five-factor DuPont identities, Novy-Marx (2013) gross profitability,
+Sloan (1996) accruals and cash flows (cash-flow proxy here), Beneish (1999)
+accounting diagnostics (individual comparisons only), Benjamini and Hochberg
+(1995) false discovery rate, Fama and MacBeth (1973) two-pass regressions,
+Meucci (2009) effective bets and Amihud (2002) illiquidity.
+

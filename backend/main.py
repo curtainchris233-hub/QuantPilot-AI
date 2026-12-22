@@ -28,6 +28,7 @@ from api.settings_connections import router as settings_connections_router
 from api.v2_workbench import router as v2_workbench_router
 from api.v2_strategy import router as v2_strategy_router
 from api.v2_research import router as v2_research_router
+from api.v2_research_factors import router as v2_research_factors_router
 from api.v2_portfolio import router as v2_portfolio_router
 from api.v2_analytics import router as v2_analytics_router
 from api import (
@@ -319,6 +320,7 @@ app.include_router(securities_router)
 app.include_router(v2_workbench_router)
 app.include_router(v2_strategy_router)
 app.include_router(v2_research_router)
+app.include_router(v2_research_factors_router)
 app.include_router(v2_portfolio_router)
 app.include_router(v2_analytics_router)
 
