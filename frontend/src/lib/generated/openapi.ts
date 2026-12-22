@@ -4041,6 +4041,41 @@ export interface components {
       validation_verdict?: string | null;
       [key: string]: unknown;
     };
+    V2DataHealthJobSummary: {
+      created_at_utc: string;
+      job_type: string;
+      progress_done: number;
+      progress_total: number;
+      status: string;
+      [key: string]: unknown;
+    };
+    V2DataHealthResponse: {
+      computing: boolean;
+      datasets: Array<components["schemas"]["V2DatasetHealth"]>;
+      last_error: string | null;
+      last_success_at: string | null;
+      overall_status: "ok" | "degraded" | "missing" | "computing";
+      recent_job_summary: components["schemas"]["V2DataHealthJobSummary"] | null;
+      stale: boolean;
+      summary_zh: string;
+      survivorship_coverage_ratio: number | null;
+      survivorship_warning: boolean;
+      validity_tag: "EXPLORATORY_SURVIVORSHIP_BIASED" | "PIT_SURVIVORSHIP_VERIFIED";
+      [key: string]: unknown;
+    };
+    V2DataHealthSummaryResponse: {
+      computing: boolean;
+      last_error: string | null;
+      last_success_at: string | null;
+      overall_status: "ok" | "degraded" | "missing" | "computing";
+      recent_job_summary: components["schemas"]["V2DataHealthJobSummary"] | null;
+      stale: boolean;
+      summary_zh: string;
+      survivorship_coverage_ratio: number | null;
+      survivorship_warning: boolean;
+      validity_tag: "EXPLORATORY_SURVIVORSHIP_BIASED" | "PIT_SURVIVORSHIP_VERIFIED";
+      [key: string]: unknown;
+    };
     V2DataManagerOverviewResponse: {
       as_of_utc: string;
       computing: boolean;
@@ -4052,6 +4087,19 @@ export interface components {
       sqlite_storage: components["schemas"]["V2SqliteStorageSummary"] | null;
       tier0_active?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
       tier1_prewired?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
+      [key: string]: unknown;
+    };
+    V2DatasetHealth: {
+      as_of: string | null;
+      dataset_id: string;
+      expected_as_of: string | null;
+      label_zh: string;
+      lag_units: number | null;
+      reason_zh: string;
+      row_count: number | null;
+      semantics: "trade_date" | "report_period";
+      status: "ok" | "stale" | "missing" | "computing" | "error";
+      symbol_count: number | null;
       [key: string]: unknown;
     };
     V2DiscoveryInstrumentItem: {
@@ -5848,7 +5896,11 @@ export type V2CompiledStrategyIR = components["schemas"]["V2CompiledStrategyIR"]
 export type V2ConcentrationWarning = components["schemas"]["V2ConcentrationWarning"];
 export type V2CsvImportRowError = components["schemas"]["V2CsvImportRowError"];
 export type V2DataBackfillJobResponse = components["schemas"]["V2DataBackfillJobResponse"];
+export type V2DataHealthJobSummary = components["schemas"]["V2DataHealthJobSummary"];
+export type V2DataHealthResponse = components["schemas"]["V2DataHealthResponse"];
+export type V2DataHealthSummaryResponse = components["schemas"]["V2DataHealthSummaryResponse"];
 export type V2DataManagerOverviewResponse = components["schemas"]["V2DataManagerOverviewResponse"];
+export type V2DatasetHealth = components["schemas"]["V2DatasetHealth"];
 export type V2DiscoveryInstrumentItem = components["schemas"]["V2DiscoveryInstrumentItem"];
 export type V2DiscoveryStrategySignal = components["schemas"]["V2DiscoveryStrategySignal"];
 export type V2DualTrackScorecardSummary = components["schemas"]["V2DualTrackScorecardSummary"];
@@ -9394,6 +9446,43 @@ export interface operations {
       "200": {
         content: {
           "application/json": Array<components["schemas"]["DataSourceHealthItem"]>;
+        };
+      };
+    };
+  };
+  get_data_health_api_v2_data_health_get: {
+    parameters: {
+      path?: never;
+      query?: {
+        refresh?: boolean;
+      };
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2DataHealthResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_data_health_summary_api_v2_data_health_summary_get: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2DataHealthSummaryResponse"];
         };
       };
     };
@@ -14462,6 +14551,12 @@ export interface paths {
   };
   "/api/v2/ai/privacy-status": {
     get: operations["get_v2_ai_privacy_status_api_v2_ai_privacy_status_get"];
+  };
+  "/api/v2/data-health": {
+    get: operations["get_data_health_api_v2_data_health_get"];
+  };
+  "/api/v2/data-health/summary": {
+    get: operations["get_data_health_summary_api_v2_data_health_summary_get"];
   };
   "/api/v2/data-manager/backfill": {
     post: operations["enqueue_data_backfill_api_v2_data_manager_backfill_post"];

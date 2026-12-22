@@ -2217,8 +2217,10 @@ class LocalMarketStore:
         )
         return gaps
 
-    def get_storage_inventory(self) -> Dict[str, Any]:
-        """Inspect actual Parquet partitions on disk grouped by (market, timeframe) for the 2.0 Local Data Manager."""
+    def list_storage_partitions(
+        self,
+    ) -> Tuple[Dict[Tuple[str, str], List[Tuple[Path, int]]], int, int, int]:
+        """Live partitions by market/interval, archive count, archive bytes and scan errors."""
         import polars as pl
 
         root = self.resolve_parquet_root()
@@ -2276,6 +2278,14 @@ class LocalMarketStore:
                 bucket_key = (market_tag or "UNKNOWN", tf_tag or "unknown")
                 grouped_files.setdefault(bucket_key, []).append((path, size_bytes))
 
+        return grouped_files, archive_file_count, archive_total_bytes, scan_errors
+
+    def get_storage_inventory(self) -> Dict[str, Any]:
+        """Inspect actual Parquet partitions on disk grouped by (market, timeframe) for the 2.0 Local Data Manager."""
+        import polars as pl
+
+        root = self.resolve_parquet_root()
+        grouped_files, archive_file_count, archive_total_bytes, scan_errors = self.list_storage_partitions()
         groups: List[Dict[str, Any]] = []
         total_file_count = 0
         total_bytes = 0

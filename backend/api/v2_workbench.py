@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 from data_gateway.symbols import InvalidSymbolError
 from schemas.v2 import (
     V2DataBackfillJobResponse,
+    V2DataHealthResponse,
+    V2DataHealthSummaryResponse,
     V2DataManagerOverviewResponse,
     V2JobCancelResponse,
     V2JobListResponse,
@@ -106,6 +108,23 @@ def get_market_discovery(
 ) -> Dict[str, Any]:
     """Market heatmap, all 9 canonical frontier themes (is_discovery_only=True), and objective screener."""
     return svc.get_market_discovery(market=market, theme=theme, q=q)
+
+
+@router.get("/data-health", response_model=V2DataHealthResponse)
+def get_data_health(
+    refresh: bool = False,
+    svc: V2WorkbenchService = Depends(get_v2_workbench_service),
+) -> V2DataHealthResponse:
+    """Local data readiness. Only an explicit refresh waits for the scan."""
+    return svc.data_health.read(refresh=refresh)
+
+
+@router.get("/data-health/summary", response_model=V2DataHealthSummaryResponse)
+def get_data_health_summary(
+    svc: V2WorkbenchService = Depends(get_v2_workbench_service),
+) -> V2DataHealthSummaryResponse:
+    """Nonblocking summary of the same snapshot, without dataset details."""
+    return svc.data_health.summary()
 
 
 @router.get("/data-manager/overview", response_model=V2DataManagerOverviewResponse)

@@ -8,7 +8,8 @@ stripping forward-compatible dynamic keys at runtime.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from datetime import date
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import Field
 
@@ -319,6 +320,44 @@ class V2DataManagerOverviewResponse(FlexibleSchema):
     tier0_active: List[V2ProviderCapabilityCard] = Field(default_factory=list)
     tier1_prewired: List[V2ProviderCapabilityCard] = Field(default_factory=list)
     provider_contracts: V2ProviderContractsBundle
+
+
+class V2DatasetHealth(FlexibleSchema):
+    dataset_id: str
+    label_zh: str
+    semantics: Literal["trade_date", "report_period"]
+    status: Literal["ok", "stale", "missing", "computing", "error"]
+    as_of: date | None
+    expected_as_of: date | None
+    lag_units: int | None = Field(ge=0, description="Trading sessions or reporting quarters behind the benchmark.")
+    symbol_count: int | None = Field(ge=0)
+    row_count: int | None = Field(ge=0)
+    reason_zh: str
+
+
+class V2DataHealthJobSummary(FlexibleSchema):
+    job_type: str
+    status: str
+    created_at_utc: str
+    progress_done: int
+    progress_total: int
+
+
+class V2DataHealthSummaryResponse(FlexibleSchema):
+    overall_status: Literal["ok", "degraded", "missing", "computing"]
+    summary_zh: str
+    survivorship_coverage_ratio: float | None = Field(ge=0, le=1)
+    survivorship_warning: bool
+    validity_tag: Literal["EXPLORATORY_SURVIVORSHIP_BIASED", "PIT_SURVIVORSHIP_VERIFIED"]
+    computing: bool
+    stale: bool = Field(description="Snapshot freshness, independent of individual dataset lags.")
+    last_success_at: str | None
+    last_error: str | None
+    recent_job_summary: V2DataHealthJobSummary | None
+
+
+class V2DataHealthResponse(V2DataHealthSummaryResponse):
+    datasets: List[V2DatasetHealth]
 
 
 class V2JobPayloadSummary(FlexibleSchema):
@@ -923,7 +962,11 @@ __all__ = [
     "V2ConcentrationWarning",
     "V2CsvImportRowError",
     "V2DataBackfillJobResponse",
+    "V2DataHealthJobSummary",
+    "V2DataHealthResponse",
+    "V2DataHealthSummaryResponse",
     "V2DataManagerOverviewResponse",
+    "V2DatasetHealth",
     "V2DiscoveryInstrumentItem",
     "V2DiscoveryStrategySignal",
     "V2EgressAuditEntry",

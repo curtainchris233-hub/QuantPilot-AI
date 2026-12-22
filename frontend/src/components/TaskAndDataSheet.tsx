@@ -9,6 +9,7 @@ import {
   type V2JobRecord,
 } from "@/lib/apiV2";
 import { useWorkbench } from "@/lib/workbenchContext";
+import { DataHealthPanel } from "./DataHealthPanel";
 
 export interface TaskAndDataSheetProps {
   readonly open: boolean;
@@ -89,6 +90,7 @@ export const TaskAndDataSheet: React.FC<TaskAndDataSheetProps> = ({ open, onClos
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["v2-jobs"] });
       queryClient.invalidateQueries({ queryKey: ["v2-data-manager-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["v2-data-health"] });
       if (res.data.network_deferred) {
         showToast("当前为离线研究模式，补齐任务已安全挂起待联网", "warn");
       } else {
@@ -104,6 +106,7 @@ export const TaskAndDataSheet: React.FC<TaskAndDataSheetProps> = ({ open, onClos
     mutationFn: cancelJob,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["v2-jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["v2-data-health"] });
       showToast("任务已取消");
     },
     onError: (err: Error) => {
@@ -184,6 +187,7 @@ export const TaskAndDataSheet: React.FC<TaskAndDataSheetProps> = ({ open, onClos
             </div>
           ) : null}
 
+          {open ? <DataHealthPanel compact /> : null}
           <div className="insp-kicker">后台任务队列</div>
           {jobsQuery.isLoading ? (
             <div className="txt-muted" style={{ padding: "12px 0", fontSize: 12 }}>

@@ -638,6 +638,7 @@ _ADDED_COLUMNS = {
     "fundamentals_snapshots": {
         "disclosed_at_utc": ("DATETIME", "TIMESTAMP"),
         "available_at_utc": ("DATETIME", "TIMESTAMP"),
+        "sec_report_period": ("VARCHAR(10)", "VARCHAR(10)"),
         "net_income": ("FLOAT", "DOUBLE PRECISION"),
         "operating_cash_flow": ("FLOAT", "DOUBLE PRECISION"),
         "total_assets": ("FLOAT", "DOUBLE PRECISION"),

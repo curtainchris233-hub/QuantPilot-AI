@@ -27312,6 +27312,246 @@
         "title": "V2DataBackfillJobResponse",
         "type": "object"
       },
+      "V2DataHealthJobSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at_utc": {
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "job_type": {
+            "title": "Job Type",
+            "type": "string"
+          },
+          "progress_done": {
+            "title": "Progress Done",
+            "type": "integer"
+          },
+          "progress_total": {
+            "title": "Progress Total",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_type",
+          "status",
+          "created_at_utc",
+          "progress_done",
+          "progress_total"
+        ],
+        "title": "V2DataHealthJobSummary",
+        "type": "object"
+      },
+      "V2DataHealthResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "computing": {
+            "title": "Computing",
+            "type": "boolean"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/V2DatasetHealth"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "overall_status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "missing",
+              "computing"
+            ],
+            "title": "Overall Status",
+            "type": "string"
+          },
+          "recent_job_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2DataHealthJobSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "description": "Snapshot freshness, independent of individual dataset lags.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "summary_zh": {
+            "title": "Summary Zh",
+            "type": "string"
+          },
+          "survivorship_coverage_ratio": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survivorship Coverage Ratio"
+          },
+          "survivorship_warning": {
+            "title": "Survivorship Warning",
+            "type": "boolean"
+          },
+          "validity_tag": {
+            "enum": [
+              "EXPLORATORY_SURVIVORSHIP_BIASED",
+              "PIT_SURVIVORSHIP_VERIFIED"
+            ],
+            "title": "Validity Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "overall_status",
+          "summary_zh",
+          "survivorship_coverage_ratio",
+          "survivorship_warning",
+          "validity_tag",
+          "computing",
+          "stale",
+          "last_success_at",
+          "last_error",
+          "recent_job_summary",
+          "datasets"
+        ],
+        "title": "V2DataHealthResponse",
+        "type": "object"
+      },
+      "V2DataHealthSummaryResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "computing": {
+            "title": "Computing",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "overall_status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "missing",
+              "computing"
+            ],
+            "title": "Overall Status",
+            "type": "string"
+          },
+          "recent_job_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2DataHealthJobSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "description": "Snapshot freshness, independent of individual dataset lags.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "summary_zh": {
+            "title": "Summary Zh",
+            "type": "string"
+          },
+          "survivorship_coverage_ratio": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survivorship Coverage Ratio"
+          },
+          "survivorship_warning": {
+            "title": "Survivorship Warning",
+            "type": "boolean"
+          },
+          "validity_tag": {
+            "enum": [
+              "EXPLORATORY_SURVIVORSHIP_BIASED",
+              "PIT_SURVIVORSHIP_VERIFIED"
+            ],
+            "title": "Validity Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "overall_status",
+          "summary_zh",
+          "survivorship_coverage_ratio",
+          "survivorship_warning",
+          "validity_tag",
+          "computing",
+          "stale",
+          "last_success_at",
+          "last_error",
+          "recent_job_summary"
+        ],
+        "title": "V2DataHealthSummaryResponse",
+        "type": "object"
+      },
       "V2DataManagerOverviewResponse": {
         "additionalProperties": true,
         "properties": {
@@ -27398,6 +27638,117 @@
           "provider_contracts"
         ],
         "title": "V2DataManagerOverviewResponse",
+        "type": "object"
+      },
+      "V2DatasetHealth": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "expected_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected As Of"
+          },
+          "label_zh": {
+            "title": "Label Zh",
+            "type": "string"
+          },
+          "lag_units": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Trading sessions or reporting quarters behind the benchmark.",
+            "title": "Lag Units"
+          },
+          "reason_zh": {
+            "title": "Reason Zh",
+            "type": "string"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "semantics": {
+            "enum": [
+              "trade_date",
+              "report_period"
+            ],
+            "title": "Semantics",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "stale",
+              "missing",
+              "computing",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Count"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "label_zh",
+          "semantics",
+          "status",
+          "as_of",
+          "expected_as_of",
+          "lag_units",
+          "symbol_count",
+          "row_count",
+          "reason_zh"
+        ],
+        "title": "V2DatasetHealth",
         "type": "object"
       },
       "V2DiscoveryInstrumentItem": {
@@ -51026,6 +51377,72 @@
         "summary": "Get V2 Ai Privacy Status",
         "tags": [
           "v2-research"
+        ]
+      }
+    },
+    "/api/v2/data-health": {
+      "get": {
+        "description": "Local data readiness. Only an explicit refresh waits for the scan.",
+        "operationId": "get_data_health_api_v2_data_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2DataHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Health",
+        "tags": [
+          "v2-workbench"
+        ]
+      }
+    },
+    "/api/v2/data-health/summary": {
+      "get": {
+        "description": "Nonblocking summary of the same snapshot, without dataset details.",
+        "operationId": "get_data_health_summary_api_v2_data_health_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2DataHealthSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Data Health Summary",
+        "tags": [
+          "v2-workbench"
         ]
       }
     },

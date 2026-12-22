@@ -9,6 +9,12 @@
  *   instead of crashing into white screens.
  */
 
+import type { components } from "./generated/openapi";
+
+export type V2DatasetHealth = components["schemas"]["V2DatasetHealth"];
+export type V2DataHealthResponse = components["schemas"]["V2DataHealthResponse"];
+export type V2DataHealthSummaryResponse = components["schemas"]["V2DataHealthSummaryResponse"];
+
 // ============================================================================
 // Response & Request Types (aligned with backend/schemas/v2.py & v2_strategy.py)
 // ============================================================================
@@ -1751,11 +1757,13 @@ async function requestV2<T>(
     body?: unknown;
     signal?: AbortSignal;
     cacheable?: boolean;
+    cacheKey?: string;
     shouldPersist?: (data: T) => boolean;
   },
 ): Promise<ApiResult<T>> {
   const method = options?.method ?? "GET";
   const cacheable = options?.cacheable ?? method === "GET";
+  const cacheKey = options?.cacheKey ?? path;
   const origin = await resolveApiOrigin();
   const url = `${origin}${path}`;
 
@@ -1789,7 +1797,7 @@ async function requestV2<T>(
     if (!resp.ok) {
       // Transient 5xx / gateway error on GET: degrade to local cache if present
       if (cacheable && resp.status >= 500) {
-        const cached = readCachedResponse<T>(path);
+        const cached = readCachedResponse<T>(cacheKey);
         if (cached) {
           return {
             data: cached.data,
@@ -1818,7 +1826,7 @@ async function requestV2<T>(
 
     const data = parsed as T;
     if (cacheable && options?.shouldPersist?.(data) !== false) {
-      writeCachedResponse(path, data);
+      writeCachedResponse(cacheKey, data);
     }
     return { data, fromCache: false };
   } catch (err) {
@@ -1826,7 +1834,7 @@ async function requestV2<T>(
       throw err;
     }
     if (cacheable) {
-      const cached = readCachedResponse<T>(path);
+      const cached = readCachedResponse<T>(cacheKey);
       if (cached) {
         return {
           data: cached.data,
@@ -1868,6 +1876,29 @@ export function fetchMarketDiscovery(
     q: params?.q,
   });
   return requestV2<V2MarketDiscoveryResponse>(`/api/v2/market/discovery${qs}`, { signal });
+}
+
+function completedHealth(data: V2DataHealthSummaryResponse): boolean {
+  return !!data?.last_success_at && !data.computing && !data.last_error && !data.stale;
+}
+
+export function fetchDataHealth(
+  params?: { refresh?: boolean },
+  signal?: AbortSignal,
+): Promise<ApiResult<V2DataHealthResponse>> {
+  const path = "/api/v2/data-health";
+  return requestV2<V2DataHealthResponse>(params?.refresh ? path + "?refresh=true" : path, {
+    signal,
+    cacheKey: path,
+    shouldPersist: (data) => completedHealth(data) && Array.isArray(data.datasets),
+  });
+}
+
+export function fetchDataHealthSummary(signal?: AbortSignal): Promise<ApiResult<V2DataHealthSummaryResponse>> {
+  return requestV2<V2DataHealthSummaryResponse>("/api/v2/data-health/summary", {
+    signal,
+    shouldPersist: completedHealth,
+  });
 }
 
 export function fetchDataManagerOverview(

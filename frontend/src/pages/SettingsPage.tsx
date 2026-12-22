@@ -30,6 +30,7 @@ import {
   type V2VpsWorkloadAdmitRequest,
 } from "@/lib/apiV2";
 import { useWorkbench } from "@/lib/workbenchContext";
+import { DataHealthPanel } from "@/components/DataHealthPanel";
 import "./hero2.css";
 
 export interface Tier1ProtocolContractSpec {
@@ -337,6 +338,7 @@ export const SettingsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ["v2-jobs"] });
       queryClient.invalidateQueries({ queryKey: ["v2-jobs-badge"] });
       queryClient.invalidateQueries({ queryKey: ["v2-data-manager-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["v2-data-health"] });
       setTaskSheetOpen(true);
       showToast(
         res.data.network_deferred
@@ -781,6 +783,8 @@ export const SettingsPage: React.FC = () => {
 
           </>
           ) : null}
+
+          <DataHealthPanel />
 
           {/* 3B. A34 WAL-Safe Backup & 5-Invariant Conservation Sandbox Restore Dry-Run */}
           <div className="a34-section-divider" aria-label="A34 WAL 安全备份与五重守恒沙箱演练">
