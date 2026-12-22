@@ -1537,28 +1537,28 @@ def test_t1_f17_05_frontend_honesty_labels_eod_and_measured_v2(e2e_helpers):
     pages_dir = e2e_helpers.REPO_ROOT / "frontend" / "src" / "pages"
     components_dir = e2e_helpers.REPO_ROOT / "frontend" / "src" / "components"
 
-    research_code = _strip_ts_comments((pages_dir / "ResearchPage.tsx").read_text(encoding="utf-8"))
+    research_code = _strip_ts_comments((pages_dir / "research" / "researchLabels.ts").read_text(encoding="utf-8"))
     settings_code = _strip_ts_comments((pages_dir / "SettingsPage.tsx").read_text(encoding="utf-8"))
-    strategy_code = _strip_ts_comments((pages_dir / "StrategyPage.tsx").read_text(encoding="utf-8"))
+    strategy_code = _strip_ts_comments((pages_dir / "strategy" / "FactorLab.tsx").read_text(encoding="utf-8"))
     task_sheet_code = _strip_ts_comments((components_dir / "TaskAndDataSheet.tsx").read_text(encoding="utf-8"))
 
     eod_key_re = re.compile(r"""(?:['"]EOD['"]|\bEOD)\s*:""")
-    assert eod_key_re.search(research_code), "ResearchPage.tsx must explicitly map EOD latency honesty label"
+    assert eod_key_re.search(research_code), "researchLabels.ts must explicitly map EOD latency honesty label"
     assert eod_key_re.search(settings_code), "SettingsPage.tsx must explicitly map EOD latency honesty label"
     assert re.search(r"""(?:['"]DELAYED_15M['"]|\bDELAYED_15M)\s*:""", research_code), (
-        "ResearchPage.tsx must explicitly map DELAYED_15M honesty label"
+        "researchLabels.ts must explicitly map DELAYED_15M honesty label"
     )
     assert re.search(r"""['"]UNAVAILABLE['"]""", research_code), (
-        "ResearchPage.tsx must explicitly handle UNAVAILABLE state without faking values"
+        "researchLabels.ts must explicitly handle UNAVAILABLE state without faking values"
     )
     assert re.search(r"""['"]INSUFFICIENT_WARMUP['"]""", research_code), (
-        "ResearchPage.tsx must explicitly handle INSUFFICIENT_WARMUP state without faking 0/50"
+        "researchLabels.ts must explicitly handle INSUFFICIENT_WARMUP state without faking 0/50"
     )
     assert re.search(r"""['"]STALE['"]""", settings_code), (
         "SettingsPage.tsx must explicitly classify STALE status"
     )
     assert re.search(r"""EXPLORATORY_SURVIVORSHIP_BIASED""", strategy_code), (
-        "StrategyPage.tsx must explicitly surface EXPLORATORY_SURVIVORSHIP_BIASED survivorship honesty gate"
+        "FactorLab.tsx must explicitly surface EXPLORATORY_SURVIVORSHIP_BIASED survivorship honesty gate"
     )
     assert re.search(r"""['"]QUEUED_OFFLINE_WAITING_NETWORK['"]""", task_sheet_code), (
         "TaskAndDataSheet.tsx must explicitly surface QUEUED_OFFLINE_WAITING_NETWORK offline honesty state"

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { setOfflineRequestMode } from "./apiV2";
+import { formatModShortcut } from "./keyboardRegistry";
 import { useReplayBarrier, type ResearchTimeframe } from "./ReplayBarrierContext";
 import { DEFAULT_SYMBOL, sanitizeSymbolParam, useRouter, type WorkspaceId } from "./router";
 
@@ -720,7 +721,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       }
       if (opts?.fromShortcut) {
         const clean = sanitizeSymbolParam(sym, currentActive);
-        showToast(`已关闭标签 ${clean}（按 ⌘⇧T 可恢复）`, "neutral");
+        showToast(`已关闭标签 ${clean}（按 ${formatModShortcut("Shift+T")} 可恢复）`, "neutral");
       }
       return true;
     },

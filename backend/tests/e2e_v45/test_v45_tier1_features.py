@@ -1754,18 +1754,18 @@ def test_t1_f15_05_replay_mode_activates_banner_and_locks_live_order_actions(
         "Replay mode must activate docked replay bar and topbar banner"
     )
 
-    research_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "ResearchPage.tsx").read_text(
-        encoding="utf-8"
+    panels = v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "research"
+    plan_src = (panels / "TradePlanPanel.tsx").read_text(encoding="utf-8")
+    ai_src = (panels / "AiResearchPanel.tsx").read_text(encoding="utf-8")
+    assert "disabled={replay.replayActive || Boolean(research?.paper_order_locked)}" in plan_src, (
+        "TradePlanPanel.tsx must disable simulated order button while Replay mode is active"
     )
-    assert "disabled={replay.replayActive || Boolean(research?.paper_order_locked)}" in research_src, (
-        "ResearchPage.tsx must disable simulated order button while Replay mode is active"
+    assert "if (replay.replayActive || research?.paper_order_locked) return;" in plan_src, (
+        "TradePlanPanel.tsx order action handler must hard-guard against execution during Replay mode"
     )
-    assert "if (replay.replayActive || research?.paper_order_locked) return;" in research_src, (
-        "ResearchPage.tsx order action handler must hard-guard against execution during Replay mode"
-    )
-    assert "回放模式下锁定模拟下单" in research_src and "实盘永久锁闭" in research_src
-    assert "replay.replayActive || research?.ai_research?.fail_closed" in research_src, (
-        "ResearchPage.tsx must Fail-Close AI research panel during Replay mode"
+    assert "回放模式下锁定模拟下单" in plan_src and "实盘永久锁闭" in plan_src
+    assert "replay.replayActive || research?.ai_research?.fail_closed" in ai_src, (
+        "AiResearchPanel.tsx must Fail-Close AI research panel during Replay mode"
     )
 
 

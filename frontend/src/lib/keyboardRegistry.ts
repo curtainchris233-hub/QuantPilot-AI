@@ -48,17 +48,29 @@ export interface ShortcutGroupDoc {
   }>;
 }
 
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const { userAgentData, platform, userAgent } = navigator as Navigator & {
+    userAgentData?: { platform?: string };
+  };
+  return /mac/i.test(userAgentData?.platform || platform || userAgent || "");
+}
+
+export function formatModShortcut(key: string): string {
+  return isMacPlatform() ? `⌘${key.replace(/^Shift\+/, "⇧")}` : `Ctrl+${key}`;
+}
+
 export const SHORTCUT_CHEATSHEET_GROUPS: readonly ShortcutGroupDoc[] = Object.freeze([
   {
     group: "全局导航与搜索",
     items: [
-      { desc: "打开 / 关闭 Spotlight 搜索与命令面板", keys: ["⌘K", "/"] },
-      { desc: "切换 6 大工作区（今日 / 证券 / 策略 / 发现 / 复盘 / 设置）", keys: ["⌘1", "…", "⌘6"] },
-      { desc: "收起 / 展开左侧导航栏", keys: ["⌘\\"] },
-      { desc: "打开设置与数据源", keys: ["⌘,"] },
+      { desc: "打开 / 关闭 Spotlight 搜索与命令面板", keys: [formatModShortcut("K"), "/"] },
+      { desc: "切换 6 大工作区（今日 / 证券 / 策略 / 发现 / 复盘 / 设置）", keys: [formatModShortcut("1"), "…", formatModShortcut("6")] },
+      { desc: "收起 / 展开左侧导航栏", keys: [formatModShortcut("\\")] },
+      { desc: "打开设置与数据源", keys: [formatModShortcut(",")] },
       { desc: "打开键盘快捷键速查", keys: ["?"] },
       { desc: "关闭当前弹层、抽屉、画线模式或退出专注全屏", keys: ["ESC"] },
-      { desc: "重新打开最近关闭的研究标签", keys: ["⌘⇧T"] },
+      { desc: "重新打开最近关闭的研究标签", keys: [formatModShortcut("Shift+T")] },
     ],
   },
   {
@@ -68,9 +80,9 @@ export const SHORTCUT_CHEATSHEET_GROUPS: readonly ShortcutGroupDoc[] = Object.fr
       { desc: "开启 / 退出防前视历史回放模式", keys: ["R"] },
       { desc: "回放模式下逐根后退 / 前进 K 线", keys: ["←", "→"] },
       { desc: "切换 K 线专注全屏模式", keys: ["F"] },
-      { desc: "关闭当前未固定研究标签（固定标签受保护）", keys: ["⌘W"] },
-      { desc: "收起 / 展开左侧自选标的栏", keys: ["⌘["] },
-      { desc: "收起 / 展开右侧深度检视面板", keys: ["⌘]"] },
+      { desc: "关闭当前未固定研究标签（固定标签受保护）", keys: [formatModShortcut("W")] },
+      { desc: "收起 / 展开左侧自选标的栏", keys: [formatModShortcut("[")] },
+      { desc: "收起 / 展开右侧深度检视面板", keys: [formatModShortcut("]")] },
     ],
   },
 ]);
