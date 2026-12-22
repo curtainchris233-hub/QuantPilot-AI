@@ -45,7 +45,9 @@ def aggregate_cash_balance(engine: Engine, account_ids: Iterable[str]) -> Decima
     return sum((Decimal(str(row.cash_balance)) for row in rows), Decimal(0))
 
 
-def select_forward_shadow_fills(engine: Engine, *, strategy_snapshot_id: str | None = None) -> list[dict]:
+def select_forward_shadow_fills(
+    engine: Engine, *, strategy_snapshot_id: str | None = None, account_id: str | None = None,
+) -> list[dict]:
     """Only strict, forward shadow evidence can feed Stage 11 or strategy mortality."""
     stmt = (
         select(_fills, LedgerOrder.strategy_snapshot_id)
@@ -61,6 +63,8 @@ def select_forward_shadow_fills(engine: Engine, *, strategy_snapshot_id: str | N
     )
     if strategy_snapshot_id is not None:
         stmt = stmt.where(LedgerOrder.strategy_snapshot_id == strategy_snapshot_id)
+    if account_id is not None:
+        stmt = stmt.where(LedgerFill.account_id == account_id)
     with engine.connect() as conn:
         return [dict(row) for row in conn.execute(stmt).mappings()]
 
@@ -102,6 +106,7 @@ def record_fill(
     attribution_status: str = "UNATTRIBUTED", strategy_snapshot_id: str | None = None,
     external_fill_id: str | None = None, order_type: str = "MARKET",
     bar_close_utc: str | None = None, slippage_bps: float | None = None,
+    required_book_type: str | None = None,
 ) -> str:
     """Post one completed order atomically. An identical account-scoped replay returns its fill ID."""
     symbol, side = symbol.strip().upper(), side.strip().upper()
@@ -130,6 +135,8 @@ def record_fill(
         # Serialize the read of available cash/lots with the subsequent writes.
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         account = conn.execute(select(_accounts).where(Account.account_id == account_id)).one()
+        if required_book_type is not None and account.book_type != required_book_type:
+            raise ValueError("账户类型与指定账本不符")
         if account.live_execution_locked_off != 1 or spec.currency != account.base_currency:
             raise ValueError("账户实盘锁异常或成交币种与账户不符")
         common = dict(account_id=account_id, book_type=account.book_type, symbol=symbol,

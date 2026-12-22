@@ -173,8 +173,9 @@ def test_hydrator_commits_only_successful_timeframes_and_reports_failure(tmp_pat
     sessions = sessionmaker(bind=engine)
     store = LocalMarketStore(explicit_root=tmp_path / "lake")
     store._open_session = sessions
-    monkeypatch.setattr(hydrator, "local_market_store", store)
-    monkeypatch.setattr(hydrator, "database", SimpleNamespace(SessionLocal=sessions, ensure_market_tables=lambda: None))
+    monkeypatch.setattr("storage.local_market_store.local_market_store", store)
+    monkeypatch.setattr("database.SessionLocal", sessions)
+    monkeypatch.setattr("database.ensure_market_tables", lambda: None)
     calls = []
     row = {"date": "2025-01-02", "open": 10, "high": 12, "low": 9, "close": 11, "volume": 100}
     store.commit_bars(symbol="MSFT", raw_bars=[row], interval="1h", source_id="yfinance")
@@ -187,7 +188,7 @@ def test_hydrator_commits_only_successful_timeframes_and_reports_failure(tmp_pat
 
     monkeypatch.setattr(providers, "fetch_yfinance_raw_bars", fetch)
     monkeypatch.setattr(providers, "time", SimpleNamespace(sleep=lambda _: None))
-    code = hydrator.main(["--symbols", "AAPL,MSFT", "--intervals", "1d,1h", "--skip-sec", "--json"])
+    code = hydrator.main(["--symbols", "AAPL,MSFT", "--intervals", "1d,1h", "--skip-sec", "--json", "--strict"])
     report = json.loads(capsys.readouterr().out)
     assert code == 1
     aapl, msft = report["market_results"]
