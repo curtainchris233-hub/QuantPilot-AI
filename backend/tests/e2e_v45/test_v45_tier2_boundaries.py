@@ -665,7 +665,7 @@ def test_t2_f07_01_ec03_delayed_nvda_response_never_overwrites_subsequent_btc_us
     assert r_nvda.json()["canonical_symbol"] == "NVDA"
 
     for route_entry in ("src/pages/ResearchPage.tsx", "src/pages/MarketPage.tsx", "src/pages/StrategyPage.tsx"):
-        cl = v45_helpers.inspect_ts_closure("frontend", route_entry)
+        cl = v45_helpers.inspect_ts_closure("frontend", route_entry, exclude_type_only=True)
         assert "AbortController" in cl["identifiers"] or "useQuery" in cl["calls"], (
             f"{route_entry} must use AbortController or TanStack Query cancellation on symbol switch"
         )
@@ -1481,7 +1481,7 @@ def test_t2_f14_03_unauthenticated_visitor_never_sees_fake_zero_active_risks_or_
     assert h_resp.status_code == 200, h_resp.text
     assert (h_resp.json().get("auth_context") or {}).get("viewer_role") == "public"
 
-    port_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx")
+    port_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx", exclude_type_only=True)
     port_tokens = set(port_closure["properties"]) | set(port_closure["identifiers"]) | set(port_closure["strings"])
     assert "live_execution_locked_off" in port_tokens and "实盘永久锁闭" in port_tokens, (
         "PortfolioPage.tsx closure must enforce live_execution_locked_off across isolated books"
@@ -1506,7 +1506,7 @@ def test_t2_f14_04_small_viewport_1366x768_and_390px_mobile_layout_contracts_pre
 
 @pytest.mark.tier2
 def test_t2_f14_05_non_color_only_direction_and_risk_cues_enforced_with_privacy_mask(v45_helpers):
-    settings_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx")
+    settings_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx", exclude_type_only=True)
     settings_tokens = (
         set(settings_closure["strings"])
         | set(settings_closure["identifiers"])

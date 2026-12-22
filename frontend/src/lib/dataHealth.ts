@@ -1,4 +1,4 @@
-import { requestV2, type ApiResult } from "./apiV2";
+import { openapiClient, type ApiResult } from "./openapiClient";
 import type { components } from "./generated/openapi";
 
 export type V2DatasetHealth = components["schemas"]["V2DatasetHealth"];
@@ -14,7 +14,8 @@ export function fetchDataHealth(
   signal?: AbortSignal,
 ): Promise<ApiResult<V2DataHealthResponse>> {
   const path = "/api/v2/data-health";
-  return requestV2<V2DataHealthResponse>(params?.refresh ? `${path}?refresh=true` : path, {
+  return openapiClient.GET(path, {
+    query: { refresh: params?.refresh || undefined },
     signal,
     cacheKey: path,
     shouldPersist: (data) => completedHealth(data) && Array.isArray(data.datasets),
@@ -22,7 +23,7 @@ export function fetchDataHealth(
 }
 
 export function fetchDataHealthSummary(signal?: AbortSignal): Promise<ApiResult<V2DataHealthSummaryResponse>> {
-  return requestV2<V2DataHealthSummaryResponse>("/api/v2/data-health/summary", {
+  return openapiClient.GET("/api/v2/data-health/summary", {
     signal,
     shouldPersist: completedHealth,
   });
