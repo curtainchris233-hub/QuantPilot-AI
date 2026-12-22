@@ -46,7 +46,6 @@ import httpx
 import numpy as np
 import pandas as pd
 import pytest
-import redis
 import requests
 import yaml
 import yfinance as yf
@@ -90,13 +89,11 @@ ACTIVE_BACKEND_PREFIXES: Tuple[str, ...] = (
     "data_gateway",
     "storage",
     "jobs",
-    "sync",
     "scoring",
     "decision",
     "backtest",
     "strategy_lab",
     "ml",
-    "adapters",
     "research",
     "intelligence",
     "trend",
@@ -104,7 +101,6 @@ ACTIVE_BACKEND_PREFIXES: Tuple[str, ...] = (
     "sentinel",
     "services",
     "trading",
-    "onchain",
     "models",
 )
 
@@ -3282,8 +3278,9 @@ def fake_redis_state(monkeypatch: pytest.MonkeyPatch) -> FakeRedisState:
         def from_url(cls, url: str, decode_responses: bool = False, **kwargs: Any) -> "_BoundFakeRedis":
             return cls(decode_responses=decode_responses)
 
-    monkeypatch.setattr(redis, "Redis", _BoundFakeRedis)
-    monkeypatch.setattr(redis, "from_url", _BoundFakeRedis.from_url)
+    monkeypatch.setitem(
+        sys.modules, "redis", types.SimpleNamespace(Redis=_BoundFakeRedis, from_url=_BoundFakeRedis.from_url)
+    )
     return state
 
 
@@ -3446,7 +3443,13 @@ def provider_harness(monkeypatch: pytest.MonkeyPatch) -> V45ProviderHarness:
             and address[0] in ("127.0.0.1", "::1", "localhost")
         )
 
+    # Windows implements asyncio's internal wakeup pair with a loopback TCP listener.
+    # Only the stdlib socketpair implementation may connect its own pair.
+    pair_code = getattr(socket.socketpair, "__code__", None) if sys.platform == "win32" else None
+
     def _guarded_socket_connect(self: socket.socket, address: Any) -> Any:
+        if pair_code is not None and sys._getframe(1).f_code is pair_code and address[0] in ("127.0.0.1", "::1"):
+            return orig_socket_connect(self, address)
         if self.family in (socket.AF_INET, socket.AF_INET6) and not _is_allowed_loopback(address):
             raise RuntimeError(f"OFFLINE_E2E_GUARD: unmocked raw socket connection blocked to {address!r}")
         return orig_socket_connect(self, address)

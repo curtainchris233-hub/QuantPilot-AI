@@ -13,7 +13,6 @@ import warnings
 from datetime import timedelta
 
 import pytest
-import redis
 
 pytestmark = pytest.mark.tier4
 
@@ -362,7 +361,7 @@ def test_t4_06_dual_mode_cache_lifecycle_redis_healthy_to_outage(
     assert provider_harness.count_calls(symbol="NVDA") == calls_1
 
     # 3. Inject Redis outage -> subsequent requests degrade seamlessly to memory LRU
-    fake_redis_state.set_error(redis.exceptions.ConnectionError("redis connection dropped"))
+    fake_redis_state.set_error(ConnectionError("redis connection dropped"))
     qa = client.get("/api/market/quote/AAPL")
     ba = client.get("/api/market/bars/AAPL?period=3mo")
     assert qa.status_code == 200 and qa.json()["price"] > 0

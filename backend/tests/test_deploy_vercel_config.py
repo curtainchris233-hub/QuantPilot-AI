@@ -71,20 +71,13 @@ def test_frontend_package_json_and_lockfile_are_in_sync_with_pinned_node22():
     )
 
 
-def test_deploy_vercel_script_matches_frontend_root_layout():
-    script_text = (REPO_ROOT / "scripts" / "deploy_vercel.sh").read_text(encoding="utf-8")
-    assert "git archive \"$commit\" backend frontend |" in script_text
-    assert "vercel.json |" not in script_text
-
-
-def test_deploy_vercel_script_checks_new_public_routes_and_verifies_rollback():
-    script_text = (REPO_ROOT / "scripts" / "deploy_vercel.sh").read_text(encoding="utf-8")
-    assert "api/search?q=NVDA&limit=20" in script_text
-    assert "api/securities/coverage?include_items=false" in script_text
-    assert "api/backtest/run" in script_text
-    assert "synthetic_results" in script_text
-    assert "verify_rollback()" in script_text
-    assert "Rollback verified: aliases restored and production health checks passed." in script_text
+def test_retired_cloud_deployment_and_showcase_files_are_absent():
+    for path in (
+        "docker-compose.prod.yml", "render.yaml", "backend/Dockerfile.hf",
+        "scripts/deploy_cloudflare.sh", "scripts/deploy_vercel.sh",
+        "scripts/build_showcase_pack.py", "backend/storage/showcase_pack.py",
+    ):
+        assert not (REPO_ROOT / path).exists(), f"Retired cloud artifact: {path}"
 
 
 def test_frontend_vercel_crons_are_hobby_plan_daily_compliant():

@@ -94,9 +94,4 @@ free -h
 
 echo "=================================================================="
 echo "VPS provisioning complete!"
-echo "Next steps:"
-echo "  1. cp .env.example .env && chmod 600 .env"
-echo "  2. Set DOMAIN, POSTGRES_PASSWORD, BETTER_AUTH_SECRET, BETTER_AUTH_URL,"
-echo "     INTERNAL_SERVICE_SECRET and CORS_ORIGINS in .env"
-echo "  3. docker compose -f docker-compose.prod.yml up -d --build"
 echo "=================================================================="

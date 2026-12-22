@@ -284,32 +284,3 @@ class StrategyApprovalsListResponse(FlexibleSchema):
 class StrategyApprovalMutationResponse(FlexibleSchema):
     status: str
     approval: Dict[str, Any]
-
-
-class OnchainAssetsListResponse(FlexibleSchema):
-    count: int
-    supported_chains: List[str] = []
-    identity_rule: Optional[str] = None
-    items: List[Dict[str, Any]] = []
-
-
-class OnchainAssetMutationResponse(FlexibleSchema):
-    status: str
-    asset: Dict[str, Any]
-
-
-class DexPretradeCheckResponse(FlexibleSchema):
-    allowed: bool
-    verdict: str
-    verdict_label_zh: str
-    signing_mode: str
-    auto_broadcast: bool
-    private_key_touched: bool
-    checked_at: str
-    asset: Dict[str, Any] = {}
-    composite_identity: Union[Dict[str, Any], str]
-    metrics: Dict[str, Any] = {}
-    checks: List[Dict[str, Any]] = []
-    block_reasons: List[str] = []
-    warnings: List[str] = []
-    unsigned_intent: Optional[Dict[str, Any]] = None

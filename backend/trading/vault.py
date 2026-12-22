@@ -6,7 +6,7 @@ Master key resolution order:
      May be a valid 32-byte urlsafe-base64 Fernet key or an arbitrary passphrase
      (derived deterministically via SHA-256 -> urlsafe_b64encode).
   2. Machine-local key file at `QUANTPILOT_VAULT_KEY_PATH` or `backend/data/vault.key`
-     (auto-generated on first use with `0600` POSIX permissions; `*.key` is `.gitignore`d).
+     (created with owner-only read/write access on POSIX and Windows; `*.key` is `.gitignore`d).
 
 Raw secret values are NEVER returned in API responses or unredacted error messages.
 """
@@ -70,6 +70,46 @@ def _derive_hkdf_32bytes(seed: str, info: bytes = b"quantpilot-vault-aes256gcm-v
     return hkdf.derive(seed.encode("utf-8"))
 
 
+def _create_private_key_file_windows(target: Path) -> int:
+    """Create a new file with an owner-only DACL before writing any key bytes."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.DWORD),
+            ("descriptor", wintypes.LPVOID),
+            ("inherit", wintypes.BOOL),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    convert = ctypes.WinDLL("advapi32", use_last_error=True).ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.LPVOID), wintypes.LPDWORD)
+    create = kernel.CreateFileW
+    create.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(SecurityAttributes),
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    )
+    create.restype = wintypes.HANDLE
+    descriptor = wintypes.LPVOID()
+    # Protected DACL, file read/write only for OWNER RIGHTS, no inherited grants.
+    if not convert("D:P(A;;FRFW;;;OW)", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        handle = create(str(target), 0x40000000, 0, ctypes.byref(attrs), 1, 0x80, None)  # CREATE_NEW
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+        except OSError:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+            raise
+    finally:
+        kernel.LocalFree(descriptor)
+
+
 def _resolve_master_key(key_path: Optional[Path] = None) -> bytes:
     env_key = os.environ.get("QUANTPILOT_MASTER_KEY", "").strip()
     if env_key:
@@ -107,16 +147,19 @@ def _resolve_master_key(key_path: Optional[Path] = None) -> bytes:
         from cryptography.fernet import Fernet
 
         generated = Fernet.generate_key()
-        # Write atomically with restrictive permissions when on POSIX
-        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        if os.name == "nt":
+            fd = _create_private_key_file_windows(target)
+        else:
+            fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             os.write(fd, generated + b"\n")
         finally:
             os.close(fd)
-        try:
-            os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
+        if os.name != "nt":
+            try:
+                os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError:
+                pass
         return generated
 
 

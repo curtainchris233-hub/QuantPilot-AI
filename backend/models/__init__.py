@@ -27,12 +27,6 @@ from models.alert import AlertLedger
 from models.signal_ledger import SignalLedgerEntry
 from models.market_manifest import ParquetSnapshotManifest
 from models.local_job import LocalResearchJob
-from models.sync import (
-    SyncObjectState,
-    SyncChangeLog,
-    SyncOperationLog,
-    ExperimentSyncSubmission,
-)
 from models.direction_scorecard import DirectionScorecardEntry
 
 __all__ = [
@@ -71,10 +65,6 @@ __all__ = [
     "SignalLedgerEntry",
     "ParquetSnapshotManifest",
     "LocalResearchJob",
-    "SyncObjectState",
-    "SyncChangeLog",
-    "SyncOperationLog",
-    "ExperimentSyncSubmission",
     "DirectionScorecardEntry",
 ]
 

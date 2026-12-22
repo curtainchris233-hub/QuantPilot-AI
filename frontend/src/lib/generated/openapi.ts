@@ -22,17 +22,6 @@ export interface components {
       total_count?: number;
       [key: string]: unknown;
     };
-    AdapterInfoSchema: {
-      available?: boolean | null;
-      mode?: string | null;
-      path?: string | null;
-      [key: string]: unknown;
-    };
-    AdaptersStatusResponse: {
-      adapters?: Record<string, components["schemas"]["AdapterInfoSchema"]>;
-      checked_at: string;
-      [key: string]: unknown;
-    };
     AggregatedPortfolioResponse: {
       accounts?: Array<Record<string, unknown>>;
       accounts_count: number;
@@ -552,23 +541,6 @@ export interface components {
       source_id: string;
       symbol: string;
       venue?: string | null;
-      [key: string]: unknown;
-    };
-    DexPretradeCheckResponse: {
-      allowed: boolean;
-      asset?: Record<string, unknown>;
-      auto_broadcast: boolean;
-      block_reasons?: Array<string>;
-      checked_at: string;
-      checks?: Array<Record<string, unknown>>;
-      composite_identity: Record<string, unknown> | string;
-      metrics?: Record<string, unknown>;
-      private_key_touched: boolean;
-      signing_mode: string;
-      unsigned_intent?: Record<string, unknown> | null;
-      verdict: string;
-      verdict_label_zh: string;
-      warnings?: Array<string>;
       [key: string]: unknown;
     };
     DiagnosticsExportResponse: {
@@ -1526,30 +1498,6 @@ export interface components {
       pending_confirm_count?: number;
       [key: string]: unknown;
     };
-    ExperimentSubmissionListResponse: {
-      count?: number;
-      items?: Array<components["schemas"]["ExperimentSubmitResponse"]>;
-      [key: string]: unknown;
-    };
-    ExperimentSubmitRequest: {
-      client_claimed_metrics?: Record<string, unknown> | null;
-      manifest: Record<string, unknown>;
-      strategy_spec?: Record<string, unknown>;
-      [key: string]: unknown;
-    };
-    ExperimentSubmitResponse: {
-      approved_live?: boolean;
-      client_claims_ignored?: boolean;
-      client_result_sha256: string;
-      cloud_result_sha256?: string | null;
-      created_at_utc: string;
-      experiment_id: string;
-      manifest_sha256: string;
-      parity_report?: Record<string, unknown>;
-      submission_id: string;
-      verification_status: "REVERIFIED_MATCH" | "REVERIFIED_DRIFT" | "REJECTED_UNREPRODUCIBLE";
-      [key: string]: unknown;
-    };
     ExperimentTrialsListResponse: {
       append_only?: boolean;
       failed_or_eliminated_count?: number;
@@ -2100,18 +2048,6 @@ export interface components {
       total_n_trials_preserved: number;
       total_obituaries: number;
     };
-    OnchainAssetMutationResponse: {
-      asset: Record<string, unknown>;
-      status: string;
-      [key: string]: unknown;
-    };
-    OnchainAssetsListResponse: {
-      count: number;
-      identity_rule?: string | null;
-      items?: Array<Record<string, unknown>>;
-      supported_chains?: Array<string>;
-      [key: string]: unknown;
-    };
     OosPillar: {
       is_sharpe?: number | null;
       mc_p95_max_dd_pct?: number | null;
@@ -2611,7 +2547,6 @@ export interface components {
       [key: string]: unknown;
     };
     ScoreResultResponse: {
-      adapters?: Record<string, unknown> | null;
       breakdown?: Record<string, unknown> | null;
       calculation_trace?: Record<string, unknown> | null;
       canonical_symbol?: string | null;
@@ -3447,66 +3382,6 @@ export interface components {
       spacetime_15d?: Record<string, unknown> | null;
       symbol: string;
       triple_barrier_spec?: Record<string, unknown> | null;
-      [key: string]: unknown;
-    };
-    SyncDeltaItem: {
-      object_id: string;
-      object_type: string;
-      operation_id: string;
-      payload: Record<string, unknown>;
-      payload_sha256: string;
-      seq: number;
-      updated_at_utc: string;
-      version: number;
-      [key: string]: unknown;
-    };
-    SyncHandshakeRequest: {
-      client_id?: string | null;
-      client_version?: string;
-      runtime_mode?: string | null;
-      schema_version?: string;
-      [key: string]: unknown;
-    };
-    SyncHandshakeResponse: {
-      allowed_sync_objects: Array<string>;
-      client_version: string;
-      compatible: boolean;
-      degraded_features?: Array<string>;
-      min_client_version: string;
-      readonly_cloud_objects: Array<string>;
-      schema_version: string;
-      server_version: string;
-      session_scope: string;
-      [key: string]: unknown;
-    };
-    SyncPullResponse: {
-      count?: number;
-      has_more?: boolean;
-      items?: Array<components["schemas"]["SyncDeltaItem"]>;
-      next_cursor: string;
-      server_time_utc: string;
-      [key: string]: unknown;
-    };
-    SyncPushRequest: {
-      base_version: number;
-      object_id: string;
-      object_type: string;
-      operation_id: string;
-      payload?: Record<string, unknown>;
-      [key: string]: unknown;
-    };
-    SyncPushResponse: {
-      cloud_version: number;
-      cursor: string;
-      idempotent_replay?: boolean;
-      object_id: string;
-      object_type: string;
-      operation_id: string;
-      payload: Record<string, unknown>;
-      payload_sha256: string;
-      status?: string;
-      updated_at_utc: string;
-      version: number;
       [key: string]: unknown;
     };
     SystemHealthResponse: {
@@ -5661,8 +5536,6 @@ export interface components {
 }
 
 export type ActiveSignalsResponse = components["schemas"]["ActiveSignalsResponse"];
-export type AdapterInfoSchema = components["schemas"]["AdapterInfoSchema"];
-export type AdaptersStatusResponse = components["schemas"]["AdaptersStatusResponse"];
 export type AggregatedPortfolioResponse = components["schemas"]["AggregatedPortfolioResponse"];
 export type AnomalyRadarResponse = components["schemas"]["AnomalyRadarResponse"];
 export type ApiErrorDetail = components["schemas"]["ApiErrorDetail"];
@@ -5708,7 +5581,6 @@ export type DataQualityAuditResponse = components["schemas"]["DataQualityAuditRe
 export type DataSourceCatalogResponse = components["schemas"]["DataSourceCatalogResponse"];
 export type DataSourceHealthItem = components["schemas"]["DataSourceHealthItem"];
 export type DatasetImportResponse = components["schemas"]["DatasetImportResponse"];
-export type DexPretradeCheckResponse = components["schemas"]["DexPretradeCheckResponse"];
 export type DiagnosticsExportResponse = components["schemas"]["DiagnosticsExportResponse"];
 export type EiaEnergySnapshotResponse = components["schemas"]["EiaEnergySnapshotResponse"];
 export type EngineArenaAuditLogResponse = components["schemas"]["EngineArenaAuditLogResponse"];
@@ -5772,9 +5644,6 @@ export type EngineValidateMatrixResponse = components["schemas"]["EngineValidate
 export type EngineVirtualAccountResponse = components["schemas"]["EngineVirtualAccountResponse"];
 export type EventAnalysisResponse = components["schemas"]["EventAnalysisResponse"];
 export type ExecutionOrdersListResponse = components["schemas"]["ExecutionOrdersListResponse"];
-export type ExperimentSubmissionListResponse = components["schemas"]["ExperimentSubmissionListResponse"];
-export type ExperimentSubmitRequest = components["schemas"]["ExperimentSubmitRequest"];
-export type ExperimentSubmitResponse = components["schemas"]["ExperimentSubmitResponse"];
 export type ExperimentTrialsListResponse = components["schemas"]["ExperimentTrialsListResponse"];
 export type FactorCatalogListResponse = components["schemas"]["FactorCatalogListResponse"];
 export type FactorEvaluationResponse = components["schemas"]["FactorEvaluationResponse"];
@@ -5824,8 +5693,6 @@ export type MonitorReliabilityStatusResponse = components["schemas"]["MonitorRel
 export type MonitorScanResponse = components["schemas"]["MonitorScanResponse"];
 export type MonteCarloResponse = components["schemas"]["MonteCarloResponse"];
 export type MortalityLogResponse = components["schemas"]["MortalityLogResponse"];
-export type OnchainAssetMutationResponse = components["schemas"]["OnchainAssetMutationResponse"];
-export type OnchainAssetsListResponse = components["schemas"]["OnchainAssetsListResponse"];
 export type OosPillar = components["schemas"]["OosPillar"];
 export type OptionsWallResponse = components["schemas"]["OptionsWallResponse"];
 export type OrderCancelResponse = components["schemas"]["OrderCancelResponse"];
@@ -5930,12 +5797,6 @@ export type SubsystemV2ItemSchema = components["schemas"]["SubsystemV2ItemSchema
 export type SubsystemsV2MatrixSchema = components["schemas"]["SubsystemsV2MatrixSchema"];
 export type SymbolGuardsResponse = components["schemas"]["SymbolGuardsResponse"];
 export type SymbolPredictionResponse = components["schemas"]["SymbolPredictionResponse"];
-export type SyncDeltaItem = components["schemas"]["SyncDeltaItem"];
-export type SyncHandshakeRequest = components["schemas"]["SyncHandshakeRequest"];
-export type SyncHandshakeResponse = components["schemas"]["SyncHandshakeResponse"];
-export type SyncPullResponse = components["schemas"]["SyncPullResponse"];
-export type SyncPushRequest = components["schemas"]["SyncPushRequest"];
-export type SyncPushResponse = components["schemas"]["SyncPushResponse"];
 export type SystemHealthResponse = components["schemas"]["SystemHealthResponse"];
 export type ThemeMasterListResponse = components["schemas"]["ThemeMasterListResponse"];
 export type ThemeRotationResponse = components["schemas"]["ThemeRotationResponse"];
@@ -7250,30 +7111,6 @@ export interface operations {
       };
     };
   };
-  api_list_onchain_assets_api_trading_onchain_assets_get: {
-    parameters: {
-      path?: never;
-      query?: {
-        chain?: string | null;
-        symbol?: string | null;
-        whitelisted_only?: boolean;
-      };
-      header?: never;
-    };
-    requestBody?: never;
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["OnchainAssetsListResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   api_list_orders_api_trading_orders_get: {
     parameters: {
       path?: never;
@@ -7497,30 +7334,6 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["MonteCarloResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  api_onchain_pretrade_check_api_trading_onchain_pretrade_check_post: {
-    parameters: {
-      path?: never;
-      query?: never;
-      header?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": Record<string, unknown>;
-      };
-    };
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["DexPretradeCheckResponse"];
         };
       };
       "422": {
@@ -8518,30 +8331,6 @@ export interface operations {
       };
     };
   };
-  api_upsert_onchain_asset_api_trading_onchain_assets_post: {
-    parameters: {
-      path?: never;
-      query?: never;
-      header?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": Record<string, unknown>;
-      };
-    };
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["OnchainAssetMutationResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   api_walk_forward_api_backtest_walk_forward_post: {
     parameters: {
       path?: never;
@@ -9267,21 +9056,6 @@ export interface operations {
       "422": {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  get_adapters_status_api_settings_adapters_get: {
-    parameters: {
-      path?: never;
-      query?: never;
-      header?: never;
-    };
-    requestBody?: never;
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["AdaptersStatusResponse"];
         };
       };
     };
@@ -13155,146 +12929,6 @@ export interface operations {
       };
     };
   };
-  sync_get_experiment_api_sync_experiments__submission_id__get: {
-    parameters: {
-      path: {
-        submission_id: string;
-      };
-      query?: never;
-      header?: never;
-    };
-    requestBody?: never;
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["ExperimentSubmitResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  sync_handshake_api_sync_handshake_post: {
-    parameters: {
-      path?: never;
-      query?: never;
-      header?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SyncHandshakeRequest"];
-      };
-    };
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["SyncHandshakeResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  sync_list_experiments_api_sync_experiments_get: {
-    parameters: {
-      path?: never;
-      query?: {
-        limit?: number;
-      };
-      header?: never;
-    };
-    requestBody?: never;
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["ExperimentSubmissionListResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  sync_pull_api_sync_pull_get: {
-    parameters: {
-      path?: never;
-      query?: {
-        cursor?: string | null;
-        limit?: number;
-        types?: string | null;
-      };
-      header?: never;
-    };
-    requestBody?: never;
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["SyncPullResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  sync_push_api_sync_push_post: {
-    parameters: {
-      path?: never;
-      query?: never;
-      header?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SyncPushRequest"];
-      };
-    };
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["SyncPushResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  sync_submit_experiment_api_sync_experiments_submit_post: {
-    parameters: {
-      path?: never;
-      query?: never;
-      header?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ExperimentSubmitRequest"];
-      };
-    };
-    responses: {
-      "200": {
-        content: {
-          "application/json": components["schemas"]["ExperimentSubmitResponse"];
-        };
-      };
-      "422": {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   test_engine_subscription_api_engine_subscriptions__sub_id__test_post: {
     parameters: {
       path: {
@@ -14511,9 +14145,6 @@ export interface paths {
   "/api/settings": {
     get: operations["list_scoped_settings_api_settings_get"];
   };
-  "/api/settings/adapters": {
-    get: operations["get_adapters_status_api_settings_adapters_get"];
-  };
   "/api/settings/config": {
     get: operations["get_app_config_api_settings_config_get"];
     post: operations["update_app_config_api_settings_config_post"];
@@ -14676,24 +14307,6 @@ export interface paths {
   "/api/strategy-lab/versions/{version_id}/retire": {
     post: operations["api_retire_version_api_strategy_lab_versions__version_id__retire_post"];
   };
-  "/api/sync/experiments": {
-    get: operations["sync_list_experiments_api_sync_experiments_get"];
-  };
-  "/api/sync/experiments/submit": {
-    post: operations["sync_submit_experiment_api_sync_experiments_submit_post"];
-  };
-  "/api/sync/experiments/{submission_id}": {
-    get: operations["sync_get_experiment_api_sync_experiments__submission_id__get"];
-  };
-  "/api/sync/handshake": {
-    post: operations["sync_handshake_api_sync_handshake_post"];
-  };
-  "/api/sync/pull": {
-    get: operations["sync_pull_api_sync_pull_get"];
-  };
-  "/api/sync/push": {
-    post: operations["sync_push_api_sync_push_post"];
-  };
   "/api/trading/accounts": {
     get: operations["api_list_accounts_api_trading_accounts_get"];
     post: operations["api_create_account_api_trading_accounts_post"];
@@ -14757,13 +14370,6 @@ export interface paths {
   };
   "/api/trading/laws/evaluate": {
     post: operations["api_evaluate_trade_laws_api_trading_laws_evaluate_post"];
-  };
-  "/api/trading/onchain/assets": {
-    get: operations["api_list_onchain_assets_api_trading_onchain_assets_get"];
-    post: operations["api_upsert_onchain_asset_api_trading_onchain_assets_post"];
-  };
-  "/api/trading/onchain/pretrade-check": {
-    post: operations["api_onchain_pretrade_check_api_trading_onchain_pretrade_check_post"];
   };
   "/api/trading/orders": {
     get: operations["api_list_orders_api_trading_orders_get"];

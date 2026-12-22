@@ -319,7 +319,7 @@ def _build_monthly_returns_matrix(dates: List[str], equities: np.ndarray) -> Lis
 
 class BacktestMetricsCalculator:
     """
-    Computes rigorous quantitative metrics powered by `quantstats` (Apache-2.0) and `scipy.stats`,
+    Computes rigorous quantitative metrics using local NumPy formulas and `scipy.stats`,
     with v4.1 fixes:
       * Exact per-leg fee & slippage summation (zero double-counting).
       * True target downside semi-deviation Sortino (`ddof=1` sample std).

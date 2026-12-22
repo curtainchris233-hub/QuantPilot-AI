@@ -2124,7 +2124,8 @@ def create_wal_safe_backup(
         finally:
             check_conn.close()
 
-        with tmp_path.open("rb") as fh:
+        # Windows requires a writable handle to flush the temporary copy.
+        with tmp_path.open("r+b") as fh:
             os.fsync(fh.fileno())
         os.replace(tmp_path, final_path)
     except Exception:

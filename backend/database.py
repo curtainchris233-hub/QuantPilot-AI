@@ -47,8 +47,7 @@ def _normalize_database_url(database_url: str) -> str:
     """Normalize PostgreSQL URLs across Neon/Railway/Render/HF Spaces.
 
     Rewrites legacy ``postgres://`` and bare ``postgresql://`` (which SQLAlchemy 2.1+
-    maps to psycopg v3 by default) to ``postgresql+psycopg2://`` so our declared
-    ``psycopg2-binary`` driver is always selected, and removes libpq
+    maps to psycopg v3 by default) to the optional psycopg2 driver, and removes libpq
     ``channel_binding`` query parameters while preserving ``sslmode=require``.
     """
     cleaned = str(database_url or "").strip()
@@ -167,7 +166,10 @@ def execute_pg_readonly_fetchone(sql_text: str, params: Optional[dict[str, Any]]
     # Pass default_transaction_read_only=on in startup options when ro_guard is active so we save
     # the extra SET SESSION round-trip over WAN while keeping PostgreSQL server-enforced read-only.
     import re as _re
-    import psycopg2 as _psycopg2
+    try:
+        import psycopg2 as _psycopg2
+    except ImportError:
+        return None
 
     p_dict = params or {}
     pg_sql = _re.sub(
@@ -244,13 +246,19 @@ def _create_configured_engine(database_url: str):
             "pool_recycle": 120 if is_neon else 300,
             "pool_timeout": 15,
         }
-    eng = create_engine(
-        database_url,
-        connect_args=c_args,
-        echo=False,
-        future=True,
-        **extra_kwargs,
-    )
+    try:
+        eng = create_engine(
+            database_url,
+            connect_args=c_args,
+            echo=False,
+            future=True,
+            **extra_kwargs,
+        )
+    except ImportError as exc:
+        if not database_url.startswith("postgresql+psycopg2://") or exc.name != "psycopg2":
+            raise
+        # Never redirect an explicitly selected remote database to a different ledger.
+        raise RuntimeError("已指定 PostgreSQL，但未安装 psycopg2-binary。请安装驱动或明确选择本地 SQLite。") from exc
     if sqlite_mode:
         _attach_sqlite_pragmas(eng)
     elif is_db_read_only_guard_enabled():
@@ -397,7 +405,8 @@ def restore_sqlite_backup(
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp_restore = dst.parent / f".{dst.name}.restore.tmp"
     shutil.copy2(bak, tmp_restore)
-    with tmp_restore.open("rb") as f:
+    # Windows requires a writable handle to flush the temporary copy.
+    with tmp_restore.open("r+b") as f:
         os.fsync(f.fileno())
 
     if engine_to_dispose is not None:
@@ -457,7 +466,6 @@ _ORM_MODEL_MODULES: Tuple[str, ...] = (
     "models.market",
     "models.market_manifest",
     "models.local_job",
-    "models.sync",
     "models.direction_scorecard",
     "models.score",
     "models.setting",
@@ -473,7 +481,6 @@ _ORM_MODEL_MODULES: Tuple[str, ...] = (
     "models.alert",
     "models.monitor",
     "models.strategy_registry",
-    "models.onchain",
     "models.engine_models",
     "models.service_connection",
     "sentinel.lease_lock",
@@ -1119,7 +1126,6 @@ _bot_tables_ready_engine_id: Optional[int] = None
 _alert_tables_ready_engine_id: Optional[int] = None
 _monitor_tables_ready_engine_id: Optional[int] = None
 _strategy_tables_ready_engine_id: Optional[int] = None
-_onchain_tables_ready_engine_id: Optional[int] = None
 _local_job_tables_ready_engine_id: Optional[int] = None
 _engine_tables_ready_engine_id: Optional[int] = None
 
@@ -1128,7 +1134,7 @@ def _reset_ready_engine_flags() -> None:
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id
     global _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id
     global _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id
-    global _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
+    global _strategy_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
     _settings_tables_ready_engine_id = None
     _market_tables_ready_engine_id = None
     _intelligence_tables_ready_engine_id = None
@@ -1139,7 +1145,6 @@ def _reset_ready_engine_flags() -> None:
     _alert_tables_ready_engine_id = None
     _monitor_tables_ready_engine_id = None
     _strategy_tables_ready_engine_id = None
-    _onchain_tables_ready_engine_id = None
     _local_job_tables_ready_engine_id = None
     _engine_tables_ready_engine_id = None
     try:
@@ -1485,25 +1490,6 @@ def ensure_strategy_tables(target_engine=None) -> None:
             _strategy_tables_ready_engine_id = id(eng)
 
 
-def ensure_onchain_tables(target_engine=None) -> None:
-    """Idempotently create `(chain, contract_address)` OnchainAsset table."""
-    global _onchain_tables_ready_engine_id
-    eng = target_engine or engine
-    if target_engine is None and _onchain_tables_ready_engine_id == id(eng):
-        return
-    with _schema_lock:
-        if target_engine is None and _onchain_tables_ready_engine_id == id(eng):
-            return
-        from models.onchain import OnchainAsset
-
-        Base.metadata.create_all(
-            bind=eng,
-            tables=[OnchainAsset.__table__],
-        )
-        if target_engine is None:
-            _onchain_tables_ready_engine_id = id(eng)
-
-
 def ensure_local_job_tables(target_engine=None) -> None:
     """Idempotently create LocalResearchJob table for /api/jobs state machine."""
     global _local_job_tables_ready_engine_id
@@ -1719,8 +1705,8 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
 
 def mark_all_tables_ready_read_only() -> None:
     """Register all ORM models and mark per-engine schema guards ready without issuing any DDL or writes."""
-    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
-    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models, service_connection  # noqa: F401
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
+    from models import market, market_manifest, local_job, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, engine_models, service_connection  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -1736,7 +1722,6 @@ def mark_all_tables_ready_read_only() -> None:
         _alert_tables_ready_engine_id = eng_id
         _monitor_tables_ready_engine_id = eng_id
         _strategy_tables_ready_engine_id = eng_id
-        _onchain_tables_ready_engine_id = eng_id
         _local_job_tables_ready_engine_id = eng_id
         _engine_tables_ready_engine_id = eng_id
     try:
@@ -1752,8 +1737,8 @@ def init_db():
         mark_all_tables_ready_read_only()
         logger.info("QP_DB_READ_ONLY_GUARD enabled: init_db() marked models ready without DDL or writes.")
         return
-    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _onchain_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
-    from models import market, market_manifest, local_job, sync, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, onchain, engine_models, service_connection  # noqa: F401
+    global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
+    from models import market, market_manifest, local_job, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, engine_models, service_connection  # noqa: F401
     from sentinel import lease_lock  # noqa: F401
     from services import tv_webhook  # noqa: F401
 
@@ -1799,7 +1784,6 @@ def init_db():
         _alert_tables_ready_engine_id = id(engine)
         _monitor_tables_ready_engine_id = id(engine)
         _strategy_tables_ready_engine_id = id(engine)
-        _onchain_tables_ready_engine_id = id(engine)
         _local_job_tables_ready_engine_id = id(engine)
         _engine_tables_ready_engine_id = id(engine)
     try:

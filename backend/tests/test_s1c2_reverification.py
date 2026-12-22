@@ -42,7 +42,6 @@ KEY_FILES = (
     "backend/engine/portfolio_runner.py",
     "backend/strategy_lab/verifier.py",
     "backend/strategy_lab/rd_loop.py",
-    "backend/sync/service.py",
     "backend/trading/shadow_engine.py",
     "backend/trading/bot_runner.py",
     "backend/tests/test_s1_closed_bar_parity.py",
@@ -58,12 +57,11 @@ SELECTOR_OWNERS = (
     "backend/engine/portfolio_backtester.py",
     "backend/strategy_lab/verifier.py",
     "backend/strategy_lab/rd_loop.py",
-    "backend/sync/service.py",
     "backend/trading/shadow_engine.py",
     "backend/trading/bot_runner.py",
 )
 
-#: 需要 AST 扫描「丢最后一根」兜底的 13 个回测入口文件。
+#: 需要 AST 扫描「丢最后一根」兜底的回测入口文件。
 CLOSED_BAR_ENTRY_FILES = (
     "backend/backtest/engine.py",
     "backend/backtest/validator.py",
@@ -75,7 +73,6 @@ CLOSED_BAR_ENTRY_FILES = (
     "backend/engine/portfolio_backtester.py",
     "backend/strategy_lab/verifier.py",
     "backend/strategy_lab/rd_loop.py",
-    "backend/sync/service.py",
     "backend/trading/shadow_engine.py",
     "backend/trading/bot_runner.py",
 )
@@ -415,74 +412,16 @@ def test_s1c2_strategy_lab_drops_unclosed_last_bar():
 
 
 # ---------------------------------------------------------------------------
-# 6) 云端复算：默认只用已收盘 K 线
+# 6) 本地复算：盘中结果应与只传入已收盘样本的结果一致。
 # ---------------------------------------------------------------------------
-def _manifest(experiment_id: str) -> Dict[str, object]:
-    from backtest.execution_model import EXECUTION_MODEL_VERSION
-
-    snapshot_id = "snap-s1c2-nvda-1d"
-    return {
-        "schema_version": "1.1",
-        "experiment_id": experiment_id,
-        "strategy_version_id": "ma_trend_cross:v1",
-        "engine_commit": "ded3fe1",
-        "instrument_id": "US:NMS:NVDA",
-        "timeframe": "1d",
-        "snapshot_id": snapshot_id,
-        "snapshot_sha256": hashlib.sha256(snapshot_id.encode("utf-8")).hexdigest(),
-        "calendar_version": "exchange_calendars_2026.1",
-        "execution_model_version": EXECUTION_MODEL_VERSION,
-        "parameters_sha256": hashlib.sha256(b'{"fast_period":10,"slow_period":30}').hexdigest(),
-        "trial_batch_id": f"batch-{experiment_id}",
-        "result_sha256": hashlib.sha256(experiment_id.encode("utf-8")).hexdigest(),
-        "status": "LOCAL_RESEARCH",
-        "created_at_utc": "2026-12-01T07:00:00Z",
-    }
-
-
-def test_s1c2_cloud_reverification_drops_unclosed_last_bar(monkeypatch):
-    import database
-    from data_gateway.gateway import gateway as market_gateway
-    from models.sync import ExperimentSyncSubmission
-    from sync.service import submit_experiment_for_reverification
-
+def test_s1c2_local_reverification_drops_unclosed_last_bar():
     bars = _daily_bars(60)
-    monkeypatch.setattr(market_gateway, "get_historical_bars", lambda *a, **k: [dict(b) for b in bars])
-    spec = {
-        "symbol": "NVDA",
-        "strategy_id": "ma_trend_cross",
-        "params": {"fast_period": 10, "slow_period": 30},
-        "period": "2y",
-        "interval": "1d",
-    }
-    ids = ["exp-s1c2-during", "exp-s1c2-after"]
-    try:
-        during = submit_experiment_for_reverification(
-            manifest=_manifest(ids[0]), strategy_spec=spec, closed_bars_now_utc=DURING
-        )
-        after = submit_experiment_for_reverification(
-            manifest=_manifest(ids[1]), strategy_spec=spec, closed_bars_now_utc=AFTER
-        )
-        assert during["parity_report"]["bar_count"] == 59
-        assert after["parity_report"]["bar_count"] == 60
-        print(
-            "\nS1C2_SYNC="
-            + repr(
-                {
-                    "during_bar_count": during["parity_report"]["bar_count"],
-                    "after_bar_count": after["parity_report"]["bar_count"],
-                }
-            )
-        )
-    finally:
-        db = database.SessionLocal()
-        try:
-            db.query(ExperimentSyncSubmission).filter(
-                ExperimentSyncSubmission.experiment_id.in_(ids)
-            ).delete(synchronize_session=False)
-            db.commit()
-        finally:
-            db.close()
+    for clock, count in ((DURING, 59), (AFTER, 60)):
+        result = _run_engine(bars, now_utc=clock)
+        reference = _run_engine(bars[:count], closed_bars_only=False, now_utc=clock)
+        assert result["period"]["bars"] == count
+        assert result["equity_curve"] == reference["equity_curve"]
+        assert result["trades"] == reference["trades"]
 
 
 # ---------------------------------------------------------------------------
@@ -554,7 +493,7 @@ def test_s1c2_shadow_and_bot_drop_unclosed_last_bar(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 8) AST 独立扫描：13 个入口无「丢最后一根」，9 个 selector owner 用唯一 helper
+# 8) AST 独立扫描：入口无「丢最后一根」，收盘判断统一调用同一函数
 # ---------------------------------------------------------------------------
 def _drop_last_slices(src: str) -> List[str]:
     def _minus_one(node) -> bool:

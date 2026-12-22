@@ -1942,25 +1942,22 @@ def test_t1_f16_05_scorecard_bidirectional_replay_cutoff_utc_chart_deeplink(
 
 
 # ===========================================================================
-# Feature F17: Versioned Local-Cloud Sync, `HTTP 409` Diff & Cloud Re-Verify (5 tests)
+# F17: Retired local-cloud sync and private access isolation
 # ===========================================================================
 @pytest.mark.tier1
-def test_t1_f17_01_sync_handshake_returns_schema_1_1_and_object_scope_lists(cloud_admin_client):
+def test_t1_f17_01_retired_handshake_offers_no_sync_scope(cloud_admin_client):
     resp = cloud_admin_client.post(
         "/api/sync/handshake",
         json={"client_version": "4.5.0", "schema_version": "1.1", "runtime_mode": "local_research"},
     )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body.get("compatible") is True
-    assert body.get("schema_version") == "1.1"
-    assert isinstance(body.get("allowed_sync_objects"), list) and len(body["allowed_sync_objects"]) > 0
-    assert isinstance(body.get("readonly_cloud_objects"), list) and len(body["readonly_cloud_objects"]) > 0
-    assert isinstance(body.get("degraded_features"), list)
+    assert resp.status_code == 410
+    assert resp.json()["code"] == "ENDPOINT_RETIRED"
+    assert "allowed_sync_objects" not in resp.text
+    assert "readonly_cloud_objects" not in resp.text
 
 
 @pytest.mark.tier1
-def test_t1_f17_02_sync_push_watchlist_and_draft_with_idempotent_operation_id(cloud_admin_client):
+def test_t1_f17_02_repeated_sync_push_never_creates_a_version(cloud_admin_client):
     push_body = {
         "operation_id": "op-draft-t1-001",
         "object_type": "research_draft",
@@ -1970,42 +1967,22 @@ def test_t1_f17_02_sync_push_watchlist_and_draft_with_idempotent_operation_id(cl
     }
     r1 = cloud_admin_client.post("/api/sync/push", json=push_body)
     r2 = cloud_admin_client.post("/api/sync/push", json=push_body)
-    assert r1.status_code == 200 and r2.status_code == 200
-    v1 = r1.json().get("version") or r1.json().get("cloud_version")
-    v2 = r2.json().get("version") or r2.json().get("cloud_version")
-    assert v1 == v2 == 1
+    assert r1.status_code == r2.status_code == 410
+    assert r1.json() == r2.json()
+    assert "version" not in r1.text and "NVDA" not in r1.text
 
 
 @pytest.mark.tier1
-def test_t1_f17_03_sync_pull_cursor_pagination_returns_incremental_deltas_in_order(cloud_admin_client):
-    p0 = cloud_admin_client.get("/api/sync/pull?cursor=&types=watchlist,research_draft")
-    assert p0.status_code == 200, p0.text
-    cursor_1 = p0.json()["next_cursor"]
-
-    for idx in (1, 2):
-        pr = cloud_admin_client.post(
-            "/api/sync/push",
-            json={
-                "operation_id": f"op-delta-{idx}",
-                "object_type": "research_draft",
-                "object_id": f"draft-delta-{idx}",
-                "base_version": 0,
-                "payload": {"title": f"Delta Draft {idx}"},
-            },
-        )
-        assert pr.status_code == 200, pr.text
-
-    p1 = cloud_admin_client.get(f"/api/sync/pull?cursor={cursor_1}&types=watchlist,research_draft")
-    assert p1.status_code == 200, p1.text
-    d1 = p1.json()
-    items = d1.get("items") or []
-    assert len(items) == 2
-    assert d1["next_cursor"] != cursor_1
-    assert isinstance(d1.get("has_more"), bool)
+def test_t1_f17_03_retired_pagination_never_returns_deltas(cloud_admin_client):
+    for cursor in ("", "0", "1", "invalid"):
+        resp = cloud_admin_client.get(f"/api/sync/pull?cursor={cursor}&types=watchlist,research_draft")
+        assert resp.status_code == 410
+        assert "items" not in resp.json()
+        assert "next_cursor" not in resp.json()
 
 
 @pytest.mark.tier1
-def test_t1_f17_04_experiment_manifest_15_field_submission_runs_independent_cloud_reverify(
+def test_t1_f17_04_retired_experiment_submission_and_lookup(
     cloud_admin_client, v45_helpers
 ):
     manifest = v45_helpers.make_15_field_experiment_manifest(experiment_id="exp-t1-reverify-01")
@@ -2022,12 +1999,11 @@ def test_t1_f17_04_experiment_manifest_15_field_submission_runs_independent_clou
             },
         },
     )
-    assert resp.status_code in (200, 201), resp.text
-    body = resp.json()
-    assert body.get("submission_id")
-    assert body.get("verification_status") in ("REVERIFIED_MATCH", "REVERIFIED_DRIFT")
-    assert len(str(body.get("manifest_sha256") or "")) == 64
-    assert isinstance(body.get("parity_report"), dict)
+    for response in (resp, cloud_admin_client.get("/api/sync/experiments"),
+                     cloud_admin_client.get("/api/sync/experiments/exp-t1-reverify-01")):
+        v45_helpers.assert_error_code(response, 410, "ENDPOINT_RETIRED")
+        assert "submission_id" not in response.text
+        assert "parity_report" not in response.text
 
 
 @pytest.mark.tier1
@@ -2648,19 +2624,16 @@ def test_t1_f22_04_kill_switch_activation_blocks_risk_increasing_orders_without_
 
 
 @pytest.mark.tier1
-def test_t1_f22_05_onchain_spot_dex_6_pillar_pretrade_gate_enforces_unsigned_intent_only(
-    cloud_admin_client,
-):
-    assets = cloud_admin_client.get("/api/trading/onchain/assets").json()
-    items = assets.get("items") or assets.get("assets") or []
-    assert len(items) > 0
-    sample = items[0]
+def test_t1_f22_05_retired_dex_never_exposes_assets_or_issues_intents(cloud_admin_client):
+    assets = cloud_admin_client.get("/api/trading/onchain/assets")
+    assert assets.status_code == 410
+    assert "items" not in assets.json()
 
     chk = cloud_admin_client.post(
         "/api/trading/onchain/pretrade-check",
         json={
-            "chain": sample["chain"],
-            "contract_address": sample["contract_address"],
+            "chain": "ethereum",
+            "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
             "side": "BUY",
             "trade_notional_usd": 500.0,
             "leverage": 1.0,
@@ -2668,11 +2641,10 @@ def test_t1_f22_05_onchain_spot_dex_6_pillar_pretrade_gate_enforces_unsigned_int
             "unlimited_allowance": False,
         },
     )
-    assert chk.status_code == 200, chk.text
-    body = chk.json()
-    raw = json.dumps(body)
-    assert "UNSIGNED_INTENT_ONLY" in raw
-    assert len(body.get("checks") or []) == 6
+    assert chk.status_code == 410, chk.text
+    assert chk.json()["code"] == "ENDPOINT_RETIRED"
+    assert "unsigned_intent" not in chk.text.lower()
+    assert "allowed" not in chk.json()
 
 
 # ===========================================================================

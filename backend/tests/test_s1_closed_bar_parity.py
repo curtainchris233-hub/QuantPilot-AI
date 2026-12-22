@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -171,7 +170,6 @@ CLOSED_BAR_ENTRY_FILES = (
     "engine/portfolio_backtester.py",
     "strategy_lab/verifier.py",
     "strategy_lab/rd_loop.py",
-    "sync/service.py",
     "trading/shadow_engine.py",
     "trading/bot_runner.py",
 )
@@ -239,7 +237,6 @@ SELECTOR_OWNERS = (
     "engine/portfolio_backtester.py",
     "strategy_lab/verifier.py",
     "strategy_lab/rd_loop.py",
-    "sync/service.py",
     "trading/shadow_engine.py",
     "trading/bot_runner.py",
 )
@@ -436,75 +433,20 @@ def test_rd_discovery_selects_bars_with_fixed_clock():
 
 
 # ---------------------------------------------------------------------------
-# 8) 云端复算：默认只算已收盘 K 线
+# 8) 本地复算使用引擎默认口径，盘中与收盘后分别核对最后一根。
 # ---------------------------------------------------------------------------
-_MANIFEST_EXECUTION_MODEL_VERSION = None
-
-
-def _manifest(experiment_id: str) -> Dict[str, object]:
-    global _MANIFEST_EXECUTION_MODEL_VERSION
-    if _MANIFEST_EXECUTION_MODEL_VERSION is None:
-        from backtest.execution_model import EXECUTION_MODEL_VERSION
-
-        _MANIFEST_EXECUTION_MODEL_VERSION = EXECUTION_MODEL_VERSION
-    snapshot_id = "snap-s1f-nvda-1d"
-    return {
-        "schema_version": "1.1",
-        "experiment_id": experiment_id,
-        "strategy_version_id": "ma_trend_cross:v1",
-        "engine_commit": "efb445d",
-        "instrument_id": "US:NMS:NVDA",
-        "timeframe": "1d",
-        "snapshot_id": snapshot_id,
-        "snapshot_sha256": hashlib.sha256(snapshot_id.encode("utf-8")).hexdigest(),
-        "calendar_version": "exchange_calendars_2026.1",
-        "execution_model_version": _MANIFEST_EXECUTION_MODEL_VERSION,
-        "parameters_sha256": hashlib.sha256(b'{"fast_period":10,"slow_period":30}').hexdigest(),
-        "trial_batch_id": f"batch-{experiment_id}",
-        "result_sha256": hashlib.sha256(experiment_id.encode("utf-8")).hexdigest(),
-        "status": "LOCAL_RESEARCH",
-        "created_at_utc": "2026-11-28T07:00:00Z",
-    }
-
-
-def test_cloud_reverification_defaults_to_closed_bars(monkeypatch):
-    import database
-    from models.sync import ExperimentSyncSubmission
-    from sync.service import submit_experiment_for_reverification
-
-    from data_gateway.gateway import gateway as market_gateway
+def test_local_reverification_defaults_to_closed_bars(monkeypatch):
+    from functools import partial
+    from api import backtest
 
     bars = _daily_bars(_business_days(date(2026, 12, 10), 60))
-    monkeypatch.setattr(market_gateway, "get_historical_bars", lambda *a, **k: [dict(b) for b in bars])
-    spec = {
-        "symbol": "NVDA",
-        "strategy_id": "ma_trend_cross",
-        "params": {"fast_period": 10, "slow_period": 30},
-        "period": "2y",
-        "interval": "1d",
-    }
-    try:
-        during = submit_experiment_for_reverification(
-            manifest=_manifest("exp-s1f-during"),
-            strategy_spec=spec,
-            closed_bars_now_utc=DURING_SESSION,
-        )
-        after = submit_experiment_for_reverification(
-            manifest=_manifest("exp-s1f-after"),
-            strategy_spec=spec,
-            closed_bars_now_utc=AFTER_CLOSE,
-        )
-        assert during["parity_report"]["bar_count"] == 59
-        assert after["parity_report"]["bar_count"] == 60
-    finally:
-        db = database.SessionLocal()
-        try:
-            db.query(ExperimentSyncSubmission).filter(
-                ExperimentSyncSubmission.experiment_id.in_(["exp-s1f-during", "exp-s1f-after"])
-            ).delete(synchronize_session=False)
-            db.commit()
-        finally:
-            db.close()
+    monkeypatch.setattr(backtest.gateway, "get_historical_bars", lambda *a, **kw: bars)
+    selector = backtest.select_closed_bars
+    for now, count in ((DURING_SESSION, 59), (AFTER_CLOSE, 60)):
+        monkeypatch.setattr(backtest, "select_closed_bars", partial(selector, now_utc=now))
+        selected = backtest._fetch_backtest_bars("NVDA", period="2y", interval="1d")
+        assert len(selected) == count
+        assert selected[-1]["date"] == bars[count - 1]["date"]
 
 
 # ---------------------------------------------------------------------------

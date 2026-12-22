@@ -27,7 +27,6 @@ class ScoreResultResponse(FlexibleSchema):
     valuation_digestion: Optional[Dict[str, Any]] = None
     fundamentals_summary: Optional[Dict[str, Any]] = None
     indicators_summary: Optional[Dict[str, Any]] = None
-    adapters: Optional[Dict[str, Any]] = None
     data_quality: Optional[Dict[str, Any]] = None
     calculation_trace: Optional[Dict[str, Any]] = None
 

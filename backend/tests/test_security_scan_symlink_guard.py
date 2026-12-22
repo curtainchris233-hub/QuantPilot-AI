@@ -47,7 +47,8 @@ def test_absolute_symlink_is_detected_and_scan_fails(tmp_path, capsys):
 
     findings = sc.scan_absolute_symlinks(repo)
     assert [item["path"] for item in findings] == ["frontend/node_modules/personal-package"]
-    assert findings[0]["target"] == str(outside)
+    # Git for Windows stores the target with forward slashes.
+    assert findings[0]["target"] == outside.as_posix()
     assert findings[0]["reason"] == "ABSOLUTE_SYMLINK_TARGET"
 
     rc = sc.main(repo, run_egress=False)

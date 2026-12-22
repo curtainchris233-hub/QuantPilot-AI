@@ -1029,20 +1029,20 @@ def _terminate_subprocess_hard(
     if proc.poll() is not None:
         return False, 0.0
 
+    if os.name == "nt":
+        # Windows has no SIGKILL. Both Popen methods use TerminateProcess.
+        proc.kill()
+        proc.wait(timeout=2.0)
+        return True, round(time.monotonic() - started, 4)
+
     def _send_signal(sig: int) -> None:
-        if os.name != "nt":
-            try:
-                os.killpg(proc.pid, sig)
-                return
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
         try:
-            if sig == int(signal.SIGKILL):
-                proc.kill()
-            else:
-                proc.terminate()
+            os.killpg(proc.pid, sig)
         except OSError:
-            pass
+            try:
+                proc.send_signal(sig)
+            except OSError:
+                pass
 
     _send_signal(int(signal.SIGTERM))
     try:
@@ -1051,14 +1051,7 @@ def _terminate_subprocess_hard(
     except subprocess.TimeoutExpired:
         pass
 
-    if hasattr(signal, "SIGKILL"):
-        _send_signal(int(signal.SIGKILL))
-    else:
-        try:
-            proc.kill()
-        except OSError:
-            pass
-
+    _send_signal(int(signal.SIGKILL))
     try:
         proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:

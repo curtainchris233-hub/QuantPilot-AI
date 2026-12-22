@@ -19,6 +19,10 @@ function collectPageErrors(page: Page): string[] {
   return errors;
 }
 
+function isRetiredApi(path: string): boolean {
+  return path.startsWith("/api/sync/") || path.startsWith("/api/trading/onchain/") || path === "/api/settings/adapters";
+}
+
 async function installDeterministicApiMocks(page: Page) {
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -343,24 +347,11 @@ async function installDeterministicApiMocks(page: Page) {
       });
     }
 
-    if (path.endsWith("/api/sync/handshake")) {
+    if (isRetiredApi(path)) {
       return route.fulfill({
-        status: 200,
+        status: 410,
         contentType: "application/json",
-        body: JSON.stringify({
-          runtime_mode: "local_research",
-          cloud_connected: false,
-          protocol_version: "4.5.0",
-          server_time_utc: "2026-11-28T12:00:00Z",
-        }),
-      });
-    }
-
-    if (path.endsWith("/api/sync/pull")) {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ items: [], next_cursor: "" }),
+        body: JSON.stringify({ code: "ENDPOINT_RETIRED", detail: { code: "ENDPOINT_RETIRED" } }),
       });
     }
 
@@ -468,17 +459,6 @@ async function installDeterministicApiMocks(page: Page) {
         body: JSON.stringify({
           providers: [],
           resilience: { coalesced_hits: 0, cooldown_skips: 0, cooldown_seconds: 60 },
-        }),
-      });
-    }
-
-    if (path.endsWith("/api/settings/adapters")) {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          checked_at: "2026-11-28T12:00:00Z",
-          adapters: {},
         }),
       });
     }
@@ -2373,7 +2353,7 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.getByText(/NVDA|RKLB|自选/).first()).toBeVisible();
   });
 
-  test("renders V5.4 4-step strategy workflow, K-line Indicator V2 & ledger signal overlay, and consolidated trading tabs", async ({
+  test("renders V5.4 4-step strategy workflow, K-line Indicator V2 & ledger signal overlay", async ({
     page,
   }, testInfo) => {
     // 1. /strategy: 回测视图顶端「创建规则 → 历史回测 → 样本外验证 → 模拟交易」验证流程 + 左配置右结果
@@ -2394,13 +2374,23 @@ test.describe("QuantPilot AI v4.5.0 Web Workstation Smoke & 390px Responsive Sui
     await expect(page.locator('[data-design-region="K线走势"]')).toBeVisible();
     await expect(page.getByRole("tab", { name: "日线", exact: true }).first()).toBeVisible();
     await expect(page.getByRole("tab", { name: "4小时", exact: true }).first()).toBeVisible();
+  });
 
-    // 3. /trading: virtual account & safety badge + ?tab=onchain deep link
-    await page.goto("/trading", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("main").getByText(/实盘关闭|模拟交易/).first()).toBeVisible();
-
-    await page.goto("/trading?tab=onchain", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("button", { name: "链上现货六维风控" })).toBeVisible();
+  test("retired onchain deep link opens isolated books without calling retired endpoints", async ({ page }) => {
+    const calls: string[] = [];
+    page.on("request", (req) => {
+      const path = new URL(req.url()).pathname;
+      if (isRetiredApi(path)) {
+        calls.push(path);
+      }
+    });
+    for (const path of ["/trading", "/trading?tab=onchain"]) {
+      await page.goto(path, { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("tab", { name: "三账本组合", selected: true })).toBeVisible();
+      await expect(page.getByText(/实盘下单永久锁闭/).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "链上现货六维风控" })).toHaveCount(0);
+    }
+    expect(calls).toEqual([]);
   });
 
   test("global search loads backend results, retries failures, shows support status and requires keyboard disambiguation", async ({

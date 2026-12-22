@@ -71,16 +71,11 @@
       "edge_route": "trading/portfolio/diagnostics",
       "backend_route": "/api/trading/portfolio/diagnostics",
       "status": "MIGRATED"
-    },
-    {
-      "edge_route": "trading/onchain/pretrade-check",
-      "backend_route": "/api/trading/onchain/pretrade-check",
-      "status": "MIGRATED"
     }
   ],
   "summary": {
-    "total": 15,
-    "migrated": 15,
+    "total": 14,
+    "migrated": 14,
     "edge_only": 0
   }
 }

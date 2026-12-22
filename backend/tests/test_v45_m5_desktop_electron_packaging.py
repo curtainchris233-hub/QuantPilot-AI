@@ -44,10 +44,10 @@ def _read_desktop_main_sources() -> str:
 
 
 def test_m5_desktop_typescript_strict_typecheck_passes():
-    tsc_bin = REPO_ROOT / "frontend" / "node_modules" / ".bin" / "tsc"
+    tsc_bin = REPO_ROOT / "frontend" / "node_modules" / "typescript" / "bin" / "tsc"
     assert tsc_bin.is_file(), f"Missing TypeScript compiler at {tsc_bin}"
     proc = subprocess.run(
-        [str(tsc_bin), "-p", str(DESKTOP_ROOT / "tsconfig.json"), "--noEmit"],
+        ["node", str(tsc_bin), "-p", str(DESKTOP_ROOT / "tsconfig.json"), "--noEmit"],
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,

@@ -65,12 +65,13 @@ class R2StorageClient:
 
     @property
     def is_configured(self) -> bool:
-        return bool(
-            self.endpoint
-            and self.access_key_id
-            and self.secret_access_key
-            and self.bucket
-        )
+        if not (self.endpoint and self.access_key_id and self.secret_access_key and self.bucket):
+            return False
+        try:
+            import boto3
+        except ImportError:
+            return False
+        return bool(boto3)
 
     @property
     def backend_name(self) -> str:

@@ -15,17 +15,6 @@ ReachabilityStatusType = Union[
 ]
 
 
-class AdapterInfoSchema(FlexibleSchema):
-    available: Optional[bool] = None
-    mode: Optional[str] = None
-    path: Optional[str] = None
-
-
-class AdaptersStatusResponse(FlexibleSchema):
-    checked_at: str
-    adapters: Dict[str, AdapterInfoSchema] = {}
-
-
 class SubsystemV2ItemSchema(FlexibleSchema):
     key: str
     status: str

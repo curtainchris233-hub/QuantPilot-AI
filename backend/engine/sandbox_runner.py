@@ -349,6 +349,10 @@ def _json_clean(val):
 
 
 def main():
+    # Isolated Python (-I) ignores PYTHONIOENCODING; the parent uses UTF-8 on all platforms.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     payload = json.loads(sys.stdin.read())
     mode = payload["mode"]
     code = payload["code"]
@@ -483,6 +487,7 @@ def _run_subprocess_task(payload: Dict[str, Any], timeout_sec: float = DEFAULT_S
             _build_sandbox_command(driver_path, backend_dir),
             input=json.dumps(payload, ensure_ascii=False),
             text=True,
+            encoding="utf-8",
             capture_output=True,
             timeout=timeout_sec,
             env=_build_credential_free_env(),

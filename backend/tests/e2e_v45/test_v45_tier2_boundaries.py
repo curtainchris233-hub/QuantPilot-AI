@@ -1798,10 +1798,10 @@ def test_t2_f16_05_frozen_scorecard_judgment_is_immutable_against_retroactive_an
 
 
 # ===========================================================================
-# Feature F17 Boundaries: `HTTP 409` Conflict Diff & `403` Formal Guard (EC11) (5 tests)
+# F17: Retired sync cannot accept drafts, disclose conflicts or promote experiments
 # ===========================================================================
 @pytest.mark.tier2
-def test_t2_f17_01_ec11_stale_base_version_push_returns_409_sync_version_conflict_with_both_drafts(
+def test_t2_f17_01_stale_push_cannot_disclose_either_draft(
     cloud_admin_client, v45_helpers
 ):
     r1 = cloud_admin_client.post(
@@ -1814,7 +1814,7 @@ def test_t2_f17_01_ec11_stale_base_version_push_returns_409_sync_version_conflic
             "payload": {"note": "cloud web edit v1"},
         },
     )
-    assert r1.status_code == 200, r1.text
+    v45_helpers.assert_error_code(r1, 410, "ENDPOINT_RETIRED")
 
     r_conflict = cloud_admin_client.post(
         "/api/sync/push",
@@ -1826,17 +1826,14 @@ def test_t2_f17_01_ec11_stale_base_version_push_returns_409_sync_version_conflic
             "payload": {"note": "offline desktop edit"},
         },
     )
-    body = v45_helpers.assert_error_code(r_conflict, 409, "SYNC_VERSION_CONFLICT")
-    detail = body.get("detail") if isinstance(body.get("detail"), dict) else body
-    assert detail.get("object_type") == "research_draft"
-    assert detail.get("object_id") == "draft-conflict-01"
-    assert "offline desktop edit" in json.dumps(detail.get("local_draft"))
-    assert "cloud web edit v1" in json.dumps(detail.get("cloud_draft"))
-    assert int(detail.get("cloud_version")) == 1
+    v45_helpers.assert_error_code(r_conflict, 410, "ENDPOINT_RETIRED")
+    assert "offline desktop edit" not in r_conflict.text
+    assert "cloud web edit v1" not in r_conflict.text
+    assert "draft-conflict-01" not in r_conflict.text
 
 
 @pytest.mark.tier2
-def test_t2_f17_02_ec11_pushing_formal_cloud_object_returns_403_formal_object_sync_forbidden(
+def test_t2_f17_02_pushing_formal_cloud_objects_is_impossible(
     cloud_admin_client, v45_helpers
 ):
     for formal_type in ("strategy_version", "risk_policy", "strategy_approval", "execution_order"):
@@ -1850,11 +1847,11 @@ def test_t2_f17_02_ec11_pushing_formal_cloud_object_returns_403_formal_object_sy
                 "payload": {"tampered": True},
             },
         )
-        v45_helpers.assert_error_code(resp, 403, "FORMAL_OBJECT_SYNC_FORBIDDEN")
+        v45_helpers.assert_error_code(resp, 410, "ENDPOINT_RETIRED")
 
 
 @pytest.mark.tier2
-def test_t2_f17_03_tampered_client_claimed_metrics_or_approval_ignored_by_cloud_experiment_reverify(
+def test_t2_f17_03_tampered_metrics_cannot_trigger_reverification_or_approval(
     cloud_admin_client, provider_harness, v45_helpers
 ):
     flat_bars = v45_helpers.generate_ohlcv_bars(count=260, start_price=100.0, flat=True, seed=173)
@@ -1878,10 +1875,9 @@ def test_t2_f17_03_tampered_client_claimed_metrics_or_approval_ignored_by_cloud_
             "client_claimed_metrics": {"sharpe_ratio": 9.99, "total_return_pct": 850.0, "approved_live": True},
         },
     )
-    assert resp.status_code in (200, 201), resp.text
-    body = resp.json()
-    assert body.get("verification_status") in ("REVERIFIED_DRIFT", "REJECTED_UNREPRODUCIBLE")
-    assert body.get("approved_live") is not True
+    v45_helpers.assert_error_code(resp, 410, "ENDPOINT_RETIRED")
+    assert "approved_live" not in resp.text
+    assert "verification_status" not in resp.text
 
 
 @pytest.mark.tier2
@@ -1893,7 +1889,7 @@ def test_t2_f17_04_experiment_manifest_missing_required_15_fields_or_unlicensed_
         "/api/sync/experiments/submit",
         json={"manifest": incomplete, "strategy_spec": {"symbol": "NVDA", "strategy_id": "ma_trend_cross"}},
     )
-    assert r_inc.status_code in (400, 422)
+    v45_helpers.assert_error_code(r_inc, 410, "ENDPOINT_RETIRED")
 
     private_csv_manifest = v45_helpers.make_15_field_experiment_manifest(
         experiment_id="exp-private-csv-01", snapshot_id="USER_IMPORTED:user-csv-local-only"
@@ -1906,22 +1902,19 @@ def test_t2_f17_04_experiment_manifest_missing_required_15_fields_or_unlicensed_
             "strategy_spec": {"symbol": "NVDA", "strategy_id": "ma_trend_cross", "source_id": "USER_IMPORTED"},
         },
     )
-    assert r_priv.status_code in (200, 201, 422), r_priv.text
-    if r_priv.status_code in (200, 201):
-        assert r_priv.json().get("verification_status") == "REJECTED_UNREPRODUCIBLE"
+    v45_helpers.assert_error_code(r_priv, 410, "ENDPOINT_RETIRED")
+    assert "USER_IMPORTED" not in r_priv.text
 
 
 @pytest.mark.tier2
-def test_t2_f17_05_outdated_client_version_handshake_marks_compatible_false_without_breaking_local_research(
+def test_t2_f17_05_outdated_client_rejected_without_breaking_local_research(
     cloud_admin_client, local_research_client
 ):
     hs = cloud_admin_client.post(
         "/api/sync/handshake",
         json={"client_version": "0.1.0", "schema_version": "0.1", "runtime_mode": "local_research"},
     )
-    assert hs.status_code == 200, hs.text
-    assert hs.json().get("compatible") is False
-    assert len(hs.json().get("degraded_features") or []) > 0
+    assert hs.status_code == 410 and hs.json()["code"] == "ENDPOINT_RETIRED"
 
     assert local_research_client.get("/api/market/snapshots/NVDA?interval=1d&adjustment=raw").status_code == 200
 
@@ -2804,3 +2797,19 @@ def test_t2_f23_05_existing_v44_e2e_suite_and_untracked_e2e_v45_pass_security_sc
         for h in sc.scan_file(p, v45_helpers.REPO_ROOT)
     ]
     assert hits == [], f"Security scan violations found in backend/tests/e2e_v45: {hits}"
+
+
+@pytest.mark.tier2
+def test_offline_guard_allows_socketpair_but_blocks_direct_connections(provider_harness):
+    import socket
+
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        writer.sendall(b"x")
+        assert reader.recv(1) == b"x"
+    for host in ("127.0.0.1", "192.0.2.1"):
+        with socket.socket() as sock:
+            sock.settimeout(0.1)
+            for connect in (sock.connect, sock.connect_ex, socket.create_connection):
+                with pytest.raises(RuntimeError, match="OFFLINE_E2E_GUARD"):
+                    connect((host, 1))

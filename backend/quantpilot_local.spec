@@ -5,7 +5,7 @@ PyInstaller `one-dir` specification for the QuantPilot AI local research Python 
 Bundles FastAPI, Uvicorn, Polars 2.2, PyArrow, NumPy, Pandas, SQLAlchemy, Pydantic,
 exchange_calendars, SciPy, scikit-learn, skfolio, cvxpy, clarabel, LightGBM, lxml (required by yfinance 1.8.0),
 and local backend research packages without embedding DuckDB, Plotly, Pillow, boto3/botocore,
-psycopg2, ta, opentelemetry, `.env`, SQLite `.db`, `vault.key`, or cloud secrets (ADR-06 / ADR-07).
+psycopg2, redis, quantstats, ta, opentelemetry.sdk, `.env`, SQLite `.db`, `vault.key`, or cloud secrets (ADR-06 / ADR-07).
 """
 
 from __future__ import annotations
@@ -188,7 +188,6 @@ def _safe_collect_dynamic_libs(pkg: str) -> list[tuple[str, str]]:
 
 
 LOCAL_BACKEND_PACKAGES = (
-    "adapters",
     "api",
     "backtest",
     "data_gateway",
@@ -201,7 +200,6 @@ LOCAL_BACKEND_PACKAGES = (
     "ml",
     "models",
     "observability",
-    "onchain",
     "orderflow",
     "quant_core",
     "quant_engine",
@@ -214,7 +212,6 @@ LOCAL_BACKEND_PACKAGES = (
     "storage",
     "strategy_lab",
     "strategy_spec",
-    "sync",
     "trading",
     "trend",
     "vps",
@@ -353,6 +350,8 @@ a = Analysis(  # type: ignore[name-defined]  # noqa: F821
         "botocore",
         "boto3",
         "psycopg2",
+        "redis",
+        "quantstats",
         "ta",
         "opentelemetry.sdk",
         "opentelemetry.exporter",

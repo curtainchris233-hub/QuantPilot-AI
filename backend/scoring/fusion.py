@@ -4,8 +4,7 @@ Synthesizes Investment (real fundamentals), Timing (real indicators + MACD + RS)
 and Risk (volatility, drawdown, PE, earnings proximity, VIX) scores into a
 unified, traceable profile backed by:
 - Single-pass multi-market data fetching (`resolve_symbol_identity` + `gateway`)
-- UZI-Skill deterministic multi-school consensus modifiers (`[-5,+5]` & `[-3,+3]`)
-- Vibe-Research zero-sentinel valuation digestion (`digestion_years` & `peg`)
+- Local legacy consensus modifiers and valuation digestion
 - Persisted `runtime_config` composite weights (INV-04)
 - Deterministic SHA-256 cache key generation (SC-6)
 """
@@ -18,8 +17,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from adapters.uzi_skill_adapter import uzi_skill_adapter
-from adapters.vibe_research_adapter import vibe_research_adapter
+from scoring.legacy_rules import calculate_valuation_digestion, evaluate_consensus
 from data_gateway.gateway import gateway
 from data_gateway.gateway import _is_bar_closed_for_market
 from data_gateway.symbols import resolve_symbol_identity
@@ -240,7 +238,7 @@ class ScoreFusionEngine:
         if indicators is None or unclosed_dropped > 0 or bench_unclosed_dropped > 0:
             indicators = compute_technical_indicators(bars, benchmark_bars=bench_bars)
 
-        consensus = uzi_skill_adapter.evaluate_consensus(
+        consensus = evaluate_consensus(
             fundamentals=fundamentals,
             technicals=indicators,
         )
@@ -268,7 +266,7 @@ class ScoreFusionEngine:
         if growth_for_digestion is None:
             growth_for_digestion = fund_dict.get("revenue_growth_yoy")
 
-        digestion = vibe_research_adapter.calculate_valuation_digestion(
+        digestion = calculate_valuation_digestion(
             pe_ttm=comparable_pe,
             growth_rate=growth_for_digestion,
             anchor_pe=25.0,
@@ -406,10 +404,6 @@ class ScoreFusionEngine:
             "valuation_digestion": digestion,
             "fundamentals_summary": fundamentals_summary,
             "indicators_summary": indicators,
-            "adapters": {
-                "uzi_skill": consensus,
-                "vibe_research": {"valuation_digestion": digestion},
-            },
             "indicator_conventions": INDICATOR_CONVENTIONS,
             "data_quality": {
                 "quote_quality": quote_quality,

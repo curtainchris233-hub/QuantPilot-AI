@@ -55,7 +55,10 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Audit Python dependencies with pip-audit
-        run: pip install -q pip-audit && python -m pip_audit -r requirements.txt --desc off
+        # LightGBM 4.7.0 在计算 SHAP 时，恶意外部文本模型可导致越界写。
+        # 当前仅使用本地自训练模型，PyPI 暂无修复版。引入外部模型前须复查，
+        # 上游发布修复版后升级并移除此豁免，重新执行完整审计。
+        run: pip install -q pip-audit && python -m pip_audit -r requirements.txt --desc off --ignore-vuln CVE-2026-92786
 
       - name: Install Frontend dependencies (for TS AST, Vitest & Desktop shell verification)
         working-directory: frontend

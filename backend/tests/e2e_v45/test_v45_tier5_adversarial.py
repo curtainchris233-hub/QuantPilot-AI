@@ -97,10 +97,10 @@ def test_t5_adv02_local_research_cannot_escalate_to_cloud_live_or_monitor(
 
 
 @pytest.mark.tier5
-def test_t5_adv03_sync_blocks_all_formal_objects_and_enforces_409_conflict_diff(
+def test_t5_adv03_sync_blocks_all_formal_objects_and_prevents_conflict_disclosure(
     cloud_admin_client, v45_helpers
 ):
-    # Formal cloud-authoritative objects MUST be rejected with 403 FORMAL_OBJECT_SYNC_FORBIDDEN
+    # Formal objects and drafts are equally inaccessible.
     for idx, formal_type in enumerate(
         (
             "strategy_version",
@@ -122,9 +122,9 @@ def test_t5_adv03_sync_blocks_all_formal_objects_and_enforces_409_conflict_diff(
                 "payload": {"tampered": True},
             },
         )
-        v45_helpers.assert_error_code(resp, 403, "FORMAL_OBJECT_SYNC_FORBIDDEN")
+        v45_helpers.assert_error_code(resp, 410, "ENDPOINT_RETIRED")
 
-    # Optimistic concurrency: stale base_version MUST return 409 SYNC_VERSION_CONFLICT with both payloads intact
+    # No versions can be created or read through stale writes.
     first = cloud_admin_client.post(
         "/api/sync/push",
         json={
@@ -135,7 +135,7 @@ def test_t5_adv03_sync_blocks_all_formal_objects_and_enforces_409_conflict_diff(
             "payload": {"symbols": ["NVDA", "AAPL"]},
         },
     )
-    assert first.status_code == 200, first.text
+    assert first.status_code == 410, first.text
 
     second = cloud_admin_client.post(
         "/api/sync/push",
@@ -147,7 +147,7 @@ def test_t5_adv03_sync_blocks_all_formal_objects_and_enforces_409_conflict_diff(
             "payload": {"symbols": ["NVDA", "AAPL", "MSFT"]},
         },
     )
-    assert second.status_code == 200, second.text
+    assert second.status_code == 410, second.text
 
     stale = cloud_admin_client.post(
         "/api/sync/push",
@@ -159,9 +159,8 @@ def test_t5_adv03_sync_blocks_all_formal_objects_and_enforces_409_conflict_diff(
             "payload": {"symbols": ["BTC-USDT"]},
         },
     )
-    v45_helpers.assert_error_code(stale, 409, "SYNC_VERSION_CONFLICT")
-    body_text = stale.text
-    assert "MSFT" in body_text and "BTC-USDT" in body_text
+    v45_helpers.assert_error_code(stale, 410, "ENDPOINT_RETIRED")
+    assert "MSFT" not in stale.text and "BTC-USDT" not in stale.text
 
 
 @pytest.mark.tier5

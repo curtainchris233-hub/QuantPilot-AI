@@ -86,7 +86,7 @@ from schemas.v2_quant import (
 )
 from sqlalchemy import inspect as sa_inspect, text as sa_text
 from storage.local_market_store import InvalidSnapshotQueryError, local_market_store
-from strategy_lab.indicators import normalize_market_code, periods_per_year_for, risk_free_rate_for
+from quant_core.markets import normalize_market_code, periods_per_year_for, risk_free_rate_for
 from strategy_lab.registry import DEFAULT_FROZEN_THRESHOLDS, compute_strategy_code_hash
 from strategy_lab.universe_verifier import run_universe_12_stage_validation
 from strategy_lab.verifier import (

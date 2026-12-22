@@ -686,7 +686,16 @@ def test_pm3_invalid_symbol_fast_fails_without_bar_chain_or_fake_price(monkeypat
 
 
 def test_neon_pool_policy_uses_queue_pool_for_local_research_and_null_pool_for_cloud(monkeypatch):
+    import sys
+    from importlib.util import find_spec
+    from types import SimpleNamespace
+
     from sqlalchemy.pool import NullPool, QueuePool
+
+    if find_spec("psycopg2") is None:
+        # Only supply DB-API metadata. SQLAlchemy must construct both real pools offline.
+        driver = SimpleNamespace(paramstyle="pyformat", __version__="2.9.0", extras=SimpleNamespace())
+        monkeypatch.setitem(sys.modules, "psycopg2", driver)
 
     neon_url = "postgresql://user:pass@ep-example-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
 
@@ -707,6 +716,14 @@ def test_neon_pool_policy_uses_queue_pool_for_local_research_and_null_pool_for_c
         assert isinstance(eng_cloud.pool, NullPool)
     finally:
         eng_cloud.dispose()
+
+
+def test_missing_postgresql_driver_cannot_silently_redirect_to_sqlite(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "psycopg2", None)
+    with pytest.raises(RuntimeError, match="psycopg2-binary"):
+        database._create_configured_engine("postgresql://example.invalid/test")
 
 
 def test_read_only_guard_blocks_write_sql_and_skips_bar_upsert(monkeypatch, tmp_path):
