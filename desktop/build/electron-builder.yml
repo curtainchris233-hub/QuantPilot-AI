@@ -95,7 +95,10 @@ dmg:
 
 win:
   icon: build/icon.ico
-  signAndEditExecutable: false
+  # Keep resedit for the icon and version resources. Never sign the app or NSIS artifacts.
+  signAndEditExecutable: true
+  signExecutable: false
+  verifyUpdateCodeSignature: true
   artifactName: "QuantPilot-AI-${version}-win-${arch}-INTERNAL_TEST_BUILD.${ext}"
   target:
     - target: nsis

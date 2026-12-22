@@ -49,13 +49,18 @@ export function checkWindowsBuilder(yaml) {
   }
   for (const [name, value] of Object.entries({
     "win.icon": "build/icon.ico",
-    "win.signAndEditExecutable": "false",
+    "win.signAndEditExecutable": "true",
+    "win.signExecutable": "false",
+    "win.verifyUpdateCodeSignature": "true",
     "extraMetadata.build_channel": "INTERNAL_TEST_BUILD",
+    "extraMetadata.build_channel_label": "内部测试包",
     "extraMetadata.auto_update_enabled": "false",
     "nsis.deleteAppDataOnUninstall": "false",
   })) {
     assert.equal(fields.get(name), value, `Set ${name} to ${value} in build/electron-builder.yml`);
   }
+  assert.match(fields.get("win.artifactName") ?? "", /-INTERNAL_TEST_BUILD\.\$\{ext\}"?$/,
+    "win.artifactName must end with -INTERNAL_TEST_BUILD.${ext}");
 }
 
 export function checkSidecarStage(pkg) {
