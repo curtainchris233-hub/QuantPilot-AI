@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import Module from "node:module";
 import os from "node:os";
@@ -8,6 +9,12 @@ import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 
 import { resolveSidecarPythonCommand } from "../scripts/stage_sidecar.mjs";
+import {
+  checkSidecarStage,
+  checkWindowsBuilder,
+  checkWindowsExe,
+  checkWindowsIcon,
+} from "../scripts/windows_build_check.mjs";
 import {
   scanDirectoryForHygiene,
   verifyBuildMetadata,
@@ -410,6 +417,135 @@ test("Windows launcher uses UTF-8 and the loopback development ports", () => {
   assert.match(script, /http:\/\/127\.0\.0\.1:5173\//);
   assert.match(script, /\$env:ENABLE_SCHEDULER\s*=\s*['"]false['"]/);
   assert.match(script, /\$env:RUNTIME_MODE\s*=\s*['"]local_research['"]/);
+});
+
+test("Windows build check rejects corrupt ICO directories and PNG frames, including 256px", () => {
+  const ico = fs.readFileSync(path.join(DESKTOP_ROOT, "build", "icon.ico"));
+  checkWindowsIcon(ico);
+  const last = 6 + 6 * 16;
+  const png = ico.readUInt32LE(last + 12);
+  for (const offset of [0, 2, 4, 6, last + 1, last + 3, last + 15, png, png + 12, png + 19, png + 23]) {
+    const damaged = Buffer.from(ico);
+    damaged[offset] ^= 1;
+    assert.throws(() => checkWindowsIcon(damaged), /ICO|icon\.ico/);
+  }
+  assert.throws(() => checkWindowsIcon(ico.subarray(0, 5)), /Truncated/);
+  assert.throws(() => checkWindowsIcon(ico.subarray(0, -1)), /bounds/);
+});
+
+test("Windows builder requires the locks in their own sections and portable sidecar staging", () => {
+  const yaml = fs.readFileSync(path.join(DESKTOP_ROOT, "build", "electron-builder.yml"), "utf8");
+  checkWindowsBuilder(yaml);
+  for (const [field, value, invalid] of [
+    ["icon", "build/icon.ico", "icon.png"],
+    ["signAndEditExecutable", "false", "true"],
+    ["build_channel", "INTERNAL_TEST_BUILD", "PUBLIC"],
+    ["auto_update_enabled", "false", "true"],
+    ["deleteAppDataOnUninstall", "false", "true"],
+  ]) {
+    const line = field + ": " + value;
+    const edited = yaml.replace(line, field + ": " + invalid);
+    assert.throws(() => checkWindowsBuilder(edited + "\nother:\n  " + line), new RegExp(field));
+    assert.throws(() => checkWindowsBuilder(yaml.replace(line, "# " + line)), new RegExp(field));
+  }
+  assert.throws(
+    () => checkWindowsBuilder(yaml.replace("auto_update_enabled: false", 'auto_update_enabled: "false"')),
+    /auto_update_enabled/,
+  );
+  checkSidecarStage({ scripts: { "stage:sidecar": "node scripts/stage_sidecar.mjs" } });
+  assert.throws(() => checkSidecarStage({ scripts: {} }), /stage:sidecar/);
+  assert.throws(() => checkSidecarStage({ scripts: { "stage:sidecar": '/bin/sh  -c "python build.py"' } }), /sh -c/);
+});
+
+test("Windows executable check requires a nonempty file and rejects private siblings", (t) => {
+  checkWindowsExe("service.EXE", 1, ["_internal", "service.EXE"]);
+  assert.throws(() => checkWindowsExe("service.dll", 1, []), /non-empty/);
+  assert.throws(() => checkWindowsExe("service.exe", 0, []), /non-empty/);
+  for (const name of [".env", ".ENV.local", "research.db", "research.DB-wal", "VAULT.KEY"]) {
+    assert.throws(() => checkWindowsExe("service.exe", 1, [name]), /Private file/);
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qp exe check "));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const exe = path.join(dir, "sidecar.exe");
+  const verify = () => spawnSync(process.execPath, ["desktop/scripts/windows_build_check.mjs", "--check-exe", exe], {
+    cwd: REPO_ROOT, encoding: "utf8",
+  });
+  assert.equal(verify().status, 1);
+  fs.writeFileSync(exe, "test");
+  assert.equal(verify().status, 0);
+  fs.writeFileSync(path.join(dir, "vault.key"), "");
+  assert.equal(verify().status, 1);
+});
+
+const smokeScript = path.join(DESKTOP_ROOT, "scripts", "windows_smoke_verify.ps1");
+
+test("Windows smoke uses an isolated install, kills only its parent before measuring, and checks retained data", () => {
+  const source = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(smokeScript));
+  assert.doesNotMatch(source, /\b[a-z]:[\\/]|\/(?:Users|home)\//i);
+  assert.match(source, /Join-Path \$installDir 'QuantPilot AI\.exe'/);
+  assert.match(source, /Join-Path \$installDir 'resources\\python-sidecar\\quantpilot-local-api\.exe'/);
+  assert.match(source, /-ArgumentList "\/S", "\/D=\$installDir"/);
+  assert.match(source, /\$env:QUANTPILOT_USER_DATA_DIR = \$dataDir/);
+  assert.match(source, /state\\smoke_keep\.txt/);
+  assert.match(source, /userdata_preserved_after_uninstall = \[IO\.File\]::Exists\(\$sentinel\)/);
+  assert.match(source, /\$info\.ExecutablePath -eq \$installedSidecar -and \$info\.ParentProcessId -eq \$appProc\.Id/);
+  assert.match(source, /\$appProc\.Path -ne \$appExe/);
+  assert.match(source, /\$proc\.Path -eq \$exe/);
+  assert.doesNotMatch(source, /taskkill/i);
+  assert.deepEqual(source.match(/\bStop-Process\b[^\r\n]*/gi), [
+    "Stop-Process -Id $appProc.Id -Force",
+    "Stop-Process -InputObject $proc -Force",
+  ]);
+  const observation = source.slice(source.indexOf("Stop-Process -Id"), source.indexOf("function Stop-InstalledProcesses"));
+  assert.match(observation, /Get-InstalledProcess \$installedSidecar/);
+  assert.match(observation, /\$report\.orphan_exit_ms -gt 3000/);
+  assert.doesNotMatch(observation, /Stop-InstalledProcesses/);
+});
+
+test("PowerShell parses the Windows smoke script and distinguishes identical process names in different folders", (t) => {
+  const probe = `
+    $ErrorActionPreference = 'Stop'
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:QP_SMOKE_SCRIPT, [ref]$null, [ref]$errors)
+    if ($errors) { throw ($errors -join ' ') }
+    if ($env:OS -ne 'Windows_NT') { exit 0 }
+    $fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-InstalledProcess' }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+    $exe = (Get-Process -Id $PID).Path
+    $other = Join-Path (Join-Path (Split-Path $exe) 'other') (Split-Path $exe -Leaf)
+    if ($PID -notin (Get-InstalledProcess $exe).Id) { throw 'Current process not found by path' }
+    if (Get-InstalledProcess $other) { throw 'Different executable path matched' }
+  `;
+  for (const shell of process.platform === "win32" ? ["pwsh", "powershell"] : ["pwsh"]) {
+    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", probe], {
+      encoding: "utf8", env: { ...process.env, QP_SMOKE_SCRIPT: smokeScript },
+    });
+    if (result.error?.code === "ENOENT" && process.platform !== "win32") return t.skip("PowerShell is not installed");
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  }
+});
+
+test("A missing sidecar fails smoke and writes a UTF-8 report without claiming zero orphans", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qp smoke report "));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const reportPath = path.join(dir, "release", "report.json");
+  const result = spawnSync("pwsh", [
+    "-NoProfile", "-NonInteractive", "-File", smokeScript,
+    "-SidecarExe", path.join(dir, "missing.exe"),
+    "-InstallerExe", path.join(dir, "missing-installer.exe"),
+    "-ReportPath", reportPath,
+  ], { encoding: "utf8" });
+  if (result.error?.code === "ENOENT" && process.platform !== "win32") return t.skip("PowerShell is not installed");
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+  assert.equal(report.passed, false);
+  assert.equal(report.self_check_ok, false);
+  assert.equal(report.install_ok, false);
+  assert.equal(report.orphan_exit_ms, null);
+  assert.equal(report.orphan_count_after_3s, null);
+  assert.match(report.errors[0], process.platform === "win32" ? /Missing sidecar/ : /Windows is required/);
 });
 
 test("SecurityPolicy enforces app://quantpilot.local protocol, path-traversal guard, CSP, and transparent token injection", async () => {
