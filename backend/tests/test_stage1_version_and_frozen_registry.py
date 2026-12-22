@@ -1,7 +1,7 @@
 """Stage 1 Verification Suite — Single-Source Version Alignment (Bug 4) & Frozen-Safe Strategy Registry (Bug 5).
 
 Covers:
-  - Single-source VERSION (`2.0.0`) alignment across repo files, backend settings, sidecar CLI,
+  - Single-source VERSION alignment across repo files, backend settings, sidecar CLI,
     PyInstaller spec, sidecar builder, desktop packaging workflow, SBOM and telemetry.
   - Tamper-evident build-time `strategy_code_manifest.json` generation, exact SHA-256 parity in
     simulated PyInstaller frozen mode (`inspect.getsource` -> `OSError`, no `.py` files on disk),
@@ -135,11 +135,13 @@ def test_single_source_version_alignment_and_legacy_sync_retirement(tmp_path: Pa
     version_file = REPO_ROOT / "VERSION"
     assert version_file.is_file()
     expected_version = version_file.read_text(encoding="utf-8").strip()
-    assert expected_version == "2.0.0"
+    assert expected_version == "2.1.0"
 
     # 1. Package & metadata files across desktop, frontend, backend
     desktop_pkg = json.loads((DESKTOP_ROOT / "package.json").read_text(encoding="utf-8"))
     assert desktop_pkg["version"] == expected_version
+    desktop_lock = json.loads((DESKTOP_ROOT / "package-lock.json").read_text(encoding="utf-8"))
+    assert desktop_lock["version"] == desktop_lock["packages"][""]["version"] == expected_version
 
     desktop_meta = json.loads((DESKTOP_ROOT / "build" / "build-metadata.json").read_text(encoding="utf-8"))
     assert desktop_meta["version"] == expected_version

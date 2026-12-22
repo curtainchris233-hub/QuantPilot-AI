@@ -30,17 +30,12 @@ def build_canonical_openapi_spec() -> Dict[str, Any]:
         sys.path.insert(0, backend_str)
 
     import main  # noqa: WPS433
+    from config import _read_repo_version
 
     main.app.openapi_schema = None
     raw_spec = copy.deepcopy(main.app.openapi())
     info = raw_spec.setdefault("info", {})
-    version_file = REPO_ROOT / "VERSION"
-    canonical_version = (
-        version_file.read_text(encoding="utf-8").strip()
-        if version_file.is_file()
-        else str(getattr(main.settings, "APP_VERSION", "2.0.0"))
-    )
-    info["version"] = canonical_version or "2.0.0"
+    info["version"] = _read_repo_version(default=main.settings.APP_VERSION)
     return raw_spec
 
 
