@@ -9,7 +9,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $report = [ordered]@{
     self_check_ok = $false
+    installer_unsigned = $null
     install_ok = $false
+    exe_unsigned = $null
+    exe_metadata_matches_build = $null
     sidecar_spawned = $false
     startup_ms = $null
     startup_complete_logged = $false
@@ -95,6 +98,15 @@ function Read-InstalledIcon {
             if ($item) { $item.Dispose() }
         }
     }
+}
+
+function Test-InstalledMetadata {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($appExe)
+    $package = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    # electron-builder can append a numeric build number to the package version.
+    $version = '^' + [regex]::Escape($package.version) + '(\.\d+)?$'
+    return $info.ProductName -ceq 'QuantPilot AI' -and $info.FileDescription -ceq 'QuantPilot AI' -and
+        $info.FileVersion -cmatch $version -and $info.ProductVersion -cmatch $version
 }
 
 function Get-InstalledProcess([string]$ExecutablePath) {
@@ -198,7 +210,6 @@ function Invoke-SmokeUninstall {
 }
 
 $oldDataDir = $env:QUANTPILOT_USER_DATA_DIR
-$oldWarnings = $env:ELECTRON_DISABLE_SECURITY_WARNINGS
 $smokeRoot = $null
 $installStarted = $false
 try {
@@ -223,6 +234,8 @@ try {
     }
     $InstallerExe = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallerExe)
     if (![IO.File]::Exists($InstallerExe)) { throw 'Missing NSIS installer' }
+    $report.installer_unsigned = (Get-AuthenticodeSignature -LiteralPath $InstallerExe).Status -eq 'NotSigned'
+    if (!$report.installer_unsigned) { throw 'Expected an unsigned INTERNAL_TEST_BUILD installer' }
     Assert-DisposableInstall
     $installStarted = $true
     # NSIS consumes the rest of the command line after /D=, including unquoted spaces.
@@ -231,11 +244,13 @@ try {
         throw "Silent install failed or is missing executables (exit $($installer.ExitCode))"
     }
     $report.install_ok = $true
+    $report.exe_unsigned = (Get-AuthenticodeSignature -LiteralPath $appExe).Status -eq 'NotSigned'
+    if (!$report.exe_unsigned) { throw 'Expected an unsigned INTERNAL_TEST_BUILD executable' }
+    $report.exe_metadata_matches_build = Test-InstalledMetadata
     Read-InstalledIcon
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $sentinel))
     [IO.File]::WriteAllText($sentinel, $runId)
     $env:QUANTPILOT_USER_DATA_DIR = $dataDir
-    $env:ELECTRON_DISABLE_SECURITY_WARNINGS = 'true'
     Test-DesktopLifetime
 } catch {
     $report.errors += $_.Exception.Message
@@ -247,7 +262,6 @@ try {
         try { Invoke-SmokeUninstall } catch { $report.errors += $_.Exception.Message }
     }
     $env:QUANTPILOT_USER_DATA_DIR = $oldDataDir
-    $env:ELECTRON_DISABLE_SECURITY_WARNINGS = $oldWarnings
     if ($smokeRoot) {
         try {
             $dir = Get-Item -LiteralPath $smokeRoot
@@ -259,6 +273,8 @@ try {
         } catch { $report.errors += $_.Exception.Message }
     }
     $report.passed = $report.errors.Count -eq 0 -and $report.self_check_ok -and $report.install_ok -and
+        $report.installer_unsigned -and $report.exe_unsigned -and $report.exe_metadata_matches_build -and
+        $report.exe_icon_extracted_ok -and $report.exe_icon_matches_build -and
         $report.sidecar_spawned -and $report.orphan_count_after_3s -eq 0 -and $report.uninstall_ok -and
         $report.userdata_preserved_after_uninstall
     $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)

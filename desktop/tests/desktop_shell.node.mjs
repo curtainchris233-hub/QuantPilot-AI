@@ -393,9 +393,21 @@ test("Windows builder and early Electron startup share the workstation identity 
   const config = fs.readFileSync(path.join(DESKTOP_ROOT, "build", "electron-builder.yml"), "utf8");
   const win = config.match(/^win:\r?\n((?:[ \t]+[^\r\n]+\r?\n)+)/m)?.[1] ?? "";
   assert.match(win, /^  icon: build\/icon\.ico\r?$/m);
-  assert.match(win, /^  signAndEditExecutable: false\r?$/m);
+  assert.match(win, /^  signAndEditExecutable: true\r?$/m);
+  assert.match(win, /^  signExecutable: false\r?$/m);
+  assert.match(win, /^  verifyUpdateCodeSignature: true\r?$/m);
+  assert.match(win, /^  artifactName: .*INTERNAL_TEST_BUILD/m);
   assert.match(config, /^  build_channel: INTERNAL_TEST_BUILD\r?$/m);
+  assert.match(config, /^  build_channel_label: 内部测试包\r?$/m);
   assert.match(config, /^  auto_update_enabled: false\r?$/m);
+  const metadata = JSON.parse(fs.readFileSync(path.join(DESKTOP_ROOT, "build", "build-metadata.json"), "utf8"));
+  assert.equal(metadata.signed, false);
+  assert.equal(metadata.build_channel, "INTERNAL_TEST_BUILD");
+  assert.equal(metadata.build_channel_label, "内部测试包");
+  assert.equal(metadata.auto_update_enabled, false);
+  const workflow = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/desktop_packaging.yml"), "utf8");
+  assert.match(workflow, /^  CSC_IDENTITY_AUTO_DISCOVERY: "false"\r?$/m);
+  assert.doesNotMatch(workflow, /sign_windows\.ps1/);
   const id = "com.quantpilot.workstation";
   assert.equal(config.match(/^appId: (\S+)/m)?.[1], id);
   const calls = [];
@@ -438,8 +450,11 @@ test("Windows builder requires the locks in their own sections and portable side
   checkWindowsBuilder(yaml);
   for (const [field, value, invalid] of [
     ["icon", "build/icon.ico", "icon.png"],
-    ["signAndEditExecutable", "false", "true"],
+    ["signAndEditExecutable", "true", "false"],
+    ["signExecutable", "false", "true"],
+    ["verifyUpdateCodeSignature", "true", "false"],
     ["build_channel", "INTERNAL_TEST_BUILD", "PUBLIC"],
+    ["build_channel_label", "内部测试包", "正式签名版"],
     ["auto_update_enabled", "false", "true"],
     ["deleteAppDataOnUninstall", "false", "true"],
   ]) {
@@ -452,6 +467,7 @@ test("Windows builder requires the locks in their own sections and portable side
     () => checkWindowsBuilder(yaml.replace("auto_update_enabled: false", 'auto_update_enabled: "false"')),
     /auto_update_enabled/,
   );
+  assert.throws(() => checkWindowsBuilder(yaml.replace(/-win-([^\r\n]+)-INTERNAL_TEST_BUILD/, "-win-$1")), /artifactName/);
   checkSidecarStage({ scripts: { "stage:sidecar": "node scripts/stage_sidecar.mjs" } });
   assert.throws(() => checkSidecarStage({ scripts: {} }), /stage:sidecar/);
   assert.throws(() => checkSidecarStage({ scripts: { "stage:sidecar": '/bin/sh  -c "python build.py"' } }), /sh -c/);
@@ -478,6 +494,41 @@ test("Windows executable check requires a nonempty file and rejects private sibl
 });
 
 const smokeScript = path.join(DESKTOP_ROOT, "scripts", "windows_smoke_verify.ps1");
+const signingScript = path.join(DESKTOP_ROOT, "scripts", "sign_windows.ps1");
+
+test("Windows signing is plan-only and never discloses environment values or modifies the target", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qp signing "));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:WIN_CSC_|AZURE_TRUSTED_SIGNING_)/i.test(key)));
+  const target = "demo file.exe";
+  const run = (settings, ...args) => spawnSync("pwsh", [
+    "-NoProfile", "-NonInteractive", "-File", signingScript, "-TargetPath", target, ...args,
+  ], { cwd: dir, encoding: "utf8", env: { ...env, ...settings } });
+  const plan = run({}, "-DryRun", "-TimestampUrl", "https://example.org/timestamp");
+  if (plan.error?.code === "ENOENT" && process.platform !== "win32") return t.skip("PowerShell is not installed");
+  assert.ifError(plan.error);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, /signtool\.exe sign \/fd SHA256 \/tr 'https:\/\/example\.org\/timestamp' \/td SHA256/);
+  assert.match(plan.stdout, /\/f \$env:WIN_CSC_LINK \/p \$env:WIN_CSC_KEY_PASSWORD/);
+  assert.match(plan.stdout, /\/dlib \$env:AZURE_TRUSTED_SIGNING_DLIB_PATH \/dmdf \$env:AZURE_TRUSTED_SIGNING_METADATA_PATH/);
+  assert.match(plan.stdout, /signtool\.exe verify \/pa \/all \/tw \/v 'demo file\.exe'/);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  const missing = run({});
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /WIN_CSC_LINK.*WIN_CSC_KEY_PASSWORD.*AZURE_TRUSTED_SIGNING/);
+  assert.match(missing.stderr, /-DryRun/);
+
+  fs.writeFileSync(path.join(dir, target), "untouched");
+  const marker = "must-not-appear-in-output";
+  const settings = { WIN_CSC_LINK: marker, WIN_CSC_KEY_PASSWORD: marker,
+    AZURE_TRUSTED_SIGNING_DLIB_PATH: marker, AZURE_TRUSTED_SIGNING_METADATA_PATH: marker };
+  for (const preview of [true, false]) {
+    const result = run(settings, ...(preview ? ["-DryRun"] : []));
+    assert.equal(result.status, preview ? 0 : 1);
+    assert.ok(!(result.stdout + result.stderr).includes(marker));
+  }
+  assert.equal(fs.readFileSync(path.join(dir, target), "utf8"), "untouched");
+});
 
 test("Windows smoke uses an isolated install, kills only its parent before measuring, and checks retained data", () => {
   const source = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(smokeScript));
@@ -502,12 +553,30 @@ test("Windows smoke uses an isolated install, kills only its parent before measu
   assert.doesNotMatch(observation, /Stop-InstalledProcesses/);
 });
 
-test("PowerShell parses the Windows smoke script and distinguishes identical process names in different folders", (t) => {
+test("PowerShell parses both Windows scripts and rejects a mismatched or unreadable installed icon", (t) => {
   const probe = `
     $ErrorActionPreference = 'Stop'
     $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:QP_SMOKE_SCRIPT, [ref]$null, [ref]$errors)
     if ($errors) { throw ($errors -join ' ') }
+    $null = [System.Management.Automation.Language.Parser]::ParseFile($env:QP_SIGN_SCRIPT, [ref]$null, [ref]$errors)
+    if ($errors) { throw ($errors -join ' ') }
+    $gate = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$report.passed' }, $true)
+    $check = [scriptblock]::Create($gate.Extent.Text)
+    $report = @{ errors = @(); self_check_ok = $true; install_ok = $true; sidecar_spawned = $true;
+      orphan_count_after_3s = 0; uninstall_ok = $true; userdata_preserved_after_uninstall = $true;
+      installer_unsigned = $true; exe_unsigned = $true; exe_metadata_matches_build = $true;
+      exe_icon_extracted_ok = $true; exe_icon_matches_build = $true }
+    . $check
+    if (!$report.passed) { throw 'Valid smoke rejected' }
+    foreach ($field in 'exe_icon_matches_build','exe_icon_extracted_ok','installer_unsigned','exe_unsigned','exe_metadata_matches_build') {
+      foreach ($invalid in $false, $null) {
+        $report[$field] = $invalid
+        . $check
+        if ($report.passed) { throw "Smoke accepted invalid $field" }
+      }
+      $report[$field] = $true
+    }
     if ($env:OS -ne 'Windows_NT') { exit 0 }
     $fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-InstalledProcess' }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -518,7 +587,7 @@ test("PowerShell parses the Windows smoke script and distinguishes identical pro
   `;
   for (const shell of process.platform === "win32" ? ["pwsh", "powershell"] : ["pwsh"]) {
     const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", probe], {
-      encoding: "utf8", env: { ...process.env, QP_SMOKE_SCRIPT: smokeScript },
+      encoding: "utf8", env: { ...process.env, QP_SMOKE_SCRIPT: smokeScript, QP_SIGN_SCRIPT: signingScript },
     });
     if (result.error?.code === "ENOENT" && process.platform !== "win32") return t.skip("PowerShell is not installed");
     assert.ifError(result.error);
@@ -543,6 +612,10 @@ test("A missing sidecar fails smoke and writes a UTF-8 report without claiming z
   assert.equal(report.passed, false);
   assert.equal(report.self_check_ok, false);
   assert.equal(report.install_ok, false);
+  assert.equal(report.exe_icon_matches_build, null);
+  assert.equal(report.exe_metadata_matches_build, null);
+  assert.equal(report.exe_unsigned, null);
+  assert.equal(report.installer_unsigned, null);
   assert.equal(report.orphan_exit_ms, null);
   assert.equal(report.orphan_count_after_3s, null);
   assert.match(report.errors[0], process.platform === "win32" ? /Missing sidecar/ : /Windows is required/);
