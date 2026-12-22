@@ -26184,6 +26184,59 @@
         "title": "V2AiPrivacyStatusResponse",
         "type": "object"
       },
+      "V2Amihud": {
+        "additionalProperties": false,
+        "description": "Mean absolute return per unit of traded value and per million quote units.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "illiquidity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Illiquidity"
+          },
+          "per_million": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Million"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window": {
+            "title": "Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "window",
+          "count",
+          "illiquidity",
+          "per_million"
+        ],
+        "title": "V2Amihud",
+        "type": "object"
+      },
       "V2BacktestEquityPoint": {
         "additionalProperties": true,
         "properties": {
@@ -26930,6 +26983,154 @@
           }
         },
         "title": "V2BackupListResponse",
+        "type": "object"
+      },
+      "V2BreadthRequest": {
+        "additionalProperties": false,
+        "description": "symbol selects daily diagnostics. symbols limits the breadth universe and\nselects the basket for diagnostics when symbol is absent. Omit both for local breadth.",
+        "properties": {
+          "replay_cutoff_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Cutoff Utc"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          }
+        },
+        "title": "V2BreadthRequest",
+        "type": "object"
+      },
+      "V2BreadthResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "dispersion": {
+            "$ref": "#/components/schemas/V2Dispersion"
+          },
+          "internals": {
+            "$ref": "#/components/schemas/V2MarketInternals"
+          },
+          "securities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/V2SecurityAnalytics"
+            },
+            "title": "Securities",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unavailable_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "unavailable_symbols",
+          "internals",
+          "dispersion",
+          "securities"
+        ],
+        "title": "V2BreadthResponse",
+        "type": "object"
+      },
+      "V2CalendarGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "low_sample": {
+            "title": "Low Sample",
+            "type": "boolean"
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean"
+          },
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median"
+          },
+          "period": {
+            "title": "Period",
+            "type": "integer"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          }
+        },
+        "required": [
+          "period",
+          "count",
+          "low_sample",
+          "mean",
+          "median",
+          "win_rate"
+        ],
+        "title": "V2CalendarGroup",
         "type": "object"
       },
       "V2CompiledStrategyIR": {
@@ -27936,6 +28137,245 @@
         "title": "V2DiscoveryStrategySignal",
         "type": "object"
       },
+      "V2Dispersion": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Active",
+            "type": "array"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "iqr": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Iqr",
+            "type": "array"
+          },
+          "rolling_percentile": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Rolling Percentile",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "std": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Std",
+            "type": "array"
+          },
+          "window": {
+            "title": "Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "dates",
+          "window",
+          "active",
+          "std",
+          "iqr",
+          "rolling_percentile"
+        ],
+        "title": "V2Dispersion",
+        "type": "object"
+      },
+      "V2Drawdown": {
+        "additionalProperties": false,
+        "description": "Signed drawdown fractions and RMS underwater depth. Durations are trading sessions.",
+        "properties": {
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/V2DrawdownEpisode"
+            },
+            "title": "Episodes",
+            "type": "array"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "peak_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Index"
+          },
+          "recovery_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Index"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trough_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trough Index"
+          },
+          "ulcer_index": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ulcer Index"
+          },
+          "underwater": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Underwater",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "max_drawdown",
+          "peak_index",
+          "trough_index",
+          "recovery_index",
+          "ulcer_index",
+          "underwater",
+          "episodes"
+        ],
+        "title": "V2Drawdown",
+        "type": "object"
+      },
+      "V2DrawdownEpisode": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "title": "Depth",
+            "type": "number"
+          },
+          "duration": {
+            "title": "Duration",
+            "type": "integer"
+          },
+          "peak_index": {
+            "title": "Peak Index",
+            "type": "integer"
+          },
+          "recovery_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Days"
+          },
+          "recovery_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Index"
+          },
+          "trough_index": {
+            "title": "Trough Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "peak_index",
+          "trough_index",
+          "recovery_index",
+          "duration",
+          "recovery_days",
+          "depth"
+        ],
+        "title": "V2DrawdownEpisode",
+        "type": "object"
+      },
       "V2DualTrackScorecardSummary": {
         "additionalProperties": true,
         "properties": {
@@ -28916,6 +29356,247 @@
           "quantile"
         ],
         "title": "V2FactorQuantileBucket",
+        "type": "object"
+      },
+      "V2FamaMacBethRequest": {
+        "additionalProperties": false,
+        "description": "Time by asset and time by factor matrices, aligned by row. Omit window for a descriptive full-sample fit.",
+        "properties": {
+          "asset_returns": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maxItems": 500,
+              "type": "array"
+            },
+            "maxItems": 10000,
+            "title": "Asset Returns",
+            "type": "array"
+          },
+          "factor_returns": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maxItems": 32,
+              "type": "array"
+            },
+            "maxItems": 10000,
+            "title": "Factor Returns",
+            "type": "array"
+          },
+          "newey_west_lag": {
+            "default": 0,
+            "maximum": 252.0,
+            "minimum": 0.0,
+            "title": "Newey West Lag",
+            "type": "integer"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          }
+        },
+        "required": [
+          "asset_returns",
+          "factor_returns"
+        ],
+        "title": "V2FamaMacBethRequest",
+        "type": "object"
+      },
+      "V2FamaMacBethResponse": {
+        "additionalProperties": false,
+        "description": "Gammas include an intercept first. Betas are from the last first-pass fit.",
+        "properties": {
+          "betas": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Betas"
+          },
+          "gammas": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gammas"
+          },
+          "intercept": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intercept"
+          },
+          "mean_r_squared": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean R Squared"
+          },
+          "newey_west_lag": {
+            "title": "Newey West Lag",
+            "type": "integer"
+          },
+          "periods": {
+            "title": "Periods",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "risk_premia": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Premia"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "t_stats": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T Stats"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "periods",
+          "window",
+          "newey_west_lag",
+          "betas",
+          "gammas",
+          "intercept",
+          "risk_premia",
+          "t_stats",
+          "mean_r_squared"
+        ],
+        "title": "V2FamaMacBethResponse",
         "type": "object"
       },
       "V2FrontierThemeItem": {
@@ -30112,6 +30793,168 @@
         "title": "V2MarketDiscoveryResponse",
         "type": "object"
       },
+      "V2MarketInternals": {
+        "additionalProperties": false,
+        "description": "SMA coverage uses eligible symbols for each horizon. Percentages are on a 0–100 scale.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "advance_decline_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advance Decline Ratio"
+          },
+          "advances": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advances"
+          },
+          "declines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declines"
+          },
+          "high_low_eligible": {
+            "title": "High Low Eligible",
+            "type": "integer"
+          },
+          "lookback": {
+            "title": "Lookback",
+            "type": "integer"
+          },
+          "new_high_low_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New High Low Ratio"
+          },
+          "new_highs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Highs"
+          },
+          "new_lows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Lows"
+          },
+          "pct_above_sma20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Above Sma20"
+          },
+          "pct_above_sma200": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Above Sma200"
+          },
+          "pct_above_sma50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Above Sma50"
+          },
+          "sma_eligible": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Sma Eligible",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unchanged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged"
+          }
+        },
+        "required": [
+          "status",
+          "active",
+          "advances",
+          "declines",
+          "unchanged",
+          "advance_decline_ratio",
+          "lookback",
+          "high_low_eligible",
+          "new_highs",
+          "new_lows",
+          "new_high_low_ratio",
+          "pct_above_sma20",
+          "pct_above_sma50",
+          "pct_above_sma200",
+          "sma_eligible"
+        ],
+        "title": "V2MarketInternals",
+        "type": "object"
+      },
       "V2MarketRegime": {
         "additionalProperties": true,
         "properties": {
@@ -30748,6 +31591,90 @@
         "title": "V2OllamaGuardStatus",
         "type": "object"
       },
+      "V2OvernightIntraday": {
+        "additionalProperties": false,
+        "description": "Paired log returns. Both legs are excluded when either leg is missing.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "cumulative_intraday": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Intraday"
+          },
+          "cumulative_overnight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Overnight"
+          },
+          "excluded": {
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "intraday": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Intraday",
+            "type": "array"
+          },
+          "overnight": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Overnight",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data",
+              "partial"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "count",
+          "excluded",
+          "overnight",
+          "intraday",
+          "cumulative_overnight",
+          "cumulative_intraday"
+        ],
+        "title": "V2OvernightIntraday",
+        "type": "object"
+      },
       "V2ParquetPartitionItem": {
         "additionalProperties": true,
         "properties": {
@@ -30889,6 +31816,58 @@
           }
         },
         "title": "V2ParquetStorageSummary",
+        "type": "object"
+      },
+      "V2Persistence": {
+        "additionalProperties": false,
+        "properties": {
+          "autocorrelations": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Autocorrelations",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "min_count": {
+            "title": "Min Count",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data",
+              "constant_series"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "variance_ratios": {
+            "items": {
+              "$ref": "#/components/schemas/V2VarianceRatio"
+            },
+            "title": "Variance Ratios",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "count",
+          "min_count",
+          "autocorrelations",
+          "variance_ratios"
+        ],
+        "title": "V2Persistence",
         "type": "object"
       },
       "V2PlateauCell": {
@@ -32706,6 +33685,288 @@
         "title": "V2RestoreGateResult",
         "type": "object"
       },
+      "V2RiskRequest": {
+        "additionalProperties": false,
+        "description": "Choose local daily closes or aligned daily simple returns. A benchmark is optional.",
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark"
+          },
+          "benchmark_returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": -1.0,
+                  "type": "number"
+                },
+                "maxItems": 20000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Returns"
+          },
+          "confidence": {
+            "default": 0.95,
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.5,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "replay_cutoff_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Cutoff Utc"
+          },
+          "returns": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": -1.0,
+                  "type": "number"
+                },
+                "maxItems": 20000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returns"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "window": {
+            "default": 60,
+            "maximum": 504.0,
+            "minimum": 2.0,
+            "title": "Window",
+            "type": "integer"
+          }
+        },
+        "title": "V2RiskRequest",
+        "type": "object"
+      },
+      "V2RiskResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "drawdown": {
+            "$ref": "#/components/schemas/V2Drawdown"
+          },
+          "liquidity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2Amihud"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rolling_beta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2RollingBeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "tail_risk": {
+            "$ref": "#/components/schemas/V2TailRisk"
+          }
+        },
+        "required": [
+          "status",
+          "symbol",
+          "benchmark",
+          "dates",
+          "tail_risk",
+          "drawdown",
+          "rolling_beta",
+          "liquidity"
+        ],
+        "title": "V2RiskResponse",
+        "type": "object"
+      },
+      "V2RollingBeta": {
+        "additionalProperties": false,
+        "description": "Aligned to return dates. Alpha and tracking error use 252 trading days.",
+        "properties": {
+          "alpha_annualized": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Alpha Annualized",
+            "type": "array"
+          },
+          "beta": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Beta",
+            "type": "array"
+          },
+          "correlation": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Correlation",
+            "type": "array"
+          },
+          "downside_beta": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Downside Beta",
+            "type": "array"
+          },
+          "r_squared": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "R Squared",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data",
+              "degenerate"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tracking_error": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Tracking Error",
+            "type": "array"
+          },
+          "window": {
+            "title": "Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "window",
+          "beta",
+          "alpha_annualized",
+          "r_squared",
+          "correlation",
+          "tracking_error",
+          "downside_beta"
+        ],
+        "title": "V2RollingBeta",
+        "type": "object"
+      },
       "V2ScorecardTrackHorizon": {
         "additionalProperties": true,
         "properties": {
@@ -33100,6 +34361,41 @@
         "title": "V2SearchThemeHit",
         "type": "object"
       },
+      "V2Seasonality": {
+        "additionalProperties": false,
+        "description": "January = 1, Monday = 0. Win rates are fractions and require at least ten observations.",
+        "properties": {
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/V2CalendarGroup"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "weekdays": {
+            "items": {
+              "$ref": "#/components/schemas/V2CalendarGroup"
+            },
+            "title": "Weekdays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "months",
+          "weekdays"
+        ],
+        "title": "V2Seasonality",
+        "type": "object"
+      },
       "V2SecFundamentalsSummary": {
         "additionalProperties": true,
         "properties": {
@@ -33192,6 +34488,48 @@
           "symbol"
         ],
         "title": "V2SectorLeaderItem",
+        "type": "object"
+      },
+      "V2SecurityAnalytics": {
+        "additionalProperties": false,
+        "properties": {
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "overnight_vs_intraday": {
+            "$ref": "#/components/schemas/V2OvernightIntraday"
+          },
+          "persistence": {
+            "$ref": "#/components/schemas/V2Persistence"
+          },
+          "seasonality": {
+            "$ref": "#/components/schemas/V2Seasonality"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "volatility_cone": {
+            "$ref": "#/components/schemas/V2VolatilityCone"
+          }
+        },
+        "required": [
+          "status",
+          "dates",
+          "volatility_cone",
+          "seasonality",
+          "persistence",
+          "overnight_vs_intraday"
+        ],
+        "title": "V2SecurityAnalytics",
         "type": "object"
       },
       "V2SecurityResearchResponse": {
@@ -33526,6 +34864,121 @@
           }
         },
         "title": "V2StrategyHealthSummary",
+        "type": "object"
+      },
+      "V2TailRisk": {
+        "additionalProperties": false,
+        "description": "Daily loss fractions, positive for losses. ES averages exactly the worst 1-confidence mass.",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "cornish_fisher_var": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cornish Fisher Var"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "cvar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cvar"
+          },
+          "excess_kurtosis": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Kurtosis"
+          },
+          "jarque_bera": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jarque Bera"
+          },
+          "jarque_bera_p_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jarque Bera P Value"
+          },
+          "skewness": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skewness"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data",
+              "constant_series",
+              "degenerate"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "var": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Var"
+          }
+        },
+        "required": [
+          "status",
+          "confidence",
+          "count",
+          "var",
+          "cvar",
+          "cornish_fisher_var",
+          "skewness",
+          "excess_kurtosis",
+          "jarque_bera",
+          "jarque_bera_p_value"
+        ],
+        "title": "V2TailRisk",
         "type": "object"
       },
       "V2TodayBriefResponse": {
@@ -34421,6 +35874,188 @@
           "formal_eligible"
         ],
         "title": "V2ValidateSpecResponse",
+        "type": "object"
+      },
+      "V2VarianceRatio": {
+        "additionalProperties": false,
+        "properties": {
+          "horizon": {
+            "title": "Horizon",
+            "type": "integer"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio"
+          },
+          "z_stat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Stat"
+          }
+        },
+        "required": [
+          "horizon",
+          "ratio",
+          "z_stat"
+        ],
+        "title": "V2VarianceRatio",
+        "type": "object"
+      },
+      "V2VolatilityCone": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trading_days": {
+            "title": "Trading Days",
+            "type": "integer"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/V2VolatilityWindow"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "trading_days",
+          "windows"
+        ],
+        "title": "V2VolatilityCone",
+        "type": "object"
+      },
+      "V2VolatilityWindow": {
+        "additionalProperties": false,
+        "description": "Annualized volatility fractions and a 0–100 percentile relative to earlier complete windows.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "current_percentile": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Percentile"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "p25": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P25"
+          },
+          "p50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50"
+          },
+          "p75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P75"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient_data"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window": {
+            "title": "Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "window",
+          "count",
+          "min",
+          "p25",
+          "p50",
+          "p75",
+          "max",
+          "current",
+          "current_percentile"
+        ],
+        "title": "V2VolatilityWindow",
         "type": "object"
       },
       "V2VpsAdmissionResponse": {
@@ -51377,6 +53012,131 @@
         "summary": "Get V2 Ai Privacy Status",
         "tags": [
           "v2-research"
+        ]
+      }
+    },
+    "/api/v2/analytics/attribution/fama-macbeth": {
+      "post": {
+        "operationId": "fama_macbeth_api_v2_analytics_attribution_fama_macbeth_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V2FamaMacBethRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2FamaMacBethResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fama Macbeth",
+        "tags": [
+          "v2-analytics"
+        ]
+      }
+    },
+    "/api/v2/analytics/breadth": {
+      "post": {
+        "description": "Use the supplied basket or the local daily universe. No survivorship adjustment.",
+        "operationId": "breadth_analytics_api_v2_analytics_breadth_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V2BreadthRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2BreadthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Breadth Analytics",
+        "tags": [
+          "v2-analytics"
+        ]
+      }
+    },
+    "/api/v2/analytics/risk": {
+      "post": {
+        "description": "Daily risk with signed drawdowns. Dates label local close indices, returns start at index one.",
+        "operationId": "risk_analytics_api_v2_analytics_risk_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/V2RiskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2RiskResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Risk Analytics",
+        "tags": [
+          "v2-analytics"
         ]
       }
     },

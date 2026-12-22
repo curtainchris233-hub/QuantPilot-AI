@@ -1,5 +1,6 @@
 import React from "react";
 import { QuantChartEngine } from "@/components/QuantChartEngine";
+import { RiskAnalyticsPanel } from "@/components/analytics/RiskAnalyticsCard";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { INSPECTOR_TABS } from "./research/researchLabels";
 import { ResearchTabs } from "./research/ResearchTabs";
@@ -162,7 +163,14 @@ export const ResearchPage: React.FC = () => {
           </div>
 
           <div className="inspector-body">
-            {inspectorTab === "regime" ? <RegimePanel {...regime} /> : null}
+            {inspectorTab === "regime" ? (
+              <>
+                <RegimePanel {...regime} />
+                {(!replay.replayActive || activeReplayCutoff) && (
+                  <RiskAnalyticsPanel symbol={symbol} cutoff={activeReplayCutoff} />
+                )}
+              </>
+            ) : null}
             {inspectorTab === "financials" ? <FinancialsPanel {...financials} /> : null}
             {inspectorTab === "ai" ? <AiResearchPanel {...ai} /> : null}
             {inspectorTab === "plan" ? <TradePlanPanel {...plan} /> : null}
