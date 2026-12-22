@@ -94,6 +94,7 @@ dmg:
   sign: false
 
 win:
+  icon: build/icon.ico
   signAndEditExecutable: false
   artifactName: "QuantPilot-AI-${version}-win-${arch}-INTERNAL_TEST_BUILD.${ext}"
   target:

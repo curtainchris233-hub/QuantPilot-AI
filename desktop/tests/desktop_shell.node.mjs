@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 
+import { resolveSidecarPythonCommand } from "../scripts/stage_sidecar.mjs";
 import {
   scanDirectoryForHygiene,
   verifyBuildMetadata,
@@ -273,6 +275,141 @@ test("RuntimeConfig mints random tokens, allocates distinct 127.0.0.1 ports, enf
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
+});
+
+test("Windows defaults to local storage while explicit data roots retain priority", (t) => {
+  const { resolveDefaultUserDataRoot, resolveUserDataLayout } = loadDesktopTsModule("main/runtimeConfig.ts");
+  const roaming = "C:\\Profiles\\Roaming\\QuantPilot AI";
+  const env = { LOCALAPPDATA: "  C:\\Profiles\\Local  " };
+  assert.equal(resolveDefaultUserDataRoot("win32", roaming, env), "C:\\Profiles\\Local\\QuantPilot AI");
+  assert.equal(resolveDefaultUserDataRoot("win32", roaming, {}), roaming);
+  assert.equal(resolveDefaultUserDataRoot("win32", roaming, { LOCALAPPDATA: "   " }), roaming);
+  for (const platform of ["darwin", "linux"]) {
+    assert.equal(resolveDefaultUserDataRoot(platform, "/data/app", env), "/data/app");
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qp_roots_"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const primary = path.join(tmp, "自选 目录");
+  const alias = path.join(tmp, "alias");
+  for (const [overrides, expected] of [
+    [{ QUANTPILOT_USER_DATA_DIR: primary, QP_DATA_DIR: alias }, primary],
+    [{ QP_DATA_DIR: alias }, alias],
+    [{ QUANTPILOT_USER_DATA_DIR: " ", QP_DATA_DIR: alias }, alias],
+  ]) {
+    const settings = { ...env, ...overrides };
+    const fallback = resolveDefaultUserDataRoot("win32", tmp, settings);
+    assert.equal(fallback, tmp);
+    assert.equal(resolveUserDataLayout(fallback, settings).root, expected);
+  }
+});
+
+test("Windows probes a distinct, non-empty roaming directory without modifying it", (t) => {
+  const { detectLegacyWindowsRoamingDataDir: detect } = loadDesktopTsModule("main/runtimeConfig.ts");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qp_legacy_"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const old = path.join(tmp, "Roaming");
+  const local = path.join(tmp, "Local");
+  const absent = { exists: false, legacyPath: null };
+  assert.deepEqual(detect("win32", old, local), absent);
+  assert.equal(fs.existsSync(old), false);
+  fs.mkdirSync(old);
+  assert.deepEqual(detect("win32", old, local), absent);
+  const state = path.join(old, "state");
+  fs.mkdirSync(state);
+  assert.deepEqual(detect("win32", old, local), { exists: true, legacyPath: old });
+  const data = path.join(state, "existing.txt");
+  fs.writeFileSync(data, "原始数据");
+  assert.deepEqual(detect("win32", old, old), absent);
+  assert.deepEqual(detect("win32", old, old.toUpperCase() + "\\"), absent);
+  assert.deepEqual(detect("linux", old, local), absent);
+  assert.deepEqual(detect("win32", old, local), { exists: true, legacyPath: old });
+  assert.equal(fs.readFileSync(data, "utf8"), "原始数据");
+  assert.deepEqual(fs.readdirSync(old), ["state"]);
+  assert.equal(fs.existsSync(local), false);
+});
+
+test("Sidecar staging selects the platform venv before the system interpreter", () => {
+  for (const [platform, desktop, python, fallback] of [
+    ["win32", "C:\\Dev Space\\desktop", "C:\\Dev Space\\backend\\.venv\\Scripts\\python.exe", "python"],
+    ["darwin", "/dev space/desktop", "/dev space/backend/.venv/bin/python", "python3"],
+    ["linux", "/repo/desktop", "/repo/backend/.venv/bin/python", "python3"],
+  ]) {
+    assert.equal(resolveSidecarPythonCommand(platform, desktop, (file) => file === python), python);
+    assert.equal(resolveSidecarPythonCommand(platform, desktop, () => false), fallback);
+  }
+  const pkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_ROOT, "package.json"), "utf8"));
+  assert.equal(pkg.scripts["stage:sidecar"], "node scripts/stage_sidecar.mjs");
+});
+
+test("Windows ICO directory indexes seven complete PNG images of the declared dimensions", () => {
+  const ico = fs.readFileSync(path.join(DESKTOP_ROOT, "build", "icon.ico"));
+  const sizes = [16, 24, 32, 48, 64, 128, 256];
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), sizes.length);
+  let nextOffset = 6 + sizes.length * 16;
+  for (const [index, size] of sizes.entries()) {
+    const entry = 6 + index * 16;
+    const dim = size === 256 ? 0 : size;
+    assert.deepEqual([...ico.subarray(entry, entry + 4)], [dim, dim, 0, 0]);
+    assert.equal(ico.readUInt16LE(entry + 4), 1);
+    assert.equal(ico.readUInt16LE(entry + 6), 32);
+    const bytes = ico.readUInt32LE(entry + 8);
+    const offset = ico.readUInt32LE(entry + 12);
+    assert.equal(offset, nextOffset);
+    nextOffset += bytes;
+    assert.ok(nextOffset <= ico.length);
+    const png = ico.subarray(offset, nextOffset);
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(png.readUInt32BE(8), 13);
+    assert.equal(png.toString("ascii", 12, 16), "IHDR");
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+    assert.deepEqual([...png.subarray(24, 29)], [8, 6, 0, 0, 0]);
+    assert.equal(png.subarray(-12).toString("hex"), "0000000049454e44ae426082");
+    const chunks = [];
+    for (let pos = 8; pos < png.length; ) {
+      const length = png.readUInt32BE(pos);
+      assert.ok(pos + length + 12 <= png.length);
+      if (png.toString("ascii", pos + 4, pos + 8) === "IDAT") {
+        chunks.push(png.subarray(pos + 8, pos + 8 + length));
+      }
+      pos += length + 12;
+    }
+    assert.equal(inflateSync(Buffer.concat(chunks)).length, size * (1 + size * 4));
+  }
+  assert.equal(nextOffset, ico.length);
+});
+
+test("Windows builder and early Electron startup share the workstation identity and keep test build locks", () => {
+  const config = fs.readFileSync(path.join(DESKTOP_ROOT, "build", "electron-builder.yml"), "utf8");
+  const win = config.match(/^win:\r?\n((?:[ \t]+[^\r\n]+\r?\n)+)/m)?.[1] ?? "";
+  assert.match(win, /^  icon: build\/icon\.ico\r?$/m);
+  assert.match(win, /^  signAndEditExecutable: false\r?$/m);
+  assert.match(config, /^  build_channel: INTERNAL_TEST_BUILD\r?$/m);
+  assert.match(config, /^  auto_update_enabled: false\r?$/m);
+  const id = "com.quantpilot.workstation";
+  assert.equal(config.match(/^appId: (\S+)/m)?.[1], id);
+  const calls = [];
+  loadDesktopTsModule("main/index.ts", {
+    protocol: { registerSchemesAsPrivileged() {} },
+    app: {
+      setAppUserModelId(value) { calls.push(value); },
+      requestSingleInstanceLock() { calls.push("lock"); return false; },
+      quit() {},
+    },
+  });
+  assert.deepEqual(calls, process.platform === "win32" ? [id, "lock"] : ["lock"]);
+});
+
+test("Windows launcher uses UTF-8 and the loopback development ports", () => {
+  const script = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(path.join(REPO_ROOT, "start-all.ps1")));
+  assert.doesNotMatch(script, /v3\.5|Next\.js|3000/i);
+  assert.match(script, /uvicorn main:app --host 127\.0\.0\.1 --port 8000/);
+  assert.match(script, /http:\/\/127\.0\.0\.1:5173\//);
+  assert.match(script, /\$env:ENABLE_SCHEDULER\s*=\s*['"]false['"]/);
+  assert.match(script, /\$env:RUNTIME_MODE\s*=\s*['"]local_research['"]/);
 });
 
 test("SecurityPolicy enforces app://quantpilot.local protocol, path-traversal guard, CSP, and transparent token injection", async () => {

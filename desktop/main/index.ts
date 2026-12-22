@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import {
   app,
@@ -23,8 +24,10 @@ import { DesktopLifecycleController } from "./lifecycle";
 import {
   LOOPBACK_HOST,
   allocateLoopbackPort,
+  detectLegacyWindowsRoamingDataDir,
   loadBuildMetadata,
   mintLocalSessionToken,
+  resolveDefaultUserDataRoot,
   resolveUserDataLayout,
   type BuildMetadata,
   type UserDataLayout,
@@ -57,6 +60,10 @@ import {
   type WindowStateSnapshot,
   type WorkspaceStateV2,
 } from "./windowState";
+
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.quantpilot.workstation");
+}
 
 // ===========================================================================
 // Privileged Custom Scheme Registration (MUST execute synchronously before app.whenReady())
@@ -424,7 +431,22 @@ function restoreSecondaryWindowsStaggered(uiOrigin: string, savedWorkspace: Work
 async function bootstrapDesktopWorkstation(): Promise<void> {
   const appRoot = app.getAppPath();
   const buildMetadata = loadBuildMetadata(appRoot);
-  const userDataLayout: UserDataLayout = resolveUserDataLayout(app.getPath("userData"), process.env);
+  const appUserDataPath = app.getPath("userData");
+  const defaultRoot = resolveDefaultUserDataRoot(process.platform, appUserDataPath, process.env);
+  const userDataLayout: UserDataLayout = resolveUserDataLayout(defaultRoot, process.env);
+  const legacy = detectLegacyWindowsRoamingDataDir(process.platform, appUserDataPath, userDataLayout.root);
+  if (legacy.exists) {
+    try {
+      fs.appendFileSync(
+        userDataLayout.shellLogFile,
+        `${new Date().toISOString()} [desktop] 检测到旧数据目录，未删除或移动其中的内容。` +
+          "如需切回，请将 QUANTPILOT_USER_DATA_DIR 设为旧目录路径并重启应用。\n",
+        { encoding: "utf8", mode: 0o600 },
+      );
+    } catch {
+      // A diagnostic write must not prevent startup.
+    }
+  }
   const localSessionToken = mintLocalSessionToken(32);
   const pythonPort = await allocateLoopbackPort(LOOPBACK_HOST);
 
