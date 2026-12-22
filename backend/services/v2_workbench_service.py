@@ -39,6 +39,7 @@ from jobs.runner import PROCESS_RUN_ID, compute_frozen_input_sha256, local_job_m
 from models.local_job import LocalResearchJob
 from models.market_manifest import ParquetSnapshotManifest
 from quant_core import indicators as qind
+from services.status_cache import TtlStatusCache
 from storage.local_market_store import (
     LocalMarketStore,
     local_market_store,
@@ -1177,6 +1178,7 @@ class V2WorkbenchService:
         self._session_factory = session_factory
         self._engine = engine
         self._job_manager = job_manager
+        self.storage_cache = TtlStatusCache(self._collect_storage, ttl_seconds=15)
         self._search_cache_lock = threading.RLock()
         self._search_quote_cache: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
         self._fts5_ready_engine_id: Optional[int] = None
@@ -2613,6 +2615,7 @@ class V2WorkbenchService:
                         integrity_status = str(qc_row[0]).strip().upper()
             except Exception as exc:
                 logger.warning("SQLite storage inspection error: %s", exc)
+                raise
         else:
             table_count = len(self._existing_tables())
 
@@ -2640,10 +2643,10 @@ class V2WorkbenchService:
             "integrity_status": integrity_status,
         }
 
-    def get_data_manager_overview(self) -> Dict[str, Any]:
-        """First-class Local Data Manager overview: real Parquet inventory + SQLite WAL + Tier 0/1 contracts."""
-        store = self._get_store()
-        inventory = store.get_storage_inventory()
+    def _collect_storage(self) -> Dict[str, Any]:
+        inventory = self._get_store().get_storage_inventory()
+        if inventory.get("scan_errors"):
+            raise RuntimeError("Incomplete Parquet inventory")
 
         partitions: List[Dict[str, Any]] = []
         for grp in inventory.get("groups") or []:
@@ -2663,20 +2666,7 @@ class V2WorkbenchService:
                 }
             )
 
-        catalog = get_provider_capability_catalog()
-        tier0_active: List[Dict[str, Any]] = []
-        tier1_prewired: List[Dict[str, Any]] = []
-        for cap in catalog.values():
-            card = cap.to_dict()
-            card["monthly_cost"] = "$0/月"
-            if cap.active_in_tier0:
-                tier0_active.append(card)
-            else:
-                tier1_prewired.append(card)
-
         return {
-            "as_of_utc": _utc_iso_now(),
-            "offline_ready": True,
             "parquet_storage": {
                 "engine": str(inventory.get("engine") or "polars"),
                 "scanned_at_utc": inventory.get("scanned_at_utc"),
@@ -2690,6 +2680,29 @@ class V2WorkbenchService:
                 "partitions": partitions,
             },
             "sqlite_storage": self._inspect_sqlite_storage(),
+        }
+
+    def get_data_manager_overview(self) -> Dict[str, Any]:
+        """Serve the provider catalog immediately, even on the first disk scan."""
+        status = self.storage_cache.get()
+        storage = status.value or {}
+        tier0_active: List[Dict[str, Any]] = []
+        tier1_prewired: List[Dict[str, Any]] = []
+        for cap in get_provider_capability_catalog().values():
+            card = cap.to_dict()
+            card["monthly_cost"] = "$0/月"
+            if cap.active_in_tier0:
+                tier0_active.append(card)
+            else:
+                tier1_prewired.append(card)
+        return {
+            "as_of_utc": _utc_iso_now(),
+            "offline_ready": status.value is not None,
+            "computing": status.computing,
+            "last_success_at": status.last_success_at,
+            "last_error": "本机存储盘点失败，请稍后重试。" if status.last_error else None,
+            "parquet_storage": storage.get("parquet_storage"),
+            "sqlite_storage": storage.get("sqlite_storage"),
             "tier0_active": tier0_active,
             "tier1_prewired": tier1_prewired,
             "provider_contracts": {

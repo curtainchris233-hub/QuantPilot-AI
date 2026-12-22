@@ -305,6 +305,7 @@ export const SettingsPage: React.FC = () => {
   const overviewQuery = useQuery({
     queryKey: ["v2-data-manager-overview"],
     queryFn: ({ signal }) => fetchDataManagerOverview(signal),
+    refetchInterval: ({ state }) => state.data?.data.computing && !state.data.fromCache ? 1000 : false,
     staleTime: 25_000,
     retry: false,
   });
@@ -469,9 +470,9 @@ export const SettingsPage: React.FC = () => {
   const tier1List = overview?.tier1_prewired ?? [];
   const partitions = overview?.parquet_storage?.partitions ?? [];
 
-  const totalStorageMb = formatBytesMb(
-    (overview?.parquet_storage?.total_bytes ?? 0) + (overview?.sqlite_storage?.total_bytes ?? 0),
-  );
+  const totalStorageMb = overview?.parquet_storage && overview.sqlite_storage
+    ? formatBytesMb(overview.parquet_storage.total_bytes + overview.sqlite_storage.total_bytes)
+    : "—";
   const okCount = tier0List.filter((c) => classifyTier0ProviderStatus(c).label === "正常").length;
   const restrictedCount = tier0List.length - okCount;
 
@@ -640,6 +641,17 @@ export const SettingsPage: React.FC = () => {
             </button>
           </div>
 
+          {overview?.last_error || overviewQuery.isError ? (
+            <p className="txt-warn" role="status">
+              {overview?.last_error || "暂时无法读取本机存储信息。"}
+              {overview?.parquet_storage ? "以下为上次盘点结果。" : null}
+            </p>
+          ) : null}
+          {overviewQuery.isLoading || (overview?.computing && !overview.parquet_storage) ? (
+            <p className="txt-muted" role="status">正在盘点本机存储…</p>
+          ) : null}
+          {overview?.parquet_storage && overview.sqlite_storage ? (
+          <>
           <div className="kpi-strip-4" style={{ marginBottom: 16, paddingBottom: 14 }}>
             <div>
               <div className="hero-kpi-lbl">Parquet 分区文件</div>
@@ -766,6 +778,9 @@ export const SettingsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          </>
+          ) : null}
 
           {/* 3B. A34 WAL-Safe Backup & 5-Invariant Conservation Sandbox Restore Dry-Run */}
           <div className="a34-section-divider" aria-label="A34 WAL 安全备份与五重守恒沙箱演练">

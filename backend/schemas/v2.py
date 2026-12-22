@@ -311,8 +311,11 @@ class V2ProviderContractsBundle(FlexibleSchema):
 class V2DataManagerOverviewResponse(FlexibleSchema):
     as_of_utc: str
     offline_ready: bool = True
-    parquet_storage: V2ParquetStorageSummary
-    sqlite_storage: V2SqliteStorageSummary
+    computing: bool
+    last_success_at: Optional[str]
+    last_error: Optional[str]
+    parquet_storage: Optional[V2ParquetStorageSummary]
+    sqlite_storage: Optional[V2SqliteStorageSummary]
     tier0_active: List[V2ProviderCapabilityCard] = Field(default_factory=list)
     tier1_prewired: List[V2ProviderCapabilityCard] = Field(default_factory=list)
     provider_contracts: V2ProviderContractsBundle

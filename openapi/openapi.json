@@ -27319,19 +27319,59 @@
             "title": "As Of Utc",
             "type": "string"
           },
+          "computing": {
+            "title": "Computing",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
           "offline_ready": {
             "default": true,
             "title": "Offline Ready",
             "type": "boolean"
           },
           "parquet_storage": {
-            "$ref": "#/components/schemas/V2ParquetStorageSummary"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2ParquetStorageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "provider_contracts": {
             "$ref": "#/components/schemas/V2ProviderContractsBundle"
           },
           "sqlite_storage": {
-            "$ref": "#/components/schemas/V2SqliteStorageSummary"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V2SqliteStorageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tier0_active": {
             "items": {
@@ -27350,6 +27390,9 @@
         },
         "required": [
           "as_of_utc",
+          "computing",
+          "last_success_at",
+          "last_error",
           "parquet_storage",
           "sqlite_storage",
           "provider_contracts"

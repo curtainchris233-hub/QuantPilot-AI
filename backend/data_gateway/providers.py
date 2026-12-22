@@ -2,13 +2,16 @@ import csv
 import io
 import logging
 import math
+import random
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 import requests
 
+from data_gateway.faults import FAULT_RATE_LIMITED, classify_provider_fault, sanitize_failure_detail
 from data_gateway.quality import QualityStatus, assess_bar_series_quality, assess_data_quality
 from data_gateway.bar_validation import (
     BarSeriesValidationError,
@@ -19,6 +22,7 @@ from data_gateway.symbols import (
     crypto_binance_symbol,
     crypto_okx_inst_id,
     default_exchange_for,
+    resolve_symbol_identity,
 )
 
 HTTP_HEADERS: Dict[str, str] = {
@@ -434,6 +438,15 @@ def fetch_yahoo_v8_bars(
     )
 
 
+def _require_yfinance_history(hist: Any, symbol: str, interval: str) -> None:
+    required = ["Open", "High", "Low", "Close", "Volume"]
+    if (
+        hist is None or hist.empty or not set(required).issubset(hist.columns)
+        or not hist[required].notna().all(axis=1).any()
+    ):
+        raise RuntimeError(f"yfinance returned empty {interval} history for {symbol}")
+
+
 def fetch_yfinance_bars(
     ident: Dict[str, str],
     period: str = "2y",
@@ -444,8 +457,7 @@ def fetch_yfinance_bars(
 
     ticker = yf.Ticker(ident["yahoo"])
     hist = ticker.history(period=period, interval="1d", auto_adjust=not prefer_raw)
-    if hist is None or hist.empty:
-        raise RuntimeError(f"yfinance returned empty history for {ident['yahoo']}")
+    _require_yfinance_history(hist, ident["yahoo"], "1d")
 
     bars_raw: List[Dict[str, Any]] = []
     for idx, row in hist.iterrows():
@@ -1379,8 +1391,7 @@ def fetch_yfinance_intraday_bars(
 
     hist = ticker.history(period=period, interval=upstream_interval, auto_adjust=True)
 
-    if hist is None or hist.empty:
-        raise RuntimeError(f"yfinance intraday returned empty history for {ident['yahoo']}")
+    _require_yfinance_history(hist, ident["yahoo"], upstream_interval)
 
     now_sec = int(datetime.now(timezone.utc).timestamp())
     raw_bars: List[Dict[str, Any]] = []
@@ -1538,9 +1549,9 @@ def fetch_yfinance_raw_bars(
         interval=upstream_interval,
         auto_adjust=False,
         prepost=False,
+        raise_errors=True,
     )
-    if hist is None or hist.empty:
-        raise RuntimeError(f"yfinance returned empty {upstream_interval} history for {ident['yahoo']}")
+    _require_yfinance_history(hist, ident["yahoo"], upstream_interval)
 
     if is_daily:
         bars_raw: List[Dict[str, Any]] = []
@@ -1635,6 +1646,39 @@ def fetch_yfinance_raw_bars(
         adjustment_mode="raw",
         meta={"bar_validation": validation.metadata(), **agg_meta},
     )
+
+
+def fetch_yfinance_raw_batch(
+    symbols: Sequence[str], *, period: str, interval: str, now_utc: Optional[datetime] = None,
+) -> dict[str, BarFetchResult | str]:
+    """Fetch one timeframe per batch. Values are validated bars or a terminal failure diagnostic."""
+    clock = now_utc or datetime.now(timezone.utc)
+    pending = list(dict.fromkeys(symbols))
+    results: dict[str, BarFetchResult | str] = {}
+    for attempt in range(3):
+        failed = []
+        rate_limited = False
+        for symbol in pending:
+            try:
+                result = fetch_yfinance_raw_bars(
+                    resolve_symbol_identity(symbol), period=period, interval=interval, now_utc=clock,
+                )
+                if not result.bars:
+                    raise RuntimeError(f"yfinance returned empty {interval} bars for {symbol}")
+                results[symbol] = result
+            except Exception as exc:
+                fault = classify_provider_fault(exc)
+                rate_limited |= fault == FAULT_RATE_LIMITED
+                detail = sanitize_failure_detail(exc) or type(exc).__name__
+                results[symbol] = f"{fault}: {detail}"
+                failed.append(symbol)
+        if not failed or attempt == 2:
+            break
+        # Share one jittered delay across the retry round, never one timer per ticker.
+        delay = (2.0 if rate_limited else 0.5) * (2 ** attempt)
+        time.sleep(random.uniform(delay, 1.5 * delay))
+        pending = failed
+    return results
 
 
 # ------------------------------------------------------------------

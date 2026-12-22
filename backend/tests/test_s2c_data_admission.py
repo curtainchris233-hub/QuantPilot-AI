@@ -366,6 +366,7 @@ def test_legacy_content_hash_alias_is_served_live(isolated_store):
     )
     bars2 = [dict(b) for b in bars]
     bars2[-1]["close"] = round(float(bars2[-1]["close"]) + 0.5, 4)
+    bars2[-1]["high"] = max(bars2[-1]["high"], bars2[-1]["close"])
     second = store.commit_snapshot(
         symbol="NVDA", raw_bars=bars2, interval="1d", source_id="yahoo_test", adjustment="raw",
         fetched_at_utc="2026-12-10T02:00:00Z", mode="replace",
@@ -744,6 +745,7 @@ def test_commit_failure_restores_overwritten_partition(isolated_store, monkeypat
     monkeypatch.setattr(store, "_atomic_write_parquet", staticmethod(_fail_on_archive))
     bars2 = [dict(b) for b in bars]
     bars2[-1]["close"] = round(float(bars2[-1]["close"]) + 2.5, 4)
+    bars2[-1]["high"] = max(bars2[-1]["high"], bars2[-1]["close"])
     with pytest.raises(OSError, match="simulated archive write failure"):
         store.commit_snapshot(
             symbol="NVDA", raw_bars=bars2, interval="1d", source_id="yahoo_test", adjustment="raw",

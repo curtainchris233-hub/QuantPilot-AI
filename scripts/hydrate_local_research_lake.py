@@ -52,7 +52,8 @@ from data_gateway.openbb_providers import (  # pylint: disable=wrong-import-posi
     summarize_sec_pit_snapshot,
 )
 from data_gateway.providers import (  # pylint: disable=wrong-import-position
-    fetch_yfinance_raw_bars,
+    BarFetchResult,
+    fetch_yfinance_raw_batch,
     resample_60m_to_rth_4h,
 )
 from data_gateway.symbols import (  # pylint: disable=wrong-import-position
@@ -227,9 +228,9 @@ def _hydrate_market_symbol(
     symbol: str,
     intervals: Sequence[str],
     *,
-    period_1d: str,
-    period_60m: str,
-    force: bool,
+    daily: BarFetchResult | str | None,
+    hourly: BarFetchResult | str | None,
+    skipped_1h: Optional[Dict[str, Any]],
     now_utc: datetime,
     json_mode: bool,
 ) -> Dict[str, Any]:
@@ -252,15 +253,11 @@ def _hydrate_market_symbol(
             existing_1d = local_market_store.lookup_manifest(
                 canon, interval="1d", adjustment="raw", source_id="yfinance"
             )
-            res_1d = fetch_yfinance_raw_bars(
-                ident,
-                period=period_1d,
-                interval="1d",
-                now_utc=now_utc,
-            )
+            if not isinstance(daily, BarFetchResult):
+                raise RuntimeError(daily or "Missing daily download")
             commit_1d = local_market_store.commit_bars(
                 symbol=canon,
-                raw_bars=res_1d.bars,
+                raw_bars=daily.bars,
                 interval="1d",
                 source_id="yfinance",
                 adjustment="raw",
@@ -288,17 +285,12 @@ def _hydrate_market_symbol(
             sym_report["intervals"]["1d"] = {"status": "FAILED", "error": str(exc)}
             _log(f"  [1d] {canon:10s} FAILED: {exc}", json_mode=json_mode)
 
-    # 2. Intraday 60m fetch (shared by 4h and 1h so Yahoo is queried at most once per symbol)
+    # 2. Share one successful 60m download between 4h and 1h.
     want_4h = "4h" in intervals
     want_1h = "1h" in intervals
     supports_4h = mkt_code in ("US", "CRYPTO")
 
-    existing_1h_any = (
-        local_market_store.lookup_manifest(canon, interval="1h", adjustment="raw")
-        if want_1h
-        else None
-    )
-    need_1h_commit = want_1h and (force or existing_1h_any is None)
+    need_1h_commit = want_1h and skipped_1h is None
     need_4h_commit = want_4h and supports_4h
 
     if want_4h and not supports_4h:
@@ -311,34 +303,22 @@ def _hydrate_market_symbol(
             json_mode=json_mode,
         )
 
-    if want_1h and not need_1h_commit and existing_1h_any is not None:
+    if skipped_1h is not None:
         sym_report["intervals"]["1h"] = {
             "status": "SKIPPED_EXISTING",
-            "row_count": int(existing_1h_any.get("row_count") or 0),
-            "source_id": existing_1h_any.get("source_id"),
-            "dataset_version": existing_1h_any.get("dataset_version"),
+            "row_count": int(skipped_1h.get("row_count") or 0),
+            "source_id": skipped_1h.get("source_id"),
+            "dataset_version": skipped_1h.get("dataset_version"),
         }
         _log(
             f"  [1h] {canon:10s} ({mkt_code:6s}) SKIPPED_EXISTING "
-            f"(rows={existing_1h_any['row_count']}, src={existing_1h_any['source_id']})",
+            f"(rows={skipped_1h['row_count']}, src={skipped_1h['source_id']})",
             json_mode=json_mode,
         )
 
     if need_4h_commit or need_1h_commit:
-        bars_60m: Optional[List[Dict[str, Any]]] = None
-        fetch_60m_err: Optional[str] = None
-        try:
-            res_60m = fetch_yfinance_raw_bars(
-                ident,
-                period=period_60m,
-                interval="60m",
-                now_utc=now_utc,
-            )
-            bars_60m = res_60m.bars
-        except Exception as exc:
-            fetch_60m_err = str(exc)
-
-        if bars_60m is None:
+        if not isinstance(hourly, BarFetchResult):
+            fetch_60m_err = hourly or "Missing hourly download"
             if need_4h_commit:
                 sym_report["intervals"]["4h"] = {"status": "FAILED", "error": fetch_60m_err}
                 _log(f"  [4h] {canon:10s} FAILED (60m fetch): {fetch_60m_err}", json_mode=json_mode)
@@ -346,6 +326,7 @@ def _hydrate_market_symbol(
                 sym_report["intervals"]["1h"] = {"status": "FAILED", "error": fetch_60m_err}
                 _log(f"  [1h] {canon:10s} FAILED (60m fetch): {fetch_60m_err}", json_mode=json_mode)
         else:
+            bars_60m = hourly.bars
             if need_4h_commit:
                 try:
                     bars_4h, agg_meta = resample_60m_to_rth_4h(bars_60m, ident, now_utc=now_utc)
@@ -619,15 +600,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if sec_symbols:
         _ensure_sec_pit_tables()
 
+    skipped_1h = {}
+    hourly_symbols = []
+    for sym in symbols:
+        if "1h" in intervals and not args.force:
+            existing = local_market_store.lookup_manifest(sym, interval="1h", adjustment="raw")
+            if existing is not None:
+                skipped_1h[sym] = existing
+        need_4h = "4h" in intervals and resolve_bar_instrument_meta(sym)["market_code"] in ("US", "CRYPTO")
+        if need_4h or ("1h" in intervals and sym not in skipped_1h):
+            hourly_symbols.append(sym)
+    daily = fetch_yfinance_raw_batch(
+        symbols if "1d" in intervals else [], period=args.period_1d, interval="1d", now_utc=now_utc,
+    )
+    hourly = fetch_yfinance_raw_batch(
+        hourly_symbols, period=args.period_60m, interval="60m", now_utc=now_utc,
+    )
     market_results: List[Dict[str, Any]] = []
     for sym in symbols:
         market_results.append(
             _hydrate_market_symbol(
                 sym,
                 intervals,
-                period_1d=args.period_1d,
-                period_60m=args.period_60m,
-                force=bool(args.force),
+                daily=daily.pop(sym, None),
+                hourly=hourly.pop(sym, None),
+                skipped_1h=skipped_1h.get(sym),
                 now_utc=now_utc,
                 json_mode=json_mode,
             )
@@ -719,7 +716,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 json_mode=False,
             )
 
-    return 0
+    failed = any(
+        item["status"] == "FAILED"
+        for report in market_results for item in report["intervals"].values()
+    )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
