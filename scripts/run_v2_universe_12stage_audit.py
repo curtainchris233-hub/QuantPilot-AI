@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QuantPilot AI 2.0 — Repeatable Multi-Symbol 12-Stage Scientific Strategy Audit CLI.
+"""QuantPilot AI — Repeatable Multi-Symbol 12-Stage Scientific Strategy Audit CLI.
 
 Runs the non-bypassable 12-stage institutional verification pipeline across all canonical V2
 strategies (`A1`, `B1`, `D1`, `C1`, `E1`, `F1`, `H1`) on the local Parquet lake (`LocalMarketStore`).
@@ -43,6 +43,7 @@ def run_audit(
         _load_closed_bars_for_symbol,
         _simulate_causal_next_open,
     )
+    from config import settings
     from strategy_lab.universe_verifier import run_universe_12_stage_validation
     from strategy_spec.schema_v2 import compile_and_audit_spec
 
@@ -61,7 +62,7 @@ def run_audit(
         )
 
     mode_lbl = "OFFICIAL SEALED PERSIST" if persist else "DRY-RUN PREVIEW (unsealed)"
-    print(f"QuantPilot AI 2.0 — 12-Stage Universe Audit [{mode_lbl}]")
+    print(f"QuantPilot AI {settings.APP_VERSION} — 12-Stage Universe Audit [{mode_lbl}]")
     print(f"Universe: {len(loaded)} US {interval} symbols ({', '.join(sorted(loaded.keys())[:8])}...)")
     print("-" * 108)
 
@@ -108,7 +109,7 @@ def run_audit(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run QuantPilot 2.0 multi-symbol 12-stage scientific strategy audit.")
+    parser = argparse.ArgumentParser(description="Run the QuantPilot AI multi-symbol 12-stage strategy audit.")
     parser.add_argument("--interval", default="1d", choices=["1d", "4h"], help="Bar interval (default: 1d)")
     parser.add_argument("--persist", action="store_true", help="Persist official sealed holdout reports to SQLite")
     parser.add_argument("--strategy", action="append", help="Specific canonical strategy_id (repeatable); default all 7")

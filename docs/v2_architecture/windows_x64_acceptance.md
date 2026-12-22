@@ -1,6 +1,6 @@
 # QuantPilot AI 2.1 · Windows x64 验收与 SmartScreen 指南
 
-**当前只提供未签名的内部测试包。PR-13 安装后图标匹配待本分支的 Windows x64 自动检查确认，人工桌面验收也未完成。** 未配置可信的 Windows 代码签名证书，不能公开发行。
+**当前只提供未签名的内部测试包。PR-13 已在 Windows x64 自动安装测试（PR #100，运行 `51153761655`）实测通过 `exe_icon_matches_build: true`、`exe_metadata_matches_build: true`、`installer_unsigned: true` 与 `exe_unsigned: true`；人工桌面验收仍待完成。** 未配置可信的 Windows 代码签名证书，不能公开发行。
 
 ## 已核对的 Windows 构建记录
 
@@ -12,6 +12,7 @@
 | [#88](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/runs/51086839526/job/157747051284) | 270 ms | 123 ms | 0 | 否 |
 | [#89](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/runs/51100471268/job/157795041692) | 264 ms | 121 ms | 0 | 否 |
 | [#92](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/runs/51119720182/job/157862825762) | 514 ms | 123 ms | 0 | 否 |
+| [#100](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/runs/51153761655/job/157981864139) | 295 ms | 154 ms | 0 | **是** |
 
 - #87 验证了 Windows 打包和默认数据路径。未显式指定数据目录且 `LOCALAPPDATA` 可用时，研究数据保存在 `%LOCALAPPDATA%\QuantPilot AI`。旧漫游目录只读探测，不自动迁移或删除。后续安装测试指定独立临时数据目录，因此默认路径的证据来自桌面测试。
 - #88、#89、#92 的 `windows-smoke-report.json` 都记录了 `self_check_ok: true`。本地服务自检覆盖 lxml、Polars 和 skfolio。NSIS 静默安装到含空格的路径成功，启动后按路径和父进程确认子进程。静默卸载移除了程序和本地服务，用户目录的测试文件内容保持原样。未使用真实账户数据。
@@ -27,7 +28,7 @@
 - 本地 Windows x64 用 Electron 35.7.5 构建了桌面外壳。7 个图标资源与源文件逐帧字节一致，产品名和文件描述均为 `QuantPilot AI`，文件版本与桌面包版本一致。PowerShell 5.1 和 7 均能区分新图标与原版 Electron 图标。
 - 对该外壳生成的 NSIS 安装包做了解包核对，主程序和 `app.asar` 的 SHA-256 均与打包前一致。安装器、卸载器和主程序的系统签名状态均为 `NotSigned`。此处未装入前端与本地研究服务，未执行安装。
 - [构建前检查](../../desktop/scripts/windows_build_check.mjs)检查 16、24、32、48、64、128、256 像素的源图标及配置。[安装测试](../../desktop/scripts/windows_smoke_verify.ps1)从安装目录的 `QuantPilot AI.exe` 提取系统选用的图标，与源图标同尺寸图像逐像素比较。旧报告即使 `exe_icon_matches_build: false` 也能通过。
-- **本次 Windows 安装测试待验。** 核对同一提交的 `quantpilot-desktop-windows-x64-smoke-report`。只有图标成功提取且匹配、产品信息匹配、安装器和主程序均确认未签名，原有自检、安装、子进程回收及卸载检查也全部通过，才接受 `passed`。图标不符或无法读取均使任务失败，报告仍会上传。
+- **PR #100 已实测通过**：`quantpilot-desktop-windows-x64-smoke-report`（运行 `51153761655`）记录 `passed: true`、`exe_icon_extracted_ok: true`、`exe_icon_matches_build: true`（`32x32 pixels compared with build/icon.ico`）、`exe_metadata_matches_build: true`、`installer_unsigned: true`、`exe_unsigned: true`、`startup_ms: 295`、`orphan_exit_ms: 154`、`orphan_count_after_3s: 0`、`uninstall_ok: true`、`userdata_preserved_after_uninstall: true`，两份日志均 0 error / 0 warning。同批 [macOS ARM64 打包任务](https://github.com/curtainchris233-hub/QuantPilot-AI/actions/runs/51153761655/job/157981864148) 亦通过（`18m7s`）。
 
 ## 遇到 SmartScreen 提示时
 
