@@ -659,9 +659,48 @@ def test_market_discovery_indicators_parity_warmup_and_filters(tmp_path: Path) -
 # ---------------------------------------------------------------------------
 
 
+def test_data_manager_overview_returns_while_storage_is_blocked(tmp_path, monkeypatch):
+    import threading
+
+    client, svc, store, _eng, _sf = _create_isolated_env(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    workers = []
+    url = "/api/v2/data-manager/overview"
+
+    def scan():
+        workers.append(threading.current_thread())
+        entered.set()
+        assert release.wait(5)
+        return {"total_rows": 321}
+
+    monkeypatch.setattr(store, "get_storage_inventory", scan)
+    try:
+        first = client.get(url).json()
+        assert entered.wait(3) and first["computing"] and not first["offline_ready"]
+        assert first["parquet_storage"] is None and first["sqlite_storage"] is None
+        assert first["last_success_at"] is None and first["tier0_active"]
+        assert client.get(url).json()["computing"] and len(workers) == 1
+    finally:
+        release.set()
+        workers[0].join(timeout=3)
+    fresh = client.get(url).json()
+    assert fresh["parquet_storage"]["total_rows"] == 321 and fresh["last_success_at"]
+    assert fresh["sqlite_storage"]["integrity_status"] == "OK" and not fresh["computing"]
+    assert len(workers) == 1
+
+    monkeypatch.setattr(store, "get_storage_inventory", lambda: {"scan_errors": 1})
+    svc.storage_cache.invalidate()
+    assert svc.storage_cache.refresh_sync().last_error
+    stale = client.get(url).json()
+    assert stale["parquet_storage"] == fresh["parquet_storage"]
+    assert stale["last_success_at"] == fresh["last_success_at"]
+    assert stale["last_error"] and "RuntimeError" not in stale["last_error"]
+
+
 def test_data_manager_overview_real_inventory_sqlite_wal_and_tier1_contracts(tmp_path: Path) -> None:
     client, _svc, store, _eng, sf = _create_isolated_env(tmp_path)
     _seed_realistic_dataset(store, sf)
+    assert _svc.storage_cache.refresh_sync().last_error is None
 
     resp = client.get("/api/v2/data-manager/overview")
     assert resp.status_code == 200

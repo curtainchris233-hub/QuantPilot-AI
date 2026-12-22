@@ -28,6 +28,7 @@ from data_gateway.bar_validation import (
     validate_bar_series,
 )
 from data_gateway.contracts import normalize_data_time
+from data_gateway.faults import is_rate_limited
 from data_gateway.freshness import assess_bar_freshness, infer_interval_from_bars
 from data_gateway.providers import (
     BarFetchResult,
@@ -1362,14 +1363,11 @@ class MarketDataGateway:
         """Return True when a live provider cleanly confirms a symbol does not exist
         (as opposed to transient network, rate-limit, server, or missing-API-key errors)."""
         msg = (err_msg or "").strip().lower()
-        if not msg:
+        if not msg or is_rate_limited(msg):
             return False
         transient_markers = (
             "timeout",
             "timed out",
-            "429",
-            "too many requests",
-            "rate limit",
             "500",
             "502",
             "503",
@@ -4565,30 +4563,15 @@ class MarketDataGateway:
         return _query_db()
 
     def _upsert_fundamentals_to_db(self, snapshot: Dict[str, Any]) -> None:
+        from data_gateway.pit_fundamentals import attach_pit_metadata, to_naive_utc
+
+        snapshot = attach_pit_metadata(snapshot)
         canonical = snapshot["canonical_symbol"]
         prov = snapshot.get("provenance") or {}
         now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
-        fetched_raw = prov.get("fetched_at")
-        fetched_naive = now_naive
-        if isinstance(fetched_raw, str):
-            try:
-                dt = datetime.fromisoformat(fetched_raw.replace("Z", "+00:00"))
-                fetched_naive = (
-                    dt.astimezone(timezone.utc).replace(tzinfo=None)
-                    if dt.tzinfo is not None
-                    else dt
-                )
-            except ValueError:
-                fetched_naive = now_naive
-
-        from data_gateway.pit_fundamentals import attach_pit_metadata, to_naive_utc
-
-        disclosed_naive = to_naive_utc(
-            snapshot.get("disclosed_at_utc") or prov.get("disclosed_at_utc")
-        )
-        available_naive = to_naive_utc(
-            snapshot.get("available_at_utc") or prov.get("available_at_utc")
-        ) or disclosed_naive or fetched_naive
+        fetched_naive = to_naive_utc(prov.get("fetched_at")) or now_naive
+        disclosed_naive = to_naive_utc(snapshot["disclosed_at_utc"])
+        available_naive = to_naive_utc(snapshot["available_at_utc"])
 
         row: Dict[str, Any] = {
             "symbol": canonical,

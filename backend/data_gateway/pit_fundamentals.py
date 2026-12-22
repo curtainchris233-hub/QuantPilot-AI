@@ -64,6 +64,30 @@ _MARKET_LIVE_VALUATION_KEYS: Tuple[str, ...] = (
 
 _STRING_METRIC_KEYS = frozenset({"sector", "industry"})
 _INT_METRIC_KEYS = frozenset({"next_earnings_days"})
+_MISSING_TEXT = frozenset({"", "nan", "none", "nat", "null", "<na>"})
+
+
+def nullable_date_text(value: Any) -> Optional[str]:
+    """Recognize missing scalars before datetime handling (pandas NaT is a datetime)."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.lower() in _MISSING_TEXT else text
+
+
+def _clean_financial_fields(value: Any, key: str = "") -> Any:
+    """Clean nested periods, individual filings and provenance without mutating the source."""
+    if isinstance(value, dict):
+        return {k: _clean_financial_fields(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean_financial_fields(v) for v in value]
+    if key in {"filed", "start", "end", "date", "data_as_of"} or key.endswith(
+        ("_date", "_utc", "_at", "period_end", "period_start", "_fy_end")
+    ):
+        return nullable_date_text(value)
+    if key in {"value", "val"} and nullable_date_text(value) is None:
+        return None
+    return value
 
 
 def parse_utc_datetime(
@@ -72,15 +96,13 @@ def parse_utc_datetime(
     end_of_day_if_date: bool = False,
 ) -> Optional[datetime]:
     """Parse datetime or ISO-8601 string into timezone-aware UTC datetime."""
-    if ts is None:
+    raw = nullable_date_text(ts)
+    if raw is None:
         return None
     if isinstance(ts, datetime):
         if ts.tzinfo is None:
             return ts.replace(tzinfo=timezone.utc)
         return ts.astimezone(timezone.utc)
-    raw = str(ts).strip()
-    if not raw:
-        return None
     if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
         suffix = "T23:59:59+00:00" if end_of_day_if_date else "T00:00:00+00:00"
         raw = f"{raw}{suffix}"
@@ -112,7 +134,7 @@ def _sanitize_metric_value(key: str, val: Any) -> Any:
         return None
     if key in _STRING_METRIC_KEYS:
         s = str(val).strip()
-        return s if s else None
+        return None if s.lower() in _MISSING_TEXT else s
     if isinstance(val, bool):
         return None
     if key in _INT_METRIC_KEYS:
@@ -139,7 +161,7 @@ def attach_pit_metadata(
     available_at_utc: Any = None,
 ) -> Dict[str, Any]:
     """Attach canonical disclosed_at_utc / available_at_utc metadata and sanitize NaN/Inf -> None."""
-    out = dict(snapshot)
+    out = _clean_financial_fields(snapshot)
     prov = dict(out.get("provenance") or {})
 
     for k in (*FUNDAMENTAL_METRIC_KEYS, *EXTENDED_FINANCIAL_KEYS):
@@ -157,12 +179,15 @@ def attach_pit_metadata(
         else (out.get("available_at_utc") or prov.get("available_at_utc"))
     )
 
+    availability_supplied = (
+        available_at_utc is not None or "available_at_utc" in out or "available_at_utc" in prov
+    )
     if disc_dt is not None and avail_dt is not None:
         if avail_dt < disc_dt:
             avail_dt = disc_dt
-    elif avail_dt is None and disc_dt is not None:
+    elif not availability_supplied and disc_dt is not None:
         avail_dt = disc_dt
-    elif avail_dt is None:
+    elif not availability_supplied:
         mkt = str(out.get("market") or "").lower()
         q_status = str(prov.get("quality_status") or "").upper()
         if mkt != "crypto" and q_status != "UNAVAILABLE":

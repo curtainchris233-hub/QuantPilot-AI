@@ -72,6 +72,7 @@ export const TaskAndDataSheet: React.FC<TaskAndDataSheetProps> = ({ open, onClos
     queryKey: ["v2-data-manager-overview"],
     queryFn: ({ signal }) => fetchDataManagerOverview(signal),
     enabled: open,
+    refetchInterval: ({ state }) => open && state.data?.data.computing && !state.data.fromCache ? 1000 : false,
     staleTime: 15_000,
     retry: false,
   });
@@ -256,11 +257,17 @@ export const TaskAndDataSheet: React.FC<TaskAndDataSheetProps> = ({ open, onClos
             </div>
           ) : null}
 
-          {dataQuery.isLoading ? (
-            <div className="txt-muted" style={{ padding: "10px 0", fontSize: 12 }}>
-              正在扫描本机 Parquet 分区…
+          {overview?.last_error || dataQuery.isError ? (
+            <div className="txt-warn" role="status">
+              {overview?.last_error || "暂时无法读取本机存储信息。"}
+              {overview?.parquet_storage ? "以下为上次盘点结果。" : null}
             </div>
-          ) : partitions.length === 0 ? (
+          ) : null}
+          {dataQuery.isLoading || (overview?.computing && !overview.parquet_storage) ? (
+            <div className="txt-muted" style={{ padding: "10px 0", fontSize: 12 }}>
+              正在盘点本机存储…
+            </div>
+          ) : !overview?.parquet_storage ? null : partitions.length === 0 ? (
             <div className="txt-muted" style={{ padding: "10px 0", fontSize: 12 }}>
               本机暂无已写入的 Parquet 分区，可点击上方增量补齐。
             </div>

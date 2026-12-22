@@ -142,6 +142,7 @@ def isolated_local_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     }
     bars_store["BTC-USDT"][-1]["close"] = 98765.432109
     bars_store["BTC-USDT"][-1]["high"] = max(bars_store["BTC-USDT"][-1]["high"], 98900.123456)
+    bars_store["BTC-USDT"][-1]["low"] = min(bars_store["BTC-USDT"][-1]["low"], 98765.432109)
 
     intra_60m = {
         "us_equity": _make_us_session_60m_bars(base_price=140.0),

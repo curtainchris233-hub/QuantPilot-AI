@@ -458,6 +458,44 @@ def load_local_parquet_panel(
 # =============================================================================
 
 
+def merge_factor_panel_conserving(
+    existing: pl.DataFrame, incoming: pl.DataFrame, key_cols: Sequence[str]
+) -> pl.DataFrame:
+    """Replace only complete rows emitted for an exact key, never a date range or symbol universe."""
+    import polars as pl
+
+    keys = list(key_cols)
+    if not keys or len(set(keys)) != len(keys):
+        raise ValueError("Factor keys must be nonempty and distinct")
+    for frame in (existing, incoming):
+        if frame.is_empty():
+            continue
+        if not set(keys).issubset(frame.columns):
+            raise ValueError(f"Missing factor key columns: {set(keys).difference(frame.columns)}")
+        index = frame.select(keys)
+        if any(index.null_count().row(0)) or any(
+            col.is_nan().any() for col in index if col.dtype.is_float()
+        ):
+            raise ValueError("Missing factor key value")
+        if index.is_duplicated().any():
+            raise ValueError("Duplicate factor key")
+    if incoming.is_empty():
+        return existing.clone()
+    if existing.is_empty():
+        return incoming.clone()
+    if set(existing.columns) != set(incoming.columns):
+        raise ValueError("A factor backfill must supply the same columns as the existing panel")
+
+    # Relaxed concatenation could silently coerce untouched historical values to strings.
+    incoming = incoming.select(existing.columns)
+    incoming_schema = incoming.schema
+    for name, dtype in existing.schema.items():
+        if incoming_schema[name] != dtype and pl.Null not in (dtype, incoming_schema[name]):
+            raise ValueError(f"Factor column type differs: {name}")
+    unchanged = existing.join(incoming.select(keys), on=keys, how="anti", maintain_order="left")
+    return pl.concat([unchanged, incoming], how="vertical_relaxed")
+
+
 def _normalize_panel_df(df: pl.DataFrame) -> pl.DataFrame:
     """Ensure required columns, float64 OHLCV types, sector column, and deterministic sort order."""
     import polars as pl

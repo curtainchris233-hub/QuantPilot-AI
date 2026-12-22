@@ -62,14 +62,23 @@ def sanitize_failure_detail(details: Any, *, limit: int = 512) -> Optional[str]:
     return text[: max(1, int(limit))]
 
 
+def is_rate_limited(details: Any) -> bool:
+    """Handle HTTP status, exception types such as YFRateLimitError and plain diagnostics."""
+    response = getattr(details, "response", None)
+    if getattr(response, "status_code", None) == 429 or getattr(details, "status_code", None) == 429:
+        return True
+    message = f"{type(details).__name__} {details}".lower()
+    return any(token in message for token in ("429", "too many requests", "rate limit", "ratelimit", "限流"))
+
+
 def classify_provider_fault(details: Any) -> Optional[str]:
     """Map one recorded provider error to a stable, non-secret fault class."""
+    if is_rate_limited(details):
+        return FAULT_RATE_LIMITED
     text = sanitize_failure_detail(details, limit=2048)
     if not text:
         return FAULT_UNKNOWN
     low = text.lower()
-    if "429" in low or "too many requests" in low or "rate limit" in low or "限流" in text:
-        return FAULT_RATE_LIMITED
     if "403" in low or "forbidden" in low or "permission denied" in low or "无权限" in text:
         return FAULT_PERMISSION_DENIED
     if (

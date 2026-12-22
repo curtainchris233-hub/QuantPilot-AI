@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     import polars as pl
     import pyarrow as pa
 
+from data_gateway.pit_fundamentals import nullable_date_text
 from data_gateway.series_admission import evaluate_series_admission
 from data_gateway.symbols import resolve_bar_instrument_meta
 from models.market_manifest import ParquetSnapshotManifest
@@ -257,6 +258,43 @@ def _to_rfc3339_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _required_bar_date(value: Any, field: str) -> str:
+    # BarIdentity and the manifest have no nullable timestamps. Never stringify a missing one.
+    text = nullable_date_text(value)
+    if text is None:
+        raise InvalidDatasetSchemaError(f"Missing timestamp: {field}")
+    try:
+        normalized = validate_iso_date_or_timestamp(text, param_name=field)
+    except (InvalidSnapshotQueryError, OverflowError) as exc:
+        raise InvalidDatasetSchemaError(f"Invalid timestamp: {field}={text!r}") from exc
+    if not normalized or (field.endswith("_utc") and "T" not in normalized):
+        raise InvalidDatasetSchemaError(f"Invalid timestamp: {field}={text!r}")
+    return text
+
+
+def _validated_ohlcv(row: Mapping[str, Any]) -> Tuple[float, float, float, float, float]:
+    values = []
+    for name in ("open", "high", "low", "close", "volume"):
+        raw = row.get(name)
+        if raw is None or isinstance(raw, bool) or (isinstance(raw, str) and not raw.strip()):
+            raise ValueError(f"missing {name}")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"non-numeric {name}={raw!r}") from exc
+        if not math.isfinite(value):
+            raise ValueError(f"non-finite {name}={raw!r}")
+        values.append(value)
+    o, h, l, c, v = values
+    if min(o, h, l, c) <= 0:
+        raise ValueError("OHLC prices must be strictly positive")
+    if v < 0:
+        raise ValueError(f"volume must be >= 0 (got {v})")
+    if h < max(o, c) or l > min(o, c) or h < l:
+        raise ValueError(f"invalid candle range (low={l}, open={o}, close={c}, high={h})")
+    return o, h, l, c, v
+
+
 def _parse_any_bar_timestamp(
     raw_val: Any,
     *,
@@ -277,7 +315,7 @@ def _parse_any_bar_timestamp(
         disp = loc_dt.strftime("%Y-%m-%d %H:%M") if is_intraday else session_d
         return session_d, start_utc, disp
 
-    s = str(raw_val).strip()
+    s = nullable_date_text(raw_val)
     if not s:
         raise ValueError("Blank timestamp")
 
@@ -291,6 +329,8 @@ def _parse_any_bar_timestamp(
         disp = loc_open.strftime("%Y-%m-%d %H:%M") if is_intraday else s
         return s, start_utc, disp
 
+    if not _STRICT_ISO_TS_RE.fullmatch(s):
+        raise ValueError(f"Invalid timestamp: {s!r}")
     norm = s.replace(" ", "T")
     if norm.endswith("Z"):
         norm = norm[:-1] + "+00:00"
@@ -335,7 +375,9 @@ def validate_bar_identity_consistency(
     seen_adjustments = set()
     seen_currencies = set()
 
-    for b in bars:
+    for index, b in enumerate(bars, 1):
+        if not isinstance(b, Mapping):
+            raise InvalidDatasetSchemaError(f"Row {index}: expected an OHLCV record")
         src = b.get("source_id")
         if src is not None and str(src).strip():
             seen_sources.add(str(src).strip())
@@ -560,7 +602,7 @@ class LocalMarketStore:
 
         cols: Dict[str, List[Any]] = {name: [] for name in ALL_PARQUET_COLUMN_NAMES}
         for r in rows:
-            cols["date"].append(str(r["date"]))
+            cols["date"].append(_required_bar_date(r.get("date"), "date"))
             cols["open"].append(float(r["open"]))
             cols["high"].append(float(r["high"]))
             cols["low"].append(float(r["low"]))
@@ -571,6 +613,8 @@ class LocalMarketStore:
             for id_col in CANONICAL_18_BAR_IDENTITY_COLUMNS:
                 if id_col == "closed":
                     cols["closed"].append(bool(r["closed"]))
+                elif id_col == "session_date" or id_col.endswith("_utc"):
+                    cols[id_col].append(_required_bar_date(r.get(id_col), id_col))
                 else:
                     cols[id_col].append(str(r[id_col]))
 
@@ -626,7 +670,7 @@ class LocalMarketStore:
         exchange_timezone_override: Optional[str] = None,
         quote_currency_override: Optional[str] = None,
     ) -> Tuple[Dict[str, str], List[Dict[str, Any]]]:
-        """Normalize raw OHLCV dicts into sorted, deduplicated 18-field BarIdentity rows (float64)."""
+        """Validate the entire batch before writing any partition. Only cross-batch merges may replace keys."""
         meta = resolve_bar_instrument_meta(symbol, market_override=market_override)
         norm_iv = normalize_snapshot_interval(interval)
         norm_adj = normalize_adjustment_mode(adjustment)
@@ -655,7 +699,10 @@ class LocalMarketStore:
         )
 
         now_utc = datetime.now(timezone.utc)
-        eff_fetched = fetched_at_utc or _to_rfc3339_utc(now_utc)
+        eff_fetched = (
+            _required_bar_date(fetched_at_utc, "fetched_at_utc")
+            if fetched_at_utc is not None else _to_rfc3339_utc(now_utc)
+        )
         mkt_code = meta["market_code"]
         inst_id = meta["instrument_id"]
         canon_sym = meta["canonical"]
@@ -663,46 +710,24 @@ class LocalMarketStore:
         asset_type = meta["asset_type"]
 
         by_key: Dict[str, Dict[str, Any]] = {}
-        for b in raw_bars:
-            if not isinstance(b, Mapping):
-                continue
-            raw_ts = (
-                b.get("time")
-                if (is_intraday and b.get("time") is not None)
-                else (
-                    b.get("bar_start_utc")
-                    or b.get("timestamp")
-                    or b.get("datetime")
-                    or b.get("date")
-                    or b.get("session_date")
-                )
-            )
+        ts_fields = ("bar_start_utc", "time", "timestamp", "datetime", "date", "session_date")
+        for index, b in enumerate(raw_bars, 1):
             try:
-                session_d, start_utc, disp_date = _parse_any_bar_timestamp(
-                    raw_ts, tz_obj=tz_obj, is_intraday=is_intraday
-                )
-            except Exception:
-                continue
+                timestamps = [
+                    _parse_any_bar_timestamp(b[k], tz_obj=tz_obj, is_intraday=is_intraday)
+                    for k in ts_fields if k in b and (is_intraday or k != "time")
+                ]
+                if not timestamps:
+                    raise ValueError("Missing timestamp")
+                session_d, start_utc, disp_date = timestamps[0]
+            except (TypeError, ValueError, OverflowError, OSError) as exc:
+                raise InvalidDatasetSchemaError(f"Row {index}: invalid timestamp ({exc})") from exc
 
             try:
-                o = float(b["open"])
-                h = float(b["high"])
-                l = float(b["low"])
-                c = float(b["close"])
-                v_raw = b.get("volume", 0.0)
-                v = 0.0 if v_raw is None else float(v_raw)
-            except (KeyError, TypeError, ValueError):
-                continue
+                o, h, l, c, v = _validated_ohlcv(b)
+            except ValueError as exc:
+                raise InvalidDatasetSchemaError(f"Row {index}: {exc}") from exc
 
-            if not (math.isfinite(o) and math.isfinite(h) and math.isfinite(l) and math.isfinite(c)):
-                continue
-            if o <= 0.0 or h <= 0.0 or l <= 0.0 or c <= 0.0 or h < l:
-                continue
-            if not math.isfinite(v) or v < 0.0:
-                v = 0.0
-
-            h_clean = max(h, o, c)
-            l_clean = min(l, o, c)
             adj_raw = b.get("adj_close")
             adj_val: Optional[float] = None
             if adj_raw is not None:
@@ -712,15 +737,6 @@ class LocalMarketStore:
                         adj_val = af
                 except (TypeError, ValueError):
                     adj_val = None
-
-            if b.get("bar_start_utc"):
-                try:
-                    _, parsed_s, _ = _parse_any_bar_timestamp(
-                        b["bar_start_utc"], tz_obj=tz_obj, is_intraday=is_intraday
-                    )
-                    start_utc = parsed_s
-                except Exception:
-                    pass
 
             if is_intraday:
                 end_utc = start_utc + timedelta(seconds=span_sec)
@@ -732,9 +748,18 @@ class LocalMarketStore:
                 end_utc = _compute_daily_end_utc(session_d, mkt_code, tz_obj)
 
             bar_start_s = _to_rfc3339_utc(start_utc)
-            bar_end_s = str(b.get("bar_end_utc") or _to_rfc3339_utc(end_utc))
-            avail_s = str(b.get("available_at_utc") or bar_end_s)
-            row_fetched_s = str(b.get("fetched_at_utc") or eff_fetched)
+            bar_end_s = (
+                _required_bar_date(b["bar_end_utc"], "bar_end_utc")
+                if "bar_end_utc" in b else _to_rfc3339_utc(end_utc)
+            )
+            avail_s = (
+                _required_bar_date(b["available_at_utc"], "available_at_utc")
+                if "available_at_utc" in b else bar_end_s
+            )
+            row_fetched_s = (
+                _required_bar_date(b["fetched_at_utc"], "fetched_at_utc")
+                if "fetched_at_utc" in b else eff_fetched
+            )
 
             if "closed" in b and b["closed"] is not None:
                 closed_flag = bool(b["closed"])
@@ -744,11 +769,13 @@ class LocalMarketStore:
                 closed_flag = bool(now_utc >= end_utc)
 
             dedupe_key = bar_start_s if is_intraday else session_d
+            if dedupe_key in by_key:
+                raise InvalidDatasetSchemaError(f"Row {index}: duplicate timestamp {dedupe_key}")
             by_key[dedupe_key] = {
                 "date": disp_date,
                 "open": o,
-                "high": h_clean,
-                "low": l_clean,
+                "high": h,
+                "low": l,
                 "close": c,
                 "volume": v,
                 "adj_close": adj_val,
@@ -917,7 +944,10 @@ class LocalMarketStore:
         quote_currency_override: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Atomically persist float64 partitioned Parquet + immutable revision + SQLite WAL manifest."""
-        eff_fetched = fetched_at_utc or _to_rfc3339_utc(datetime.now(timezone.utc))
+        eff_fetched = (
+            _required_bar_date(fetched_at_utc, "fetched_at_utc")
+            if fetched_at_utc is not None else _to_rfc3339_utc(datetime.now(timezone.utc))
+        )
         meta, incoming_rows = self.enrich_bars(
             raw_bars,
             symbol=symbol,
@@ -1099,17 +1129,10 @@ class LocalMarketStore:
                         written_paths.append(full_path)
                     partition_relpaths.append(rel_path)
 
+                stale_paths = []
                 if mode == "replace" and latest_manifest is not None:
-                    # Remove stale year files outside replaced range from active partition directory
-                    new_set = set(partition_relpaths)
-                    for old_rel in json.loads(latest_manifest.partition_files_json or "[]"):
-                        if old_rel not in new_set:
-                            old_p = root / old_rel
-                            if old_p.is_file():
-                                try:
-                                    old_p.unlink()
-                                except OSError:
-                                    pass
+                    old_files = json.loads(latest_manifest.partition_files_json or "[]")
+                    stale_paths = [root / rel for rel in old_files if rel not in partition_relpaths]
 
                 # S2-E: after writing, prove the live partition carries the version we are about
                 # to register. A divergent live file (external writer / partial write) must fail
@@ -1158,15 +1181,16 @@ class LocalMarketStore:
                     immutable_snapshot_relpath=imm_relpath,
                 )
                 db.add(manifest_rec)
-                db.commit()
-                db.refresh(manifest_rec)
-                for backup_path in backup_map.values():
-                    try:
-                        backup_path.unlink()
-                    except OSError:  # pragma: no cover - best effort cleanup
-                        pass
+                db.flush()
                 meta_out = self._manifest_to_meta_dict(manifest_rec)
                 meta_out["admission"] = admission.to_dict()
+                db.commit()
+                # A failed archive or manifest write must also leave omitted years intact.
+                for obsolete in [*backup_map.values(), *stale_paths]:
+                    try:
+                        obsolete.unlink(missing_ok=True)
+                    except OSError:  # pragma: no cover - best effort cleanup
+                        logger.warning("Failed to remove superseded partition file %s", obsolete)
                 return meta_out
             except Exception:
                 db.rollback()
@@ -1715,48 +1739,10 @@ class LocalMarketStore:
                 continue
             seen_ts_keys.add(ts_key)
 
-            parsed_nums: Dict[str, float] = {}
-            num_bad = False
-            for nc in required_ohlcv:
-                val_raw = row.get(nc)
-                if val_raw is None or isinstance(val_raw, bool) or str(val_raw).strip() == "":
-                    errors.append(f"Row {row_no}: missing {nc}")
-                    num_bad = True
-                    break
-                try:
-                    fv = float(val_raw)
-                except (TypeError, ValueError):
-                    errors.append(f"Row {row_no}: non-numeric {nc}={val_raw!r}")
-                    num_bad = True
-                    break
-                if not math.isfinite(fv):
-                    errors.append(f"Row {row_no}: non-finite {nc}={val_raw!r}")
-                    num_bad = True
-                    break
-                parsed_nums[nc] = fv
-
-            if num_bad:
-                if len(errors) >= 20:
-                    break
-                continue
-
-            o, h, l, c, v = (
-                parsed_nums["open"],
-                parsed_nums["high"],
-                parsed_nums["low"],
-                parsed_nums["close"],
-                parsed_nums["volume"],
-            )
-            if o <= 0.0 or h <= 0.0 or l <= 0.0 or c <= 0.0:
-                errors.append(f"Row {row_no}: OHLC prices must be strictly positive (got O={o}, H={h}, L={l}, C={c})")
-            elif v < 0.0:
-                errors.append(f"Row {row_no}: volume must be >= 0 (got {v})")
-            elif h + 1e-12 < max(o, c) or l - 1e-12 > min(o, c) or h < l:
-                errors.append(
-                    f"Row {row_no}: invalid candle range (low={l}, open={o}, close={c}, high={h})"
-                )
-
-            if errors:
+            try:
+                o, h, l, c, v = _validated_ohlcv(row)
+            except ValueError as exc:
+                errors.append(f"Row {row_no}: {exc}")
                 if len(errors) >= 20:
                     break
                 continue
@@ -1771,8 +1757,8 @@ class LocalMarketStore:
                 "session_date": session_d,
                 "bar_start_utc": _to_rfc3339_utc(start_utc),
                 "open": o,
-                "high": max(h, o, c),
-                "low": min(l, o, c),
+                "high": h,
+                "low": l,
                 "close": c,
                 "volume": v,
                 "source_id": "USER_IMPORTED",
@@ -2238,6 +2224,7 @@ class LocalMarketStore:
         root = self.resolve_parquet_root()
         archive_file_count = 0
         archive_total_bytes = 0
+        scan_errors = 0
 
         grouped_files: Dict[Tuple[str, str], List[Tuple[Path, int]]] = {}
 
@@ -2251,6 +2238,7 @@ class LocalMarketStore:
                 try:
                     size_bytes = int(path.stat().st_size)
                 except OSError:
+                    scan_errors += 1
                     continue
 
                 rel_parts = path.relative_to(root).parts
@@ -2346,6 +2334,7 @@ class LocalMarketStore:
                         min_date = rng_df.item(0, 0)
                         max_date = rng_df.item(0, 1)
             except Exception as exc:
+                scan_errors += 1
                 logger.warning("Storage inventory scan failed for (%s, %s): %s", mkt, tf, exc)
 
             group_symbols = sorted(sym_dates.keys())
@@ -2382,6 +2371,7 @@ class LocalMarketStore:
 
         return {
             "root": str(root),
+            "scan_errors": scan_errors,
             "scanned_at_utc": _to_rfc3339_utc(datetime.now(timezone.utc)),
             "engine": "polars",
             "total_file_count": total_file_count,

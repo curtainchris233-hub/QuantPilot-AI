@@ -298,8 +298,11 @@ export interface V2ProviderCapabilityCard {
 export interface V2DataManagerOverviewResponse {
   as_of_utc: string;
   offline_ready: boolean;
-  parquet_storage: V2ParquetStorageSummary;
-  sqlite_storage: V2SqliteStorageSummary;
+  computing: boolean;
+  last_success_at: string | null;
+  last_error: string | null;
+  parquet_storage: V2ParquetStorageSummary | null;
+  sqlite_storage: V2SqliteStorageSummary | null;
   tier0_active: V2ProviderCapabilityCard[];
   tier1_prewired: V2ProviderCapabilityCard[];
   provider_contracts: {
@@ -1748,6 +1751,7 @@ async function requestV2<T>(
     body?: unknown;
     signal?: AbortSignal;
     cacheable?: boolean;
+    shouldPersist?: (data: T) => boolean;
   },
 ): Promise<ApiResult<T>> {
   const method = options?.method ?? "GET";
@@ -1813,7 +1817,7 @@ async function requestV2<T>(
     }
 
     const data = parsed as T;
-    if (cacheable) {
+    if (cacheable && options?.shouldPersist?.(data) !== false) {
       writeCachedResponse(path, data);
     }
     return { data, fromCache: false };
@@ -1869,7 +1873,10 @@ export function fetchMarketDiscovery(
 export function fetchDataManagerOverview(
   signal?: AbortSignal,
 ): Promise<ApiResult<V2DataManagerOverviewResponse>> {
-  return requestV2<V2DataManagerOverviewResponse>("/api/v2/data-manager/overview", { signal });
+  return requestV2<V2DataManagerOverviewResponse>("/api/v2/data-manager/overview", {
+    signal,
+    shouldPersist: (data) => !data.computing && !data.last_error && !!data.parquet_storage && !!data.sqlite_storage,
+  });
 }
 
 export function enqueueBackfill(

@@ -4043,10 +4043,13 @@ export interface components {
     };
     V2DataManagerOverviewResponse: {
       as_of_utc: string;
+      computing: boolean;
+      last_error: string | null;
+      last_success_at: string | null;
       offline_ready?: boolean;
-      parquet_storage: components["schemas"]["V2ParquetStorageSummary"];
+      parquet_storage: components["schemas"]["V2ParquetStorageSummary"] | null;
       provider_contracts: components["schemas"]["V2ProviderContractsBundle"];
-      sqlite_storage: components["schemas"]["V2SqliteStorageSummary"];
+      sqlite_storage: components["schemas"]["V2SqliteStorageSummary"] | null;
       tier0_active?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
       tier1_prewired?: Array<components["schemas"]["V2ProviderCapabilityCard"]>;
       [key: string]: unknown;

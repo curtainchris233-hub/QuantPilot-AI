@@ -25,6 +25,7 @@ from factor_lab.polars_engine import (
     evaluate_local_parquet_factors,
     load_local_parquet_panel,
     mad_winsorize_cross_section,
+    merge_factor_panel_conserving,
     ols_orthogonalize_in_sample_only,
     verify_prefix_invariance,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "evaluate_local_parquet_factors",
     "load_local_parquet_panel",
     "mad_winsorize_cross_section",
+    "merge_factor_panel_conserving",
     "ols_orthogonalize_in_sample_only",
     "verify_prefix_invariance",
 ]

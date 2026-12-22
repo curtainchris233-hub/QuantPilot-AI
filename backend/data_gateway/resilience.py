@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar
 
+from data_gateway.faults import is_rate_limited
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -220,8 +222,7 @@ class ProviderResilienceController:
     def record_failure(self, provider: str, error_msg: str = "", *, rate_limited: bool = False) -> None:
         now = time.monotonic()
         now_iso = datetime.now(timezone.utc).isoformat()
-        msg_lower = (error_msg or "").lower()
-        is_429 = rate_limited or ("429" in msg_lower) or ("too many requests" in msg_lower) or ("rate limit" in msg_lower)
+        is_429 = rate_limited or is_rate_limited(error_msg)
 
         with self._lock:
             st = self._get_or_create_state(provider)
