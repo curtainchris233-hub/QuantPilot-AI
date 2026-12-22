@@ -350,15 +350,7 @@ def _fit_skfolio_targets(
     4. `constrained_risk_budget` (Bounded per-asset weights + turnover cap with explicit infeasibility disclosure)
     """
     from backtest.execution_model import round_trip_cost_ratio
-    from skfolio import RiskMeasure
-    from skfolio.moments import LedoitWolf
-    from skfolio.optimization import (
-        HierarchicalRiskParity,
-        MeanRisk,
-        ObjectiveFunction,
-        RiskBudgeting,
-    )
-    from skfolio.prior import EmpiricalPrior
+    from quant_core.portfolio_optimizer import DiagnosticWeightFitter
 
     cols = list(rets_df.columns)
     p = len(cols)
@@ -379,40 +371,16 @@ def _fit_skfolio_targets(
     else:
         cov_ann_mat = np.asarray(cov_ann, dtype=float)
 
-    prior = EmpiricalPrior(covariance_estimator=LedoitWolf())
-
-    def _safe_fit(est: Any, fallback: np.ndarray) -> np.ndarray:
-        try:
-            w = np.asarray(est.fit(rets_df).weights_, dtype=float)
-            w = np.clip(w, 0.0, 1.0)
-            s = float(np.sum(w))
-            return (w / s) if s > 1e-9 else fallback
-        except Exception as exc:
-            logger.debug("skfolio optimizer fallback: %s", exc)
-            return fallback
-
-    w_hrp = _safe_fit(HierarchicalRiskParity(), eq)
-    w_cvar = _safe_fit(
-        MeanRisk(
-            objective_function=ObjectiveFunction.MINIMIZE_RISK,
-            risk_measure=RiskMeasure.CVAR,
-            prior_estimator=prior,
-        ),
-        eq,
-    )
+    fitter = DiagnosticWeightFitter(rets_df, log=logger)
+    w_hrp = fitter.hrp(eq)
+    w_cvar = fitter.min_cvar(eq)
 
     # 1. Equal-Weight (1/N)
     w_eq = eq.copy()
 
     # 2. Risk-Parity (Equal Risk Contribution)
     w_erc_fallback = _solve_erc_weights(cov_ann_mat)
-    w_rp = _safe_fit(
-        RiskBudgeting(
-            risk_measure=RiskMeasure.VARIANCE,
-            prior_estimator=prior,
-        ),
-        w_erc_fallback,
-    )
+    w_rp = fitter.risk_budgeting(w_erc_fallback)
     # Verify risk contribution dispersion; prefer exact Spinu ERC if skfolio did not balance closely.
     rp_var = max(float(w_rp @ cov_ann_mat @ w_rp), 1e-12)
     rp_rc = (w_rp * (cov_ann_mat @ w_rp)) / rp_var

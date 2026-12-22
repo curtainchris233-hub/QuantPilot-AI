@@ -68,6 +68,10 @@ jobs:
         working-directory: .
         run: python scripts/check_openapi_sync.py
 
+      - name: Enforce portfolio optimization and Parquet writer boundaries
+        working-directory: .
+        run: python scripts/check_architecture_boundaries.py
+
       - name: Run pytest
         run: python -m pytest -v
 

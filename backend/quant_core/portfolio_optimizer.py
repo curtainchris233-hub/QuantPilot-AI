@@ -440,6 +440,55 @@ def _ensure_headless_plotly_shim() -> None:
         sys.meta_path.append(_HeadlessPlotlyFinder())
 
 
+class DiagnosticWeightFitter:
+    """Fit the three legacy diagnostic portfolios using one prior per return panel.
+
+    Diagnostics clip and normalize weights and supply a fallback per method.
+    The constrained optimizer below retains its separate infeasibility contract.
+    """
+
+    def __init__(self, returns: pd.DataFrame, *, log: logging.Logger) -> None:
+        from skfolio.moments import LedoitWolf
+        from skfolio.prior import EmpiricalPrior
+
+        self._returns = returns
+        self._log = log
+        self._prior = EmpiricalPrior(covariance_estimator=LedoitWolf())
+
+    def _fit(self, estimator: Any, fallback: np.ndarray) -> np.ndarray:
+        try:
+            w = np.asarray(estimator.fit(self._returns).weights_, dtype=float)
+            w = np.clip(w, 0.0, 1.0)
+            total = float(np.sum(w))
+            return (w / total) if total > 1e-9 else fallback
+        except Exception as exc:
+            self._log.debug("skfolio optimizer fallback: %s", exc)
+            return fallback
+
+    def hrp(self, fallback: np.ndarray) -> np.ndarray:
+        from skfolio.optimization import HierarchicalRiskParity
+
+        return self._fit(HierarchicalRiskParity(), fallback)
+
+    def min_cvar(self, fallback: np.ndarray) -> np.ndarray:
+        from skfolio import RiskMeasure
+        from skfolio.optimization import MeanRisk, ObjectiveFunction
+
+        estimator = MeanRisk(
+            objective_function=ObjectiveFunction.MINIMIZE_RISK,
+            risk_measure=RiskMeasure.CVAR,
+            prior_estimator=self._prior,
+        )
+        return self._fit(estimator, fallback)
+
+    def risk_budgeting(self, fallback: np.ndarray) -> np.ndarray:
+        from skfolio import RiskMeasure
+        from skfolio.optimization import RiskBudgeting
+
+        estimator = RiskBudgeting(risk_measure=RiskMeasure.VARIANCE, prior_estimator=self._prior)
+        return self._fit(estimator, fallback)
+
+
 def _solve_skfolio_method(
     method: OptimizationMethod,
     rets_df: pd.DataFrame,
