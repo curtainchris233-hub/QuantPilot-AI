@@ -63,6 +63,7 @@ jobs:
           npm --prefix desktop run typecheck
           node --test desktop/tests/*.node.mjs
           node desktop/scripts/verify_bundle_hygiene.mjs
+          node desktop/scripts/windows_build_check.mjs
 
   package-desktop:
     name: Build Unsigned Package (${{ matrix.label }})
@@ -192,6 +193,24 @@ jobs:
           )
           print(json.dumps(manifest, indent=2, ensure_ascii=False))
           PY
+
+      - name: Validate Windows sidecar executable and adjacent files
+        if: runner.os == 'Windows'
+        run: node desktop/scripts/windows_build_check.mjs --check-exe desktop/resources/python-sidecar/quantpilot-local-api/quantpilot-local-api.exe
+
+      - name: Smoke test Windows install, startup, forced exit and uninstall
+        if: runner.os == 'Windows'
+        id: windows-smoke
+        run: pwsh -NoProfile -File desktop/scripts/windows_smoke_verify.ps1
+
+      - name: Upload Windows smoke report
+        if: always() && runner.os == 'Windows' && steps.windows-smoke.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: quantpilot-desktop-windows-x64-smoke-report
+          retention-days: 14
+          path: desktop/release/windows-smoke-report.json
+          if-no-files-found: error
 
       - name: Upload Unsigned Internal Test Build Artifacts & Checksums
         uses: actions/upload-artifact@v4
