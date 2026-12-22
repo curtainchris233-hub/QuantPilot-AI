@@ -3839,6 +3839,13 @@ export interface components {
       ollama_guard: components["schemas"]["V2OllamaGuardStatus"];
       [key: string]: unknown;
     };
+    V2Amihud: {
+      count: number;
+      illiquidity: number | null;
+      per_million: number | null;
+      status: "ok" | "insufficient_data";
+      window: number;
+    };
     V2BacktestEquityPoint: {
       benchmark: number;
       date: string;
@@ -3973,6 +3980,26 @@ export interface components {
       count?: number;
       live_execution_locked_off?: boolean;
       [key: string]: unknown;
+    };
+    V2BreadthRequest: {
+      replay_cutoff_utc?: string | null;
+      symbol?: string | null;
+      symbols?: Array<string> | null;
+    };
+    V2BreadthResponse: {
+      dispersion: components["schemas"]["V2Dispersion"];
+      internals: components["schemas"]["V2MarketInternals"];
+      securities: Record<string, components["schemas"]["V2SecurityAnalytics"]>;
+      status: "ok" | "insufficient_data";
+      unavailable_symbols: Array<string>;
+    };
+    V2CalendarGroup: {
+      count: number;
+      low_sample: boolean;
+      mean: number | null;
+      median: number | null;
+      period: number;
+      win_rate: number | null;
     };
     V2CompiledStrategyIR: {
       cost_profile: string;
@@ -4131,6 +4158,33 @@ export interface components {
       family_name_zh: string;
       rule_summary: string;
       [key: string]: unknown;
+    };
+    V2Dispersion: {
+      active: Array<number>;
+      dates: Array<string>;
+      iqr: Array<number | null>;
+      rolling_percentile: Array<number | null>;
+      status: "ok" | "insufficient_data";
+      std: Array<number | null>;
+      window: number;
+    };
+    V2Drawdown: {
+      episodes: Array<components["schemas"]["V2DrawdownEpisode"]>;
+      max_drawdown: number | null;
+      peak_index: number | null;
+      recovery_index: number | null;
+      status: "ok" | "insufficient_data";
+      trough_index: number | null;
+      ulcer_index: number | null;
+      underwater: Array<number | null>;
+    };
+    V2DrawdownEpisode: {
+      depth: number;
+      duration: number;
+      peak_index: number;
+      recovery_days: number | null;
+      recovery_index: number | null;
+      trough_index: number;
     };
     V2DualTrackScorecardSummary: {
       min_sample_threshold?: number;
@@ -4293,6 +4347,25 @@ export interface components {
       observation_count?: number;
       quantile: string;
       [key: string]: unknown;
+    };
+    V2FamaMacBethRequest: {
+      asset_returns: Array<Array<number | null>>;
+      factor_returns: Array<Array<number | null>>;
+      newey_west_lag?: number;
+      window?: number | null;
+    };
+    V2FamaMacBethResponse: {
+      betas: Array<Array<number | null>> | null;
+      gammas: Array<Array<number | null>> | null;
+      intercept: number | null;
+      mean_r_squared: number | null;
+      newey_west_lag: number;
+      periods: number;
+      reason: string | null;
+      risk_premia: Array<number | null> | null;
+      status: "ok" | "insufficient_data";
+      t_stats: Array<number | null> | null;
+      window: number | null;
     };
     V2FrontierThemeItem: {
       avg_change_pct?: number | null;
@@ -4511,6 +4584,23 @@ export interface components {
       total_instruments?: number;
       [key: string]: unknown;
     };
+    V2MarketInternals: {
+      active: number;
+      advance_decline_ratio: number | null;
+      advances: number | null;
+      declines: number | null;
+      high_low_eligible: number;
+      lookback: number;
+      new_high_low_ratio: number | null;
+      new_highs: number | null;
+      new_lows: number | null;
+      pct_above_sma20: number | null;
+      pct_above_sma200: number | null;
+      pct_above_sma50: number | null;
+      sma_eligible: Record<string, number>;
+      status: "ok" | "insufficient_data";
+      unchanged: number | null;
+    };
     V2MarketRegime: {
       as_of_date?: string | null;
       bars_used?: number;
@@ -4621,6 +4711,15 @@ export interface components {
       zero_egress_badge_active?: boolean;
       [key: string]: unknown;
     };
+    V2OvernightIntraday: {
+      count: number;
+      cumulative_intraday: number | null;
+      cumulative_overnight: number | null;
+      excluded: number;
+      intraday: Array<number | null>;
+      overnight: Array<number | null>;
+      status: "ok" | "insufficient_data" | "partial";
+    };
     V2ParquetPartitionItem: {
       bytes?: number;
       date_range?: Record<string, string | null>;
@@ -4647,6 +4746,13 @@ export interface components {
       total_rows?: number;
       total_symbols?: number;
       [key: string]: unknown;
+    };
+    V2Persistence: {
+      autocorrelations: Array<number | null>;
+      count: number;
+      min_count: number;
+      status: "ok" | "insufficient_data" | "constant_series";
+      variance_ratios: Array<components["schemas"]["V2VarianceRatio"]>;
     };
     V2PlateauCell: {
       col_index: number;
@@ -4947,6 +5053,35 @@ export interface components {
       title: string;
       [key: string]: unknown;
     };
+    V2RiskRequest: {
+      benchmark?: string | null;
+      benchmark_returns?: Array<number> | null;
+      confidence?: number;
+      replay_cutoff_utc?: string | null;
+      returns?: Array<number> | null;
+      symbol?: string | null;
+      window?: number;
+    };
+    V2RiskResponse: {
+      benchmark: string | null;
+      dates: Array<string>;
+      drawdown: components["schemas"]["V2Drawdown"];
+      liquidity: components["schemas"]["V2Amihud"] | null;
+      rolling_beta: components["schemas"]["V2RollingBeta"] | null;
+      status: "ok" | "insufficient_data";
+      symbol: string | null;
+      tail_risk: components["schemas"]["V2TailRisk"];
+    };
+    V2RollingBeta: {
+      alpha_annualized: Array<number | null>;
+      beta: Array<number | null>;
+      correlation: Array<number | null>;
+      downside_beta: Array<number | null>;
+      r_squared: Array<number | null>;
+      status: "ok" | "insufficient_data" | "degenerate";
+      tracking_error: Array<number | null>;
+      window: number;
+    };
     V2ScorecardTrackHorizon: {
       avg_net_return_pct?: number | null;
       horizon_label: string;
@@ -5023,6 +5158,11 @@ export interface components {
       theme_id: string;
       [key: string]: unknown;
     };
+    V2Seasonality: {
+      months: Array<components["schemas"]["V2CalendarGroup"]>;
+      status: "ok" | "insufficient_data";
+      weekdays: Array<components["schemas"]["V2CalendarGroup"]>;
+    };
     V2SecFundamentalsSummary: {
       available?: boolean;
       available_at_utc?: string | null;
@@ -5037,6 +5177,14 @@ export interface components {
       price?: number | null;
       symbol: string;
       [key: string]: unknown;
+    };
+    V2SecurityAnalytics: {
+      dates: Array<string>;
+      overnight_vs_intraday: components["schemas"]["V2OvernightIntraday"];
+      persistence: components["schemas"]["V2Persistence"];
+      seasonality: components["schemas"]["V2Seasonality"];
+      status: "ok" | "insufficient_data";
+      volatility_cone: components["schemas"]["V2VolatilityCone"];
     };
     V2SecurityResearchResponse: {
       ai_research: components["schemas"]["V2ResearchAiStatus"];
@@ -5097,6 +5245,18 @@ export interface components {
       total_families?: number;
       validated_count?: number;
       [key: string]: unknown;
+    };
+    V2TailRisk: {
+      confidence: number;
+      cornish_fisher_var: number | null;
+      count: number;
+      cvar: number | null;
+      excess_kurtosis: number | null;
+      jarque_bera: number | null;
+      jarque_bera_p_value: number | null;
+      skewness: number | null;
+      status: "ok" | "insufficient_data" | "constant_series" | "degenerate";
+      var: number | null;
     };
     V2TodayBriefResponse: {
       as_of_utc: string;
@@ -5247,6 +5407,28 @@ export interface components {
       violations?: Array<components["schemas"]["V2SpecAuditIssue"]>;
       warnings?: Array<components["schemas"]["V2SpecAuditIssue"]>;
       [key: string]: unknown;
+    };
+    V2VarianceRatio: {
+      horizon: number;
+      ratio: number | null;
+      z_stat: number | null;
+    };
+    V2VolatilityCone: {
+      status: "ok" | "insufficient_data";
+      trading_days: number;
+      windows: Array<components["schemas"]["V2VolatilityWindow"]>;
+    };
+    V2VolatilityWindow: {
+      count: number;
+      current: number | null;
+      current_percentile: number | null;
+      max: number | null;
+      min: number | null;
+      p25: number | null;
+      p50: number | null;
+      p75: number | null;
+      status: "ok" | "insufficient_data";
+      window: number;
     };
     V2VpsAdmissionResponse: {
       admitted?: boolean;
@@ -5880,6 +6062,7 @@ export type V2A09OpportunityListResponse = components["schemas"]["V2A09Opportuni
 export type V2A09SignalEmitRequest = components["schemas"]["V2A09SignalEmitRequest"];
 export type V2A09SignalEmitResponse = components["schemas"]["V2A09SignalEmitResponse"];
 export type V2AiPrivacyStatusResponse = components["schemas"]["V2AiPrivacyStatusResponse"];
+export type V2Amihud = components["schemas"]["V2Amihud"];
 export type V2BacktestEquityPoint = components["schemas"]["V2BacktestEquityPoint"];
 export type V2BacktestHorizonRow = components["schemas"]["V2BacktestHorizonRow"];
 export type V2BacktestMetrics = components["schemas"]["V2BacktestMetrics"];
@@ -5892,6 +6075,9 @@ export type V2BackupCreateRequest = components["schemas"]["V2BackupCreateRequest
 export type V2BackupCreateResponse = components["schemas"]["V2BackupCreateResponse"];
 export type V2BackupItem = components["schemas"]["V2BackupItem"];
 export type V2BackupListResponse = components["schemas"]["V2BackupListResponse"];
+export type V2BreadthRequest = components["schemas"]["V2BreadthRequest"];
+export type V2BreadthResponse = components["schemas"]["V2BreadthResponse"];
+export type V2CalendarGroup = components["schemas"]["V2CalendarGroup"];
 export type V2CompiledStrategyIR = components["schemas"]["V2CompiledStrategyIR"];
 export type V2ConcentrationWarning = components["schemas"]["V2ConcentrationWarning"];
 export type V2CsvImportRowError = components["schemas"]["V2CsvImportRowError"];
@@ -5903,6 +6089,9 @@ export type V2DataManagerOverviewResponse = components["schemas"]["V2DataManager
 export type V2DatasetHealth = components["schemas"]["V2DatasetHealth"];
 export type V2DiscoveryInstrumentItem = components["schemas"]["V2DiscoveryInstrumentItem"];
 export type V2DiscoveryStrategySignal = components["schemas"]["V2DiscoveryStrategySignal"];
+export type V2Dispersion = components["schemas"]["V2Dispersion"];
+export type V2Drawdown = components["schemas"]["V2Drawdown"];
+export type V2DrawdownEpisode = components["schemas"]["V2DrawdownEpisode"];
 export type V2DualTrackScorecardSummary = components["schemas"]["V2DualTrackScorecardSummary"];
 export type V2DualTrackScorecardTrack = components["schemas"]["V2DualTrackScorecardTrack"];
 export type V2EgressAuditEntry = components["schemas"]["V2EgressAuditEntry"];
@@ -5916,6 +6105,8 @@ export type V2FactorLongOnlyCostSummary = components["schemas"]["V2FactorLongOnl
 export type V2FactorNetCurvePoint = components["schemas"]["V2FactorNetCurvePoint"];
 export type V2FactorOlsNeutralizationSummary = components["schemas"]["V2FactorOlsNeutralizationSummary"];
 export type V2FactorQuantileBucket = components["schemas"]["V2FactorQuantileBucket"];
+export type V2FamaMacBethRequest = components["schemas"]["V2FamaMacBethRequest"];
+export type V2FamaMacBethResponse = components["schemas"]["V2FamaMacBethResponse"];
 export type V2FrontierThemeItem = components["schemas"]["V2FrontierThemeItem"];
 export type V2FrozenBundleBuildRequest = components["schemas"]["V2FrozenBundleBuildRequest"];
 export type V2FrozenBundleResponse = components["schemas"]["V2FrozenBundleResponse"];
@@ -5936,6 +6127,7 @@ export type V2MacroPulseItem = components["schemas"]["V2MacroPulseItem"];
 export type V2ManualCsvImportResponse = components["schemas"]["V2ManualCsvImportResponse"];
 export type V2MarketDiscoveryFilters = components["schemas"]["V2MarketDiscoveryFilters"];
 export type V2MarketDiscoveryResponse = components["schemas"]["V2MarketDiscoveryResponse"];
+export type V2MarketInternals = components["schemas"]["V2MarketInternals"];
 export type V2MarketRegime = components["schemas"]["V2MarketRegime"];
 export type V2MarketSectorItem = components["schemas"]["V2MarketSectorItem"];
 export type V2MortalityCascadeRequest = components["schemas"]["V2MortalityCascadeRequest"];
@@ -5945,8 +6137,10 @@ export type V2NlDraftAuditIssue = components["schemas"]["V2NlDraftAuditIssue"];
 export type V2NlDraftRequest = components["schemas"]["V2NlDraftRequest"];
 export type V2NlDraftResponse = components["schemas"]["V2NlDraftResponse"];
 export type V2OllamaGuardStatus = components["schemas"]["V2OllamaGuardStatus"];
+export type V2OvernightIntraday = components["schemas"]["V2OvernightIntraday"];
 export type V2ParquetPartitionItem = components["schemas"]["V2ParquetPartitionItem"];
 export type V2ParquetStorageSummary = components["schemas"]["V2ParquetStorageSummary"];
+export type V2Persistence = components["schemas"]["V2Persistence"];
 export type V2PlateauCell = components["schemas"]["V2PlateauCell"];
 export type V2PlateauRequest = components["schemas"]["V2PlateauRequest"];
 export type V2PlateauResponse = components["schemas"]["V2PlateauResponse"];
@@ -5969,6 +6163,9 @@ export type V2ResonanceCell = components["schemas"]["V2ResonanceCell"];
 export type V2RestoreDryRunRequest = components["schemas"]["V2RestoreDryRunRequest"];
 export type V2RestoreDryRunResponse = components["schemas"]["V2RestoreDryRunResponse"];
 export type V2RestoreGateResult = components["schemas"]["V2RestoreGateResult"];
+export type V2RiskRequest = components["schemas"]["V2RiskRequest"];
+export type V2RiskResponse = components["schemas"]["V2RiskResponse"];
+export type V2RollingBeta = components["schemas"]["V2RollingBeta"];
 export type V2ScorecardTrackHorizon = components["schemas"]["V2ScorecardTrackHorizon"];
 export type V2SearchCommandHit = components["schemas"]["V2SearchCommandHit"];
 export type V2SearchHypothesisHit = components["schemas"]["V2SearchHypothesisHit"];
@@ -5976,12 +6173,15 @@ export type V2SearchResponse = components["schemas"]["V2SearchResponse"];
 export type V2SearchStrategyHit = components["schemas"]["V2SearchStrategyHit"];
 export type V2SearchSymbolHit = components["schemas"]["V2SearchSymbolHit"];
 export type V2SearchThemeHit = components["schemas"]["V2SearchThemeHit"];
+export type V2Seasonality = components["schemas"]["V2Seasonality"];
 export type V2SecFundamentalsSummary = components["schemas"]["V2SecFundamentalsSummary"];
 export type V2SectorLeaderItem = components["schemas"]["V2SectorLeaderItem"];
+export type V2SecurityAnalytics = components["schemas"]["V2SecurityAnalytics"];
 export type V2SecurityResearchResponse = components["schemas"]["V2SecurityResearchResponse"];
 export type V2SpecAuditIssue = components["schemas"]["V2SpecAuditIssue"];
 export type V2SqliteStorageSummary = components["schemas"]["V2SqliteStorageSummary"];
 export type V2StrategyHealthSummary = components["schemas"]["V2StrategyHealthSummary"];
+export type V2TailRisk = components["schemas"]["V2TailRisk"];
 export type V2TodayBriefResponse = components["schemas"]["V2TodayBriefResponse"];
 export type V2TodayDeltaItem = components["schemas"]["V2TodayDeltaItem"];
 export type V2TradeJournalEntry = components["schemas"]["V2TradeJournalEntry"];
@@ -5993,6 +6193,9 @@ export type V2TwelveStageSymbolSummary = components["schemas"]["V2TwelveStageSym
 export type V2TwelveStageVerifyRequest = components["schemas"]["V2TwelveStageVerifyRequest"];
 export type V2TwelveStageVerifyResponse = components["schemas"]["V2TwelveStageVerifyResponse"];
 export type V2ValidateSpecResponse = components["schemas"]["V2ValidateSpecResponse"];
+export type V2VarianceRatio = components["schemas"]["V2VarianceRatio"];
+export type V2VolatilityCone = components["schemas"]["V2VolatilityCone"];
+export type V2VolatilityWindow = components["schemas"]["V2VolatilityWindow"];
 export type V2VpsAdmissionResponse = components["schemas"]["V2VpsAdmissionResponse"];
 export type V2VpsQuotaLimits = components["schemas"]["V2VpsQuotaLimits"];
 export type V2VpsStatusResponse = components["schemas"]["V2VpsStatusResponse"];
@@ -8456,6 +8659,30 @@ export interface operations {
       };
     };
   };
+  breadth_analytics_api_v2_analytics_breadth_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2BreadthRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2BreadthResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   build_v2_vps_frozen_bundle_api_v2_vps_bundle_build_post: {
     parameters: {
       path?: never;
@@ -9016,6 +9243,30 @@ export interface operations {
       "200": {
         content: {
           "application/json": components["schemas"]["DiagnosticsExportResponse"];
+        };
+      };
+    };
+  };
+  fama_macbeth_api_v2_analytics_attribution_fama_macbeth_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2FamaMacBethRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2FamaMacBethResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -12589,6 +12840,30 @@ export interface operations {
       };
     };
   };
+  risk_analytics_api_v2_analytics_risk_post: {
+    parameters: {
+      path?: never;
+      query?: never;
+      header?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["V2RiskRequest"];
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": components["schemas"]["V2RiskResponse"];
+        };
+      };
+      "422": {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   root__get: {
     parameters: {
       path?: never;
@@ -14551,6 +14826,15 @@ export interface paths {
   };
   "/api/v2/ai/privacy-status": {
     get: operations["get_v2_ai_privacy_status_api_v2_ai_privacy_status_get"];
+  };
+  "/api/v2/analytics/attribution/fama-macbeth": {
+    post: operations["fama_macbeth_api_v2_analytics_attribution_fama_macbeth_post"];
+  };
+  "/api/v2/analytics/breadth": {
+    post: operations["breadth_analytics_api_v2_analytics_breadth_post"];
+  };
+  "/api/v2/analytics/risk": {
+    post: operations["risk_analytics_api_v2_analytics_risk_post"];
   };
   "/api/v2/data-health": {
     get: operations["get_data_health_api_v2_data_health_get"];
