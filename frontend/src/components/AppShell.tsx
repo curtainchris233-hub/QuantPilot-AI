@@ -14,7 +14,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { fetchJobs } from "@/lib/apiV2";
-import { createKeyboardRegistry } from "@/lib/keyboardRegistry";
+import { createKeyboardRegistry, formatModShortcut } from "@/lib/keyboardRegistry";
 import { useReplayBarrier, type ResearchTimeframe } from "@/lib/ReplayBarrierContext";
 import { useRouter, type WorkspaceId } from "@/lib/router";
 import { useWorkbench } from "@/lib/workbenchContext";
@@ -178,7 +178,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       handler: () => {
         const reopened = reopenLastClosedTab();
         if (reopened) {
-          showToast(`已恢复研究标签 ${reopened} (⌘⇧T)`, "positive");
+          showToast(`已恢复研究标签 ${reopened} (${formatModShortcut("Shift+T")})`, "positive");
         } else {
           showToast("暂无可恢复的已关闭研究标签", "neutral");
         }
@@ -390,7 +390,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             <button
               type="button"
               className="icon-btn sidebar-collapse-btn"
-              title="收起 / 展开侧栏 (⌘\)"
+              title={`收起 / 展开侧栏 (${formatModShortcut("\\")})`}
               aria-label="收起或展开侧栏"
               onClick={toggleSidebar}
             >
@@ -405,7 +405,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <button
                 type="button"
                 className={`nav-item ${route.workspace === "today" ? "active" : ""}`}
-                title="今日简报 (⌘1)"
+                title={`今日简报 (${formatModShortcut("1")})`}
                 onClick={() => handleNavClick("today")}
               >
                 <span className="nav-icon" aria-hidden="true">
@@ -418,7 +418,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <button
                 type="button"
                 className={`nav-item ${route.workspace === "research" ? "active" : ""}`}
-                title="证券研究 (⌘2)"
+                title={`证券研究 (${formatModShortcut("2")})`}
                 onClick={() => handleNavClick("research")}
               >
                 <span className="nav-icon" aria-hidden="true">
@@ -430,7 +430,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <button
                 type="button"
                 className={`nav-item ${route.workspace === "strategy" ? "active" : ""}`}
-                title="策略库 (⌘3)"
+                title={`策略库 (${formatModShortcut("3")})`}
                 onClick={() => handleNavClick("strategy")}
               >
                 <span className="nav-icon" aria-hidden="true">
@@ -448,7 +448,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <button
                 type="button"
                 className={`nav-item ${route.workspace === "market" ? "active" : ""}`}
-                title="市场发现 (⌘4)"
+                title={`市场发现 (${formatModShortcut("4")})`}
                 onClick={() => handleNavClick("market")}
               >
                 <span className="nav-icon" aria-hidden="true">
@@ -460,7 +460,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <button
                 type="button"
                 className={`nav-item ${route.workspace === "portfolio" ? "active" : ""}`}
-                title="机会与复盘 (⌘5)"
+                title={`机会与复盘 (${formatModShortcut("5")})`}
                 onClick={() => handleNavClick("portfolio")}
               >
                 <span className="nav-icon" aria-hidden="true">
@@ -488,7 +488,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             <button
               type="button"
               className={`nav-item nav-item-quiet ${route.workspace === "settings" ? "active" : ""}`}
-              title="设置与数据源 (⌘6)"
+              title={`设置与数据源 (${formatModShortcut("6")})`}
               onClick={() => handleNavClick("settings")}
             >
               <span className="nav-icon" aria-hidden="true">
@@ -552,7 +552,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               >
                 <Search size={14} strokeWidth={1.6} aria-hidden="true" />
                 <span className="spotlight-placeholder">搜索标的、策略或命令…</span>
-                <kbd className="kbd-hint" aria-hidden="true">⌘K</kbd>
+                <kbd className="kbd-hint" aria-hidden="true">{formatModShortcut("K")}</kbd>
               </button>
             </div>
 

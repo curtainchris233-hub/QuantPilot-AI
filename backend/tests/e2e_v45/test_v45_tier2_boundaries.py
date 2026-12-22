@@ -1517,7 +1517,8 @@ def test_t2_f14_05_non_color_only_direction_and_risk_cues_enforced_with_privacy_
     assert "fred_cloud_blocked" in settings_tokens
 
     market_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "MarketPage.tsx").read_text(encoding="utf-8")
-    port_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "PortfolioPage.tsx").read_text(encoding="utf-8")
+    portfolio_dir = v45_helpers.REPO_ROOT / "frontend" / "src" / "pages" / "portfolio"
+    port_src = (portfolio_dir / "HypothesisDialog.tsx").read_text(encoding="utf-8")
     assert "ArrowUp" in market_src and "ArrowDown" in market_src
     assert "看多 (BULL)" in port_src and "看空 (BEAR)" in port_src and "中性观察 (WATCH)" in port_src
 

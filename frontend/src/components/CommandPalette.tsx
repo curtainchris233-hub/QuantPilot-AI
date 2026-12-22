@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { formatModShortcut } from "@/lib/keyboardRegistry";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { searchLocal, type V2SearchResponse } from "@/lib/apiV2";
@@ -137,37 +138,37 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose })
       {
         key: "ws:today",
         title: "今日简报",
-        sub: "⌘1 · 宏观晴雨表与关注流",
+        sub: `${formatModShortcut("1")} · 宏观晴雨表与关注流`,
         run: () => openWorkspace("today"),
       },
       {
         key: "ws:research",
         title: `证券研究 (${activeSymbol})`,
-        sub: "⌘2 · K 线主舞台与多周期分析",
+        sub: `${formatModShortcut("2")} · K 线主舞台与多周期分析`,
         run: () => openSymbol(activeSymbol),
       },
       {
         key: "ws:strategy",
         title: "策略库",
-        sub: "⌘3 · 五维对比与因果回测工坊",
+        sub: `${formatModShortcut("3")} · 五维对比与因果回测工坊`,
         run: () => openWorkspace("strategy"),
       },
       {
         key: "ws:market",
         title: "市场发现",
-        sub: "⌘4 · 板块热力与 9 大前沿主题",
+        sub: `${formatModShortcut("4")} · 板块热力与 9 大前沿主题`,
         run: () => openWorkspace("market"),
       },
       {
         key: "ws:portfolio",
         title: "机会与复盘",
-        sub: "⌘5 · 四账本隔离、配置优化与复盘日志",
+        sub: `${formatModShortcut("5")} · 四账本隔离、配置优化与复盘日志`,
         run: () => openWorkspace("portfolio", { portfolioTab: "opportunities" }),
       },
       {
         key: "ws:settings",
         title: "设置与数据源",
-        sub: "⌘6 · 本地存储、隐私护栏与数据源契约",
+        sub: `${formatModShortcut("6")} · 本地存储、隐私护栏与数据源契约`,
         run: () => openWorkspace("settings"),
       },
       {

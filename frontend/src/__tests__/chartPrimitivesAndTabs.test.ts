@@ -6,7 +6,6 @@ import {
 } from "@/components/QuantChartEngine";
 import type { V2ResearchBar } from "@/lib/apiV2";
 import {
-  SHORTCUT_CHEATSHEET_GROUPS,
   STANDARD_DESKTOP_SHORTCUTS,
   createKeyboardRegistry,
   eventToCombo,
@@ -235,9 +234,31 @@ describe("keyboardRegistry — zero collisions after registering Mod+Shift+T", (
     expect(reopenSpy).toHaveBeenCalledTimes(1);
     expect(preventDefault).toHaveBeenCalledTimes(1);
 
-    // Ensure cheatsheet exposes ⌘⇧T
-    const allKeys = SHORTCUT_CHEATSHEET_GROUPS.flatMap((g) => g.items.flatMap((i) => i.keys));
-    expect(allKeys).toContain("⌘⇧T");
+    expect(reg.dispatch({ key: "T", ctrlKey: true, shiftKey: true }, "research")).toBe(true);
+    expect(reopenSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { platform: "macOS", nav: { userAgentData: { platform: "macOS" }, platform: "Win32" }, mod: "⌘", reopen: "⌘⇧T" },
+    { platform: "Windows", nav: { platform: "Win32", userAgent: "Macintosh" }, mod: "Ctrl+", reopen: "Ctrl+Shift+T" },
+    { platform: "Linux", nav: { platform: "Linux x86_64" }, mod: "Ctrl+", reopen: "Ctrl+Shift+T" },
+    { platform: "Mac Electron", nav: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" }, mod: "⌘", reopen: "⌘⇧T" },
+    { platform: "SSR", nav: undefined, mod: "Ctrl+", reopen: "Ctrl+Shift+T" },
+  ])("formats the shortcut cheatsheet on $platform", async ({ nav, mod, reopen }) => {
+    vi.stubGlobal("navigator", nav);
+    try {
+      vi.resetModules();
+      const { SHORTCUT_CHEATSHEET_GROUPS, formatModShortcut } = await import("@/lib/keyboardRegistry");
+      const keys = SHORTCUT_CHEATSHEET_GROUPS.flatMap((group) => group.items.flatMap((item) => item.keys));
+      expect(keys).toContain(reopen);
+      expect(formatModShortcut("Shift+T")).toBe(reopen);
+      for (const key of ["K", "1", "6", "W", "[", "]", ",", "\\"]) {
+        expect(keys).toContain(mod + key);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
 

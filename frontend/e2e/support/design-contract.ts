@@ -110,7 +110,7 @@ function readFixtures(): Fixtures {
 
 /**
  * 未知接口的兜底响应：只给空数据，页面应呈现真实空状态而不是崩溃。
- * 与 e2e/workstation.e2e.ts 的兜底形状保持一致，避免假数据被当成真实行情。
+ * 与 e2e/workstationHelpers.ts 的兜底形状保持一致，避免假数据被当成真实行情。
  */
 export const EMPTY_API_ENVELOPE: Record<string, unknown> = {
   available: false,
