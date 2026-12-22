@@ -19,16 +19,11 @@ def test_settings_health():
     assert "backend_git_sha" in build
     assert build.get("db_schema_version") == data.get("db_schema_version")
 
-def test_adapters_status():
+def test_adapters_status_retired():
     response = client.get("/api/settings/adapters")
-    assert response.status_code == 200
-    data = response.json()
-    # The endpoint reports a snapshot: {"checked_at": ..., "adapters": {...}}
-    assert "checked_at" in data
-    adapters = data["adapters"]
-    assert "vibe_research" in adapters
-    for name, info in adapters.items():
-        assert info["status"] in {"MOUNTED", "STANDALONE_FALLBACK"}
+    assert response.status_code == 410
+    assert response.json()["code"] == "ENDPOINT_RETIRED"
+    assert "adapters" not in response.json()
 
 def test_backtest_strategies_list():
     response = client.get("/api/backtest/strategies")
@@ -187,7 +182,11 @@ def test_settings_health_redis_enabled_connected_live(monkeypatch):
 
 
 def test_settings_health_redis_ping_ok_but_gateway_lru_honest(monkeypatch):
-    import redis as redis_lib
+    import sys
+    from types import SimpleNamespace
+
+    redis_lib = SimpleNamespace(from_url=None)
+    monkeypatch.setitem(sys.modules, "redis", redis_lib)
     from config import settings
     from data_gateway.cache import DualModeCache
     from data_gateway.gateway import gateway
@@ -494,7 +493,11 @@ def test_market_bars_rejects_empty_period_or_interval_c1_bug5():
 
 
 def test_settings_health_state4_closes_ephemeral_redis_client(monkeypatch):
-    import redis as redis_lib
+    import sys
+    from types import SimpleNamespace
+
+    redis_lib = SimpleNamespace(from_url=None)
+    monkeypatch.setitem(sys.modules, "redis", redis_lib)
     from config import settings
     from data_gateway.cache import DualModeCache
     from data_gateway.gateway import gateway

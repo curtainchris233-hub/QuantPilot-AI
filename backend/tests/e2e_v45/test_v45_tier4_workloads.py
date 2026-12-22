@@ -225,8 +225,8 @@ def test_t4_w03_multi_tf_chanlun_replay_frozen_12_bar_scorecard_and_chart_jump_j
 def test_t4_w04_offline_disconnect_cached_research_user_csv_isolation_and_delta_reconnect_journey(
     local_research_client, cloud_admin_client, cloud_unauth_client, provider_harness, v45_helpers
 ):
-    assert cloud_admin_client.post("/api/sync/handshake", json={"client_version": "4.5.0", "schema_version": "1.1"}).status_code == 200
-    cursor_0 = cloud_admin_client.get("/api/sync/pull?cursor=&types=watchlist,research_draft").json()["next_cursor"]
+    assert cloud_admin_client.post("/api/sync/handshake", json={"client_version": "4.5.0", "schema_version": "1.1"}).status_code == 410
+    assert cloud_admin_client.get("/api/sync/pull?cursor=&types=watchlist,research_draft").status_code == 410
 
     warm = local_research_client.get("/api/market/snapshots/NVDA?interval=1d&adjustment=raw")
     assert warm.status_code == 200
@@ -256,7 +256,7 @@ def test_t4_w04_offline_disconnect_cached_research_user_csv_isolation_and_delta_
     assert job.status_code == 202
     assert v45_helpers.poll_job_until_terminal(local_research_client, job.json()["job_id"])["status"] == "SUCCEEDED"
 
-    # Reconnect & sync offline draft + logout private scope check
+    # Reconnection cannot send a draft or bypass private access checks.
     provider_harness.clear_failures()
     push_op = {
         "operation_id": "op-w04-1",
@@ -265,21 +265,20 @@ def test_t4_w04_offline_disconnect_cached_research_user_csv_isolation_and_delta_
         "base_version": 0,
         "payload": {"note": "offline research notes"},
     }
-    assert cloud_admin_client.post("/api/sync/push", json=push_op).status_code == 200
-    assert cloud_admin_client.post("/api/sync/push", json=push_op).status_code == 200
-    deltas = cloud_admin_client.get(f"/api/sync/pull?cursor={cursor_0}&types=watchlist,research_draft").json()
-    assert len(deltas["items"]) == 1
+    for _ in range(2):
+        assert cloud_admin_client.post("/api/sync/push", json=push_op).status_code == 410
+    deltas = cloud_admin_client.get("/api/sync/pull?cursor=0&types=watchlist,research_draft")
+    assert deltas.status_code == 410 and "items" not in deltas.json()
     assert cloud_unauth_client.get("/api/sync/pull?cursor=").status_code in (401, 403)
 
 
 @pytest.mark.tier4
-def test_t4_w05_concurrent_local_web_sync_409_conflict_diff_and_formal_object_protection_journey(
+def test_t4_w05_retired_sync_rejects_concurrent_edits_and_formal_objects(
     cloud_admin_client, v45_helpers
 ):
     hs_ok = cloud_admin_client.post("/api/sync/handshake", json={"client_version": "4.5.0", "schema_version": "1.1"})
     hs_old = cloud_admin_client.post("/api/sync/handshake", json={"client_version": "0.2.0", "schema_version": "0.1"})
-    assert hs_ok.status_code == 200 and hs_ok.json()["compatible"] is True
-    assert hs_old.status_code == 200 and hs_old.json()["compatible"] is False
+    assert hs_ok.status_code == hs_old.status_code == 410
 
     # Web edits v1
     assert cloud_admin_client.post(
@@ -291,9 +290,9 @@ def test_t4_w05_concurrent_local_web_sync_409_conflict_diff_and_formal_object_pr
             "base_version": 0,
             "payload": {"summary": "web thesis v1"},
         },
-    ).status_code == 200
+    ).status_code == 410
 
-    # Desktop stale push base_version=0 -> 409 SYNC_VERSION_CONFLICT with both drafts
+    # Stale retries cannot reveal either draft.
     conflict = cloud_admin_client.post(
         "/api/sync/push",
         json={
@@ -304,12 +303,11 @@ def test_t4_w05_concurrent_local_web_sync_409_conflict_diff_and_formal_object_pr
             "payload": {"summary": "desktop thesis offline"},
         },
     )
-    c_body = v45_helpers.assert_error_code(conflict, 409, "SYNC_VERSION_CONFLICT")
-    c_det = c_body.get("detail") if isinstance(c_body.get("detail"), dict) else c_body
-    assert "desktop thesis offline" in json.dumps(c_det.get("local_draft"))
-    assert "web thesis v1" in json.dumps(c_det.get("cloud_draft"))
+    v45_helpers.assert_error_code(conflict, 410, "ENDPOINT_RETIRED")
+    assert "desktop thesis offline" not in conflict.text
+    assert "web thesis v1" not in conflict.text
 
-    # Resolve with base_version=1 -> version 2
+    # Even a merged draft cannot be sent.
     merged = {
         "operation_id": "op-w05-merged-v2",
         "object_type": "research_draft",
@@ -319,15 +317,15 @@ def test_t4_w05_concurrent_local_web_sync_409_conflict_diff_and_formal_object_pr
     }
     r_m1 = cloud_admin_client.post("/api/sync/push", json=merged)
     r_m2 = cloud_admin_client.post("/api/sync/push", json=merged)
-    assert r_m1.status_code == 200 and r_m2.status_code == 200
+    assert r_m1.status_code == r_m2.status_code == 410
 
-    # All 4 formal object types blocked with 403 FORMAL_OBJECT_SYNC_FORBIDDEN
+    # All four formal object types remain blocked.
     for f_type in ("strategy_version", "risk_policy", "strategy_approval", "execution_order"):
         r_f = cloud_admin_client.post(
             "/api/sync/push",
             json={"operation_id": f"op-w05-{f_type}", "object_type": f_type, "object_id": "1", "base_version": 0, "payload": {}},
         )
-        v45_helpers.assert_error_code(r_f, 403, "FORMAL_OBJECT_SYNC_FORBIDDEN")
+        v45_helpers.assert_error_code(r_f, 410, "ENDPOINT_RETIRED")
 
 
 @pytest.mark.tier4
@@ -576,7 +574,7 @@ def test_t4_w09_credible_12_stage_strategy_gate_local_cloud_parity_and_manifest_
             "client_claimed_metrics": {"sharpe_ratio": 12.0, "approved_live": True},
         },
     )
-    assert sub.status_code in (200, 201)
+    v45_helpers.assert_error_code(sub, 410, "ENDPOINT_RETIRED")
     assert sub.json().get("approved_live") is not True
 
     assert cloud_admin_client.delete("/api/strategy-lab/experiments/1").status_code == 405
@@ -626,13 +624,13 @@ def test_t4_w10_closed_pc_cloud_0800_bjt_report_60s_monitor_and_crash_takeover_j
 def test_t4_w11_paper_chaos_oms_single_executor_unknown_timeout_dedupe_and_kill_switch_journey(
     cloud_admin_client, provider_harness, v45_helpers
 ):
-    # 1. On-chain DEX UNSIGNED_INTENT_ONLY check
-    onchain_asset = (cloud_admin_client.get("/api/trading/onchain/assets").json().get("items") or [])[0]
+    # Retired DEX cannot issue even an unsigned intent.
+    assert cloud_admin_client.get("/api/trading/onchain/assets").status_code == 410
     dex = cloud_admin_client.post(
         "/api/trading/onchain/pretrade-check",
-        json={"chain": onchain_asset["chain"], "contract_address": onchain_asset["contract_address"], "side": "BUY", "trade_notional_usd": 500.0},
+        json={"chain": "ethereum", "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "side": "BUY", "trade_notional_usd": 500.0},
     )
-    assert dex.status_code == 200 and "UNSIGNED_INTENT_ONLY" in json.dumps(dex.json())
+    assert dex.status_code == 410 and "unsigned_intent" not in dex.text.lower()
 
     # 2. OKX Paper Chaos: timeout -> UNKNOWN_OUTCOME freeze -> reconcile -> dedupe fill -> Kill-Switch
     acct = cloud_admin_client.post(

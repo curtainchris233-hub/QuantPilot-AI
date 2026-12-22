@@ -74,10 +74,23 @@ def test_vault_fernet_encryption_permissions_and_wrong_key(tmp_path):
     assert "okx-super-secret-canary" not in cipher
     assert "pass-canary-1234" not in cipher
 
-    # File created with restrictive 0600 permissions
+    # Inspect real access rights: Windows stat() only emulates write protection.
     assert key_file.exists()
-    mode = stat.S_IMODE(os.stat(key_file).st_mode)
-    assert mode == 0o600
+    if os.name == "nt":
+        import subprocess
+
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "[IO.File]::GetAccessControl($env:QP_TEST_KEY_FILE).GetSecurityDescriptorSddlForm("
+             "[Security.AccessControl.AccessControlSections]::Access)"],
+            env={**os.environ, "QP_TEST_KEY_FILE": str(key_file)},
+            capture_output=True, text=True, encoding="ascii", errors="replace", check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "D:P(A;;0x12019f;;;OW)"
+    else:
+        mode = stat.S_IMODE(os.stat(key_file).st_mode)
+        assert mode == 0o600
 
     assert v.decrypt_dict(cipher) == secret_payload
 

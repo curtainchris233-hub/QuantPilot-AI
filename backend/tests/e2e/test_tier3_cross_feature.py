@@ -11,7 +11,6 @@ import math
 import re
 
 import pytest
-import redis
 
 pytestmark = pytest.mark.tier3
 
@@ -141,7 +140,7 @@ def test_t3_05_f6_x_f4_cache_hit_and_refresh_bypass_both_modes(client, monkeypat
 
 
 def test_t3_06_f6_x_f8_redis_outage_degrades_lru_keeps_provider_healthy(client, monkeypatch, fake_redis_state, e2e_helpers):
-    fake_redis_state.set_error(redis.exceptions.ConnectionError("redis connection refused"))
+    fake_redis_state.set_error(ConnectionError("redis connection refused"))
     e2e_helpers.reconfigure_gateway_cache(monkeypatch, use_redis=True, redis_url="redis://localhost:6379/0")
 
     q = client.get("/api/market/quote/NVDA")
@@ -227,16 +226,8 @@ def test_t3_09_f7_x_f12a_earnings_days_and_beta_flow_to_risk_scorer(client, prov
     assert any("earnings" in s.lower() or "财报" in s for s in r_mis["provenance"]["risk"]["unavailable_inputs"])
 
 
-def test_t3_10_f9_x_f12b_standalone_adapters_compute_bounded_consensus_and_digestion(client, monkeypatch, tmp_path, e2e_helpers):
-    from config import settings
-
-    monkeypatch.setattr(settings, "ADAPTERS_VR_PATH", str(tmp_path / "no_vr"))
-    monkeypatch.setattr(settings, "ADAPTERS_VT_PATH", str(tmp_path / "no_vt"))
-    monkeypatch.setattr(settings, "ADAPTERS_UZI_PATH", str(tmp_path / "no_uzi"))
-
-    ad = client.get("/api/settings/adapters").json()["adapters"]
-    assert set(ad.keys()) == {"vibe_research", "vibe_trading", "uzi_skill"}
-    assert all(v["status"] == "STANDALONE_FALLBACK" for v in ad.values())
+def test_t3_10_f9_x_f12b_local_scoring_keeps_bounded_consensus_and_digestion(client, e2e_helpers):
+    assert client.get("/api/settings/adapters").status_code == 410
 
     sc = client.get("/api/scoring/evaluate/NVDA").json()
     cons = e2e_helpers.extract_consensus(sc)
@@ -673,10 +664,10 @@ def test_t3_20_f15_x_f17_clean_repo_full_api_parity(client, e2e_helpers):
         "/api/signals/portfolio",
         "/api/backtest/strategies",
         "/api/settings/health",
-        "/api/settings/adapters",
         "/api/settings/config",
         "/api/research/NVDA",
     ]
+    assert client.get("/api/settings/adapters").status_code == 410
     for route in get_routes:
         res = client.get(route)
         assert res.status_code == 200, f"GET {route} failed with {res.status_code}: {res.text}"

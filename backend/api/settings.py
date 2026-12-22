@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
-from adapters.detector import AdaptersDetector
 from config import get_effective_runtime_mode, mask_secret, settings
 from data_gateway.gateway import gateway
 import database
@@ -31,7 +30,6 @@ from runtime_config import (
     update_runtime_config,
 )
 from schemas.settings import (
-    AdaptersStatusResponse,
     AppConfigEnvelopeResponse,
     AppConfigUpdateResponse,
     DiagnosticsExportResponse,
@@ -207,23 +205,6 @@ def list_scoped_settings():
         "runtime_mode": runtime_mode,
         "scopes": dict(SETTING_SCOPE_MAP),
         "items": items,
-    }
-
-
-@router.get(
-    "/adapters",
-    response_model=AdaptersStatusResponse,
-    response_model_exclude_unset=True,
-)
-def get_adapters_status():
-    """
-    Detects local integration status for Vibe-Research, Vibe-Trading, and UZI-Skill.
-    `checked_at` is the moment of this check; there is no background polling.
-    """
-    detected = AdaptersDetector.detect_all()
-    return {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
-        "adapters": detected,
     }
 
 

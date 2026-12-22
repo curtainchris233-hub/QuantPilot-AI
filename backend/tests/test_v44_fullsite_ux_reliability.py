@@ -125,10 +125,10 @@ def test_t01_t03_t16_public_health_reachability_and_visitor_rbac_guards(monkeypa
     )
     assert r_abl_forbid.status_code == 403
 
-    # 5. Visitor private trading endpoints are strictly 403 while on-chain spot risk check is public 200
+    # 5. Visitor private trading endpoints are strictly 403 including retired on-chain endpoints
     assert client.get("/api/trading/accounts", headers=visitor_headers).status_code == 403
     assert client.get("/api/trading/accounts", headers=admin_headers).status_code == 200
-    assert client.get("/api/trading/onchain/assets", headers=visitor_headers).status_code == 200
+    assert client.get("/api/trading/onchain/assets", headers=visitor_headers).status_code == 403
 
 
 def test_t17_live_exchange_calendars_holidays_lunch_early_close_and_crypto_24x7():

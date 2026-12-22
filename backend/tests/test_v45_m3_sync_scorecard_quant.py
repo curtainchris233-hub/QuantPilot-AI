@@ -1,5 +1,5 @@
 """Comprehensive Milestone M3 Unit & Contract Test Suite:
-- S01-S03 / F17: Versioned Local-Cloud Sync Protocol (handshake, cursor pull, idempotent push, 409 diff, 403 formal guard, 15-field ExperimentManifest independent cloud re-verification)
+- S01-S03 / F17: Retired sync endpoints enforce gateway permissions and reject all submissions.
 - Q02 / F16: Frozen 12-Bar Direction Scorecard Ledger (immutable freeze, strict 12-bar maturity, holiday/weekend exclusion, conservative dual-touch, honest denominator, 1h/4h/1d windows, chart deeplink)
 - Q01 / Q04 / F18: Conservative Execution Model (SELL max_bar_volume_pct partial fills, dual-touch stop-first + ambiguous_bars_count + gap fills, cross-end path parity verifier)
 - Q03 / F19: Standardized ML ModelCard (ECE/Brier calibration, null baseline, deterministic 95% bootstrap CI, missingness, hard weak-edge formal signal block)
@@ -14,13 +14,10 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List
 
-from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 import numpy as np
 import pytest
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api.sync import router as sync_router
 from backtest.engine import BacktestEngine
 from backtest.execution_model import (
     EXECUTION_MODEL_VERSION,
@@ -33,7 +30,7 @@ from backtest.execution_model import (
 from config import settings
 import database
 from jobs.runner import compute_canonical_result_sha256
-from main import app as main_app, quantpilot_http_exception_handler
+from main import app as main_app
 from ml.predictor_5y import (
     build_standardized_model_card,
     compute_bootstrap_metric_ci_95,
@@ -45,18 +42,10 @@ from ml.predictor_5y import (
     train_and_build_radar_from_bars,
 )
 from models.direction_scorecard import DirectionScorecardEntry
-from models.sync import (
-    ExperimentSyncSubmission,
-    SyncChangeLog,
-    SyncObjectState,
-    SyncOperationLog,
-)
 from schemas.ml import ModelCard
-from security.service_auth import require_gateway_access
 from storage.parquet_lake import ParquetLake
 from storage.r2_client import R2StorageClient
-from sync.parity import compare_backtest_paths
-from sync.service import ensure_sync_tables
+from tests.backtest_parity import compare_backtest_paths
 from trend.direction_scorecard import ensure_scorecard_tables
 
 
@@ -166,24 +155,11 @@ def _make_15_field_manifest(
     }
 
 
-def _build_sync_test_app() -> FastAPI:
-    """Isolated FastAPI app mounting sync_router with identical auth & exception handlers as main.py."""
-    test_app = FastAPI(dependencies=[Depends(require_gateway_access)])
-    test_app.add_exception_handler(StarletteHTTPException, quantpilot_http_exception_handler)
-    test_app.include_router(sync_router)
-    return test_app
-
-
 @pytest.fixture(autouse=True)
 def _clean_m3_tables():
-    ensure_sync_tables()
     ensure_scorecard_tables()
     db = database.SessionLocal()
     try:
-        db.query(SyncOperationLog).delete()
-        db.query(SyncChangeLog).delete()
-        db.query(SyncObjectState).delete()
-        db.query(ExperimentSyncSubmission).delete()
         db.query(DirectionScorecardEntry).delete()
         db.commit()
     finally:
@@ -192,43 +168,24 @@ def _clean_m3_tables():
 
 
 # ===========================================================================
-# 1. Local-Cloud Sync Protocol (S01-S03 / F17)
+# 1. Local-cloud sync retirement
 # ===========================================================================
-def test_sync_handshake_compatible_and_outdated_client(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "")
-    client = TestClient(_build_sync_test_app())
-
-    ok = client.post(
-        "/api/sync/handshake",
-        json={"client_version": "4.5.0", "schema_version": "1.1", "runtime_mode": "local_research"},
-    )
-    assert ok.status_code == 200, ok.text
-    b_ok = ok.json()
-    assert b_ok["compatible"] is True
-    assert b_ok["schema_version"] == "1.1"
-    assert "research_draft" in b_ok["allowed_sync_objects"]
-    assert "watchlist" in b_ok["allowed_sync_objects"]
-    assert "strategy_version" in b_ok["readonly_cloud_objects"]
-    assert b_ok["degraded_features"] == []
-
-    old = client.post(
-        "/api/sync/handshake",
-        json={"client_version": "0.1.0", "schema_version": "0.1", "runtime_mode": "local_research"},
-    )
-    assert old.status_code == 200, old.text
-    b_old = old.json()
-    assert b_old["compatible"] is False
-    assert len(b_old["degraded_features"]) >= 2
+def test_sync_handshake_rejects_both_compatible_and_outdated_clients():
+    client = TestClient(main_app)
+    for version in ("4.5.0", "0.1.0"):
+        response = client.post("/api/sync/handshake", json={"client_version": version, "schema_version": "1.1"})
+        assert response.status_code == 410
+        assert response.json()["code"] == "ENDPOINT_RETIRED"
+        assert "allowed_sync_objects" not in response.json()
 
 
-def test_sync_push_idempotency_cursor_pull_409_conflict_diff_and_403_formal_guard(
+def test_sync_retirement_preserves_auth_and_blocks_all_pushes(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     monkeypatch.setattr(settings, "RUNTIME_MODE", "cloud")
     monkeypatch.setattr(settings, "INTERNAL_SERVICE_SECRET", "m3-placeholder-cloud-secret")
-    client = TestClient(_build_sync_test_app())
+    client = TestClient(main_app)
 
     admin_hdrs = {
         "X-QuantPilot-Service-Secret": "m3-placeholder-cloud-secret",
@@ -243,85 +200,11 @@ def test_sync_push_idempotency_cursor_pull_409_conflict_diff_and_403_formal_guar
     assert client.get("/api/sync/pull?cursor=").status_code == 401
     assert client.get("/api/sync/pull?cursor=", headers=public_hdrs).status_code == 403
 
-    # Initial cursor
-    p0 = client.get("/api/sync/pull?cursor=&types=watchlist,research_draft", headers=admin_hdrs)
-    assert p0.status_code == 200
-    cursor_0 = p0.json()["next_cursor"]
-
-    # Idempotent push replay on operation_id
-    op_v1 = {
-        "operation_id": "op-m3-draft-1",
-        "object_type": "research_draft",
-        "object_id": "draft-nvda-1",
-        "base_version": 0,
-        "payload": {"title": "NVDA 4h setup", "note": "cloud web edit v1"},
-    }
-    r1 = client.post("/api/sync/push", json=op_v1, headers=admin_hdrs)
-    r2 = client.post("/api/sync/push", json=op_v1, headers=admin_hdrs)
-    assert r1.status_code == 200 and r2.status_code == 200
-    assert r1.json()["version"] == 1 and r1.json()["cloud_version"] == 1
-    assert r2.json()["version"] == 1 and r2.json()["idempotent_replay"] is True
-
-    # Stale base_version -> HTTP 409 SYNC_VERSION_CONFLICT returning both local & cloud drafts
-    r_conflict = client.post(
-        "/api/sync/push",
-        json={
-            "operation_id": "op-m3-draft-stale",
-            "object_type": "research_draft",
-            "object_id": "draft-nvda-1",
-            "base_version": 0,
-            "payload": {"title": "NVDA 4h setup", "note": "offline desktop edit"},
-        },
-        headers=admin_hdrs,
-    )
-    assert r_conflict.status_code == 409, r_conflict.text
-    cbody = r_conflict.json()
-    assert cbody["code"] == "SYNC_VERSION_CONFLICT"
-    assert cbody["object_type"] == "research_draft"
-    assert cbody["object_id"] == "draft-nvda-1"
-    assert cbody["cloud_version"] == 1
-    assert "offline desktop edit" in json.dumps(cbody["local_draft"])
-    assert "cloud web edit v1" in json.dumps(cbody["cloud_draft"])
-
-    # Resolve conflict with base_version=1 -> version=2
-    r_merge = client.post(
-        "/api/sync/push",
-        json={
-            "operation_id": "op-m3-draft-v2",
-            "object_type": "research_draft",
-            "object_id": "draft-nvda-1",
-            "base_version": 1,
-            "payload": {"title": "NVDA 4h setup", "note": "merged v2"},
-        },
-        headers=admin_hdrs,
-    )
-    assert r_merge.status_code == 200
-    assert r_merge.json()["version"] == 2
-
-    # Cursor delta pagination returns exact ordered 2 deltas (no duplicate from idempotent replay)
-    p1 = client.get(
-        f"/api/sync/pull?cursor={cursor_0}&types=watchlist,research_draft&limit=1",
-        headers=admin_hdrs,
-    )
-    assert p1.status_code == 200
-    d1 = p1.json()
-    assert len(d1["items"]) == 1
-    assert d1["items"][0]["version"] == 1
-    assert d1["has_more"] is True
-    assert d1["next_cursor"] != cursor_0
-
-    p2 = client.get(
-        f"/api/sync/pull?cursor={d1['next_cursor']}&types=watchlist,research_draft&limit=10",
-        headers=admin_hdrs,
-    )
-    assert p2.status_code == 200
-    d2 = p2.json()
-    assert len(d2["items"]) == 1
-    assert d2["items"][0]["version"] == 2
-    assert d2["has_more"] is False
-
-    # Formal cloud objects blocked with 403 FORMAL_OBJECT_SYNC_FORBIDDEN
-    for formal_type in ("strategy_version", "risk_policy", "strategy_approval", "execution_order"):
+    for path in ("pull?cursor=0", "experiments", "experiments/submission-1"):
+        resp = client.get(f"/api/sync/{path}", headers=admin_hdrs)
+        assert resp.status_code == 410
+        assert resp.json()["code"] == "ENDPOINT_RETIRED"
+    for formal_type in ("strategy_version", "risk_policy", "strategy_approval", "execution_order", "research_draft", "watchlist"):
         forb = client.post(
             "/api/sync/push",
             json={
@@ -333,11 +216,12 @@ def test_sync_push_idempotency_cursor_pull_409_conflict_diff_and_403_formal_guar
             },
             headers=admin_hdrs,
         )
-        assert forb.status_code == 403
-        assert forb.json()["code"] == "FORMAL_OBJECT_SYNC_FORBIDDEN"
+        assert forb.status_code == 410
+        assert forb.json()["code"] == "ENDPOINT_RETIRED"
+        assert "tampered" not in forb.text
 
 
-def test_sync_experiment_manifest_validation_unlicensed_block_tamper_drift_and_exact_match(
+def test_sync_rejects_incomplete_unlicensed_tampered_and_valid_local_results(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from api.backtest import build_backtest_research_verdict
@@ -349,15 +233,12 @@ def test_sync_experiment_manifest_validation_unlicensed_block_tamper_drift_and_e
     bars_nvda = _make_weekday_bars(count=260, start_price=100.0, daily_return=0.0018, volatility=0.012, seed=501)
     bars_spy = _make_weekday_bars(count=260, start_price=480.0, daily_return=0.0008, volatility=0.007, seed=502)
 
-    def _fake_hist(sym: str, period: str = "1y", interval: str = "1d", **kwargs: Any) -> List[Dict[str, Any]]:
-        if sym.upper() == "SPY":
-            return bars_spy
-        return bars_nvda
+    def unexpected_fetch(*args, **kwargs):
+        pytest.fail("Retired submissions must not fetch market data")
 
-    monkeypatch.setattr(gateway, "get_historical_bars", _fake_hist)
-    client = TestClient(_build_sync_test_app())
+    monkeypatch.setattr(gateway, "get_historical_bars", unexpected_fetch)
+    client = TestClient(main_app)
 
-    # 1. Incomplete manifest (<15 fields) -> 422 INVALID_EXPERIMENT_MANIFEST
     r_inc = client.post(
         "/api/sync/experiments/submit",
         json={
@@ -365,10 +246,6 @@ def test_sync_experiment_manifest_validation_unlicensed_block_tamper_drift_and_e
             "strategy_spec": {"symbol": "NVDA", "strategy_id": "ma_trend_cross"},
         },
     )
-    assert r_inc.status_code == 422
-    assert r_inc.json()["code"] == "INVALID_EXPERIMENT_MANIFEST"
-
-    # 2. USER_IMPORTED unlicensed data -> REJECTED_UNREPRODUCIBLE
     priv_manifest = _make_15_field_manifest(
         experiment_id="exp-priv-csv",
         snapshot_id="USER_IMPORTED:local-csv-only",
@@ -380,11 +257,6 @@ def test_sync_experiment_manifest_validation_unlicensed_block_tamper_drift_and_e
             "strategy_spec": {"symbol": "NVDA", "strategy_id": "ma_trend_cross", "source_id": "USER_IMPORTED"},
         },
     )
-    assert r_priv.status_code == 200
-    assert r_priv.json()["verification_status"] == "REJECTED_UNREPRODUCIBLE"
-    assert r_priv.json()["approved_live"] is False
-
-    # 3. Tampered client claims & spoofed approved_live -> REVERIFIED_DRIFT + approved_live False
     drift_manifest = _make_15_field_manifest(experiment_id="exp-tampered", result_sha256="f" * 64)
     r_drift = client.post(
         "/api/sync/experiments/submit",
@@ -400,14 +272,7 @@ def test_sync_experiment_manifest_validation_unlicensed_block_tamper_drift_and_e
             "client_claimed_metrics": {"sharpe_ratio": 9.99, "total_return_pct": 850.0, "approved_live": True},
         },
     )
-    assert r_drift.status_code == 200
-    d_body = r_drift.json()
-    assert d_body["verification_status"] == "REVERIFIED_DRIFT"
-    assert d_body["approved_live"] is False
-    assert d_body["client_claims_ignored"] is True
-    assert "approved_live" in d_body["parity_report"]["claimed_metrics_drift"]
-
-    # 4. Exact local-engine result hash (matching jobs/runner.py defaults) -> REVERIFIED_MATCH
+    # Even a valid, locally reproducible result must never be promoted.
     local_bt = BacktestEngine.run_backtest(
         symbol="NVDA",
         bars=bars_nvda,
@@ -439,12 +304,12 @@ def test_sync_experiment_manifest_validation_unlicensed_block_tamper_drift_and_e
             },
         },
     )
-    assert r_match.status_code == 200, r_match.text
-    m_body = r_match.json()
-    assert m_body["verification_status"] == "REVERIFIED_MATCH"
-    assert len(m_body["manifest_sha256"]) == 64
-    assert m_body["approved_live"] is False
-    assert m_body["parity_report"]["result_sha256_match"] is True
+    for response in (r_inc, r_priv, r_drift, r_match):
+        assert response.status_code == 410
+        assert response.json()["code"] == "ENDPOINT_RETIRED"
+        assert "approved_live" not in response.text
+        assert "submission_id" not in response.text
+        assert "USER_IMPORTED" not in response.text
 
 
 # ===========================================================================
@@ -714,7 +579,7 @@ def test_execution_model_sell_volume_cap_dual_touch_gap_fill_and_diagnostics():
     assert diag["gap_stop_fills_count"] == 1
 
 
-def test_cross_end_path_parity_verifier_matches_identical_and_detects_drift():
+def test_local_path_parity_verifier_matches_identical_and_detects_drift():
     bars = _make_weekday_bars(count=220, start_price=100.0, daily_return=0.0015, volatility=0.015, seed=91)
     r_local = BacktestEngine.run_backtest(
         symbol="NVDA",
@@ -723,20 +588,20 @@ def test_cross_end_path_parity_verifier_matches_identical_and_detects_drift():
         strategy_params={"fast_period": 5, "slow_period": 20},
         initial_capital=100_000.0,
     )
-    r_cloud = BacktestEngine.run_backtest(
+    r_replay = BacktestEngine.run_backtest(
         symbol="NVDA",
         bars=bars,
         strategy_id="ma_trend_cross",
         strategy_params={"fast_period": 5, "slow_period": 20},
         initial_capital=100_000.0,
     )
-    parity_ok = compare_backtest_paths(r_local, r_cloud)
+    parity_ok = compare_backtest_paths(r_local, r_replay)
     assert parity_ok["matched"] is True
     assert parity_ok["exact_hash_match"] is True
     assert parity_ok["mismatch_count"] == 0
 
     # Perturb one trade price -> parity verifier MUST catch it
-    tampered = json.loads(json.dumps(r_cloud))
+    tampered = json.loads(json.dumps(r_replay))
     if tampered["trades"]:
         tampered["trades"][0]["price"] = round(float(tampered["trades"][0]["price"]) + 1.25, 4)
     else:
@@ -825,22 +690,23 @@ def test_ml_standardized_model_card_ece_bootstrap_ci_and_weak_edge_hard_block(
     assert is_ml_prediction_formal_signal_eligible({"quality_gate": strong}) is False
 
 
-def test_rebind_database_engine_cold_boot_creates_sync_and_scorecard_tables(tmp_path: Path):
+def test_rebind_database_engine_cold_boot_keeps_scorecard_without_retired_tables(tmp_path: Path):
     old_url = settings.DATABASE_URL
     fresh_db = tmp_path / "m3_cold_boot.sqlite3"
     try:
         database.rebind_database_engine(f"sqlite:///{fresh_db.as_posix()}")
-        ensure_sync_tables()
+        database.init_db()
         ensure_scorecard_tables()
         from sqlalchemy import inspect as sa_inspect
 
         tables = set(sa_inspect(database.engine).get_table_names())
-        assert {
+        assert "direction_scorecard_entries" in tables
+        assert tables.isdisjoint({
             "sync_object_states",
             "sync_change_log",
             "sync_operation_log",
             "sync_experiment_submissions",
-            "direction_scorecard_entries",
-        }.issubset(tables)
+            "onchain_assets",
+        })
     finally:
         database.rebind_database_engine(old_url)

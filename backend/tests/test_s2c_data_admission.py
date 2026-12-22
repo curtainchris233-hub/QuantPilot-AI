@@ -481,7 +481,6 @@ CLOSED_BAR_CONSUMERS = (
     "trading/trade_laws.py",
     "trading/ai_veto.py",
     "backtest/engine.py",
-    "sync/service.py",
 )
 
 

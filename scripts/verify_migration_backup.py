@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -45,7 +46,7 @@ def run_migration_backup_drill(work_dir: Path) -> dict:
     database.init_db()
 
     # Seed durable business rows and leave uncheckpointed WAL frames
-    with sqlite3.connect(str(db_path), timeout=30.0) as conn:
+    with closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=30000")
         conn.execute(
@@ -62,8 +63,8 @@ def run_migration_backup_drill(work_dir: Path) -> dict:
         )
         conn.commit()
 
-    # 1. Create WAL-safe pre-migration backup with .sha256 sidecar & PRAGMA integrity_check
-    backup_path = Path(database.backup_sqlite_before_migration(db_path, backup_dir=backup_dir))
+        # Back up while the writer is still open, then close it before Windows replaces the DB.
+        backup_path = Path(database.backup_sqlite_before_migration(db_path, backup_dir=backup_dir))
     sha_sidecar = Path(f"{backup_path}.sha256")
     if not backup_path.is_file() or not sha_sidecar.is_file():
         raise RuntimeError(f"Expected backup and .sha256 sidecar at {backup_path}")
@@ -89,7 +90,7 @@ def run_migration_backup_drill(work_dir: Path) -> dict:
         raise RuntimeError("Expected failing migration to raise after automatic backup restore")
 
     # 3. Verify all pre-migration rows are intact and PRAGMA integrity_check == ok
-    with sqlite3.connect(str(db_path), timeout=30.0) as conn:
+    with closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         integrity = conn.execute("PRAGMA integrity_check").fetchone()
         rows = conn.execute("SELECT id, label, amount FROM drill_ledger ORDER BY id").fetchall()
 

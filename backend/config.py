@@ -173,11 +173,6 @@ class Settings(BaseSettings):
     MONITOR_MAX_STALE_SECONDS: int = 900
     MONITOR_NOTIFY_CHANNELS: str = "email,pushplus,telegram,bark,discord,webhook"
 
-    # Upstream Adapters
-    ADAPTERS_VR_PATH: str = str(BASE_DIR.parent.parent / "Vibe-Research")
-    ADAPTERS_VT_PATH: str = str(BASE_DIR.parent.parent / "Vibe-Trading")
-    ADAPTERS_UZI_PATH: str = str(BASE_DIR.parent.parent / "UZI-Skill")
-
     # LLM Settings (Server-side only — never expose keys in API responses or logs)
     DEFAULT_LLM_PROVIDER: str = "deepseek"
     LLM_API_KEY: str = ""

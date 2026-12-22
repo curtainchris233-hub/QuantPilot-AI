@@ -17,13 +17,10 @@ from schemas.trading import (
     BrokerAccountSyncResponse,
     BrokerAccountTestResponse,
     BrokerAccountsListResponse,
-    DexPretradeCheckResponse,
     ExecutionOrdersListResponse,
     KillSwitchResponse,
     ManualLedgerImportResponse,
     ManualLedgerReconcileResponse,
-    OnchainAssetMutationResponse,
-    OnchainAssetsListResponse,
     OrderCancelResponse,
     OrderExecutionOutcomeResponse,
     OrdersReconcileResponse,
@@ -729,7 +726,7 @@ def api_protections_status(account_id: Optional[int] = Query(default=None)):
 
 
 # ------------------------------------------------------------------
-# Milestone M4: Per-Strategy Live Approvals, Strategy Attribution & On-Chain DEX Risk
+# Milestone M4: Per-Strategy Live Approvals, Strategy Attribution
 # ------------------------------------------------------------------
 
 
@@ -799,46 +796,3 @@ def api_revoke_strategy_approval(approval_id: int, payload: Optional[Dict[str, A
         }
     except LookupError as exc:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
-
-
-@router.get(
-    "/onchain/assets",
-    response_model=OnchainAssetsListResponse,
-    response_model_exclude_unset=True,
-)
-def api_list_onchain_assets(
-    chain: Optional[str] = Query(default=None),
-    symbol: Optional[str] = Query(default=None),
-    whitelisted_only: bool = Query(default=False),
-):
-    from onchain.registry import list_onchain_assets
-
-    return list_onchain_assets(chain=chain, symbol=symbol, whitelisted_only=whitelisted_only)
-
-
-@router.post(
-    "/onchain/assets",
-    response_model=OnchainAssetMutationResponse,
-    response_model_exclude_unset=True,
-)
-def api_upsert_onchain_asset(payload: Dict[str, Any] = Body(...)):
-    from onchain.registry import register_or_update_onchain_asset
-
-    try:
-        return {"status": "SAVED", "asset": register_or_update_onchain_asset(payload)}
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_ONCHAIN_ASSET", "message": str(exc)}) from exc
-
-
-@router.post(
-    "/onchain/pretrade-check",
-    response_model=DexPretradeCheckResponse,
-    response_model_exclude_unset=True,
-)
-def api_onchain_pretrade_check(payload: Dict[str, Any] = Body(...)):
-    from onchain.dex_risk import evaluate_dex_spot_pretrade_risk
-
-    try:
-        return evaluate_dex_spot_pretrade_risk(payload)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"code": "INVALID_DEX_CHECK", "message": str(exc)}) from exc

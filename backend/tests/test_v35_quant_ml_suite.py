@@ -6,7 +6,7 @@ Covers:
 3. 15D Spacetime Cycle Projection: `BTC-USDT` 7×24 Natural-Day Axis vs Equity Weekday Axis & `<50ms` Re-Anchoring.
 4. Daily Static S/R Chip Anchors: Intraday `0.0` Drift, Provenance Tags, 5-State Polarity Flip & VIX Suppression.
 5. Pure-US-Equity 4D Market Thermometer: `0.0` Cross-Asset Contamination & `<= 50.0` Hard Risk Cap.
-6. OSS Quant Stack (`ParquetLake` + `Polars 2.2`, `ta`, `QuantStats`, `skfolio` HRP & Min-CVaR).
+6. OSS Quant Stack (`ParquetLake` + `Polars 2.2`, QuantPilot indicators and metrics, `skfolio` HRP & Min-CVaR).
 7. FastAPI `/api/predictions/*`, `/api/market/sr-anchors/*`, `/api/market/temperature` & Hosted Gateway RBAC.
 """
 
@@ -352,14 +352,16 @@ def test_pure_equity_thermometer_zero_cross_asset_contamination_and_brake_cap():
 
 
 # ---------------------------------------------------------------------------
-# 6. OSS Quant Stack (`ParquetLake` + `Polars 2.2`, `ta`, `QuantStats`, `skfolio`)
+# 6. OSS Quant Stack (`ParquetLake` + `Polars 2.2`, QuantPilot indicators and metrics, `skfolio`)
 # ---------------------------------------------------------------------------
 
 
-def test_oss_quant_stack_parquet_polars_ta_quantstats_and_skfolio(tmp_path: Path):
+def test_oss_quant_stack_parquet_polars_local_metrics_and_skfolio(tmp_path: Path):
     # A. ParquetLake + Polars 2.2 lazy Parquet pushdown (ADR-06: DuckDB retired)
     import ast
     import polars as pl
+    import pandas as pd
+    from quant_core import indicators
 
     backend_root = Path(__file__).resolve().parents[1]
     assert "duckdb" not in (backend_root / "requirements.txt").read_text(encoding="utf-8").lower()
@@ -408,18 +410,21 @@ def test_oss_quant_stack_parquet_polars_ta_quantstats_and_skfolio(tmp_path: Path
     assert pl_pushed.height == 70
     assert pl_pushed.columns == ["date", "symbol", "close"]
 
-    # B. `ta` indicators + short-history honesty
+    # B. QuantPilot indicators + short-history honesty
     ind_full = compute_technical_indicators(nvda_bars)
     assert ind_full["adx_14"] is not None
     assert ind_full["bb_width_pct"] is not None
     assert ind_full["stoch_k"] is not None
+    frame = pd.DataFrame(nvda_bars)
+    assert ind_full["stoch_k"] == round(float(indicators.stochastic_k(frame, length=14).iloc[-1]), 2)
+    assert ind_full["adx_14"] == round(float(indicators.adx(frame, 14)["adx"].iloc[-1]), 2)
     assert ind_full["obv_slope_20d"] is not None
 
     ind_short = compute_technical_indicators(nvda_bars[:5])
     assert ind_short["adx_14"] is None
     assert ind_short["ma20"] is None
 
-    # C. `QuantStats` + `SciPy` tear-sheet metrics
+    # C. Local backtest + `SciPy` tear-sheet metrics
     eq_series = [
         {
             "date": nvda_bars[i]["date"],
@@ -439,6 +444,11 @@ def test_oss_quant_stack_parquet_polars_ta_quantstats_and_skfolio(tmp_path: Path
     assert metrics["information_ratio"] is not None
     assert metrics["probabilistic_sharpe_pct"] is not None
     assert metrics["omega_ratio"] is not None
+    daily_rf = 1.04 ** (1 / 252) - 1
+    excess = [b["equity"] / a["equity"] - 1 - daily_rf for a, b in zip(eq_series, eq_series[1:])]
+    gains = sum(r for r in excess if r > 0)
+    losses = -sum(r for r in excess if r < 0)
+    assert metrics["omega_ratio"] == round(gains / losses, 2)
     assert len(metrics["monthly_returns_matrix"]) >= 1
     populated_months = [v for v in metrics["monthly_returns_matrix"][0]["months"].values() if v is not None]
     assert len(populated_months) >= 4

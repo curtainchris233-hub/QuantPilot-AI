@@ -26,7 +26,6 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from adapters.vibe_research_adapter import vibe_research_adapter
 from quant_core import indicators as QI
 
 
@@ -108,7 +107,6 @@ def _empty_snapshot(bars_count: int = 0) -> Dict[str, Any]:
         "support_20d": None,
         "resistance_20d": None,
         "relative_strength_60d": None,
-        "vr_calc_verified": False,
     }
 
 
@@ -227,9 +225,7 @@ def compute_technical_indicators(
             atr_14 = atr_val
             atr_pct = _clean_num(atr_val / last_close, 6)
 
-    # Institutional TA metrics. ADX / BOLL / OBV now delegate to quant_core (数值与原
-    # `ta` 实现逐位一致，见 tests/test_phase0_indicator_consistency.py)；仅 Stochastic %K
-    # 在 quant_core 尚无等价实现，继续使用 `ta`（已标注，待后续收敛）。
+    # ADX, Bollinger bands, Stochastic %K and OBV use the canonical indicators.
     adx_14: Optional[float] = None
     bb_width_pct: Optional[float] = None
     stoch_k: Optional[float] = None
@@ -300,22 +296,6 @@ def compute_technical_indicators(
                 bench_ret_60d = (b_last - b_prev) / b_prev
                 rel_strength_60d = _clean_num(ret_60d - bench_ret_60d, 6)
 
-    vr_check = None
-    if n >= 20 and vibe_research_adapter.mounted:
-        vr_check = vibe_research_adapter.compute_vr_indicators(
-            [
-                {
-                    "date": r["date"],
-                    "open": r["open"],
-                    "high": r["high"],
-                    "low": r["low"],
-                    "close": r["close"],
-                    "volume": r["volume"] if r["volume"] is not None else 0.0,
-                }
-                for r in cleaned[-120:]
-            ]
-        )
-
     ma20_above_ma60: Optional[bool] = (
         bool(ma20 > ma60) if (ma20 is not None and ma60 is not None) else None
     )
@@ -367,7 +347,6 @@ def compute_technical_indicators(
         "support_20d": support_20d,
         "resistance_20d": resistance_20d,
         "relative_strength_60d": rel_strength_60d,
-        "vr_calc_verified": vr_check is not None,
     }
 
 

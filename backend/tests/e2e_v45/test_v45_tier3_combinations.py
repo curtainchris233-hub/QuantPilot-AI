@@ -37,7 +37,7 @@ def _okx_reference_order_prices(provider_harness: Any) -> tuple[float, float]:
 
 
 @pytest.mark.tier3
-def test_t3_c01_local_research_auth_parquet_snapshot_async_backtest_to_cloud_manifest_reverify(
+def test_t3_c01_local_snapshot_async_backtest_reproducible_without_cloud_submission(
     local_research_client, cloud_admin_client, v45_helpers
 ):
     snap = local_research_client.get("/api/market/snapshots/NVDA?interval=1d&adjustment=raw")
@@ -46,23 +46,27 @@ def test_t3_c01_local_research_auth_parquet_snapshot_async_backtest_to_cloud_man
     snap_sha = snap_data["snapshot_sha256"]
     inst_id = snap_data["instrument_id"]
 
-    job_sub = local_research_client.post(
-        "/api/jobs",
-        json={
-            "job_type": "backtest",
-            "payload": {
-                "symbol": "NVDA",
-                "strategy_id": "ma_trend_cross",
-                "params": {"fast_period": 10, "slow_period": 30},
-                "period": "1y",
-                # 该用例校验提交/复核同配置一致性，显式使用全量 bars；默认已改为只用收盘 bars。
-                "closed_bars_only": False,
-            },
+    request = {
+        "job_type": "backtest",
+        "payload": {
+            "symbol": "NVDA",
+            "strategy_id": "ma_trend_cross",
+            "params": {"fast_period": 10, "slow_period": 30},
+            "period": "1y",
+            # 该用例校验提交/复核同配置一致性，显式使用全量 bars；默认已改为只用收盘 bars。
+            "closed_bars_only": False,
         },
-    )
+    }
+    job_sub = local_research_client.post("/api/jobs", json=request)
     assert job_sub.status_code == 202, job_sub.text
     done = v45_helpers.poll_job_until_terminal(local_research_client, job_sub.json()["job_id"])
     assert done["status"] == "SUCCEEDED"
+    repeat = local_research_client.post("/api/jobs", json=request)
+    assert repeat.status_code == 202
+    repeated = v45_helpers.poll_job_until_terminal(local_research_client, repeat.json()["job_id"])
+    assert repeated["status"] == "SUCCEEDED"
+    assert len(done["result_sha256"]) == 64
+    assert repeated["result_sha256"] == done["result_sha256"]
 
     manifest = v45_helpers.make_15_field_experiment_manifest(
         experiment_id="exp-t3-c01-parity",
@@ -85,10 +89,8 @@ def test_t3_c01_local_research_auth_parquet_snapshot_async_backtest_to_cloud_man
             },
         },
     )
-    assert sub.status_code in (200, 201), sub.text
-    sbody = sub.json()
-    assert sbody["verification_status"] == "REVERIFIED_MATCH"
-    assert len(sbody["manifest_sha256"]) == 64
+    v45_helpers.assert_error_code(sub, 410, "ENDPOINT_RETIRED")
+    assert "submission_id" not in sub.json()
 
 
 @pytest.mark.tier3
@@ -140,8 +142,7 @@ def test_t3_c03_offline_cached_snapshot_local_backtest_live_block_and_cursor_del
     t0_fetched = warm.json()["fetched_at_utc"]
 
     p0 = cloud_admin_client.get("/api/sync/pull?cursor=&types=research_draft")
-    assert p0.status_code == 200, p0.text
-    cursor_1 = p0.json()["next_cursor"]
+    v45_helpers.assert_error_code(p0, 410, "ENDPOINT_RETIRED")
 
     # Disconnect external market feeds -> cached snapshot + local async backtest succeed offline
     provider_harness.fail_all_live_providers(error=httpx.ConnectError("Airplane mode"))
@@ -156,7 +157,7 @@ def test_t3_c03_offline_cached_snapshot_local_backtest_live_block_and_cursor_del
     assert bt_job.status_code == 202
     assert v45_helpers.poll_job_until_terminal(local_research_client, bt_job.json()["job_id"])["status"] == "SUCCEEDED"
 
-    # Reconnect and push offline draft idempotently, then pull delta from cursor_1
+    # Reconnecting must not re-enable cloud sync or expose offline drafts.
     provider_harness.clear_failures()
     push_req = {
         "operation_id": "op-t3-c03-reconnect-1",
@@ -165,12 +166,12 @@ def test_t3_c03_offline_cached_snapshot_local_backtest_live_block_and_cursor_del
         "base_version": 0,
         "payload": {"title": "Offline Airplane Mode Draft"},
     }
-    assert cloud_admin_client.post("/api/sync/push", json=push_req).status_code == 200
-    assert cloud_admin_client.post("/api/sync/push", json=push_req).status_code == 200
-
-    p1 = cloud_admin_client.get(f"/api/sync/pull?cursor={cursor_1}&types=research_draft")
-    assert p1.status_code == 200
-    assert len(p1.json()["items"]) == 1
+    for _ in range(2):
+        resp = cloud_admin_client.post("/api/sync/push", json=push_req)
+        v45_helpers.assert_error_code(resp, 410, "ENDPOINT_RETIRED")
+    p1 = cloud_admin_client.get("/api/sync/pull?cursor=1&types=research_draft")
+    assert p1.status_code == 410
+    assert "items" not in p1.json()
 
 
 @pytest.mark.tier3
@@ -216,7 +217,7 @@ def test_t3_c05_user_imported_csv_dataset_local_backtest_allowed_but_formal_sign
     assert j_resp.status_code == 202
     assert v45_helpers.poll_job_until_terminal(local_research_client, j_resp.json()["job_id"])["status"] == "SUCCEEDED"
 
-    # Cloud promotion referencing USER_IMPORTED snapshot is blocked as REJECTED_UNREPRODUCIBLE
+    # No promotion or disclosure of USER_IMPORTED snapshots.
     manifest = v45_helpers.make_15_field_experiment_manifest(
         experiment_id="exp-t3-c05-user-csv",
         snapshot_id="USER_IMPORTED:user-imported-nvda",
@@ -230,9 +231,8 @@ def test_t3_c05_user_imported_csv_dataset_local_backtest_allowed_but_formal_sign
             "strategy_spec": {"symbol": "NVDA", "strategy_id": "ma_trend_cross", "source_id": "USER_IMPORTED"},
         },
     )
-    assert sub.status_code in (200, 201, 422), sub.text
-    if sub.status_code in (200, 201):
-        assert sub.json()["verification_status"] == "REJECTED_UNREPRODUCIBLE"
+    v45_helpers.assert_error_code(sub, 410, "ENDPOINT_RETIRED")
+    assert "USER_IMPORTED" not in sub.text
 
 
 @pytest.mark.tier3
@@ -291,13 +291,13 @@ def test_t3_c07_cjk_long_userdata_path_parquet_import_export_and_sqlite_migratio
 
 
 @pytest.mark.tier3
-def test_t3_c08_sync_handshake_concurrent_draft_409_diff_and_formal_object_403_guard(
+def test_t3_c08_retired_drafts_and_formal_objects_preserve_desktop_auth(
     cloud_admin_client, v45_helpers
 ):
     hs = cloud_admin_client.post(
         "/api/sync/handshake", json={"client_version": "4.5.0", "schema_version": "1.1"}
     )
-    assert hs.status_code == 200 and hs.json()["schema_version"] == "1.1"
+    v45_helpers.assert_error_code(hs, 410, "ENDPOINT_RETIRED")
 
     assert cloud_admin_client.post(
         "/api/sync/push",
@@ -308,10 +308,9 @@ def test_t3_c08_sync_handshake_concurrent_draft_409_diff_and_formal_object_403_g
             "base_version": 0,
             "payload": {"thesis": "cloud version 1"},
         },
-    ).status_code == 200
+    ).status_code == 410
 
-    # Verify stale base_version=0 directly against FastAPI /api/sync/push preserves HTTP 409 diff payload
-    stale_409 = cloud_admin_client.post(
+    stale = cloud_admin_client.post(
         "/api/sync/push",
         json={
             "operation_id": "op-c08-stale",
@@ -321,11 +320,9 @@ def test_t3_c08_sync_handshake_concurrent_draft_409_diff_and_formal_object_403_g
             "payload": {"thesis": "local stale edit"},
         },
     )
-    c_body = v45_helpers.assert_error_code(stale_409, 409, "SYNC_VERSION_CONFLICT")
-    c_det = c_body.get("detail") if isinstance(c_body.get("detail"), dict) else c_body
-    assert c_det.get("object_type") == "research_draft" and c_det.get("object_id") == "draft-c08"
-    assert "local stale edit" in json.dumps(c_det.get("local_draft"))
-    assert "cloud version 1" in json.dumps(c_det.get("cloud_draft"))
+    v45_helpers.assert_error_code(stale, 410, "ENDPOINT_RETIRED")
+    assert "local stale edit" not in stale.text
+    assert "cloud version 1" not in stale.text
 
     # Verify Electron securityPolicy transparently attaches X-QuantPilot-Local-Token on loopback /api/sync/push
     tok = "tok_" + "a" * 36
@@ -337,8 +334,8 @@ def test_t3_c08_sync_handshake_concurrent_draft_409_diff_and_formal_object_403_g
     )
     assert hdrs["requestHeaders"].get("X-QuantPilot-Local-Token") == tok
 
-    # Resolve conflict on backend with base_version=1 -> version 2
-    res_ok = cloud_admin_client.post(
+    # An incremented version cannot reactivate sync.
+    merged = cloud_admin_client.post(
         "/api/sync/push",
         json={
             "operation_id": "op-c08-resolved-v2",
@@ -348,7 +345,7 @@ def test_t3_c08_sync_handshake_concurrent_draft_409_diff_and_formal_object_403_g
             "payload": {"thesis": "merged v2"},
         },
     )
-    assert res_ok.status_code == 200
+    v45_helpers.assert_error_code(merged, 410, "ENDPOINT_RETIRED")
 
     forb = cloud_admin_client.post(
         "/api/sync/push",
@@ -360,7 +357,7 @@ def test_t3_c08_sync_handshake_concurrent_draft_409_diff_and_formal_object_403_g
             "payload": {"max_position_pct": 99.0},
         },
     )
-    v45_helpers.assert_error_code(forb, 403, "FORMAL_OBJECT_SYNC_FORBIDDEN")
+    v45_helpers.assert_error_code(forb, 410, "ENDPOINT_RETIRED")
 
 
 @pytest.mark.tier3
@@ -919,23 +916,22 @@ def test_t3_c21_chanlun_1d_4h_1h_pine_export_3s_stop_above_zd_and_scorecard_free
 
 
 @pytest.mark.tier3
-def test_t3_c22_onchain_dex_6_pillar_gate_shadow_session_and_paper_oms_account_isolation(
+def test_t3_c22_retired_dex_shadow_session_and_paper_oms_account_isolation(
     cloud_admin_client,
 ):
-    assets = cloud_admin_client.get("/api/trading/onchain/assets").json()
-    asset = (assets.get("items") or assets.get("assets"))[0]
+    assert cloud_admin_client.get("/api/trading/onchain/assets").status_code == 410
     dex = cloud_admin_client.post(
         "/api/trading/onchain/pretrade-check",
         json={
-            "chain": asset["chain"],
-            "contract_address": asset["contract_address"],
+            "chain": "ethereum",
+            "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
             "side": "BUY",
             "trade_notional_usd": 400.0,
             "leverage": 1.0,
         },
     )
-    assert dex.status_code == 200
-    assert "UNSIGNED_INTENT_ONLY" in json.dumps(dex.json())
+    assert dex.status_code == 410
+    assert "unsigned_intent" not in dex.text.lower()
 
     sh_create = cloud_admin_client.post(
         "/api/trading/shadow/sessions",

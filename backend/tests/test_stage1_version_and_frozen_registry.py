@@ -2,8 +2,7 @@
 
 Covers:
   - Single-source VERSION (`2.0.0`) alignment across repo files, backend settings, sidecar CLI,
-    PyInstaller spec, sidecar builder, desktop packaging workflow, SBOM, telemetry, and sync protocol
-    (while preserving compatibility for `2.0.0+` and legacy `4.5.0` sync clients).
+    PyInstaller spec, sidecar builder, desktop packaging workflow, SBOM and telemetry.
   - Tamper-evident build-time `strategy_code_manifest.json` generation, exact SHA-256 parity in
     simulated PyInstaller frozen mode (`inspect.getsource` -> `OSError`, no `.py` files on disk),
     and fail-closed tamper/unknown-class rejection.
@@ -42,7 +41,6 @@ from models.strategy_registry import (
     StrategyVersion,
 )
 from observability import telemetry
-from schemas.sync import SyncHandshakeRequest
 from strategy_lab import registry
 from strategy_lab.registry import (
     CODE_HASH_MANIFEST_FILENAME,
@@ -64,7 +62,6 @@ from strategy_lab.registry import (
     write_code_hash_manifest,
 )
 from strategy_lab.verifier import run_12_stage_validation
-from sync.service import MIN_CLIENT_VERSION, SERVER_VERSION, compute_handshake
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_ROOT = REPO_ROOT / "backend"
@@ -134,7 +131,7 @@ def _clean_stage1_strategy_tables():
     clear_code_hash_caches()
 
 
-def test_single_source_version_alignment_and_legacy_sync_compat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_single_source_version_alignment_and_legacy_sync_retirement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     version_file = REPO_ROOT / "VERSION"
     assert version_file.is_file()
     expected_version = version_file.read_text(encoding="utf-8").strip()
@@ -174,7 +171,8 @@ def test_single_source_version_alignment_and_legacy_sync_compat(tmp_path: Path, 
 
     spec_src = (BACKEND_ROOT / "quantpilot_local.spec").read_text(encoding="utf-8")
     assert '"quant_core"' in spec_src
-    assert '"adapters"' in spec_src
+    for retired in ("adapters", "onchain", "sync"):
+        assert f'"{retired}"' not in spec_src
     assert 'REPO_ROOT / "VERSION"' in spec_src
     assert "strategy_code_manifest.json" in spec_src
 
@@ -217,28 +215,15 @@ def test_single_source_version_alignment_and_legacy_sync_compat(tmp_path: Path, 
     )
     assert written_manifest["version"] == expected_version
 
-    # 5. Sync protocol reports 2.0.0 server_version with 2.0.0 minimum client floor
-    assert SERVER_VERSION == expected_version
-    assert MIN_CLIENT_VERSION == "2.0.0"
-    assert SyncHandshakeRequest().client_version == expected_version
+    # Old and current client versions must not negotiate a cloud session.
+    from fastapi.testclient import TestClient
+    from main import app
 
-    hs_default = compute_handshake()
-    assert hs_default["compatible"] is True
-    assert hs_default["server_version"] == expected_version
-    assert hs_default["client_version"] == expected_version
-    assert hs_default["min_client_version"] == "2.0.0"
-    assert hs_default["degraded_features"] == []
-
-    hs_legacy = compute_handshake(client_version="4.5.0", schema_version="1.1", runtime_mode="local_research")
-    assert hs_legacy["compatible"] is True
-    assert hs_legacy["server_version"] == expected_version
-    assert hs_legacy["client_version"] == "4.5.0"
-    assert hs_legacy["min_client_version"] == "2.0.0"
-    assert hs_legacy["degraded_features"] == []
-
-    hs_old = compute_handshake(client_version="1.9.9", schema_version="1.1", runtime_mode="local_research")
-    assert hs_old["compatible"] is False
-    assert "client_upgrade_required" in hs_old["degraded_features"]
+    client = TestClient(app)
+    for version in (expected_version, "4.5.0", "1.9.9"):
+        response = client.post("/api/sync/handshake", json={"client_version": version, "schema_version": "1.1"})
+        assert response.status_code == 410
+        assert response.json()["code"] == "ENDPOINT_RETIRED"
 
 
 def test_frozen_code_hash_manifest_parity_and_tamper_fail_closed(

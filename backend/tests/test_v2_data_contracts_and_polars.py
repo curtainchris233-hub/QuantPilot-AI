@@ -153,10 +153,11 @@ def test_quantpilot_local_spec_excludes_retired_and_keeps_core_packages() -> Non
                         if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
                     ]
 
-    for retired in ("duckdb", "plotly", "PIL", "Pillow", "botocore", "boto3", "psycopg2", "ta", "opentelemetry.sdk"):
+    for retired in ("duckdb", "plotly", "PIL", "Pillow", "botocore", "boto3", "psycopg2", "redis", "quantstats", "ta", "opentelemetry.sdk"):
         assert retired in excludes_list, f"{retired} must be in quantpilot_local.spec excludes"
 
-    for must_keep in ("lxml", "polars", "pyarrow", "skfolio", "cvxpy", "clarabel"):
+    assert "opentelemetry" not in excludes_list and "opentelemetry.api" not in excludes_list
+    for must_keep in ("lxml", "polars", "pyarrow", "skfolio", "cvxpy", "clarabel", "lightgbm"):
         assert must_keep not in excludes_list, f"{must_keep} must NOT be excluded in quantpilot_local.spec"
         assert f'"{must_keep}"' in src, f"{must_keep} must be explicitly kept in quantpilot_local.spec"
 

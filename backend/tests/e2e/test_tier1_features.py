@@ -663,39 +663,25 @@ def test_t1_f8_05_portfolio_endpoint_fresh_db_returns_200(client):
 
 
 # ===========================================================================
-# F9 — Unified Upstream Adapters & `/api/settings/adapters` (5 tests)
+# F9 — Retired adapter discovery and local scoring
 # ===========================================================================
-def test_t1_f9_01_adapters_endpoint_dict_contract(client):
+def test_t1_f9_01_adapters_endpoint_retired(client):
     res = client.get("/api/settings/adapters")
+    assert res.status_code == 410
+    assert res.json()["code"] == "ENDPOINT_RETIRED"
+    assert "adapters" not in res.json()
+
+
+def test_t1_f9_02_no_adapter_metadata_in_scoring(client):
+    res = client.get("/api/scoring/evaluate/NVDA")
     assert res.status_code == 200
-    data = res.json()
-    assert isinstance(data["checked_at"], str) and "T" in data["checked_at"]
-    adapters = data["adapters"]
-    assert isinstance(adapters, dict)
-    for key in ("vibe_research", "vibe_trading", "uzi_skill"):
-        assert key in adapters
-        entry = adapters[key]
-        assert isinstance(entry["available"], bool)
-        assert isinstance(entry["path"], str)
-        assert entry["status"] in {"MOUNTED", "STANDALONE_FALLBACK"}
-        assert isinstance(entry["features"], list)
+    assert "adapters" not in res.json()
+    assert "vr_calc_verified" not in res.json()["indicators_summary"]
 
 
-def test_t1_f9_02_adapters_additive_runtime_metadata(client):
-    res = client.get("/api/settings/adapters")
-    assert res.status_code == 200
-    adapters = res.json()["adapters"]
-    for key in ("vibe_research", "vibe_trading", "uzi_skill"):
-        entry = adapters[key]
-        assert "mode" in entry and isinstance(entry["mode"], str) and entry["mode"]
-        assert "version" in entry and isinstance(entry["version"], str) and entry["version"]
-        assert "capabilities" in entry and isinstance(entry["capabilities"], list) and len(entry["capabilities"]) >= 1
+def test_t1_f9_03_local_consensus():
+    from scoring.legacy_rules import evaluate_consensus
 
-
-def test_t1_f9_03_uzi_skill_adapter_standalone_consensus():
-    from adapters.uzi_skill_adapter import UziSkillAdapter
-
-    adapter = UziSkillAdapter()
     bullish_fund = {
         "roe": 0.45,
         "gross_margin": 0.70,
@@ -721,7 +707,7 @@ def test_t1_f9_03_uzi_skill_adapter_standalone_consensus():
         "ma20": 142.0,
         "ma60": 130.0,
     }
-    res = adapter.evaluate_consensus(bullish_fund, bullish_tech)
+    res = evaluate_consensus(bullish_fund, bullish_tech)
     assert isinstance(res, dict)
     assert isinstance(res["school_votes"], list) and len(res["school_votes"]) >= 3
     assert -5.0 <= res["investment_modifier"] <= 5.0
@@ -729,34 +715,25 @@ def test_t1_f9_03_uzi_skill_adapter_standalone_consensus():
     assert isinstance(res["source"], str) and res["source"]
 
 
-def test_t1_f9_04_vibe_research_adapter_standalone_digestion():
-    from adapters.vibe_research_adapter import VibeResearchAdapter
+def test_t1_f9_04_local_digestion():
+    from scoring.legacy_rules import calculate_valuation_digestion
 
-    adapter = VibeResearchAdapter()
-    out = adapter.calculate_valuation_digestion(pe_ttm=40.0, growth_rate=0.20, anchor_pe=25.0)
+    out = calculate_valuation_digestion(pe_ttm=40.0, growth_rate=0.20, anchor_pe=25.0)
     assert isinstance(out, dict)
     expected = round(math.log(40.0 / 25.0) / math.log(1.20), 2)
     assert out["digestion_years"] == pytest.approx(expected, abs=0.01)
     assert out["peg"] == pytest.approx(2.0, abs=0.01)
 
 
-def test_t1_f9_05_vibe_trading_adapter_honest_chains_and_brokers(client, e2e_helpers):
-    from adapters.vibe_trading_adapter import VibeTradingAdapter
+def test_t1_f9_05_local_broker_catalog_has_no_adapter_overrides(client):
+    from trading.brokers.registry import BROKER_CATALOG
 
-    ad_res = client.get("/api/settings/adapters")
-    assert ad_res.status_code == 200
-    vt_entry = ad_res.json()["adapters"]["vibe_trading"]
-    assert vt_entry["status"] in {"MOUNTED", "STANDALONE_FALLBACK"}
-
-    adapter = VibeTradingAdapter()
-    inspected = e2e_helpers.inspect_vibe_trading_adapter(adapter)
-    assert inspected, "VibeTradingAdapter must expose fallback chain / status / broker metadata"
-    serialized = json.dumps({"api": vt_entry, "adapter": inspected}, ensure_ascii=False).lower()
-    # Must reflect genuinely implemented providers and broker metadata (zero vaporware MD-8)
-    assert any(src in serialized for src in ("yahoo_v8", "tencent", "yfinance", "stooq"))
-    assert "brokers" in inspected or any(tok in serialized for tok in ("broker", "paper", "ibkr", "futu", "simulated"))
-    for vaporware in ("finnhub", "polygon", "akshare", "tushare"):
-        assert vaporware not in serialized
+    response = client.get("/api/trading/accounts")
+    assert response.status_code == 200
+    assert response.json()["catalog"] == BROKER_CATALOG
+    paper = next(b for b in BROKER_CATALOG if b["broker"] == "local_paper")
+    assert paper["environments"] == ["PAPER"]
+    assert paper["credential_fields"] == []
 
 
 # ===========================================================================
@@ -999,9 +976,9 @@ def test_t1_f12a_05_fusion_composite_formula_and_trace(client, e2e_helpers):
 # F12b — UZI-Skill Consensus & Vibe-Research Valuation Digestion (5 tests)
 # ===========================================================================
 def test_t1_f12b_01_valuation_digestion_log_formula():
-    from adapters.vibe_research_adapter import VibeResearchAdapter
+    from scoring.legacy_rules import calculate_valuation_digestion
 
-    out = VibeResearchAdapter().calculate_valuation_digestion(pe_ttm=50.0, growth_rate=0.25, anchor_pe=25.0)
+    out = calculate_valuation_digestion(pe_ttm=50.0, growth_rate=0.25, anchor_pe=25.0)
     expected_years = round(math.log(50.0 / 25.0) / math.log(1.25), 2)
     assert out["digestion_years"] == pytest.approx(expected_years, abs=1e-6)
     assert out["digestion_years"] == 3.11
@@ -1009,16 +986,16 @@ def test_t1_f12b_01_valuation_digestion_log_formula():
 
 
 def test_t1_f12b_02_valuation_digestion_real_zero():
-    from adapters.vibe_research_adapter import VibeResearchAdapter
+    from scoring.legacy_rules import calculate_valuation_digestion
 
-    out = VibeResearchAdapter().calculate_valuation_digestion(pe_ttm=20.0, growth_rate=0.15, anchor_pe=25.0)
+    out = calculate_valuation_digestion(pe_ttm=20.0, growth_rate=0.15, anchor_pe=25.0)
     assert out["digestion_years"] is not None
     assert out["digestion_years"] == 0.0
     assert out["peg"] == 1.33
 
 
 def test_t1_f12b_03_uzi_consensus_bullish_modifiers():
-    from adapters.uzi_skill_adapter import UziSkillAdapter
+    from scoring.legacy_rules import evaluate_consensus
 
     bull_fund = {
         "roe": 0.50, "gross_margin": 0.72, "operating_margin": 0.55,
@@ -1032,7 +1009,7 @@ def test_t1_f12b_03_uzi_consensus_bullish_modifiers():
         "volume_ratio_20d": 1.35, "ma20_above_ma60": True,
         "close": 160.0, "ma20": 150.0, "ma60": 135.0,
     }
-    out = UziSkillAdapter().evaluate_consensus(bull_fund, bull_tech)
+    out = evaluate_consensus(bull_fund, bull_tech)
     assert 0.0 < out["investment_modifier"] <= 5.0
     assert 0.0 < out["timing_modifier"] <= 3.0
     assert isinstance(out["school_votes"], list) and len(out["school_votes"]) >= 3
@@ -1040,7 +1017,7 @@ def test_t1_f12b_03_uzi_consensus_bullish_modifiers():
 
 
 def test_t1_f12b_04_uzi_consensus_bearish_modifiers():
-    from adapters.uzi_skill_adapter import UziSkillAdapter
+    from scoring.legacy_rules import evaluate_consensus
 
     bear_fund = {
         "roe": -0.05, "gross_margin": 0.08, "operating_margin": -0.10,
@@ -1054,7 +1031,7 @@ def test_t1_f12b_04_uzi_consensus_bearish_modifiers():
         "volume_ratio_20d": 0.65, "ma20_above_ma60": False,
         "close": 60.0, "ma20": 72.0, "ma60": 85.0,
     }
-    out = UziSkillAdapter().evaluate_consensus(bear_fund, bear_tech)
+    out = evaluate_consensus(bear_fund, bear_tech)
     assert -5.0 <= out["investment_modifier"] < 0.0
     assert -3.0 <= out["timing_modifier"] < 0.0
 
@@ -1325,7 +1302,7 @@ def test_t1_f15_02_dead_engine_bridges_removed(e2e_helpers):
 def test_t1_f15_03_core_active_packages_import_cleanly():
     packages = [
         "main", "config", "database", "runtime_config",
-        "data_gateway", "adapters", "scoring", "decision",
+        "data_gateway", "quant_core", "scoring", "decision",
         "backtest", "research", "api", "models",
     ]
     for pkg in packages:
@@ -1333,14 +1310,9 @@ def test_t1_f15_03_core_active_packages_import_cleanly():
         assert mod is not None
 
 
-def test_t1_f15_04_adapters_init_exports_real_adapters():
-    from adapters import AdaptersDetector, UziSkillAdapter, VibeResearchAdapter, VibeTradingAdapter
-
-    for cls in (AdaptersDetector, UziSkillAdapter, VibeResearchAdapter, VibeTradingAdapter):
-        assert "engine_bridges" not in cls.__module__
-    assert UziSkillAdapter.__module__ == "adapters.uzi_skill_adapter"
-    assert VibeResearchAdapter.__module__ == "adapters.vibe_research_adapter"
-    assert VibeTradingAdapter.__module__ == "adapters.vibe_trading_adapter"
+def test_t1_f15_04_retired_packages_absent(e2e_helpers):
+    for package in ("adapters", "onchain", "sync", "api/sync.py", "schemas/sync.py", "models/sync.py", "models/onchain.py"):
+        assert not (e2e_helpers.BACKEND_DIR / package).exists()
 
 
 def test_t1_f15_05_zero_dangling_app_or_bridge_references(e2e_helpers):
@@ -1362,7 +1334,11 @@ def test_t1_f15_05_zero_dangling_app_or_bridge_references(e2e_helpers):
 # ===========================================================================
 def test_t1_f16_01_requirements_txt_declares_core_runtime_deps(e2e_helpers):
     req_text = (e2e_helpers.BACKEND_DIR / "requirements.txt").read_text(encoding="utf-8").lower()
-    for dep in ("tzdata", "psycopg2-binary", "httpx"):
+    for name in ("requirements.txt", "requirements.lock", "pyproject.toml"):
+        text = (e2e_helpers.BACKEND_DIR / name).read_text(encoding="utf-8").lower()
+        for package in ("redis", "psycopg2-binary", "boto3", "quantstats", "matplotlib", "pillow", "ta"):
+            assert not re.search(rf'(?m)^\s*"?{re.escape(package)}[<>=~!]', text), (name, package)
+    for dep in ("tzdata", "sqlalchemy", "httpx", "skfolio", "lightgbm", "polars", "pyarrow", "opentelemetry-api"):
         assert re.search(rf"(?m)^\s*{re.escape(dep)}\b", req_text), f"Missing {dep} in requirements.txt"
 
 
@@ -1374,7 +1350,7 @@ def test_t1_f16_02_pyproject_toml_pytest_and_no_psycopg_v3(e2e_helpers):
     assert pytest_opts.get("pythonpath") == ["."]
     raw_lower = raw.lower()
     assert "sqlalchemy" in raw_lower
-    assert "psycopg2-binary" in raw_lower
+    assert "psycopg2-binary" not in raw_lower
     assert "psycopg[" not in raw
     assert "psycopg==" not in raw
 

@@ -47,7 +47,6 @@ from api import (
     monitor_router,
     strategy_lab_router,
     jobs_router,
-    sync_router,
     engine_router,
     securities_router,
 )
@@ -314,13 +313,29 @@ app.include_router(reports_router)
 app.include_router(monitor_router)
 app.include_router(strategy_lab_router)
 app.include_router(jobs_router)
-app.include_router(sync_router)
 app.include_router(engine_router)
 app.include_router(securities_router)
 app.include_router(v2_workbench_router)
 app.include_router(v2_strategy_router)
 app.include_router(v2_research_router)
 app.include_router(v2_portfolio_router)
+
+
+# Preserve gateway and local-owner permission checks for requests from old clients.
+@app.get("/api/settings/adapters", include_in_schema=False)
+@app.api_route("/api/trading/onchain/assets", methods=["GET", "POST"], include_in_schema=False)
+@app.post("/api/trading/onchain/pretrade-check", include_in_schema=False)
+@app.post("/api/sync/handshake", include_in_schema=False)
+@app.get("/api/sync/pull", include_in_schema=False)
+@app.post("/api/sync/push", include_in_schema=False)
+@app.post("/api/sync/experiments/submit", include_in_schema=False)
+@app.get("/api/sync/experiments", include_in_schema=False)
+@app.get("/api/sync/experiments/{submission_id}", include_in_schema=False)
+def retired_endpoint():
+    raise StarletteHTTPException(
+        status_code=410,
+        detail={"code": "ENDPOINT_RETIRED", "message": "此功能已下线，未读取或写入数据。"},
+    )
 
 
 _HEALTHZ_DB_CACHE: dict[str, object] = {
@@ -459,10 +474,6 @@ def root():
             "/api/market/datasets/import",
             "/api/market/datasets/export",
             "/api/jobs",
-            "/api/sync/handshake",
-            "/api/sync/pull",
-            "/api/sync/push",
-            "/api/sync/experiments/submit",
         ]
     }
 

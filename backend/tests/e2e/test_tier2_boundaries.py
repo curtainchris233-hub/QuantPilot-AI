@@ -18,7 +18,6 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
-import redis
 
 pytestmark = pytest.mark.tier2
 
@@ -436,7 +435,7 @@ def test_t2_f6_02_lru_capacity_eviction_boundary(monkeypatch, e2e_helpers):
 
 
 def test_t2_f6_03_redis_failure_degradation_and_cooldown(client, monkeypatch, fake_redis_state, e2e_helpers):
-    fake_redis_state.set_error(redis.exceptions.ConnectionError("redis unreachable"))
+    fake_redis_state.set_error(ConnectionError("redis unreachable"))
     cache = e2e_helpers.reconfigure_gateway_cache(
         monkeypatch,
         use_redis=True,
@@ -471,7 +470,7 @@ def test_t2_f6_04_concurrent_thread_safety_stress(monkeypatch, fake_redis_state,
     def _worker(tid: int) -> int:
         for step in range(25):
             if tid == 7 and step == 10:
-                fake_redis_state.set_error(redis.exceptions.ConnectionError("mid-flight drop"))
+                fake_redis_state.set_error(ConnectionError("mid-flight drop"))
             key = f"grp:{tid % 4}:item:{step}"
             cache.set(key, {"tid": tid, "step": step}, ttl_seconds=30)
             _ = cache.get(key)
@@ -704,26 +703,16 @@ def test_t2_f8_05_order_confirmation_idempotency_and_insufficient_cash(client):
 
 
 # ===========================================================================
-# F9 — Unified Upstream Adapters Boundaries (5 tests)
+# F9 — Retired upstream adapters cannot load code or expose filesystem paths
 # ===========================================================================
-def test_t2_f9_01_missing_adapter_paths_degrade_to_standalone(client, monkeypatch, tmp_path):
+def test_t2_f9_01_no_adapter_path_settings():
     from config import settings
 
-    monkeypatch.setattr(settings, "ADAPTERS_VR_PATH", str(tmp_path / "missing_vr"))
-    monkeypatch.setattr(settings, "ADAPTERS_VT_PATH", str(tmp_path / "missing_vt"))
-    monkeypatch.setattr(settings, "ADAPTERS_UZI_PATH", str(tmp_path / "missing_uzi"))
-
-    res = client.get("/api/settings/adapters")
-    assert res.status_code == 200
-    adapters = res.json()["adapters"]
-    for key in ("vibe_research", "vibe_trading", "uzi_skill"):
-        assert adapters[key]["available"] is False
-        assert adapters[key]["status"] == "STANDALONE_FALLBACK"
+    for key in ("ADAPTERS_VR_PATH", "ADAPTERS_VT_PATH", "ADAPTERS_UZI_PATH"):
+        assert not hasattr(settings, key)
 
 
 def test_t2_f9_02_corrupt_files_in_adapter_dirs_degrade_cleanly(client, monkeypatch, tmp_path):
-    from config import settings
-
     vr_dir = tmp_path / "corrupt_vr"
     vt_dir = tmp_path / "corrupt_vt"
     uzi_dir = tmp_path / "corrupt_uzi"
@@ -735,17 +724,11 @@ def test_t2_f9_02_corrupt_files_in_adapter_dirs_degrade_cleanly(client, monkeypa
     (vt_dir / "pyproject.toml").write_text("not = [valid toml", encoding="utf-8")
     (uzi_dir / "SKILL.md").write_bytes(b"\x80\x81\x82")
 
-    monkeypatch.setattr(settings, "ADAPTERS_VR_PATH", str(vr_dir))
-    monkeypatch.setattr(settings, "ADAPTERS_VT_PATH", str(vt_dir))
-    monkeypatch.setattr(settings, "ADAPTERS_UZI_PATH", str(uzi_dir))
-
+    for key, path in zip(("VR", "VT", "UZI"), (vr_dir, vt_dir, uzi_dir)):
+        monkeypatch.setenv(f"ADAPTERS_{key}_PATH", str(path))
     ad_res = client.get("/api/settings/adapters")
-    assert ad_res.status_code == 200
-    adapters = ad_res.json()["adapters"]
-    assert isinstance(adapters, dict)
-    assert set(adapters.keys()) == {"vibe_research", "vibe_trading", "uzi_skill"}
-    for info in adapters.values():
-        assert info["status"] in {"MOUNTED", "STANDALONE_FALLBACK"}
+    assert ad_res.status_code == 410
+    assert str(tmp_path) not in ad_res.text
 
     sc_res = client.get("/api/scoring/evaluate/NVDA")
     assert sc_res.status_code == 200
@@ -755,9 +738,7 @@ def test_t2_f9_02_corrupt_files_in_adapter_dirs_degrade_cleanly(client, monkeypa
         assert math.isfinite(sc_data[score_k]) and 0.0 <= sc_data[score_k] <= 100.0
 
 
-def test_t2_f9_03_mounted_sibling_dirs_report_mounted(client, monkeypatch, tmp_path):
-    from config import settings
-
+def test_t2_f9_03_sibling_dirs_cannot_restore_mounts(client, monkeypatch, tmp_path):
     vr = tmp_path / "Vibe-Research"
     vt = tmp_path / "Vibe-Trading"
     uzi = tmp_path / "UZI-Skill"
@@ -768,50 +749,36 @@ def test_t2_f9_03_mounted_sibling_dirs_report_mounted(client, monkeypatch, tmp_p
     (uzi / "agents").mkdir(parents=True)
     (uzi / "SKILL.md").write_text("# UZI-Skill\n", encoding="utf-8")
 
-    monkeypatch.setattr(settings, "ADAPTERS_VR_PATH", str(vr))
-    monkeypatch.setattr(settings, "ADAPTERS_VT_PATH", str(vt))
-    monkeypatch.setattr(settings, "ADAPTERS_UZI_PATH", str(uzi))
-
+    for key, path in zip(("VR", "VT", "UZI"), (vr, vt, uzi)):
+        monkeypatch.setenv(f"ADAPTERS_{key}_PATH", str(path))
     res = client.get("/api/settings/adapters")
-    assert res.status_code == 200
-    adapters = res.json()["adapters"]
-    for key in ("vibe_research", "vibe_trading", "uzi_skill"):
-        assert adapters[key]["available"] is True
-        assert adapters[key]["status"] == "MOUNTED"
+    assert res.status_code == 410
+    assert res.json()["code"] == "ENDPOINT_RETIRED"
+    assert "MOUNTED" not in res.text
 
 
-def test_t2_f9_04_thread_safe_concurrent_adapter_probes():
-    from adapters.detector import AdaptersDetector
-    from adapters.vibe_research_adapter import VibeResearchAdapter
-
-    vr = VibeResearchAdapter()
+def test_t2_f9_04_thread_safe_concurrent_local_valuation():
+    from scoring.legacy_rules import calculate_valuation_digestion
 
     def _probe(i: int) -> dict:
-        det = AdaptersDetector.detect_all()
-        dig = vr.calculate_valuation_digestion(pe_ttm=30.0 + i, growth_rate=0.20)
-        return {"det": det, "dig": dig}
+        return calculate_valuation_digestion(pe_ttm=30.0 + i, growth_rate=0.20)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
         outputs = [f.result(timeout=15) for f in [pool.submit(_probe, i) for i in range(20)]]
 
     assert len(outputs) == 20
-    assert all(o["dig"]["digestion_years"] is not None for o in outputs)
+    assert [o["digestion_years"] for o in outputs] == [
+        round(math.log((30 + i) / 25) / math.log(1.2), 2) for i in range(20)
+    ]
 
 
-def test_t2_f9_05_vibe_trading_adapter_no_vaporware_chains(client, e2e_helpers):
-    from adapters.vibe_trading_adapter import VibeTradingAdapter
-
-    ad_res = client.get("/api/settings/adapters")
-    assert ad_res.status_code == 200
-    vt_api = ad_res.json()["adapters"]["vibe_trading"]
-
-    adapter = VibeTradingAdapter()
-    inspected = e2e_helpers.inspect_vibe_trading_adapter(adapter)
-    assert inspected, "VibeTradingAdapter must expose fallback chains / status metadata"
-    text = json.dumps({"api": vt_api, "adapter": inspected}, ensure_ascii=False).lower()
-    assert any(real_src in text for real_src in ("yahoo_v8", "tencent", "yfinance", "stooq"))
-    for unimplemented in ("finnhub", "polygon", "akshare", "tushare"):
-        assert unimplemented not in text, f"Unimplemented source {unimplemented!r} advertised!"
+def test_t2_f9_05_retired_adapter_cannot_advertise_any_brokers_or_providers(client):
+    res = client.get("/api/settings/adapters")
+    assert res.status_code == 410
+    assert set(res.json()) == {"detail", "code"}
+    assert set(res.json()["detail"]) == {"message", "code"}
+    for key in ("brokers", "fallback_chains", "finnhub", "polygon", "akshare", "tushare"):
+        assert key not in res.text.lower()
 
 
 # ===========================================================================
@@ -1173,40 +1140,36 @@ def test_t2_f12a_05_unavailable_symbol_scoring_returns_422(client, provider_harn
 # F12b — UZI Consensus & VR Valuation Digestion Boundaries (5 tests)
 # ===========================================================================
 def test_t2_f12b_01_digestion_invalid_pe_returns_unavailable():
-    from adapters.vibe_research_adapter import VibeResearchAdapter
+    from scoring.legacy_rules import calculate_valuation_digestion
 
-    vr = VibeResearchAdapter()
     for bad_pe in (None, 0.0, -12.0):
-        out = vr.calculate_valuation_digestion(pe_ttm=bad_pe, growth_rate=0.25, anchor_pe=25.0)
+        out = calculate_valuation_digestion(pe_ttm=bad_pe, growth_rate=0.25, anchor_pe=25.0)
         assert out["digestion_years"] is None
         assert out["peg"] is None
         assert out["status"] == "UNAVAILABLE"
 
 
 def test_t2_f12b_02_digestion_high_pe_nonpositive_growth_returns_none():
-    from adapters.vibe_research_adapter import VibeResearchAdapter
+    from scoring.legacy_rules import calculate_valuation_digestion
 
-    vr = VibeResearchAdapter()
     for bad_g in (None, 0.0, -0.10):
-        out = vr.calculate_valuation_digestion(pe_ttm=50.0, growth_rate=bad_g, anchor_pe=25.0)
+        out = calculate_valuation_digestion(pe_ttm=50.0, growth_rate=bad_g, anchor_pe=25.0)
         assert out["digestion_years"] is None
         assert out["peg"] is None
 
 
 def test_t2_f12b_03_digestion_exact_anchor_pe_and_tiny_growth():
-    from adapters.vibe_research_adapter import VibeResearchAdapter
+    from scoring.legacy_rules import calculate_valuation_digestion
 
-    vr = VibeResearchAdapter()
-    out = vr.calculate_valuation_digestion(pe_ttm=25.0, growth_rate=0.005, anchor_pe=25.0)
+    out = calculate_valuation_digestion(pe_ttm=25.0, growth_rate=0.005, anchor_pe=25.0)
     assert out["digestion_years"] is not None
     assert out["digestion_years"] == 0.0
     assert out["peg"] is None
 
 
 def test_t2_f12b_04_uzi_consensus_extreme_clamping():
-    from adapters.uzi_skill_adapter import UziSkillAdapter
+    from scoring.legacy_rules import evaluate_consensus
 
-    uzi = UziSkillAdapter()
     ultra_bull = {
         "roe": 5.0, "gross_margin": 0.99, "operating_margin": 0.95,
         "revenue_growth_yoy": 10.0, "earnings_growth_yoy": 15.0,
@@ -1219,7 +1182,7 @@ def test_t2_f12b_04_uzi_consensus_extreme_clamping():
         "volume_ratio_20d": 1.35, "ma20_above_ma60": True,
         "close": 500.0, "ma20": 300.0, "ma60": 150.0,
     }
-    b_out = uzi.evaluate_consensus(ultra_bull, ultra_bull_tech)
+    b_out = evaluate_consensus(ultra_bull, ultra_bull_tech)
     assert 0.0 < b_out["investment_modifier"] <= 5.0
     assert 0.0 < b_out["timing_modifier"] <= 3.0
 
@@ -1235,17 +1198,16 @@ def test_t2_f12b_04_uzi_consensus_extreme_clamping():
         "volume_ratio_20d": 0.65, "ma20_above_ma60": False,
         "close": 10.0, "ma20": 40.0, "ma60": 80.0,
     }
-    s_out = uzi.evaluate_consensus(ultra_bear, ultra_bear_tech)
+    s_out = evaluate_consensus(ultra_bear, ultra_bear_tech)
     assert -5.0 <= s_out["investment_modifier"] < 0.0
     assert -3.0 <= s_out["timing_modifier"] < 0.0
 
 
 def test_t2_f12b_05_uzi_consensus_none_and_all_none_inputs():
-    from adapters.uzi_skill_adapter import UziSkillAdapter
+    from scoring.legacy_rules import evaluate_consensus
 
-    uzi = UziSkillAdapter()
     for fund_in in (None, {"roe": None, "gross_margin": None, "pe_ttm": None, "revenue_growth_yoy": None}):
-        out = uzi.evaluate_consensus(fund_in, None)
+        out = evaluate_consensus(fund_in, None)
         assert out["investment_modifier"] == 0.0
         assert out["timing_modifier"] == 0.0
         votes = out["school_votes"]
@@ -1414,7 +1376,7 @@ def test_t2_f15_01_find_spec_app_is_none():
 
 
 def test_t2_f15_02_find_spec_engine_bridges_is_none():
-    assert importlib.util.find_spec("adapters.engine_bridges") is None
+    assert importlib.util.find_spec("adapters") is None
 
 
 def test_t2_f15_03_zero_psycopg_v3_or_raw_sql_tables(e2e_helpers):
@@ -1431,30 +1393,25 @@ def test_t2_f15_03_zero_psycopg_v3_or_raw_sql_tables(e2e_helpers):
     assert sql_offenders == [], f"Dormant raw SQL table references found: {sql_offenders}"
 
 
-def test_t2_f15_04_adapters_package_zero_orphaned_shims(e2e_helpers):
+def test_t2_f15_04_zero_orphaned_shims_or_retired_imports(e2e_helpers):
     import_offenders = e2e_helpers.scan_backend_ast_imports(
         e2e_helpers.BACKEND_DIR,
-        ("app", "adapters.engine_bridges", "engine_bridges"),
-        subdir="adapters",
+        ("app", "adapters", "engine_bridges", "sync", "onchain", "api.sync", "models.sync", "schemas.sync", "models.onchain"),
         include_unit_tests=False,
     )
     code_offenders = e2e_helpers.scan_production_ast_strings(
         e2e_helpers.BACKEND_DIR,
         re.compile(r"\bengine_bridges\b|app/db\.py"),
-        subdir="adapters",
     )
-    assert import_offenders == [], f"Orphaned shim imports in adapters/: {import_offenders}"
-    assert code_offenders == [], f"Orphaned shim references in adapters/: {code_offenders}"
-
-    from adapters import AdaptersDetector, UziSkillAdapter, VibeResearchAdapter, VibeTradingAdapter
-    assert all(c is not None for c in (AdaptersDetector, UziSkillAdapter, VibeResearchAdapter, VibeTradingAdapter))
+    assert import_offenders == [], f"Orphaned imports: {import_offenders}"
+    assert code_offenders == [], f"Orphaned references: {code_offenders}"
 
 
 def test_t2_f15_05_http_smoke_with_legacy_absent(client, e2e_helpers):
     assert not (e2e_helpers.BACKEND_DIR / "app").exists()
     assert not (e2e_helpers.BACKEND_DIR / "adapters" / "engine_bridges.py").exists()
 
-    assert client.get("/api/settings/adapters").status_code == 200
+    assert client.get("/api/settings/adapters").status_code == 410
     assert client.get("/api/scoring/evaluate/NVDA").status_code == 200
     assert client.get("/api/research/NVDA").status_code == 200
 
@@ -1552,14 +1509,10 @@ def test_t2_f17_01_strict_uppercase_quality_status_everywhere(client, provider_h
         assert s in e2e_helpers.VALID_QUALITY_STATUSES, f"Non-UPPERCASE/invalid QualityStatus: {s!r}"
 
 
-def test_t2_f17_02_adapters_strictly_dict_never_list(client):
-    res = client.get("/api/settings/adapters")
-    assert res.status_code == 200
-    adapters = res.json()["adapters"]
-    assert isinstance(adapters, dict) and not isinstance(adapters, list)
-    assert set(adapters.keys()) == {"vibe_research", "vibe_trading", "uzi_skill"}
-    for info in adapters.values():
-        assert info["status"] in {"MOUNTED", "STANDALONE_FALLBACK"}
+def test_t2_f17_02_retired_paths_absent_from_generated_api(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/api/settings/adapters" not in paths
+    assert not any(p.startswith(("/api/sync/", "/api/trading/onchain/")) for p in paths)
 
 
 def test_t2_f17_03_market_status_strictly_bare_array_valid_statuses(client, provider_harness):
@@ -1616,3 +1569,19 @@ def test_t2_f17_05_structured_error_payload_compatibility(client, provider_harne
         assert isinstance(detail, str) or (
             isinstance(detail, dict) and "code" in detail and "message" in detail
         )
+
+
+@pytest.mark.tier2
+def test_offline_guard_allows_socketpair_but_blocks_direct_connections(provider_harness):
+    import socket
+
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        writer.sendall(b"x")
+        assert reader.recv(1) == b"x"
+    for host in ("127.0.0.1", "192.0.2.1"):
+        with socket.socket() as sock:
+            sock.settimeout(0.1)
+            for connect in (sock.connect, sock.connect_ex, socket.create_connection):
+                with pytest.raises(RuntimeError, match="OFFLINE_E2E_GUARD"):
+                    connect((host, 1))

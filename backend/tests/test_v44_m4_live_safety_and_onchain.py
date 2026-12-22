@@ -1,4 +1,4 @@
-"""Milestone M4 (`v4.4.0`) Test Suite: Per-Strategy Live Approvals, OMS Partial Fills, StrategyPosition Isolation & On-Chain Spot DEX Pre-Trade Risk.
+"""Milestone M4 (`v4.4.0`) Test Suite: Per-Strategy Live Approvals, OMS Partial Fills, StrategyPosition Isolation & On-Chain Retirement.
 
 Covers:
 1. Non-bypassable per-strategy `StrategyApproval` lifecycle (blocks unvalidated strategies, blocks
@@ -9,9 +9,7 @@ Covers:
    Journal partial-fill accounting, `StrategyPosition` attribution isolation across multiple strategies
    sharing one symbol, `PAUSED` bot non-mutation guard, idempotent HTTP 200 `confirm_pending_order`
    replay (`duplicate_confirm: True`), and `Kill-Switch` scope honesty (`auto_liquidates_positions: False`).
-3. On-Chain `(chain, contract_address)` composite registry (isolating multi-chain `USDC` and blocking
-   spoofed contracts) + 6-pillar spot-only (`leverage == 1.0`) DEX pre-trade risk check returning
-   `UNSIGNED_INTENT_ONLY` (`private_key_touched: False`, `auto_broadcast: False`).
+3. Retired on-chain registry and pre-trade endpoints reject requests without issuing intents.
 """
 
 from __future__ import annotations
@@ -33,19 +31,15 @@ from database import (
     SessionLocal,
     ensure_bot_tables,
     ensure_default_account,
-    ensure_onchain_tables,
     ensure_shadow_tables,
     ensure_strategy_tables,
     ensure_trading_tables,
 )
 from main import app
 from models.bot import BotRunLog, TradingBot
-from models.onchain import OnchainAsset
 from models.strategy_registry import StrategyApproval, StrategyValidationReport, StrategyVersion
 from models.trade import PortfolioHolding, SimulatedOrder
 from models.trading import AccountSnapshot, BrokerAccount, ExecutionOrder, RiskPolicy, StrategyPosition
-from onchain.dex_risk import evaluate_dex_spot_pretrade_risk
-from onchain.registry import list_onchain_assets, register_or_update_onchain_asset
 from strategy_lab.registry import (
     create_strategy_approval,
     get_or_create_strategy_version,
@@ -81,7 +75,6 @@ def _isolated_m4_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     ensure_bot_tables()
     ensure_strategy_tables()
     ensure_shadow_tables()
-    ensure_onchain_tables()
 
     db = SessionLocal()
     try:
@@ -658,142 +651,40 @@ def test_m4_strategy_position_isolation_idempotent_confirm_paused_bot_and_partia
     assert sp_after_ks["rsi_reversion"] == pytest.approx(6.0)
 
 
-def test_m4_onchain_composite_registry_and_6pillar_spot_dex_pretrade_gate():
+@pytest.mark.parametrize("fields", [
+    {"symbol": "USDC"},
+    {"contract_address": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"},
+    {"leverage": 2.0},
+    {"unlimited_allowance": True},
+    {"router_address": "0x1234567890123456789012345678901234567890"},
+    {"chain": "base", "is_honeypot": True, "pool_tvl_usd": 80_000.0},
+    {"trade_notional_usd": 100.0},
+    {},
+])
+def test_m4_retired_onchain_cannot_register_or_create_intent(fields):
     client = TestClient(app)
-
-    # 1. Public GET /api/trading/onchain/assets seeds multi-chain USDC keyed by (chain, contract_address)
-    res_assets = client.get("/api/trading/onchain/assets", params={"symbol": "USDC"})
-    assert res_assets.status_code == 200
-    usdc_items = res_assets.json()["items"]
-    chains_found = {it["chain"]: it["contract_address"] for it in usdc_items}
-    assert {"ethereum", "arbitrum", "base"}.issubset(chains_found.keys())
-    assert len(set(chains_found.values())) >= 3
-
-    # 2. Ticker-only lookup without chain/contract_address is strictly rejected (HTTP 400)
-    res_no_addr = client.post(
-        "/api/trading/onchain/pretrade-check",
-        json={"symbol": "USDC", "trade_notional_usd": 1000.0},
-    )
-    assert res_no_addr.status_code == 400
-
-    # 3. Spoofed / unregistered same-symbol contract on ethereum is blocked (Pillar 1)
-    fake_usdc = evaluate_dex_spot_pretrade_risk(
-        {
-            "chain": "ethereum",
-            "contract_address": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "side": "BUY",
-            "trade_notional_usd": 1000.0,
-        }
-    )
-    assert fake_usdc["allowed"] is False
-    assert "UNREGISTERED_CONTRACT" in fake_usdc["block_reasons"]
-    assert fake_usdc["unsigned_intent"] is None
-
-    # 4. Leverage > 1.0 or perpetual/margin is strictly forbidden on DEX (Pillar 1)
-    lev_blocked = evaluate_dex_spot_pretrade_risk(
-        {
-            "chain": "ethereum",
-            "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-            "side": "BUY",
-            "trade_notional_usd": 2000.0,
-            "leverage": 2.0,
-        }
-    )
-    assert lev_blocked["allowed"] is False
-    assert "LEVERAGE_FORBIDDEN_ON_DEX" in lev_blocked["block_reasons"]
-
-    # 5. Unlimited ERC-20 allowance (MAX_UINT256) or unwhitelisted router is blocked (Pillar 6)
-    unlim_blocked = evaluate_dex_spot_pretrade_risk(
-        {
-            "chain": "ethereum",
-            "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-            "side": "BUY",
-            "trade_notional_usd": 2000.0,
-            "leverage": 1.0,
-            "unlimited_allowance": True,
-        }
-    )
-    assert unlim_blocked["allowed"] is False
-    assert "UNLIMITED_OR_EXCESS_ALLOWANCE_FORBIDDEN" in unlim_blocked["block_reasons"]
-
-    bad_router = evaluate_dex_spot_pretrade_risk(
-        {
-            "chain": "ethereum",
-            "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-            "side": "BUY",
-            "trade_notional_usd": 2000.0,
-            "router_address": "0x1234567890123456789012345678901234567890",
-        }
-    )
-    assert bad_router["allowed"] is False
-    assert "UNAPPROVED_DEX_ROUTER" in bad_router["block_reasons"]
-
-    # 6. Shallow pool / excessive gas / honeypot token checks (Pillars 2, 4, 5)
-    register_or_update_onchain_asset(
-        {
-            "chain": "base",
-            "contract_address": "0x9999999999999999999999999999999999999999",
-            "symbol": "TRAP",
-            "name": "Honeypot Trap Token",
-            "decimals": 18,
-            "contract_verified": True,
-            "audit_status": "COMMUNITY_VERIFIED",
-            "is_whitelisted": True,
-            "is_honeypot": True,
-            "buy_tax_bps": 150.0,
-            "sell_tax_bps": 2500.0,
-            "pool_tvl_usd": 80_000.0,
-            "depth_2pct_usd": 10_000.0,
-        }
-    )
-    trap_check = evaluate_dex_spot_pretrade_risk(
-        {
-            "chain": "base",
-            "contract_address": "0x9999999999999999999999999999999999999999",
-            "side": "BUY",
-            "trade_notional_usd": 1000.0,
-        }
-    )
-    assert trap_check["allowed"] is False
-    assert "POOL_TVL_TOO_LOW" in trap_check["block_reasons"]
-    assert "HONEYPOT_DETECTED" in trap_check["block_reasons"]
-
-    # Small $100 swap on Ethereum mainnet where $6.50 gas = 6.5% > 2.0% cap
-    gas_blocked = evaluate_dex_spot_pretrade_risk(
-        {
-            "chain": "ethereum",
-            "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-            "side": "BUY",
-            "trade_notional_usd": 100.0,
-        }
-    )
-    assert gas_blocked["allowed"] is False
-    assert "GAS_RATIO_TOO_HIGH" in gas_blocked["block_reasons"]
-
-    # 7. Valid spot swap passes all 6 pillars and emits UNSIGNED_INTENT_ONLY (zero private key handling)
-    res_valid = client.post(
-        "/api/trading/onchain/pretrade-check",
-        json={
-            "chain": "ethereum",
-            "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-            "side": "BUY",
-            "trade_notional_usd": 2500.0,
-            "max_slippage_bps": 50.0,
-            "leverage": 1.0,
-            "unlimited_allowance": False,
-        },
-    )
-    assert res_valid.status_code == 200
-    body = res_valid.json()
-    assert body["allowed"] is True
-    assert body["signing_mode"] == "UNSIGNED_INTENT_ONLY"
-    assert body["private_key_touched"] is False
-    assert body["auto_broadcast"] is False
-    assert len(body["checks"]) == 6
-    assert all(c["passed"] for c in body["checks"])
-    intent = body["unsigned_intent"]
-    assert intent is not None
-    assert intent["leverage"] == 1.0
-    assert intent["unlimited_approval"] is False
-    assert intent["exact_approval_notional_usd"] == pytest.approx(2500.0)
-    assert intent["execution_policy"] == "HUMAN_WALLET_SIGNATURE_REQUIRED"
+    payload = {
+        "chain": "ethereum",
+        "contract_address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        "side": "BUY",
+        "trade_notional_usd": 2500.0,
+        "max_slippage_bps": 50.0,
+        "leverage": 1.0,
+        "unlimited_allowance": False,
+        **fields,
+    }
+    if "symbol" in fields:
+        payload.pop("contract_address")
+    for response in (
+        client.get("/api/trading/onchain/assets", params={"symbol": "USDC"}),
+        client.post("/api/trading/onchain/assets", json=payload),
+        client.post("/api/trading/onchain/pretrade-check", json=payload),
+    ):
+        assert response.status_code == 410
+        body = response.json()
+        assert body["code"] == "ENDPOINT_RETIRED"
+        assert set(body) == {"code", "detail"}
+        assert set(body["detail"]) == {"code", "message"}
+    with SessionLocal() as db:
+        assert db.query(ExecutionOrder).count() == 0
+        assert db.query(SimulatedOrder).count() == 0

@@ -177,11 +177,18 @@ def validate_spec_file(spec_path: Path) -> Dict[str, Any]:
         raise ValueError(f"Spec {spec_path} is missing required one-dir calls: {missing_calls}")
     if SIDECAR_NAME not in src:
         raise ValueError(f"Spec {spec_path} must declare bundle name '{SIDECAR_NAME}'")
-    for required_pkg in ("quant_core", "adapters"):
-        if f'"{required_pkg}"' not in src and f"'{required_pkg}'" not in src:
-            raise ValueError(
-                f"Spec {spec_path} must include local package '{required_pkg}' in LOCAL_BACKEND_PACKAGES"
-            )
+    packages = next(
+        (set(ast.literal_eval(node.value)) for node in tree.body
+         if isinstance(node, ast.Assign) and any(
+             isinstance(t, ast.Name) and t.id == "LOCAL_BACKEND_PACKAGES" for t in node.targets
+         )),
+        set(),
+    )
+    required = {"api", "quant_core"}
+    if missing := required - packages:
+        raise ValueError(f"Spec {spec_path} must include {sorted(missing)} in LOCAL_BACKEND_PACKAGES")
+    if retired := packages & {"adapters", "onchain", "sync"}:
+        raise ValueError(f"Remove retired packages from LOCAL_BACKEND_PACKAGES: {sorted(retired)}")
     for required_asset in ("VERSION", "strategy_code_manifest.json"):
         if required_asset not in src:
             raise ValueError(f"Spec {spec_path} must bundle runtime asset '{required_asset}'")
@@ -194,7 +201,7 @@ def validate_spec_file(spec_path: Path) -> Dict[str, Any]:
         "mode": "one-dir",
         "bundle_name": SIDECAR_NAME,
         "ast_calls": sorted(call_names & {"Analysis", "PYZ", "EXE", "COLLECT"}),
-        "required_local_packages_present": ["adapters", "quant_core"],
+        "required_local_packages_present": sorted(required),
         "required_runtime_assets_present": ["VERSION", "strategy_code_manifest.json"],
     }
 

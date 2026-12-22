@@ -42,7 +42,6 @@ import httpx
 import numpy as np
 import pandas as pd
 import pytest
-import redis
 import requests
 import yfinance as yf
 from sqlalchemy import create_engine
@@ -95,7 +94,6 @@ ACTIVE_BACKEND_PREFIXES = (
     "scoring",
     "decision",
     "backtest",
-    "adapters",
     "research",
     "models",
     # 这些包里的模块也会在 import 时捕获 SessionLocal；不重绑的话，
@@ -1751,34 +1749,6 @@ def reconfigure_gateway_cache(
 _UNSET = object()
 
 
-def inspect_vibe_trading_adapter(adapter: Any) -> Dict[str, Any]:
-    """Contract-flexible inspection of `VibeTradingAdapter` fallback chains & brokers."""
-    collected: Dict[str, Any] = {}
-    for attr in ("get_status", "status"):
-        if hasattr(adapter, attr):
-            val = getattr(adapter, attr)
-            res = val() if callable(val) else val
-            if res is not None:
-                collected[attr] = res
-                break
-    if hasattr(adapter, "get_fallback_chains") and callable(adapter.get_fallback_chains):
-        collected["fallback_chains"] = adapter.get_fallback_chains()
-    elif hasattr(adapter, "fallback_chains"):
-        collected["fallback_chains"] = getattr(adapter, "fallback_chains")
-    elif hasattr(adapter, "get_fallback_chain") and callable(adapter.get_fallback_chain):
-        collected["fallback_chains"] = {
-            mkt: adapter.get_fallback_chain(mkt) for mkt in ("us_equity", "hk_equity", "a_share")
-        }
-    for attr in ("get_brokers", "get_broker_matrix", "broker_matrix", "brokers"):
-        if hasattr(adapter, attr):
-            val = getattr(adapter, attr)
-            res = val() if callable(val) else val
-            if res is not None:
-                collected["brokers"] = res
-                break
-    return collected
-
-
 def discover_indicator_compute_fn() -> Callable[..., Any]:
     """Discover the public snapshot/compute function in `scoring.indicators`."""
     import importlib
@@ -1981,21 +1951,11 @@ def extract_consensus(score_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
     for key in ("consensus", "uzi_consensus"):
         if isinstance(score_payload.get(key), dict):
             return score_payload[key]
-    adapters = score_payload.get("adapters")
-    if isinstance(adapters, dict):
-        for key in ("uzi_skill", "uzi_consensus", "consensus"):
-            if isinstance(adapters.get(key), dict):
-                return adapters[key]
     trace = score_payload.get("calculation_trace") or {}
     if isinstance(trace, dict):
         for key in ("consensus", "uzi_consensus", "uzi_skill"):
             if isinstance(trace.get(key), dict):
                 return trace[key]
-        t_adapters = trace.get("adapters")
-        if isinstance(t_adapters, dict):
-            for key in ("uzi_skill", "uzi_consensus", "consensus"):
-                if isinstance(t_adapters.get(key), dict):
-                    return t_adapters[key]
     return None
 
 
@@ -2003,20 +1963,10 @@ def extract_valuation_digestion(score_payload: Dict[str, Any]) -> Optional[Dict[
     """Locate additive Vibe-Research valuation digestion block from top-level or trace."""
     if isinstance(score_payload.get("valuation_digestion"), dict):
         return score_payload["valuation_digestion"]
-    adapters = score_payload.get("adapters")
-    if isinstance(adapters, dict):
-        if isinstance(adapters.get("valuation_digestion"), dict):
-            return adapters["valuation_digestion"]
-        vr = adapters.get("vibe_research")
-        if isinstance(vr, dict) and isinstance(vr.get("valuation_digestion"), dict):
-            return vr["valuation_digestion"]
     trace = score_payload.get("calculation_trace") or {}
     if isinstance(trace, dict):
         if isinstance(trace.get("valuation_digestion"), dict):
             return trace["valuation_digestion"]
-        t_adapters = trace.get("adapters")
-        if isinstance(t_adapters, dict) and isinstance(t_adapters.get("valuation_digestion"), dict):
-            return t_adapters["valuation_digestion"]
     return None
 
 
@@ -2089,8 +2039,9 @@ def fake_redis_state(monkeypatch: pytest.MonkeyPatch) -> FakeRedisState:
         def from_url(cls, url: str, decode_responses: bool = False, **kwargs: Any) -> "_BoundFakeRedis":
             return cls(decode_responses=decode_responses)
 
-    monkeypatch.setattr(redis, "Redis", _BoundFakeRedis)
-    monkeypatch.setattr(redis, "from_url", _BoundFakeRedis.from_url)
+    monkeypatch.setitem(
+        sys.modules, "redis", types.SimpleNamespace(Redis=_BoundFakeRedis, from_url=_BoundFakeRedis.from_url)
+    )
     return state
 
 
@@ -2301,7 +2252,13 @@ def provider_harness(monkeypatch: pytest.MonkeyPatch) -> ProviderHarness:
     orig_socket_connect = socket.socket.connect
     orig_socket_connect_ex = socket.socket.connect_ex
 
+    # Windows implements asyncio's internal wakeup pair with a loopback TCP listener.
+    # Only the stdlib socketpair implementation may connect its own pair.
+    pair_code = getattr(socket.socketpair, "__code__", None) if sys.platform == "win32" else None
+
     def _guarded_socket_connect(self: socket.socket, address: Any) -> Any:
+        if pair_code is not None and sys._getframe(1).f_code is pair_code and address[0] in ("127.0.0.1", "::1"):
+            return orig_socket_connect(self, address)
         if self.family in (socket.AF_INET, socket.AF_INET6):
             raise RuntimeError(f"OFFLINE_E2E_GUARD: unmocked raw socket connection blocked to {address!r}")
         return orig_socket_connect(self, address)
@@ -2362,7 +2319,6 @@ def e2e_helpers() -> types.SimpleNamespace:
         extract_valuation_digestion=extract_valuation_digestion,
         compute_expected_composite=compute_expected_composite,
         call_risk_scorer=call_risk_scorer,
-        inspect_vibe_trading_adapter=inspect_vibe_trading_adapter,
         discover_indicator_compute_fn=discover_indicator_compute_fn,
         normalize_indicator_output=normalize_indicator_output,
         invoke_indicator_fn=invoke_indicator_fn,
