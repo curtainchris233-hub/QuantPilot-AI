@@ -850,7 +850,13 @@ def test_e02_a39_openapi_typed_coverage_extra_keys_numpy_and_sync_gate(monkeypat
     assert not (REPO_ROOT / "frontend" / "src" / "app" / "api" / "qp" / "[...path]" / "route.ts").exists()
 
     settings_tsx = (REPO_ROOT / "frontend" / "src" / "pages" / "SettingsPage.tsx").read_text(encoding="utf-8")
-    api_v2_ts = (REPO_ROOT / "frontend" / "src" / "lib" / "apiV2.ts").read_text(encoding="utf-8")
+    lib = REPO_ROOT / "frontend" / "src" / "lib"
+    api_v2_ts = (lib / "apiV2.ts").read_text(encoding="utf-8")
+    assert 'export * from "./api/workbench"' in api_v2_ts
+    assert 'from "./openapiClient"' in api_v2_ts
+    assert 'from "./api/transport"' in (lib / "openapiClient.ts").read_text(encoding="utf-8")
+    api_v2_ts += (lib / "api" / "workbench.ts").read_text(encoding="utf-8")
+    api_v2_ts += (lib / "api" / "transport.ts").read_text(encoding="utf-8")
     openapi_ts = (REPO_ROOT / "frontend" / "src" / "lib" / "generated" / "openapi.ts").read_text(encoding="utf-8")
     security_policy_ts = (REPO_ROOT / "desktop" / "main" / "securityPolicy.ts").read_text(encoding="utf-8")
 

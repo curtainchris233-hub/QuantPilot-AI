@@ -758,7 +758,7 @@ def test_t1_f06_05_reachability_probe_schema_and_frontend_reachable_status_align
     )
     assert "/api/settings/reachability" in openapi_ts and "ReachabilityProbeResponse" in openapi_ts
 
-    closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx")
+    closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx", exclude_type_only=True)
     settings_tokens = set(closure["strings"]) | set(closure["identifiers"]) | set(closure["calls"])
     assert "/api/v2/data-manager/overview" in closure["strings"], (
         "frontend/src/pages/SettingsPage.tsx must wire /api/v2/data-manager/overview provider status"
@@ -778,12 +778,12 @@ def test_t1_f07_01_tanstack_query_client_and_composite_cache_key_builder(v45_hel
     deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
     assert "@tanstack/react-query" in deps, "frontend/package.json must declare @tanstack/react-query"
 
-    app_closure = v45_helpers.inspect_ts_closure("frontend", "src/App.tsx")
+    app_closure = v45_helpers.inspect_ts_closure("frontend", "src/App.tsx", exclude_type_only=True)
     assert "@tanstack/react-query" in app_closure["packages"]
     assert "QueryClient" in app_closure["identifiers"]
     assert "QueryClientProvider" in app_closure["identifiers"]
 
-    res_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx")
+    res_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx", exclude_type_only=True)
     assert "useQuery" in res_closure["calls"]
     assert "queryKey" in res_closure["properties"]
     assert "v2-research" in res_closure["strings"]
@@ -837,7 +837,11 @@ def test_t1_f07_03_cross_market_five_symbol_switch_preserves_canonical_identity(
 
 @pytest.mark.tier1
 def test_t1_f07_04_frontend_api_client_threads_abort_signal_across_read_queries(v45_helpers):
-    api_src = (v45_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "apiV2.ts").read_text(encoding="utf-8")
+    closure = v45_helpers.inspect_ts_closure("frontend", "src/lib/apiV2.ts", exclude_type_only=True)
+    files = {Path(rel).as_posix() for rel in closure["files"]}
+    assert "frontend/src/lib/openapiClient.ts" in files
+    assert "frontend/src/lib/generated/openapi.ts" not in files
+    api_src = "\n".join((v45_helpers.REPO_ROOT / rel).read_text(encoding="utf-8") for rel in files)
     assert "AbortSignal" in api_src, "frontend/src/lib/apiV2.ts must thread AbortSignal across read queries"
     assert "signal: options?.signal" in api_src
     assert api_src.count("signal?: AbortSignal") >= 10, (
@@ -1412,8 +1416,8 @@ def test_t1_f12_05_synchronous_backtest_run_remains_backward_compatible_alongsid
     data = bt.json()
     assert "metrics" in data and "equity_curve" in data and "trades" in data
 
-    shell_closure = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
-    strat_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/StrategyPage.tsx")
+    shell_closure = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", exclude_type_only=True)
+    strat_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/StrategyPage.tsx", exclude_type_only=True)
     combined_strings = set(shell_closure["strings"]) | set(strat_closure["strings"])
     assert any("/api/v2/jobs" in s or "/api/jobs" in s for s in combined_strings), (
         "Frontend AppShell/Strategy closures must wire async /api/v2/jobs drawer & progress controls"
@@ -1548,7 +1552,7 @@ def test_t1_f13_05_hotspot_adoption_evidence_gate_documented_and_enforced(v45_he
 def test_t1_f14_01_glacier_shell_preserves_single_9_item_sidebar_and_4_theme_clarity_modes(v45_helpers):
     # QuantPilot AI 2.0 (ADR-14/15): Apple Design + emil-design-eng `6+1` canonical shell
     # with lossless 1.x redirects, light/dark themes, US/CN polarity, and standard/compact densities.
-    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", exclude_type_only=True)
     shell_strings = set(shell["strings"])
     canonical_routes = {"/", "/market", "/stock", "/strategy", "/opportunities", "/portfolio", "/settings"}
     assert canonical_routes.issubset(shell_strings), (
@@ -1576,8 +1580,8 @@ def test_t1_f14_02_top_runtime_mode_banner_and_updated_at_provenance_contract(
     pulse = cloud_public_client.get("/api/workbench/pulse")
     assert pulse.status_code == 200, pulse.text
 
-    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
-    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx")
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", exclude_type_only=True)
+    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx", exclude_type_only=True)
     joined = "\n".join(shell["strings"]) + "\n" + "\n".join(today["strings"])
     assert "本机离线就绪" in joined and "离线研究模式" in joined, (
         "AppShell closure must render local-ready / offline research mode status indicator"
@@ -1597,8 +1601,8 @@ def test_t1_f14_02_top_runtime_mode_banner_and_updated_at_provenance_contract(
 def test_t1_f14_03_skippable_three_step_zero_account_onboarding_contract(v45_helpers):
     # QuantPilot AI 2.0 opens directly into a zero-account local workbench with instant presets,
     # Spotlight command palette, discoverable shortcuts guide, and direct research CTAs (zero login wall).
-    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx")
-    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
+    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx", exclude_type_only=True)
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", exclude_type_only=True)
     all_idents = set(today["identifiers"]) | set(shell["identifiers"])
     all_strings = "\n".join(today["strings"]) + "\n" + "\n".join(shell["strings"])
     assert "BUILTIN_WORKSPACE_PRESETS" in all_idents
@@ -1614,9 +1618,9 @@ def test_t1_f14_04_tanstack_react_virtual_wired_for_large_tables(v45_helpers):
     assert "@tanstack/react-query" in deps, "frontend/package.json must declare @tanstack/react-query"
     assert "lightweight-charts" in deps, "frontend/package.json must declare lightweight-charts v5"
 
-    mkt = v45_helpers.inspect_ts_closure("frontend", "src/pages/MarketPage.tsx")
-    strat = v45_helpers.inspect_ts_closure("frontend", "src/pages/StrategyPage.tsx")
-    port = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx")
+    mkt = v45_helpers.inspect_ts_closure("frontend", "src/pages/MarketPage.tsx", exclude_type_only=True)
+    strat = v45_helpers.inspect_ts_closure("frontend", "src/pages/StrategyPage.tsx", exclude_type_only=True)
+    port = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx", exclude_type_only=True)
     for name, cl in (("MarketPage", mkt), ("StrategyPage", strat), ("PortfolioPage", port)):
         assert "@tanstack/react-query" in cl["packages"], f"{name} must wire @tanstack/react-query"
         assert "useQuery" in cl["calls"] and "useMemo" in cl["calls"], (
@@ -1676,7 +1680,7 @@ def test_t1_f15_02_linked_1d_4h_1h_multi_timeframe_resonance_and_completed_bar_a
         r = local_research_client.get(f"/api/trend/analyze/NVDA?interval={iv}")
         assert r.status_code == 200, f"Trend analyze failed for {iv}: {r.text}"
 
-    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx")
+    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx", exclude_type_only=True)
     assert {"1d", "4h", "1h", "15m"}.issubset(set(research_closure["strings"])), (
         "ResearchPage.tsx must expose 1d/4h/1h/15m multi-timeframe controls"
     )
@@ -1744,8 +1748,8 @@ def test_t1_f15_04_directional_stop_sign_percentage_base_and_sr_orderflow_proven
 def test_t1_f15_05_replay_mode_activates_banner_and_locks_live_order_actions(
     cloud_admin_client, v45_helpers
 ):
-    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx", skip_lib_api=True)
-    shell_closure = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", skip_lib_api=True)
+    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx", exclude_type_only=True, skip_lib_api=True)
+    shell_closure = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", exclude_type_only=True, skip_lib_api=True)
     assert "replayDock" in research_closure["strings"] and "防前视回放" in shell_closure["strings"], (
         "Replay mode must activate docked replay bar and topbar banner"
     )
@@ -1924,8 +1928,8 @@ def test_t1_f16_05_scorecard_bidirectional_replay_cutoff_utc_chart_deeplink(
     rec = frz.json().get("judgment") or frz.json().get("entry") or frz.json()
     assert rec.get("replay_cutoff_utc")
 
-    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx")
-    portfolio_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx")
+    research_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/ResearchPage.tsx", exclude_type_only=True)
+    portfolio_closure = v45_helpers.inspect_ts_closure("frontend", "src/pages/PortfolioPage.tsx", exclude_type_only=True)
     res_tokens = set(research_closure["strings"]) | set(research_closure["identifiers"]) | set(research_closure["properties"])
     port_tokens = set(portfolio_closure["strings"]) | set(portfolio_closure["identifiers"]) | set(portfolio_closure["properties"])
     assert "replay_cutoff_utc" in res_tokens and "parseReplayQueryParam" in res_tokens, (
@@ -2493,9 +2497,9 @@ def test_t1_f21_05_home_navbar_and_settings_share_unified_9_subsystem_health_sou
     )
     assert "subsystems_v2" in openapi_ts
 
-    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx")
-    settings = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx")
-    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx")
+    shell = v45_helpers.inspect_ts_closure("frontend", "src/components/AppShell.tsx", exclude_type_only=True)
+    settings = v45_helpers.inspect_ts_closure("frontend", "src/pages/SettingsPage.tsx", exclude_type_only=True)
+    today = v45_helpers.inspect_ts_closure("frontend", "src/pages/TodayPage.tsx", exclude_type_only=True)
     assert "v2-data-manager-overview" in shell["strings"] and "v2-data-manager-overview" in settings["strings"], (
         "AppShell (TaskAndDataSheet) and SettingsPage must share unified /api/v2/data-manager/overview cache source"
     )

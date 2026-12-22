@@ -1482,6 +1482,9 @@ def test_t1_f17_04_frontend_api_ts_preserves_19_exports_plus_fetch_research(e2e_
     api_v2_path = e2e_helpers.REPO_ROOT / "frontend" / "src" / "lib" / "apiV2.ts"
     assert api_v2_path.is_file(), f"Missing QuantPilot 2.0 frontend API client: {api_v2_path}"
     api_ts = api_v2_path.read_text(encoding="utf-8")
+    # Only follow public wildcard re-exports. An unreferenced module cannot satisfy the contract.
+    for module in re.findall(r'^export \* from "(\./api/\w+)";', api_ts, re.MULTILINE):
+        api_ts += "\n" + (api_v2_path.parent / f"{module}.ts").read_text(encoding="utf-8")
 
     required_v2_exports = [
         "fetchTodayBrief",
