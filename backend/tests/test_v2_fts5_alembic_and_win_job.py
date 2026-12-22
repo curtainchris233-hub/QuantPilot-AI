@@ -2,8 +2,8 @@
 
 1. SQLite FTS5 offline global search (`v2_global_search_fts`, `unicode61`,
    fingerprint-cached incremental sync, CJK hybrid recall, `< 15 ms` latency).
-2. Alembic linear migration baseline (`0001_qp20_baseline`), WAL-safe pre-migration
-   backup + SHA-256 verification, `PRAGMA user_version == 200` fast-path no-op,
+2. Alembic linear migration head (`0002_qp21_six_table_ledger_a09`), WAL-safe pre-migration
+   backup + SHA-256 verification, `PRAGMA user_version == 210` fast-path no-op,
    downgrade/upgrade round-trip, and `QUANTPILOT_USER_DATA_DIR` resolution.
 3. Native Windows Win32 Job Object 0-orphan guard (`WindowsJobObjectGuard`) on
    POSIX (safe no-op) and with a mocked Win32 `kernel32` (exact Win32 call &
@@ -297,8 +297,8 @@ def test_alembic_upgrade_safe_fresh_db_and_fast_path_noop(tmp_path: Path) -> Non
     res1 = database.run_alembic_upgrade_safe(db_url=db_url, backup_dir=tmp_path / "backups")
     assert res1["upgraded"] is True
     assert res1["fast_path"] is False
-    assert res1["user_version"] == 200
-    assert res1["head_revision"] == "0001_qp20_baseline"
+    assert res1["user_version"] == 210
+    assert res1["head_revision"] == "0002_qp21_six_table_ledger_a09"
     assert res1["backup_path"] is None
     assert res1["backup_sha256"] is None
     assert db_file.is_file()
@@ -313,9 +313,9 @@ def test_alembic_upgrade_safe_fresh_db_and_fast_path_noop(tmp_path: Path) -> Non
             str(r[0])
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         }
-        assert uv == 200
+        assert uv == 210
         assert jmode == "wal"
-        assert rev == "0001_qp20_baseline"
+        assert rev == "0002_qp21_six_table_ledger_a09"
         assert FTS5_TABLE_NAME in tables
         assert {
             "app_settings",
@@ -323,6 +323,8 @@ def test_alembic_upgrade_safe_fresh_db_and_fast_path_noop(tmp_path: Path) -> Non
             "parquet_snapshot_manifests",
             "broker_accounts",
             "engine_deployments",
+            "ledger_fills",
+            "v2_unified_signal_events",
         }.issubset(tables)
     finally:
         conn.close()
@@ -333,8 +335,8 @@ def test_alembic_upgrade_safe_fresh_db_and_fast_path_noop(tmp_path: Path) -> Non
     fast_ms = (time.perf_counter() - t0) * 1000.0
     assert res2["upgraded"] is False
     assert res2["fast_path"] is True
-    assert res2["user_version"] == 200
-    assert res2["head_revision"] == "0001_qp20_baseline"
+    assert res2["user_version"] == 210
+    assert res2["head_revision"] == "0002_qp21_six_table_ledger_a09"
     assert res2["backup_path"] is None
     assert res2["backup_sha256"] is None
     assert fast_ms < 20.0
@@ -360,8 +362,8 @@ def test_alembic_upgrade_safe_existing_db_creates_wal_backup_sha256_and_downgrad
     res = database.run_alembic_upgrade_safe(db_url=db_url, backup_dir=backup_dir)
     assert res["upgraded"] is True
     assert res["fast_path"] is False
-    assert res["user_version"] == 200
-    assert res["head_revision"] == "0001_qp20_baseline"
+    assert res["user_version"] == 210
+    assert res["head_revision"] == "0002_qp21_six_table_ledger_a09"
     assert res["backup_path"] is not None
     assert res["backup_sha256"] is not None
     assert len(res["backup_sha256"]) == 64
@@ -381,11 +383,11 @@ def test_alembic_upgrade_safe_existing_db_creates_wal_backup_sha256_and_downgrad
     finally:
         bak_conn.close()
 
-    # Upgraded DB preserves legacy row AND has FTS5 + user_version == 200
+    # Upgraded DB preserves legacy row AND has FTS5 + user_version == 210
     live_conn = sqlite3.connect(str(db_file))
     try:
         assert live_conn.execute("SELECT note FROM legacy_notes").fetchone()[0] == "keep-me-safe"
-        assert live_conn.execute("PRAGMA user_version").fetchone()[0] == 200
+        assert live_conn.execute("PRAGMA user_version").fetchone()[0] == 210
     finally:
         live_conn.close()
 
@@ -407,11 +409,11 @@ def test_alembic_upgrade_safe_existing_db_creates_wal_backup_sha256_and_downgrad
     finally:
         down_conn.close()
 
-    # Re-upgrade cleanly restores head & user_version == 200
+    # Re-upgrade cleanly restores head & user_version == 210
     re_res = database.run_alembic_upgrade_safe(db_url=db_url, backup_dir=backup_dir)
     assert re_res["upgraded"] is True
-    assert re_res["user_version"] == 200
-    assert re_res["head_revision"] == "0001_qp20_baseline"
+    assert re_res["user_version"] == 210
+    assert re_res["head_revision"] == "0002_qp21_six_table_ledger_a09"
 
 
 def test_alembic_env_respects_quantpilot_user_data_dir(
@@ -426,8 +428,8 @@ def test_alembic_env_respects_quantpilot_user_data_dir(
     expected_db = user_dir / "state" / "quantpilot_local.db"
     assert expected_db.is_file()
     assert res["upgraded"] is True
-    assert res["user_version"] == 200
-    assert res["head_revision"] == "0001_qp20_baseline"
+    assert res["user_version"] == 210
+    assert res["head_revision"] == "0002_qp21_six_table_ledger_a09"
 
 
 # ---------------------------------------------------------------------------

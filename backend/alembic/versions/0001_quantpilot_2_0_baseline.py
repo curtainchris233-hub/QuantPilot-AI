@@ -39,7 +39,9 @@ def upgrade() -> None:
     """Idempotently create/verify QuantPilot 2.0 core tables, FTS5 index & user_version=200."""
     bind = op.get_bind()
     database.register_all_orm_models()
-    database.Base.metadata.create_all(bind=bind, checkfirst=True)
+    # Later models can already be imported by env.py or the running application.
+    baseline = [t for t in database.Base.metadata.sorted_tables if not t.info.get("qp21")]
+    database.Base.metadata.create_all(bind=bind, tables=baseline, checkfirst=True)
 
     if getattr(bind.dialect, "name", "") == "sqlite":
         fts5_row = bind.execute(

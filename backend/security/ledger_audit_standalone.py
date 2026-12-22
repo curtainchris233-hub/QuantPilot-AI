@@ -8,7 +8,7 @@ Architectural Mandate (QuantPilot AI 2.0 / ADR / Cross-Review 7.3):
   `engine_virtual_positions`/`virtual_positions`, `engine_formal_signals`,
   `broker_accounts`, `execution_orders`, `execution_fills`, `manual_ledger_events`,
   `account_snapshots`, `strategy_positions`, `shadow_sessions`, `shadow_trades`,
-  `risk_policies`) AND QuantPilot 2.0 unified 6-table ledgers (`accounts`,
+  `risk_policies`) AND QuantPilot 2.0/2.1 unified 6-table ledgers (`accounts`,
   `ledger_orders`, `ledger_fills`, `ledger_cash_events`, `position_lots`,
   `equity_snapshots`).
 - Provides WAL-safe online backup (`sqlite3.Connection.backup`) + `.sha256` sidecar
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -1339,7 +1340,7 @@ def _audit_shadow_sessions(
     return len(sessions)
 
 
-def _audit_v2_six_table_ledger(
+def _audit_qp20(
     conn: sqlite3.Connection,
     tables: Set[str],
     add: Any,
@@ -1848,11 +1849,164 @@ def _audit_v2_six_table_ledger(
     return len(accts)
 
 
+_SIX_TABLES = {
+    "accounts", "ledger_orders", "ledger_fills", "ledger_cash_events", "position_lots", "equity_snapshots",
+}
+
+
+def _audit_qp21(conn: sqlite3.Connection, add: Any) -> int:
+    """Read one consistent 2.1 snapshot. Never infer a missing posting from its fill."""
+    cash, positions, equity, integrity, isolation = INVARIANT_IDS
+    cent = Decimal(str(CASH_ABS_TOL))
+
+    def fail(invariant: str, aid: str, code: str, message: str) -> None:
+        tag = f"v2_account:{aid}"
+        add("FAIL", invariant, tag, tag, code, message)
+
+    def number(value: Any) -> Decimal:
+        result = Decimal(str(value))
+        if not result.is_finite():
+            raise ValueError("账本金额或数量不是有限数值")
+        return result
+
+    accounts = {a["account_id"]: a for a in conn.execute("SELECT * FROM accounts")}
+    for aid, account in accounts.items():
+        if account["live_execution_locked_off"] != 1:
+            fail(isolation, aid, "LIVE_EXECUTION_LOCK_VIOLATION", "账户实盘锁未关闭")
+        if account["book_type"] not in VALID_V2_BOOK_TYPES:
+            fail(isolation, aid, "V2_INVALID_BOOK_TYPE", "账户账本类型非法")
+
+    orders = {}
+    for row in conn.execute("SELECT * FROM ledger_orders"):
+        aid = row["account_id"]
+        orders[row["order_id"]] = row
+        if aid not in accounts:
+            fail(integrity, aid, "V2_ORPHAN_ORDER_ACCOUNT", f"订单 {row['order_id']} 缺少账户")
+        elif row["book_type"] != accounts[aid]["book_type"]:
+            fail(isolation, aid, "CROSS_BOOK_CONTAMINATION", f"订单 {row['order_id']} 与账户类型不符")
+
+    # Replay by execution time, using insertion order for equal timestamps.
+    net = defaultdict(Decimal)
+    fills = {}
+    expected_postings = {}
+    for row in conn.execute("SELECT * FROM ledger_fills ORDER BY filled_at_utc, rowid"):
+        aid, fid, symbol = row["account_id"], row["fill_id"], row["symbol"]
+        fills[fid] = row
+        order = orders.get(row["order_id"])
+        if aid not in accounts:
+            fail(integrity, aid, "V2_ORPHAN_FILL_ACCOUNT", f"成交 {fid} 缺少账户")
+        elif row["book_type"] != accounts[aid]["book_type"]:
+            fail(isolation, aid, "CROSS_BOOK_CONTAMINATION", f"成交 {fid} 与账户类型不符")
+        if order is None:
+            fail(integrity, aid, "V2_ORPHAN_FILL_ORDER", f"成交 {fid} 缺少原始订单")
+        else:
+            if any(order[k] != row[k] for k in ("book_type", "account_id")):
+                fail(isolation, aid, "CROSS_BOOK_CONTAMINATION", f"成交 {fid} 跨账本引用订单")
+            if order["execution_origin"] != row["execution_origin"] or row["execution_origin"] not in (
+                "FORWARD", "BACKFILL", "REPLAY",
+            ):
+                fail(isolation, aid, "BACKFILL_CONTAMINATION", f"成交 {fid} 来源与订单不符或无效")
+            attr = row["attribution_status"]
+            if (attr != order["attribution_status"] or
+                    attr not in ("UNATTRIBUTED", "ATTRIBUTED_STRICT", "ATTRIBUTED_DEVIATED") or
+                    (attr != "UNATTRIBUTED" and not (order["strategy_snapshot_id"] or "").strip())):
+                fail(isolation, aid, "V2_ATTRIBUTION_MISMATCH", f"成交 {fid} 归因与策略快照不符")
+            if order["symbol"] != symbol or order["side"] != row["side"]:
+                fail(integrity, aid, "V2_ORDER_FILL_MISMATCH", f"成交 {fid} 与订单标的或方向不符")
+        qty, price, fee = map(number, (row["quantity"], row["fill_price"], row["fee"]))
+        if qty <= 0 or price <= 0 or fee < 0 or row["side"] not in ("BUY", "SELL"):
+            fail(integrity, aid, "V2_BAD_FILL", f"成交 {fid} 数量、价格、方向或费用非法")
+        signed = qty if row["side"] == "BUY" else -qty
+        net[aid, symbol] += signed
+        if net[aid, symbol] < 0:
+            fail(positions, aid, "V2_OVERSELL", f"{symbol} 在成交 {fid} 时超卖")
+        expected_postings[fid] = -signed * price - fee
+
+    deltas = defaultdict(Decimal)
+    postings = defaultdict(Decimal)
+    for row in conn.execute("SELECT * FROM ledger_cash_events"):
+        aid, fid, eid = row["account_id"], row["fill_id"], row["event_id"]
+        amount = number(row["amount"])
+        if aid not in accounts:
+            fail(integrity, aid, "V2_ORPHAN_CASH_EVENT", f"流水 {eid} 缺少账户")
+        elif row["currency"] != accounts[aid]["base_currency"]:
+            fail(cash, aid, "V2_CASH_CURRENCY_MISMATCH", f"流水 {eid} 币种与账户不符")
+        deltas[aid] += amount
+        if fid is not None:
+            if fid not in fills:
+                fail(integrity, aid, "V2_ORPHAN_CASH_FILL_REF", f"流水 {eid} 引用不存在的成交")
+            elif fills[fid]["account_id"] != aid:
+                fail(isolation, aid, "CROSS_BOOK_CONTAMINATION", f"流水 {eid} 跨账户引用成交")
+            if row["event_type"] in ("TRADE_SETTLEMENT", "FEE"):
+                postings[fid] += amount
+        elif row["event_type"] == "TRADE_SETTLEMENT":
+            fail(integrity, aid, "V2_ORPHAN_CASH_FILL_REF", f"结算流水 {eid} 缺少成交")
+    for fid, expected in expected_postings.items():
+        if fid not in postings or abs(postings[fid] - expected) > cent:
+            fail(cash, fills[fid]["account_id"], "V2_SETTLEMENT_MISMATCH", f"成交 {fid} 结算与费用合计不符")
+    for aid, account in accounts.items():
+        expected = number(account["initial_cash"]) + deltas[aid]
+        actual = number(account["cash_balance"])
+        if actual < 0 or abs(expected - actual) > cent:
+            fail(cash, aid, "V2_CASH_RECONCILIATION_FAILED", f"现金余额 {actual} 与流水重算 {expected} 不符或为负")
+
+    lots = defaultdict(Decimal)
+    for row in conn.execute("SELECT * FROM position_lots"):
+        aid, symbol = row["account_id"], row["symbol"]
+        if aid not in accounts:
+            fail(integrity, aid, "V2_ORPHAN_LOT_ACCOUNT", f"{symbol} 持仓缺少账户")
+        qty = number(row["quantity_open"])
+        if qty < 0:
+            fail(positions, aid, "V2_NEGATIVE_POSITION", f"{symbol} 持仓为负")
+        lots[aid, symbol] += qty
+    for aid, symbol in net.keys() | lots.keys():
+        if abs(net[aid, symbol] - lots[aid, symbol]) > Decimal("1e-9"):
+            fail(positions, aid, "V2_POSITION_QTY_MISMATCH", f"{symbol} 剩余持仓与逐笔重建不符")
+
+    seen = set()
+    for row in conn.execute("SELECT * FROM equity_snapshots ORDER BY as_of_utc DESC, rowid DESC"):
+        aid, sid = row["account_id"], row["snapshot_id"]
+        account = accounts.get(aid)
+        if account is None:
+            fail(integrity, aid, "V2_ORPHAN_EQUITY_SNAPSHOT", f"净值快照 {sid} 缺少账户")
+            continue
+        unvalued = _parse_json(row["unvalued_positions_json"], None)
+        if not isinstance(unvalued, list):
+            fail(equity, aid, "V2_INVALID_UNVALUED_POSITIONS", f"净值快照 {sid} 无法核实未估值持仓")
+        elif unvalued and (row["equity_complete"] != 0 or (aid not in seen and account["equity_complete"] != 0)):
+            fail(equity, aid, "V2_UNVALUED_EQUITY_COMPLETE_INCONSISTENCY", f"快照 {sid} 有未估值持仓却标为完整")
+        if abs(number(row["cash_balance"]) + number(row["market_value"]) - number(row["total_equity"])) > cent:
+            fail(equity, aid, "V2_EQUITY_MISMATCH", f"快照 {sid} 的现金与持仓市值之和不等于净值")
+        seen.add(aid)
+    return len(accounts)
+
+
+def _audit_v2_six_table_ledger(conn: sqlite3.Connection, tables: Set[str], add: Any) -> int:
+    if not _SIX_TABLES.intersection(tables) and conn.execute("PRAGMA user_version").fetchone()[0] != 210:
+        return 0
+    try:
+        columns = _table_columns(conn, "accounts")
+        if "initial_cash_by_ccy_json" in columns and "cash_balance" not in columns:
+            return _audit_qp20(conn, tables, add)
+        if missing := _SIX_TABLES - tables:
+            raise ValueError(f"缺少账本表 {sorted(missing)}")
+        return _audit_qp21(conn, add)
+    except (sqlite3.Error, IndexError, KeyError, ValueError, ArithmeticError) as exc:
+        add("FAIL", INVARIANT_IDS[3], None, "database", "V2_INVALID_LEDGER", f"无法核实账本数据，{exc}")
+        return 0
+
+
+def audit_v2_six_table_ledger(db_path: Path | str) -> Dict[str, Any]:
+    """Audit just the unified ledger, independent of any legacy deployments."""
+    return audit_sqlite_ledger(db_path, _v2_only=True)
+
+
 def audit_sqlite_ledger(
     db_path: Path | str,
     *,
     deployment_id: Optional[int] = None,
     read_only_immutable: bool = False,
+    _v2_only: bool = False,
 ) -> Dict[str, Any]:
     """Run all 5 double-entry conservation invariants on any SQLite database (zero engine imports)."""
     checks: List[Dict[str, Any]] = []
@@ -1938,6 +2092,7 @@ def audit_sqlite_ledger(
 
     try:
         try:
+            conn.execute("BEGIN")
             tables = {
                 str(r[0])
                 for r in conn.execute(
@@ -1975,6 +2130,12 @@ def audit_sqlite_ledger(
                 "数据库中未发现任何账本表（engine_deployments / broker_accounts / accounts / shadow_sessions），拒绝伪 PASS",
             )
             return _finalize()
+
+        if _v2_only:
+            count = _audit_v2_six_table_ledger(conn, tables, add)
+            if not count and not checks:
+                add("FAIL", INVARIANT_IDS[3], None, "database", "NO_DEPLOYMENTS", "没有可核对的 2.1 账户")
+            return _finalize(v2_cnt=count)
 
         dep_cnt = _audit_engine_deployments(conn, tables, deployment_id, add)
         if deployment_id is not None:

@@ -237,6 +237,7 @@ CORE_THIRD_PARTY_HIDDEN_IMPORTS = [
     "pydantic_settings",
     "sqlalchemy",
     "sqlalchemy.dialects.sqlite",
+    "alembic.ddl.sqlite",
     "sqlite3",
     "pyarrow",
     "polars",
@@ -286,6 +287,11 @@ for local_pkg in LOCAL_BACKEND_PACKAGES:
         hiddenimports.extend(_safe_collect_submodules(local_pkg))
 
 datas: list[tuple[str, str]] = []
+# Alembic loads its environment and linear revisions from disk during SQLite startup.
+datas.append((str(SPEC_DIR / "alembic.ini"), "."))
+datas.append((str(SPEC_DIR / "alembic" / "env.py"), "alembic"))
+for _revision in sorted((SPEC_DIR / "alembic" / "versions").glob("*.py")):
+    datas.append((str(_revision), "alembic/versions"))
 for data_pkg in ("exchange_calendars", "tzdata", "pyarrow", "polars", "lightgbm", "certifi", "skfolio", "cvxpy", "clarabel", "lxml"):
     datas.extend(_safe_collect_data_files(data_pkg))
 # Python 3.12+ cvxpy/utilities/warn.py calls os.listdir(os.path.dirname(cvxpy.__file__)) at import time.

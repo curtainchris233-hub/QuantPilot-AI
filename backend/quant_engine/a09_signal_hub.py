@@ -5,7 +5,7 @@ Implements `docs/v2_architecture/06_unified_quant_engine_spec.md` §4.2–§4.3 
   - Canonical 6-tuple SHA-256 idempotency key (`compute_a09_idempotency_key`).
   - Deterministic ATR/dimension-normalized proximity evaluator (`evaluate_near_proximity`)
     that never fabricates `0` on null/NaN/non-positive inputs.
-  - SQLite-backed `A09SignalHub` (lazily provisioning `v2_unified_signal_events`,
+  - SQLite-backed `A09SignalHub` (using migrated A09 events and lazily provisioning
     `v2_strategy_mortality_state`, and `v2_strategy_obituaries`) enforcing:
       1. `RESEARCH_DRAFT` -> `FORMAL` hard block (`A09PermissionError`, HTTP 403 `DRAFT_CANNOT_EMIT_FORMAL`).
       2. `RETIRED_OBITUARY` / `REVOKED_NON_REPRODUCIBLE` -> `FORMAL` hard block
@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from sqlalchemy import text
 
 import database
+from models.v2_signals import A09_TABLES, SignalDelivery, UnifiedSignalEvent
 
 VALID_A09_CHANNELS = frozenset({"FORMAL", "RESEARCH_OBSERVE", "RISK_STOP"})
 RETIRED_LIFECYCLE_STAGES = frozenset({"RETIRED_OBITUARY", "REVOKED_NON_REPRODUCIBLE"})
@@ -191,44 +192,7 @@ class A09SignalHub:
         with self._lock:
             if key in self._initialized_engines:
                 return
-            is_pg = getattr(getattr(eng, "dialect", None), "name", "") == "postgresql"
-            id_col = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
-            real_col = "DOUBLE PRECISION" if is_pg else "REAL"
-
             ddl_statements = (
-                f"""
-                CREATE TABLE IF NOT EXISTS v2_unified_signal_events (
-                    id {id_col},
-                    event_id TEXT NOT NULL UNIQUE,
-                    idempotency_key TEXT NOT NULL UNIQUE,
-                    consumer_id TEXT NOT NULL,
-                    strategy_id TEXT NOT NULL,
-                    snapshot_id TEXT NOT NULL,
-                    symbol TEXT NOT NULL,
-                    timeframe TEXT NOT NULL,
-                    bar_close_utc TEXT NOT NULL,
-                    transition_type TEXT NOT NULL,
-                    channel TEXT NOT NULL,
-                    lifecycle_stage TEXT NOT NULL,
-                    opportunity_status TEXT NOT NULL,
-                    proximity_state TEXT,
-                    signed_gap {real_col},
-                    atr_distance {real_col},
-                    unit_basis TEXT,
-                    expiry_reason TEXT,
-                    payload_json TEXT NOT NULL DEFAULT '{{}}',
-                    created_at_utc TEXT NOT NULL,
-                    updated_at_utc TEXT NOT NULL
-                )
-                """,
-                """
-                CREATE INDEX IF NOT EXISTS idx_v2_a09_snapshot_channel_status
-                ON v2_unified_signal_events (snapshot_id, channel, opportunity_status)
-                """,
-                """
-                CREATE INDEX IF NOT EXISTS idx_v2_a09_strategy_id
-                ON v2_unified_signal_events (strategy_id)
-                """,
                 """
                 CREATE TABLE IF NOT EXISTS v2_strategy_mortality_state (
                     snapshot_id TEXT PRIMARY KEY,
@@ -267,6 +231,8 @@ class A09SignalHub:
                 """,
             )
             with eng.begin() as conn:
+                tables = A09_TABLES if eng.dialect.name == "sqlite" else (UnifiedSignalEvent.__table__,)
+                database.Base.metadata.create_all(bind=conn, tables=tables, checkfirst=True)
                 for stmt in ddl_statements:
                     conn.execute(text(stmt))
             self._initialized_engines.add(key)
@@ -451,6 +417,11 @@ class A09SignalHub:
 
             created_new = int(insert_res.rowcount or 0) == 1
             if created_new:
+                if eng.dialect.name == "sqlite":
+                    conn.execute(SignalDelivery.__table__.insert().values(
+                        delivery_id=uuid.uuid4().hex, event_id=event_id, channel=chan,
+                        status="DELIVERED", delivered_at_utc=now_utc,
+                    ))
                 return {
                     "event_id": event_id,
                     "idempotency_key": idem_key,

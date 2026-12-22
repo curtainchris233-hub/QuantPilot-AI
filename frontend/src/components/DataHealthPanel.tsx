@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import {
   fetchDataHealth,
   fetchDataHealthSummary,
-  type ApiResult,
   type V2DataHealthSummaryResponse,
   type V2DatasetHealth,
-} from "@/lib/apiV2";
+} from "@/lib/dataHealth";
+import { type ApiResult } from "@/lib/apiV2";
 
 const STATES = {
   ok: { label: "已更新", dot: "ok" },

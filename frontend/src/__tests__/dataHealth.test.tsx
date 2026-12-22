@@ -4,11 +4,11 @@ import { DataHealthTable } from "@/components/DataHealthPanel";
 import {
   fetchDataHealth,
   fetchDataHealthSummary,
-  resetApiOriginCache,
   type V2DatasetHealth,
   type V2DataHealthResponse,
   type V2DataHealthSummaryResponse,
-} from "@/lib/apiV2";
+} from "@/lib/dataHealth";
+import { resetApiOriginCache } from "@/lib/apiV2";
 
 const report: V2DatasetHealth = {
   dataset_id: "sec_xbrl_pit", label_zh: "美股财报", semantics: "report_period",

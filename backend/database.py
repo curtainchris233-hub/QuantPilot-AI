@@ -34,6 +34,7 @@ def _attach_sqlite_pragmas(target_engine: Any) -> None:
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute("PRAGMA foreign_keys=ON")
             try:
                 cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.execute("PRAGMA synchronous=NORMAL")
@@ -459,8 +460,8 @@ def run_sqlite_migration_with_backup(
         raise
 
 
-ALEMBIC_HEAD_REVISION = "0001_qp20_baseline"
-ALEMBIC_SQLITE_USER_VERSION = 200
+ALEMBIC_HEAD_REVISION = "0002_qp21_six_table_ledger_a09"
+ALEMBIC_SQLITE_USER_VERSION = 210
 
 _ORM_MODEL_MODULES: Tuple[str, ...] = (
     "models.market",
@@ -483,6 +484,8 @@ _ORM_MODEL_MODULES: Tuple[str, ...] = (
     "models.strategy_registry",
     "models.engine_models",
     "models.service_connection",
+    "models.v2_ledger",
+    "models.v2_signals",
     "sentinel.lease_lock",
     "services.tv_webhook",
 )
@@ -559,7 +562,7 @@ def run_alembic_upgrade_safe(
     """Run Alembic linear upgrade to head with PRAGMA user_version fast-path & WAL-safe backup (ADR-04).
 
     - Fast-path (< 2 ms): when an existing SQLite file already has
-      ``PRAGMA user_version >= 200`` and ``alembic_version == head``, skips
+      ``PRAGMA user_version >= 210`` and ``alembic_version == head``, skips
       Alembic invocation completely.
     - Pre-migration backup: before migrating an existing non-empty SQLite file,
       takes a WAL-safe ``sqlite3.backup()`` snapshot + SHA-256 digest and rolls
@@ -1707,9 +1710,7 @@ def _ensure_engine_partial_unique_indexes(eng: Any) -> None:
 def mark_all_tables_ready_read_only() -> None:
     """Register all ORM models and mark per-engine schema guards ready without issuing any DDL or writes."""
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
-    from models import market, market_manifest, local_job, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, engine_models, service_connection  # noqa: F401
-    from sentinel import lease_lock  # noqa: F401
-    from services import tv_webhook  # noqa: F401
+    register_all_orm_models()
 
     eng_id = id(engine)
     with _schema_lock:
@@ -1739,9 +1740,7 @@ def init_db():
         logger.info("QP_DB_READ_ONLY_GUARD enabled: init_db() marked models ready without DDL or writes.")
         return
     global _settings_tables_ready_engine_id, _market_tables_ready_engine_id, _intelligence_tables_ready_engine_id, _trend_tables_ready_engine_id, _trading_tables_ready_engine_id, _shadow_tables_ready_engine_id, _bot_tables_ready_engine_id, _alert_tables_ready_engine_id, _monitor_tables_ready_engine_id, _strategy_tables_ready_engine_id, _local_job_tables_ready_engine_id, _engine_tables_ready_engine_id
-    from models import market, market_manifest, local_job, direction_scorecard, score, setting, signal, signal_ledger, trade, intelligence, trend, trading, shadow, bot, alerts, alert, monitor, strategy_registry, engine_models, service_connection  # noqa: F401
-    from sentinel import lease_lock  # noqa: F401
-    from services import tv_webhook  # noqa: F401
+    register_all_orm_models()
 
     if resolve_user_data_dir() is not None:
         configure_local_file_logging()
@@ -1767,8 +1766,14 @@ def init_db():
             rebind_database_engine(sqlite_url_for_path(target_sqlite))
 
     with _schema_lock:
+        sqlite_path = _sqlite_path_from_engine(engine)
+        if sqlite_path is not None:
+            run_alembic_upgrade_safe(db_url=sqlite_url_for_path(sqlite_path))
         existing_tables = set(inspect(engine).get_table_names())
-        missing_tables = [t for t in Base.metadata.sorted_tables if t.name not in existing_tables]
+        missing_tables = [
+            t for t in Base.metadata.sorted_tables if t.name not in existing_tables
+            and (engine.dialect.name == "sqlite" or not t.info.get("qp21"))
+        ]
         if missing_tables:
             Base.metadata.create_all(bind=engine, tables=missing_tables)
             existing_tables.update(t.name for t in missing_tables)
