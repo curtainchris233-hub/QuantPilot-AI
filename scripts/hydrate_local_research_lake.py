@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QuantPilot AI 2.0 — Local Parquet Market Lake & SEC EDGAR PIT Hydrator.
+"""QuantPilot AI 2.1 — Local Parquet Market Lake & SEC EDGAR PIT Hydrator.
 
 Idempotent, resumable CLI tool that populates the local research lake strictly via:
   1. Verified Tier 0 `yfinance` (`auto_adjust=False`, `prepost=False`) routed through
@@ -30,42 +30,28 @@ honestly and hydration continues cleanly for the remaining universe.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import json
+import math
+import os
 from pathlib import Path
+import runpy
 import sys
+from tempfile import NamedTemporaryFile
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import text
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-BACKEND_DIR = REPO_ROOT / "backend"
+BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-import database  # pylint: disable=wrong-import-position
-from data_gateway.openbb_providers import (  # pylint: disable=wrong-import-position
-    DEFAULT_LOCAL_RESEARCH_SEC_UA,
-    extract_sec_pit_facts,
-    fetch_sec_companyfacts_raw,
-    summarize_sec_pit_snapshot,
-)
-from data_gateway.providers import (  # pylint: disable=wrong-import-position
-    BarFetchResult,
-    fetch_yfinance_raw_batch,
-    resample_60m_to_rth_4h,
-)
-from data_gateway.symbols import (  # pylint: disable=wrong-import-position
-    resolve_bar_instrument_meta,
-    resolve_symbol_identity,
-)
-from models.market import FundamentalSnapshotRecord  # pylint: disable=wrong-import-position
-from services.v2_workbench_service import INSTRUMENT_METADATA  # pylint: disable=wrong-import-position
-from storage.local_market_store import (  # pylint: disable=wrong-import-position
-    local_market_store,
-    normalize_snapshot_interval,
-)
+# The package initializers open the default database and create user directories.
+# Load only the two pure normalizers until a real run is requested.
+_symbols = runpy.run_path(str(BACKEND_DIR / "data_gateway" / "symbols.py"))
+resolve_symbol_identity = _symbols["resolve_symbol_identity"]
+resolve_bar_instrument_meta = _symbols["resolve_bar_instrument_meta"]
+normalize_snapshot_interval = runpy.run_path(str(BACKEND_DIR / "quant_core" / "markets.py"))["to_contract_interval"]
 
 DEFAULT_US_SYMBOLS: Tuple[str, ...] = (
     "NVDA",
@@ -108,6 +94,36 @@ DEFAULT_SEC_SYMBOLS: Tuple[str, ...] = (
     "META",
 )
 
+# US domestic 10-K / 10-Q filers only. Fund and ADR coverage is prices only.
+EXPANDED_SEC_SYMBOLS = (
+    "NVDA", "AAPL", "MSFT", "AVGO", "AMD", "AMZN", "GOOGL", "META", "TSLA", "NFLX",
+    "MU", "AMAT", "LRCX", "KLAC", "QCOM", "INTC", "TXN", "ORCL", "CRM", "ADBE",
+    "JPM", "BAC", "WFC", "GS", "MS", "V", "MA", "AXP", "BLK", "C",
+    "LLY", "JNJ", "UNH", "MRK", "ABBV", "PFE", "TMO", "ABT", "ISRG", "AMGN",
+    "CAT", "DE", "BA", "HON", "XOM", "CVX", "WMT", "COST", "HD", "PG",
+)
+EXPANDED_US_ETFS = (
+    "SPY", "QQQ", "VOO", "IVV", "VTI", "IWM", "DIA", "SMH", "XLK", "XLF",
+    "XLV", "XLE", "XLI", "XLY", "XLP", "XLU", "XLC", "XLRE", "XLB", "TLT",
+)
+EXPANDED_US_SYMBOLS = EXPANDED_SEC_SYMBOLS + EXPANDED_US_ETFS + (
+    "TSM", "ASML", "VRT", "CEG", "RKLB", "CSCO", "IBM", "NOW", "PLTR", "PANW",
+    "GE", "RTX", "LMT", "UNP", "UPS", "COP", "SLB", "NEE", "SO", "DUK",
+    "KO", "PEP", "MCD", "SBUX", "NKE", "DIS", "CMCSA", "T", "VZ", "TMUS",
+)
+EXPANDED_HK_SYMBOLS = (
+    "0700.HK", "9988.HK", "3690.HK", "0941.HK", "0005.HK", "1299.HK", "2318.HK", "1810.HK", "0388.HK", "0883.HK",
+    "1398.HK", "0939.HK", "3988.HK", "9618.HK", "9888.HK", "9999.HK", "1211.HK", "2800.HK", "3033.HK", "0016.HK",
+)
+EXPANDED_CN_SYMBOLS = (
+    "600519.SH", "300750.SZ", "601318.SH", "600036.SH", "000858.SZ", "002594.SZ", "601899.SH", "600900.SH",
+    "000333.SZ", "601012.SH", "600276.SH", "601398.SH", "600030.SH", "601166.SH", "002415.SZ", "300059.SZ",
+    "688981.SH", "603259.SH", "510300.SH", "510500.SH",
+)
+EXPANDED_CRYPTO_SYMBOLS = ("BTC-USDT", "ETH-USDT", "SOL-USDT", "BNB-USDT", "XRP-USDT")
+EXPANDED_UNIVERSE = EXPANDED_US_SYMBOLS + EXPANDED_HK_SYMBOLS + EXPANDED_CN_SYMBOLS + EXPANDED_CRYPTO_SYMBOLS
+BATCH_SIZE = 10
+SEC_INTERVAL = "sec_pit"
 SUPPORTED_INTERVALS: Tuple[str, ...] = ("1d", "4h", "1h")
 
 _SEC_XBRL_FACTS_PIT_DDL = """
@@ -147,8 +163,7 @@ CREATE INDEX IF NOT EXISTS idx_sec_pit_symbol_end
 ON sec_xbrl_facts_pit (symbol, metric_key, period_end, first_filed_date)
 """
 
-_SEC_UPSERT_SQL = text(
-    """
+_SEC_UPSERT_SQL = """
     INSERT INTO sec_xbrl_facts_pit (
         fact_id, cik, instrument_id, symbol, metric_key, taxonomy, xbrl_tag,
         period_start, period_end, period_kind, val, unit, form, accn,
@@ -172,7 +187,6 @@ _SEC_UPSERT_SQL = text(
         derivation = excluded.derivation,
         pit_verified = excluded.pit_verified
     """
-)
 
 
 def _log(msg: str, *, json_mode: bool) -> None:
@@ -217,184 +231,47 @@ def _normalize_interval_list(raw_intervals: Sequence[str]) -> List[str]:
 
 
 def _ensure_sec_pit_tables() -> None:
-    database.ensure_market_tables()
+    import database
+    from sqlalchemy import text
+
     with database.engine.begin() as conn:
         conn.execute(text(_SEC_XBRL_FACTS_PIT_DDL))
         conn.execute(text(_SEC_XBRL_FACTS_PIT_INDEX_DDL))
         conn.execute(text(_SEC_XBRL_FACTS_PIT_SYM_INDEX_DDL))
 
 
-def _hydrate_market_symbol(
-    symbol: str,
-    intervals: Sequence[str],
-    *,
-    daily: BarFetchResult | str | None,
-    hourly: BarFetchResult | str | None,
-    skipped_1h: Optional[Dict[str, Any]],
-    now_utc: datetime,
-    json_mode: bool,
-) -> Dict[str, Any]:
-    ident = resolve_symbol_identity(symbol)
+def _commit_interval(store, symbol, interval, downloaded, now_utc):
+    from data_gateway.providers import BarFetchResult, resample_60m_to_rth_4h
+
+    if not isinstance(downloaded, BarFetchResult):
+        raise RuntimeError(downloaded or "Missing batch result")
     meta = resolve_bar_instrument_meta(symbol)
-    canon = meta["canonical"]
-    mkt_code = meta["market_code"]
-    fetched_iso = now_utc.isoformat().replace("+00:00", "Z")
-
-    sym_report: Dict[str, Any] = {
-        "symbol": canon,
-        "market": mkt_code,
-        "instrument_id": meta["instrument_id"],
-        "intervals": {},
+    bars = downloaded.bars
+    extra = {}
+    if interval == "4h":
+        bars, agg = resample_60m_to_rth_4h(bars, resolve_symbol_identity(symbol), now_utc=now_utc)
+        extra["session_type_counts"] = agg.get("session_type_counts") or {}
+    if not bars:
+        raise ValueError("No closed bars")
+    if interval == "1d":
+        extra["resumed_existing"] = store.lookup_manifest(
+            symbol, interval=interval, adjustment="raw", source_id="yfinance",
+        ) is not None
+    quality = "REALTIME" if meta["market_code"] == "CRYPTO" else "DELAYED"
+    committed = store.commit_bars(
+        symbol=symbol, raw_bars=bars, interval=interval, source_id="yfinance", adjustment="raw",
+        fetched_at_utc=_iso(now_utc), quality="EOD" if interval == "1d" else quality, mode="merge",
+    )
+    if int(committed.get("row_count") or 0) <= 0:
+        raise ValueError("No rows committed")
+    return {
+        "status": "OK", "row_count": committed["row_count"],
+        "dataset_version": committed.get("dataset_version"),
+        "bar_start_utc": committed.get("bar_start_utc"), "bar_end_utc": committed.get("bar_end_utc"),
+        "allow_formal_signals": bool(committed.get("allow_formal_signals")),
+        "admission_status": (committed.get("admission") or {}).get("status"),
+        **extra,
     }
-
-    # 1. Daily (1d)
-    if "1d" in intervals:
-        try:
-            existing_1d = local_market_store.lookup_manifest(
-                canon, interval="1d", adjustment="raw", source_id="yfinance"
-            )
-            if not isinstance(daily, BarFetchResult):
-                raise RuntimeError(daily or "Missing daily download")
-            commit_1d = local_market_store.commit_bars(
-                symbol=canon,
-                raw_bars=daily.bars,
-                interval="1d",
-                source_id="yfinance",
-                adjustment="raw",
-                fetched_at_utc=fetched_iso,
-                quality="EOD",
-                mode="merge",
-            )
-            adm = commit_1d.get("admission") or {}
-            sym_report["intervals"]["1d"] = {
-                "status": "OK",
-                "resumed_existing": existing_1d is not None,
-                "row_count": int(commit_1d.get("row_count") or 0),
-                "dataset_version": commit_1d.get("dataset_version"),
-                "bar_start_utc": commit_1d.get("bar_start_utc"),
-                "bar_end_utc": commit_1d.get("bar_end_utc"),
-                "allow_formal_signals": bool(commit_1d.get("allow_formal_signals")),
-                "admission_status": adm.get("status"),
-            }
-            _log(
-                f"  [1d] {canon:10s} ({mkt_code:6s}) rows={commit_1d['row_count']:4d} "
-                f"formal={commit_1d['allow_formal_signals']} adm={adm.get('status')}",
-                json_mode=json_mode,
-            )
-        except Exception as exc:
-            sym_report["intervals"]["1d"] = {"status": "FAILED", "error": str(exc)}
-            _log(f"  [1d] {canon:10s} FAILED: {exc}", json_mode=json_mode)
-
-    # 2. Share one successful 60m download between 4h and 1h.
-    want_4h = "4h" in intervals
-    want_1h = "1h" in intervals
-    supports_4h = mkt_code in ("US", "CRYPTO")
-
-    need_1h_commit = want_1h and skipped_1h is None
-    need_4h_commit = want_4h and supports_4h
-
-    if want_4h and not supports_4h:
-        sym_report["intervals"]["4h"] = {
-            "status": "SKIPPED_UNSUPPORTED_MARKET",
-            "reason": f"{mkt_code} lunch-break market does not form aligned 4h buckets; use 1h",
-        }
-        _log(
-            f"  [4h] {canon:10s} ({mkt_code:6s}) SKIPPED_UNSUPPORTED_MARKET (use 1h)",
-            json_mode=json_mode,
-        )
-
-    if skipped_1h is not None:
-        sym_report["intervals"]["1h"] = {
-            "status": "SKIPPED_EXISTING",
-            "row_count": int(skipped_1h.get("row_count") or 0),
-            "source_id": skipped_1h.get("source_id"),
-            "dataset_version": skipped_1h.get("dataset_version"),
-        }
-        _log(
-            f"  [1h] {canon:10s} ({mkt_code:6s}) SKIPPED_EXISTING "
-            f"(rows={skipped_1h['row_count']}, src={skipped_1h['source_id']})",
-            json_mode=json_mode,
-        )
-
-    if need_4h_commit or need_1h_commit:
-        if not isinstance(hourly, BarFetchResult):
-            fetch_60m_err = hourly or "Missing hourly download"
-            if need_4h_commit:
-                sym_report["intervals"]["4h"] = {"status": "FAILED", "error": fetch_60m_err}
-                _log(f"  [4h] {canon:10s} FAILED (60m fetch): {fetch_60m_err}", json_mode=json_mode)
-            if need_1h_commit:
-                sym_report["intervals"]["1h"] = {"status": "FAILED", "error": fetch_60m_err}
-                _log(f"  [1h] {canon:10s} FAILED (60m fetch): {fetch_60m_err}", json_mode=json_mode)
-        else:
-            bars_60m = hourly.bars
-            if need_4h_commit:
-                try:
-                    bars_4h, agg_meta = resample_60m_to_rth_4h(bars_60m, ident, now_utc=now_utc)
-                    quality_4h = "REALTIME" if mkt_code == "CRYPTO" else "DELAYED"
-                    commit_4h = local_market_store.commit_bars(
-                        symbol=canon,
-                        raw_bars=bars_4h,
-                        interval="4h",
-                        source_id="yfinance",
-                        adjustment="raw",
-                        fetched_at_utc=fetched_iso,
-                        quality=quality_4h,
-                        mode="merge",
-                    )
-                    adm_4h = commit_4h.get("admission") or {}
-                    sym_report["intervals"]["4h"] = {
-                        "status": "OK",
-                        "row_count": int(commit_4h.get("row_count") or 0),
-                        "dataset_version": commit_4h.get("dataset_version"),
-                        "bar_start_utc": commit_4h.get("bar_start_utc"),
-                        "bar_end_utc": commit_4h.get("bar_end_utc"),
-                        "allow_formal_signals": bool(commit_4h.get("allow_formal_signals")),
-                        "admission_status": adm_4h.get("status"),
-                        "session_type_counts": agg_meta.get("session_type_counts") or {},
-                    }
-                    _log(
-                        f"  [4h] {canon:10s} ({mkt_code:6s}) rows={commit_4h['row_count']:4d} "
-                        f"formal={commit_4h['allow_formal_signals']} adm={adm_4h.get('status')} "
-                        f"buckets={agg_meta.get('session_type_counts')}",
-                        json_mode=json_mode,
-                    )
-                except Exception as exc:
-                    sym_report["intervals"]["4h"] = {"status": "FAILED", "error": str(exc)}
-                    _log(f"  [4h] {canon:10s} FAILED: {exc}", json_mode=json_mode)
-
-            if need_1h_commit:
-                try:
-                    quality_1h = "REALTIME" if mkt_code == "CRYPTO" else "DELAYED"
-                    commit_1h = local_market_store.commit_bars(
-                        symbol=canon,
-                        raw_bars=bars_60m,
-                        interval="1h",
-                        source_id="yfinance",
-                        adjustment="raw",
-                        fetched_at_utc=fetched_iso,
-                        quality=quality_1h,
-                        mode="merge",
-                    )
-                    adm_1h = commit_1h.get("admission") or {}
-                    sym_report["intervals"]["1h"] = {
-                        "status": "OK",
-                        "row_count": int(commit_1h.get("row_count") or 0),
-                        "dataset_version": commit_1h.get("dataset_version"),
-                        "bar_start_utc": commit_1h.get("bar_start_utc"),
-                        "bar_end_utc": commit_1h.get("bar_end_utc"),
-                        "allow_formal_signals": bool(commit_1h.get("allow_formal_signals")),
-                        "admission_status": adm_1h.get("status"),
-                    }
-                    _log(
-                        f"  [1h] {canon:10s} ({mkt_code:6s}) rows={commit_1h['row_count']:4d} "
-                        f"formal={commit_1h['allow_formal_signals']} adm={adm_1h.get('status')}",
-                        json_mode=json_mode,
-                    )
-                except Exception as exc:
-                    sym_report["intervals"]["1h"] = {"status": "FAILED", "error": str(exc)}
-                    _log(f"  [1h] {canon:10s} FAILED: {exc}", json_mode=json_mode)
-
-    return sym_report
 
 
 def _hydrate_sec_symbol(
@@ -402,8 +279,17 @@ def _hydrate_sec_symbol(
     *,
     user_agent: str,
     min_year: int,
+    rate_limit_sec: float,
     json_mode: bool,
 ) -> Dict[str, Any]:
+    import database
+    from sqlalchemy import text
+    from data_gateway.openbb_providers import (
+        extract_sec_pit_facts, fetch_sec_companyfacts_raw, summarize_sec_pit_snapshot,
+    )
+    from models.market import FundamentalSnapshotRecord
+    from services.v2_workbench_service import INSTRUMENT_METADATA
+
     meta = resolve_bar_instrument_meta(symbol)
     canon = meta["canonical"]
     inst_id = meta["instrument_id"]
@@ -413,7 +299,7 @@ def _hydrate_sec_symbol(
             canon,
             user_agent=user_agent,
             timeout=25.0,
-            min_interval_sec=0.28,
+            min_interval_sec=rate_limit_sec,
         )
         facts = extract_sec_pit_facts(
             payload,
@@ -445,8 +331,7 @@ def _hydrate_sec_symbol(
             )
 
             # 1. Upsert all multi-year 4D PIT facts into `sec_xbrl_facts_pit`
-            for fact in facts:
-                db.execute(_SEC_UPSERT_SQL, fact)
+            db.execute(text(_SEC_UPSERT_SQL), facts)
 
             # 2. Upsert latest audited PIT snapshot into `fundamentals_snapshots` (read by v2_research.py)
             now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -503,224 +388,358 @@ def _hydrate_sec_symbol(
         )
         return rec
     except Exception as exc:
-        _log(f"  [SEC] {canon:6s} FAILED: {exc}", json_mode=json_mode)
-        return {"symbol": canon, "status": "FAILED", "error": str(exc)}
+        return {"symbol": canon, **_failure(exc)}
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Hydrate QuantPilot AI 2.0 local Parquet lake and SEC EDGAR PIT SQLite cache.",
+        description="更新本地行情和 SEC 财报，按证券和周期记录进度。", allow_abbrev=False,
     )
+    parser.add_argument("--profile", choices=("compact", "expanded"), default="compact")
+    parser.add_argument("--dry-run", action="store_true", help="只读计划和断点，不联网、不写入。")
+    parser.add_argument("--checkpoint-file", type=Path, help="记录每项进度，重用同一路径可续传。")
+    parser.add_argument("--summary-file", type=Path, help="原子保存本次汇总，默认与断点文件同目录。")
+    parser.add_argument("--rate-limit-sec", type=float, default=0.3, help="批次间隔秒数，SEC 至少间隔 0.25 秒。")
+    parser.add_argument("--strict", action="store_true", help="有失败项时返回非零状态。")
     parser.add_argument(
         "--symbols",
         action="append",
-        help="Comma-separated symbol list (defaults to core 24-symbol multi-market universe).",
+        help="指定行情代码，用逗号分隔，覆盖所选清单。",
     )
     parser.add_argument(
         "--intervals",
         action="append",
-        help="Comma-separated intervals from {1d,4h,1h} (default: 1d,4h,1h).",
+        help="指定周期，用逗号分隔，默认 1d,4h,1h。",
     )
     parser.add_argument(
         "--skip-sec",
         action="store_true",
-        help="Skip SEC EDGAR XBRL PIT fundamentals hydration.",
+        help="跳过 SEC 财报。",
     )
     parser.add_argument(
         "--sec-symbols",
         action="append",
-        help="Comma-separated US tickers for SEC EDGAR PIT hydration (default: 8 core US tech/semi names).",
+        help="指定 SEC 财报代码，用逗号分隔，覆盖所选清单。",
     )
     parser.add_argument(
         "--period-1d",
         default="5y",
-        help="yfinance lookback period for 1d bars (default: 5y).",
+        help="日线回看范围，默认 5y。",
     )
     parser.add_argument(
         "--period-60m",
         default="1y",
-        help="yfinance lookback period for 60m/4h bars (default: 1y).",
+        help="小时线和四小时线回看范围，默认 1y。",
     )
     parser.add_argument(
         "--min-year",
         type=int,
         default=2019,
-        help="Minimum fiscal period_end year to retain in sec_xbrl_facts_pit (default: 2019).",
+        help="财报起始年份，默认 2019。",
     )
     parser.add_argument(
         "--user-agent",
-        default=DEFAULT_LOCAL_RESEARCH_SEC_UA,
-        help="Compliant SEC EDGAR User-Agent header.",
+        default=os.environ.get("SEC_EDGAR_USER_AGENT", ""),
+        help="SEC 请求标识，请填写名称和联系邮箱。",
     )
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Force re-hydrating existing 1h snapshots instead of skipping them.",
+        help="忽略断点和已有小时线，重新获取所选数据。",
     )
     parser.add_argument(
         "--json",
         action="store_true",
         dest="json_output",
-        help="Emit structured JSON summary to stdout.",
+        help="在标准输出显示 JSON 汇总。",
     )
     return parser
+
+
+def _iso(stamp: datetime) -> str:
+    return stamp.isoformat().replace("+00:00", "Z")
+
+
+def _atomic_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
+                                suffix=".tmp", delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(data, stream, indent=2, ensure_ascii=False, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _failure(exc):
+    from data_gateway.faults import sanitize_failure_detail
+
+    return {"status": "FAILED", "error": sanitize_failure_detail(exc) or type(exc).__name__}
+
+
+class Checkpoint:
+    """One latest state per canonical pair. Failed refreshes invalidate older successes."""
+
+    def __init__(self, args):
+        self.path = args.checkpoint_file
+        self.lookback = {"1d": args.period_1d, "1h": args.period_60m, "4h": args.period_60m,
+                         SEC_INTERVAL: args.min_year}
+        self.pairs = {}
+        if self.path and self.path.exists():
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if (not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("pairs"), dict)
+                    or any(not isinstance(v, dict) or v.get("status") not in ("OK", "FAILED")
+                           or type(v.get("failure_count")) is not int or v["failure_count"] < 0
+                           for v in data["pairs"].values())):
+                raise ValueError("断点结构无效，请核对文件或指定新路径。")
+            self.pairs = data["pairs"]
+
+    def summary(self):
+        counts = Counter(item["status"] for item in self.pairs.values())
+        return {"path": str(self.path) if self.path else None, "completed": counts["OK"], "failed": counts["FAILED"]}
+
+    def completed(self, symbol, interval):
+        prev = self.pairs.get(f"{symbol}|{interval}", {})
+        return prev.get("status") == "OK" and prev.get("lookback") == self.lookback[interval]
+
+    def record(self, symbol, interval, result):
+        if result["status"] not in ("OK", "FAILED"):
+            return
+        key = f"{symbol}|{interval}"
+        prev = self.pairs.get(key, {})
+        stamp = _iso(datetime.now(timezone.utc))
+        item = {
+            "symbol": symbol, "interval": interval, "status": result["status"],
+            "lookback": self.lookback[interval], "failure_count": prev.get("failure_count", 0),
+            "last_failure_at_utc": prev.get("last_failure_at_utc"), "last_error": prev.get("last_error"),
+        }
+        if item["status"] == "OK":
+            item["completed_at_utc"] = stamp
+        else:
+            item["failure_count"] += 1
+            item.update(last_failure_at_utc=stamp, last_error=result["error"])
+            result.update(failure_count=item["failure_count"], failed_at_utc=stamp)
+        if self.path:
+            pairs = {**self.pairs, key: item}
+            _atomic_json(self.path, {"version": 1, "updated_at_utc": stamp, "pairs": pairs})
+            self.pairs = pairs
+
+
+def _plan(args, checkpoint):
+    expanded = args.profile == "expanded"
+    universe = EXPANDED_UNIVERSE if expanded else DEFAULT_UNIVERSE
+    targets = EXPANDED_SEC_SYMBOLS if expanded else DEFAULT_SEC_SYMBOLS
+    symbols = _normalize_symbol_list(_parse_csv_tokens(args.symbols) or universe)
+    intervals = _normalize_interval_list(_parse_csv_tokens(args.intervals) or SUPPORTED_INTERVALS)
+    sec_symbols = []
+    if not args.skip_sec:
+        sec_symbols = _normalize_symbol_list(_parse_csv_tokens(args.sec_symbols)) or [s for s in targets if s in symbols]
+
+    def initial(symbol, interval):
+        if not args.force and checkpoint.completed(symbol, interval):
+            return {"status": "SKIPPED_CHECKPOINT"}
+        return {"status": "PLANNED"}
+
+    market_results = []
+    for symbol in symbols:
+        meta = resolve_bar_instrument_meta(symbol)
+        market = meta["market_code"]
+        pairs = {iv: initial(symbol, iv) for iv in intervals}
+        if "4h" in pairs and market in ("HK", "CN"):
+            pairs["4h"] = {"status": "SKIPPED_UNSUPPORTED_MARKET", "reason": "午休市场请使用小时线"}
+        market_results.append({"symbol": symbol, "market": market, "instrument_id": meta["instrument_id"],
+                               "intervals": pairs})
+    sec_results = [{"symbol": sym, **initial(sym, SEC_INTERVAL)} for sym in sec_symbols]
+    return {
+        "profile": args.profile, "dry_run": args.dry_run, "force": args.force,
+        "requested_symbols": symbols, "requested_intervals": intervals, "requested_sec_symbols": sec_symbols,
+        "market_counts": dict(Counter(r["market"] for r in market_results)),
+        "checkpoint": checkpoint.summary(),
+        "market_results": market_results, "sec_results": sec_results,
+    }
+
+
+def _run_market(args, payload, checkpoint, now_utc):
+    from data_gateway.providers import fetch_yfinance_raw_batch
+    from storage.local_market_store import local_market_store
+
+    tasks = {r["symbol"]: r["intervals"] for r in payload["market_results"]}
+    first_batch = True
+    for source_interval, period, outputs in (("1d", args.period_1d, ("1d",)),
+                                              ("60m", args.period_60m, ("4h", "1h"))):
+        pending = {}
+        for sym, pairs in tasks.items():
+            needed = [iv for iv in outputs if pairs.get(iv, {}).get("status") == "PLANNED"]
+            # A previous failed refresh or changed lookback must not be hidden by an older manifest.
+            if "1h" in needed and not args.force and f"{sym}|1h" not in checkpoint.pairs:
+                try:
+                    existing = local_market_store.lookup_manifest(sym, interval="1h", adjustment="raw")
+                except Exception as exc:
+                    pairs["1h"] = _failure(exc)
+                    checkpoint.record(sym, "1h", pairs["1h"])
+                    needed.remove("1h")
+                else:
+                    if existing is not None:
+                        pairs["1h"] = {"status": "SKIPPED_EXISTING", "row_count": existing.get("row_count"),
+                                       "source_id": existing.get("source_id"),
+                                       "dataset_version": existing.get("dataset_version")}
+                        needed.remove("1h")
+            if needed:
+                pending[sym] = needed
+
+        symbols = list(pending)
+        for offset in range(0, len(symbols), BATCH_SIZE):
+            batch = symbols[offset:offset + BATCH_SIZE]
+            if not first_batch:
+                time.sleep(args.rate_limit_sec)
+            first_batch = False
+            try:
+                fetched = fetch_yfinance_raw_batch(batch, period=period, interval=source_interval, now_utc=now_utc)
+            except Exception as exc:
+                fetched = dict.fromkeys(batch, f"{type(exc).__name__}: {exc}")
+            for sym in batch:
+                for iv in pending[sym]:
+                    try:
+                        result = _commit_interval(local_market_store, sym, iv, fetched.get(sym), now_utc)
+                    except Exception as exc:
+                        result = _failure(exc)
+                    tasks[sym][iv] = result
+                    checkpoint.record(sym, iv, result)
+                    _log(f"  [{iv}] {sym} {result['status']} {result.get('error', result.get('row_count'))}",
+                         json_mode=args.json_output)
+
+
+def _run_sec(args, payload, checkpoint):
+    pending = [r for r in payload["sec_results"] if r["status"] == "PLANNED"]
+    if not pending:
+        return
+    try:
+        _ensure_sec_pit_tables()
+    except Exception as exc:
+        for result in pending:
+            result.update(_failure(exc))
+            checkpoint.record(result["symbol"], SEC_INTERVAL, result)
+        return
+    for result in pending:
+        sym = result["symbol"]
+        try:
+            result.update(_hydrate_sec_symbol(
+                sym, user_agent=args.user_agent, min_year=args.min_year,
+                rate_limit_sec=max(0.25, args.rate_limit_sec), json_mode=args.json_output,
+            ))
+        except Exception as exc:
+            result.update(_failure(exc))
+        checkpoint.record(sym, SEC_INTERVAL, result)
+
+
+def _inventory(payload):
+    import database
+    from sqlalchemy import inspect, text
+    from models.market import FundamentalSnapshotRecord
+    from storage.local_market_store import local_market_store
+
+    inventory = local_market_store.get_storage_inventory()
+    payload["storage_inventory"] = {k: inventory.get(k) for k in (
+        "root", "total_file_count", "total_bytes", "total_rows", "total_symbols", "missing_day_gap_count",
+    )}
+    payload["storage_inventory"]["groups"] = [
+        {k: group.get(k) for k in ("market", "timeframe", "symbol_count", "row_count", "file_count",
+                                   "date_min", "date_max", "missing_day_gap_count", "missing_days_total")}
+        for group in inventory.get("groups", [])
+    ]
+    with database.SessionLocal() as db:
+        snapshots = db.query(FundamentalSnapshotRecord).filter(
+            FundamentalSnapshotRecord.source.like("sec_edgar%")
+        ).count()
+        rows = (db.scalar(text("SELECT COUNT(*) FROM sec_xbrl_facts_pit"))
+                if inspect(db.connection()).has_table("sec_xbrl_facts_pit") else 0)
+        payload["sec_pit_summary"] = {
+            "fundamentals_snapshots_sec_pit_count": snapshots,
+            "sec_xbrl_facts_pit_row_count": rows,
+        }
+
+
+def _report(args, payload):
+    market = [item for report in payload["market_results"] for item in report["intervals"].values()]
+    sec = payload["sec_results"]
+    counts = Counter(r["status"] for r in market + sec)
+    payload["status_counts"] = dict(counts)
+    payload["failure_count"] = counts["FAILED"] + len(payload.get("errors", []))
+    failed = bool(payload["failure_count"])
+    payload["status"] = "DRY_RUN" if args.dry_run else ("FAILED" if failed else "OK")
+    if not args.dry_run and args.summary_file:
+        try:
+            _atomic_json(args.summary_file, payload)
+        except (OSError, ValueError, TypeError) as exc:
+            payload.setdefault("errors", []).append(f"无法保存汇总文件，{exc}")
+            payload["failure_count"] += 1
+            payload["status"] = "FAILED"
+            failed = True
+    if args.json_output:
+        print(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False))
+    else:
+        print(f"{payload['status']} profile={args.profile} symbols={len(payload['requested_symbols'])} "
+              f"intervals={','.join(payload['requested_intervals'])} sec_symbols={len(sec)}")
+        if args.dry_run:
+            print(" ".join(f"{k}={v}" for k, v in payload["market_counts"].items()))
+            print("行情", ", ".join(payload["requested_symbols"]))
+            print("SEC", ", ".join(payload["requested_sec_symbols"]))
+            cp = payload["checkpoint"]
+            print(f"断点 {cp['path'] or '未启用'} 已完成={cp['completed']} 失败={cp['failed']} 强制刷新={args.force}")
+        else:
+            inventory = payload.get("storage_inventory", {})
+            print(f"耗时 {payload['elapsed_seconds']}s 行情总行数={inventory.get('total_rows')} "
+                  f"财报事实总行数={payload.get('sec_pit_summary', {}).get('sec_xbrl_facts_pit_row_count')}")
+        print(" ".join(f"{k}={v}" for k, v in counts.items()))
+        for result in sec:
+            if result["status"] == "FAILED":
+                print(f"SEC {result['symbol']} {result['error']}", file=sys.stderr)
+        for error in payload.get("errors", []):
+            print(error, file=sys.stderr)
+    return int(args.strict and failed)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    json_mode = bool(args.json_output)
-
-    raw_syms = _parse_csv_tokens(args.symbols)
-    symbols = _normalize_symbol_list(raw_syms if raw_syms else DEFAULT_UNIVERSE)
-
-    raw_ivs = _parse_csv_tokens(args.intervals)
-    intervals = _normalize_interval_list(raw_ivs if raw_ivs else SUPPORTED_INTERVALS)
-
-    raw_sec_syms = _parse_csv_tokens(args.sec_symbols)
-    if args.skip_sec:
-        sec_symbols: List[str] = []
-    elif raw_sec_syms:
-        sec_symbols = _normalize_symbol_list(raw_sec_syms)
-    elif raw_syms:
-        sym_set = set(symbols)
-        sec_symbols = [s for s in DEFAULT_SEC_SYMBOLS if s in sym_set]
-    else:
-        sec_symbols = list(DEFAULT_SEC_SYMBOLS)
-
-    started_at = time.monotonic()
-    now_utc = datetime.now(timezone.utc)
-    _log(
-        f"QuantPilot AI 2.0 Lake Hydrator starting: symbols={len(symbols)}, "
-        f"intervals={intervals}, sec_symbols={len(sec_symbols)}",
-        json_mode=json_mode,
-    )
-
-    database.ensure_market_tables()
-    if sec_symbols:
-        _ensure_sec_pit_tables()
-
-    skipped_1h = {}
-    hourly_symbols = []
-    for sym in symbols:
-        if "1h" in intervals and not args.force:
-            existing = local_market_store.lookup_manifest(sym, interval="1h", adjustment="raw")
-            if existing is not None:
-                skipped_1h[sym] = existing
-        need_4h = "4h" in intervals and resolve_bar_instrument_meta(sym)["market_code"] in ("US", "CRYPTO")
-        if need_4h or ("1h" in intervals and sym not in skipped_1h):
-            hourly_symbols.append(sym)
-    daily = fetch_yfinance_raw_batch(
-        symbols if "1d" in intervals else [], period=args.period_1d, interval="1d", now_utc=now_utc,
-    )
-    hourly = fetch_yfinance_raw_batch(
-        hourly_symbols, period=args.period_60m, interval="60m", now_utc=now_utc,
-    )
-    market_results: List[Dict[str, Any]] = []
-    for sym in symbols:
-        market_results.append(
-            _hydrate_market_symbol(
-                sym,
-                intervals,
-                daily=daily.pop(sym, None),
-                hourly=hourly.pop(sym, None),
-                skipped_1h=skipped_1h.get(sym),
-                now_utc=now_utc,
-                json_mode=json_mode,
-            )
-        )
-
-    sec_results: List[Dict[str, Any]] = []
-    if sec_symbols:
-        _log("Hydrating SEC EDGAR PIT fundamentals (<= 4 req/s)...", json_mode=json_mode)
-        for sec_sym in sec_symbols:
-            sec_results.append(
-                _hydrate_sec_symbol(
-                    sec_sym,
-                    user_agent=args.user_agent,
-                    min_year=int(args.min_year),
-                    json_mode=json_mode,
-                )
-            )
-
-    inventory = local_market_store.get_storage_inventory()
-
-    sec_pit_table_rows = 0
-    sec_snapshot_rows = 0
-    db = database.SessionLocal()
+    if not math.isfinite(args.rate_limit_sec) or args.rate_limit_sec < 0:
+        parser.error("--rate-limit-sec 必须是非负有限数")
+    for path in (args.checkpoint_file, args.summary_file):
+        if path and (path.is_dir() or path.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".parquet", ".env"}
+                     or path.name.lower().startswith(".env")):
+            parser.error("请为断点和汇总指定独立的 JSON 文件")
+    if args.checkpoint_file and not args.summary_file:
+        args.summary_file = args.checkpoint_file.with_suffix(".summary.json")
+    if args.summary_file and args.checkpoint_file and args.summary_file.resolve() == args.checkpoint_file.resolve():
+        parser.error("断点与汇总文件必须使用不同路径")
     try:
-        sec_snapshot_rows = (
-            db.query(FundamentalSnapshotRecord)
-            .filter(FundamentalSnapshotRecord.source.like("sec_edgar%"))
-            .count()
-        )
-        try:
-            row = db.execute(text("SELECT COUNT(*) FROM sec_xbrl_facts_pit")).fetchone()
-            sec_pit_table_rows = int(row[0]) if row and row[0] is not None else 0
-        except Exception:
-            sec_pit_table_rows = 0
-    finally:
-        db.close()
+        checkpoint = Checkpoint(args)
+        payload = _plan(args, checkpoint)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    if "@" not in args.user_agent and any(r["status"] == "PLANNED" for r in payload["sec_results"]):
+        print("提示：SEC User-Agent 缺少联系邮箱。正式请求前请用 --user-agent 提供名称和联系邮箱。", file=sys.stderr)
+    if args.dry_run:
+        return _report(args, payload)
 
-    elapsed_sec = round(time.monotonic() - started_at, 2)
-    payload: Dict[str, Any] = {
-        "hydrated_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
-        "elapsed_seconds": elapsed_sec,
-        "requested_symbols": symbols,
-        "requested_intervals": intervals,
-        "requested_sec_symbols": sec_symbols,
-        "market_results": market_results,
-        "sec_results": sec_results,
-        "sec_pit_summary": {
-            "fundamentals_snapshots_sec_pit_count": sec_snapshot_rows,
-            "sec_xbrl_facts_pit_row_count": sec_pit_table_rows,
-        },
-        "storage_inventory": {
-            "root": inventory.get("root"),
-            "total_file_count": inventory.get("total_file_count"),
-            "total_bytes": inventory.get("total_bytes"),
-            "total_rows": inventory.get("total_rows"),
-            "total_symbols": inventory.get("total_symbols"),
-            "missing_day_gap_count": inventory.get("missing_day_gap_count"),
-            "groups": [
-                {
-                    "market": g["market"],
-                    "timeframe": g["timeframe"],
-                    "symbol_count": g["symbol_count"],
-                    "row_count": g["row_count"],
-                    "file_count": g["file_count"],
-                    "date_min": g["date_min"],
-                    "date_max": g["date_max"],
-                    "missing_day_gap_count": g["missing_day_gap_count"],
-                    "missing_days_total": g["missing_days_total"],
-                }
-                for g in inventory.get("groups", [])
-            ],
-        },
-    }
-
-    if json_mode:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-    else:
-        _log(
-            f"\nHydration finished in {elapsed_sec}s | "
-            f"Parquet total_symbols={inventory['total_symbols']}, total_rows={inventory['total_rows']}, "
-            f"SEC fundamentals_snapshots={sec_snapshot_rows}, sec_xbrl_facts_pit={sec_pit_table_rows}",
-            json_mode=False,
-        )
-        for g in inventory.get("groups", []):
-            _log(
-                f"  INV {g['market']:6s} {g['timeframe']:3s} | syms={g['symbol_count']:2d} "
-                f"rows={g['row_count']:6d} gaps={g['missing_day_gap_count']:2d} "
-                f"range={g['date_min']}..{g['date_max']}",
-                json_mode=False,
-            )
-
-    failed = any(
-        item["status"] == "FAILED"
-        for report in market_results for item in report["intervals"].values()
-    )
-    return 1 if failed else 0
+    started = time.monotonic()
+    now_utc = datetime.now(timezone.utc)
+    payload["hydrated_at_utc"] = _iso(now_utc)
+    try:
+        import database
+        database.ensure_market_tables()
+        _run_market(args, payload, checkpoint, now_utc)
+        _run_sec(args, payload, checkpoint)
+        _inventory(payload)
+    except Exception as exc:
+        payload["errors"] = [f"{type(exc).__name__}: {exc}"]
+    payload["checkpoint"] = checkpoint.summary()
+    payload["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    return _report(args, payload)
 
 
 if __name__ == "__main__":
