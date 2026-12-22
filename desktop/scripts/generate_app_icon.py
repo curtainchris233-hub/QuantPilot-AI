@@ -6,15 +6,21 @@ Renders an Apple Finance Pro macOS Sequoia/Big Sur superellipse squircle SVG at
 crisp 1024x1024 master PNG, builds all 10 macOS `.iconset` resolutions via
 native `sips`, packages `desktop/build/icon.icns` via native `iconutil`, and
 exports a 256x256 PNG copy to `frontend/public/images/quantpilot-app-icon.png`.
+
+Use --ico-only on any platform to build the Windows icon from the existing
+1024x1024 RGBA master with just the Python standard library.
 """
 
 from __future__ import annotations
 
+import argparse
 import math
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import List, Tuple
 
@@ -23,6 +29,9 @@ DESKTOP_BUILD_DIR = REPO_ROOT / "desktop" / "build"
 FRONTEND_IMAGES_DIR = REPO_ROOT / "frontend" / "public" / "images"
 
 MASTER_PNG_PATH = DESKTOP_BUILD_DIR / "icon.png"
+ICO_PATH = DESKTOP_BUILD_DIR / "icon.ico"
+ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ICNS_PATH = DESKTOP_BUILD_DIR / "icon.icns"
 FRONTEND_ICON_PATH = FRONTEND_IMAGES_DIR / "quantpilot-app-icon.png"
 
@@ -470,7 +479,120 @@ def build_icns_from_master(master_png: Path, icns_out: Path) -> None:
         )
 
 
+def read_master_rgba(master_png: Path) -> list[bytearray]:
+    """Decode the non-interlaced, 8-bit RGBA master, reversing PNG row filters."""
+    data = master_png.read_bytes()
+    if (
+        not data.startswith(PNG_SIGNATURE)
+        or data[12:16] != b"IHDR"
+        or struct.unpack_from(">IIBBBBB", data, 16) != (1024, 1024, 8, 6, 0, 0, 0)
+    ):
+        raise ValueError("Expected a 1024x1024 non-interlaced RGBA8 master PNG")
+
+    compressed = bytearray()
+    offset = len(PNG_SIGNATURE)
+    while offset < len(data):
+        length, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + 8 + length
+        if zlib.crc32(data[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
+            raise ValueError(f"Invalid PNG checksum for {kind!r}")
+        if kind == b"IDAT":
+            compressed.extend(data[offset + 8:end])
+        offset = end + 4
+
+    raw = zlib.decompress(compressed)
+    stride = 1024 * 4 + 1
+    if len(raw) != 1024 * stride:
+        raise ValueError("Unexpected PNG scanline length")
+    rows = []
+    previous = bytearray(stride - 1)
+    for start in range(0, len(raw), stride):
+        mode = raw[start]
+        row = bytearray(raw[start + 1:start + stride])
+        if mode > 4:
+            raise ValueError(f"Unknown PNG filter {mode}")
+        if mode:
+            for i, value in enumerate(row):
+                left = row[i - 4] if i >= 4 else 0
+                up = previous[i]
+                if mode == 1:
+                    prediction = left
+                elif mode == 2:
+                    prediction = up
+                elif mode == 3:
+                    prediction = (left + up) // 2
+                else:  # Paeth, with ties resolved left, up, then upper-left.
+                    diagonal = previous[i - 4] if i >= 4 else 0
+                    p = left + up - diagonal
+                    a, b, c = abs(p - left), abs(p - up), abs(p - diagonal)
+                    prediction = left if a <= b and a <= c else up if b <= c else diagonal
+                row[i] = (value + prediction) & 255
+        rows.append(row)
+        previous = row
+    return rows
+
+
+def resize_icon_png(rows: list[bytearray], size: int) -> bytes:
+    """Area-average premultiplied colors so transparent edges stay clean."""
+    width = len(rows)
+    # Integer overlap weights also handle the non-integral 24 and 48 px scales.
+    spans = []
+    for i in range(size):
+        lo, hi = i * width, (i + 1) * width
+        spans.append([
+            (j, min(hi, (j + 1) * size) - max(lo, j * size))
+            for j in range(lo // size, (hi - 1) // size + 1)
+        ])
+
+    raw = bytearray()
+    for ys in spans:
+        raw.append(0)  # Unfiltered PNG scanline.
+        for xs in spans:
+            r = g = b = alpha = 0
+            for y, wy in ys:
+                row = rows[y]
+                for x, wx in xs:
+                    pos = x * 4
+                    weight = row[pos + 3] * wx * wy
+                    alpha += weight
+                    r += row[pos] * weight
+                    g += row[pos + 1] * weight
+                    b += row[pos + 2] * weight
+            if alpha:
+                raw.extend((round(r / alpha), round(g / alpha), round(b / alpha), round(alpha / (width * width))))
+            else:
+                raw.extend(b"\0\0\0\0")
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return PNG_SIGNATURE + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+
+
+def build_ico_from_master(master_png: Path, ico_out: Path) -> None:
+    rows = read_master_rgba(master_png)
+    directory = bytearray(struct.pack("<HHH", 0, 1, len(ICO_SIZES)))
+    entry = struct.Struct("<BBBBHHII")
+    offset = len(directory) + entry.size * len(ICO_SIZES)
+    frames = bytearray()
+    for size in ICO_SIZES:
+        png = resize_icon_png(rows, size)
+        dim = 0 if size == 256 else size
+        directory.extend(entry.pack(dim, dim, 0, 0, 1, 32, len(png), offset))
+        frames.extend(png)
+        offset += len(png)
+    ico_out.write_bytes(directory + frames)
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ico-only", action="store_true", help="Build only icon.ico from icon.png")
+    if parser.parse_args().ico_only:
+        build_ico_from_master(MASTER_PNG_PATH, ICO_PATH)
+        print(f"Generated Windows ICO: {ICO_PATH.relative_to(REPO_ROOT)}")
+        return 0
+
     DESKTOP_BUILD_DIR.mkdir(parents=True, exist_ok=True)
     FRONTEND_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 

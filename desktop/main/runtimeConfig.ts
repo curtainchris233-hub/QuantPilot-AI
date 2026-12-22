@@ -213,6 +213,41 @@ export function loadBuildMetadata(appRoot: string): BuildMetadata {
   });
 }
 
+function userDataOverride(env: NodeJS.ProcessEnv): string | undefined {
+  return env.QUANTPILOT_USER_DATA_DIR?.trim() || env.QP_DATA_DIR?.trim();
+}
+
+/** Keep Windows research data off roaming storage. Explicit paths are applied by resolveUserDataLayout. */
+export function resolveDefaultUserDataRoot(
+  platform: NodeJS.Platform,
+  appUserDataPath: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (platform !== "win32" || userDataOverride(env)) return appUserDataPath;
+  const local = env.LOCALAPPDATA?.trim();
+  return local ? path.win32.join(local, "QuantPilot AI") : appUserDataPath;
+}
+
+export function detectLegacyWindowsRoamingDataDir(
+  platform: NodeJS.Platform,
+  appUserDataPath: string,
+  resolvedRoot: string,
+): { exists: boolean; legacyPath: string | null } {
+  const absent = { exists: false, legacyPath: null };
+  if (platform !== "win32") return absent;
+  if (path.win32.resolve(appUserDataPath).toLowerCase() === path.win32.resolve(resolvedRoot).toLowerCase()) {
+    return absent;
+  }
+  try {
+    if (fs.readdirSync(appUserDataPath).length > 0) {
+      return { exists: true, legacyPath: appUserDataPath };
+    }
+  } catch {
+    // A missing or inaccessible legacy directory must not block startup.
+  }
+  return absent;
+}
+
 /**
  * Resolve and initialize the OS user-data directory layout (supporting spaces, CJK, and >200-char paths).
  * Never falls back silently to the application installation directory if the target is unwritable.
@@ -221,8 +256,7 @@ export function resolveUserDataLayout(
   defaultUserDataPath: string,
   env: NodeJS.ProcessEnv = process.env,
 ): UserDataLayout {
-  const overrideRaw = (env.QUANTPILOT_USER_DATA_DIR || env.QP_DATA_DIR || "").trim();
-  const rootPath = path.resolve(overrideRaw || defaultUserDataPath);
+  const rootPath = path.resolve(userDataOverride(env) || defaultUserDataPath);
 
   if (fs.existsSync(rootPath) && !fs.statSync(rootPath).isDirectory()) {
     throw new Error(

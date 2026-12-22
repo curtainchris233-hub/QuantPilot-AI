@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json",
     "stage:frontend": "node -e \"const fs=require('node:fs'),path=require('node:path');const src=path.resolve('..','frontend','dist'),dst=path.resolve('resources','frontend-dist');if(!fs.existsSync(path.join(src,'index.html'))){console.error('Missing frontend/dist/index.html');process.exit(1);}fs.rmSync(dst,{recursive:true,force:true});fs.cpSync(src,dst,{recursive:true,filter:(p)=>{const n=path.basename(p).toLowerCase();return n!=='node_modules'&&n!=='.agents'&&n!=='.git'&&n!=='.env'&&!(n.startsWith('.env.')&&n!=='.env.example')&&!n.endsWith('.db')&&!n.endsWith('.sqlite')&&!n.endsWith('.key')&&!n.endsWith('.pem');}});console.log(JSON.stringify({staged:true,from:src,to:dst}));\"",
-    "stage:sidecar": "sh -c 'PY=../backend/.venv/bin/python; [ -x \"$PY\" ] || PY=python3; exec \"$PY\" ../scripts/build_python_sidecar.py --output-dir resources/python-sidecar'",
+    "stage:sidecar": "node scripts/stage_sidecar.mjs",
     "verify:bundle": "node scripts/verify_bundle_hygiene.mjs",
     "test": "node --test tests/*.node.mjs",
     "start": "electron .",

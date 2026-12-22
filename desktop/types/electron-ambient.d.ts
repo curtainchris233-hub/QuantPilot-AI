@@ -97,6 +97,7 @@ export declare class BrowserWindow {
 
 export interface App {
   readonly isPackaged: boolean;
+  setAppUserModelId(id: string): void;
   getVersion(): string;
   getAppPath(): string;
   getPath(name: "userData" | "logs" | "temp" | "home" | "documents" | "downloads"): string;
