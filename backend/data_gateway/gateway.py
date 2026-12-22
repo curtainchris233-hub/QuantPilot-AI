@@ -3423,6 +3423,7 @@ class MarketDataGateway:
         from data_gateway.pit_fundamentals import (
             apply_fundamentals_pit_guard,
             attach_pit_metadata,
+            latest_sec_report_period,
         )
 
         ident = resolve_symbol_identity(symbol)
@@ -3907,7 +3908,10 @@ class MarketDataGateway:
                 disclosed_at_utc=sec_disclosed,
                 available_at_utc=sec_disclosed or now_iso,
             )
-            self._upsert_fundamentals_to_db(payload)
+            self._upsert_fundamentals_to_db({
+                **payload,
+                "sec_report_period": latest_sec_report_period(sec_fields) if sec_disclosed else None,
+            })
             self.cache.set(cache_key, payload, ttl_seconds=TTL_FUNDAMENTALS)
             return apply_fundamentals_pit_guard(dict(payload), as_of_utc=as_of_utc)
 
@@ -4584,6 +4588,7 @@ class MarketDataGateway:
             "quality_status": normalize_quality_status(prov.get("quality_status")),
             "disclosed_at_utc": disclosed_naive,
             "available_at_utc": available_naive,
+            "sec_report_period": snapshot.get("sec_report_period"),
             "fetched_at": fetched_naive,
             "updated_at": now_naive,
         }

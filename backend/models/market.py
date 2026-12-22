@@ -108,6 +108,7 @@ class FundamentalSnapshotRecord(Base):
     quality_status = Column(String(32), nullable=False, default="DELAYED")  # UPPERCASE QualityStatus
     disclosed_at_utc = Column(DateTime, nullable=True)
     available_at_utc = Column(DateTime, nullable=True)
+    sec_report_period = Column(String(10), nullable=True)  # SEC period end, never the filing date
     fetched_at = Column(DateTime, nullable=False, default=_utc_now_naive)
     updated_at = Column(DateTime, nullable=False, default=_utc_now_naive, onupdate=_utc_now_naive)
 

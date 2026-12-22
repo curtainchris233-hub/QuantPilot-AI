@@ -34,6 +34,7 @@ from sqlalchemy import inspect as sa_inspect, text
 from sqlalchemy.orm import Session
 
 from data_gateway.contracts import get_provider_capability_catalog
+from data_gateway.health import DataHealth
 from data_gateway.symbols import InvalidSymbolError, resolve_bar_instrument_meta, resolve_symbol_identity
 from jobs.runner import PROCESS_RUN_ID, compute_frozen_input_sha256, local_job_manager
 from models.local_job import LocalResearchJob
@@ -1179,6 +1180,7 @@ class V2WorkbenchService:
         self._engine = engine
         self._job_manager = job_manager
         self.storage_cache = TtlStatusCache(self._collect_storage, ttl_seconds=15)
+        self.data_health = DataHealth(self._get_store, self._open_session)
         self._search_cache_lock = threading.RLock()
         self._search_quote_cache: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
         self._fts5_ready_engine_id: Optional[int] = None
@@ -2862,6 +2864,7 @@ class V2WorkbenchService:
             db.add(rec)
             db.commit()
             db.refresh(rec)
+            self.data_health.cache.invalidate()
             out = self._serialize_job_row(rec)
             out["reused"] = False
             out["offline_mode"] = bool(offline_mode)
@@ -2937,7 +2940,9 @@ class V2WorkbenchService:
         self._ensure_jobs_table()
         jm = self._get_job_manager()
         if job_id in jm.active_job_ids() and self._session_factory is None:
-            return jm.cancel_job(job_id)
+            result = jm.cancel_job(job_id)
+            self.data_health.cache.invalidate()
+            return result
 
         db = self._open_session()
         try:
@@ -2985,6 +2990,7 @@ class V2WorkbenchService:
                         "cancelled_at_utc": refreshed.cancelled_at_utc or now_iso,
                     }
                 raise ValueError("JOB_ALREADY_TERMINAL")
+            self.data_health.cache.invalidate()
             return {
                 "job_id": job_id,
                 "status": "CANCELLED",

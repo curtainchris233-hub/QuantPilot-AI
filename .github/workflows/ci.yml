@@ -323,6 +323,66 @@ jobs:
             exit 1
           fi
 
+      - name: Verify SQLite 2.1 ledger, live lock and five-cent tampering
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/qp_ledger_21.db
+          QUANTPILOT_USER_DATA_DIR: ${{ runner.temp }}/qp_verify_data
+        run: |
+          python - <<'PY'
+          import json
+          import sqlite3
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("backend").resolve()))
+          import database
+
+          database.run_alembic_upgrade_safe()
+          path = database.engine.url.database
+          cmd = [sys.executable, "-S", "scripts/verify_ledger_independent.py", "--db-path", path, "--json"]
+
+          def audit(expected_exit):
+              result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE)
+              print(result.stdout)
+              assert result.returncode == expected_exit
+              report = json.loads(result.stdout)
+              assert report["v2_accounts"] == 1
+              return report
+
+          db = sqlite3.connect(path)
+          db.executescript("""
+              PRAGMA foreign_keys=ON;
+              BEGIN;
+              INSERT INTO accounts (account_id, book_type, base_currency, initial_cash, cash_balance,
+                                    created_at_utc, updated_at_utc)
+              VALUES ('a', 'SHADOW_VIRTUAL', 'USD', 1000, 799, '2026-01-02T14:00:00Z', '2026-01-02T14:30:00Z');
+              INSERT INTO ledger_orders VALUES ('o','a','SHADOW_VIRTUAL','NVDA','BUY',2,'MARKET',
+                  'FORWARD','s','ATTRIBUTED_STRICT','FILLED','2025-12-31T21:00:00Z','2026-01-02T14:30:00Z');
+              INSERT INTO ledger_fills VALUES ('f','o','a','SHADOW_VIRTUAL','ext','NVDA','BUY',
+                  2,100,1,0,'FORWARD','ATTRIBUTED_STRICT','2026-01-02T14:30:00Z');
+              INSERT INTO ledger_cash_events VALUES
+                  ('e','a','f','TRADE_SETTLEMENT',-200,'USD','2026-01-02T14:30:00Z',NULL),
+                  ('fee','a','f','FEE',-1,'USD','2026-01-02T14:30:00Z',NULL);
+              INSERT INTO position_lots VALUES ('l','a','NVDA','US',2,100.5,'2026-01-02T14:30:00Z',NULL,1);
+              INSERT INTO equity_snapshots VALUES ('q','a','2026-01-02T21:00:00Z',799,200,999,1,'[]');
+              COMMIT;
+          """)
+          assert audit(0)["fail_count"] == 0
+          try:
+              db.execute("UPDATE accounts SET live_execution_locked_off=0 WHERE account_id='a'")
+          except sqlite3.IntegrityError as exc:
+              assert exc.sqlite_errorname == "SQLITE_CONSTRAINT_CHECK", exc
+              print(exc)
+              db.rollback()
+          else:
+              raise AssertionError("SQLite 未阻止打开实盘委托")
+          assert db.execute("UPDATE accounts SET cash_balance=cash_balance+0.05 WHERE account_id='a'").rowcount == 1
+          db.commit()
+          db.close()
+          assert "V2_CASH_RECONCILIATION_FAILED" in {f["code"] for f in audit(1)["failures"]}
+          PY
+
   frontend-and-desktop:
     name: Frontend Vite 6, 6-Viewport Axe & Desktop Shell (Node 22)
     runs-on: ubuntu-latest

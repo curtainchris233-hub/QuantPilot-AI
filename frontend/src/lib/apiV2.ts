@@ -1744,18 +1744,20 @@ function buildQueryString(params: Record<string, string | number | boolean | nul
   return encoded ? `?${encoded}` : "";
 }
 
-async function requestV2<T>(
-  path: string,
+export async function requestV2<T>(
+  path: `/api/v2/${string}`,
   options?: {
     method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
     body?: unknown;
     signal?: AbortSignal;
     cacheable?: boolean;
+    cacheKey?: string;
     shouldPersist?: (data: T) => boolean;
   },
 ): Promise<ApiResult<T>> {
   const method = options?.method ?? "GET";
   const cacheable = options?.cacheable ?? method === "GET";
+  const cacheKey = options?.cacheKey ?? path;
   const origin = await resolveApiOrigin();
   const url = `${origin}${path}`;
 
@@ -1789,7 +1791,7 @@ async function requestV2<T>(
     if (!resp.ok) {
       // Transient 5xx / gateway error on GET: degrade to local cache if present
       if (cacheable && resp.status >= 500) {
-        const cached = readCachedResponse<T>(path);
+        const cached = readCachedResponse<T>(cacheKey);
         if (cached) {
           return {
             data: cached.data,
@@ -1818,7 +1820,7 @@ async function requestV2<T>(
 
     const data = parsed as T;
     if (cacheable && options?.shouldPersist?.(data) !== false) {
-      writeCachedResponse(path, data);
+      writeCachedResponse(cacheKey, data);
     }
     return { data, fromCache: false };
   } catch (err) {
@@ -1826,7 +1828,7 @@ async function requestV2<T>(
       throw err;
     }
     if (cacheable) {
-      const cached = readCachedResponse<T>(path);
+      const cached = readCachedResponse<T>(cacheKey);
       if (cached) {
         return {
           data: cached.data,

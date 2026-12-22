@@ -107,11 +107,17 @@ def is_forward_origin(origin: Any) -> bool:
 
 
 def filter_forward_shadow_orders(orders: Sequence[Any]) -> Tuple[List[Any], List[Any]]:
-    """Partition shadow/paper orders into `(forward_orders, excluded_orders)` via `is_forward_origin`."""
+    """Keep legacy origin checks and require strict attribution on unified ledger rows."""
     forward: List[Any] = []
     excluded: List[Any] = []
     for order in orders or ():
         origin = _extract_field(order, "execution_origin", "origin")
+        book = _extract_field(order, "book_type")
+        attribution = _extract_field(order, "attribution_status")
+        if book is not None or attribution is not None or _extract_field(order, "fill_id") is not None:
+            if book != "SHADOW_VIRTUAL" or attribution != "ATTRIBUTED_STRICT":
+                excluded.append(order)
+                continue
         if is_forward_origin(origin):
             forward.append(order)
         else:
@@ -139,8 +145,9 @@ def evaluate_stage11_shadow_orders(
         if str(_extract_field(item, "execution_origin", "origin") or "").strip().upper() == "REPLAY"
     )
 
+    # A raw fill, even a strictly attributed one, is not proof of a closed round trip.
     has_trade_lifecycle_fields = any(
-        (_extract_field(item, "action") is not None or _extract_field(item, "pnl") is not None)
+        _extract_field(item, "action", "pnl", "fill_id") is not None
         for item in forward_orders
     )
     if has_trade_lifecycle_fields:

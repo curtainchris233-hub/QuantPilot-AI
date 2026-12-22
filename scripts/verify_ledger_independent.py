@@ -10,6 +10,7 @@
    重算现金，是否等于记录值；
 4. 持仓数量非负、市值与数量×最新价一致；
 5. 正式信号的目标权重在 [0, 100]，且新信号（有 construction 的）口径合法。
+6. 全库审计自动识别 2.1 六表账本，与旧账本合并统计失败数。指定文件只依赖标准库。
 
 用法：
     python3 scripts/verify_ledger_independent.py                     # 全量检查
@@ -50,9 +51,6 @@ def _load_standalone_audit_module():
 
 _STANDALONE = _load_standalone_audit_module()
 
-import database  # noqa: E402
-from sqlalchemy import inspect as sa_inspect, text  # noqa: E402
-
 ABS_TOL = _STANDALONE.ABS_TOL
 CASH_ABS_TOL = _STANDALONE.CASH_ABS_TOL
 reconstruct_positions = _STANDALONE.reconstruct_positions
@@ -75,6 +73,9 @@ def _market_today(market: Any, now: datetime | None = None) -> str:
 
 
 def _table_exists(table_name: str) -> bool:
+    import database
+    from sqlalchemy import inspect as sa_inspect
+
     try:
         return table_name in set(sa_inspect(database.engine).get_table_names())
     except Exception:
@@ -82,6 +83,9 @@ def _table_exists(table_name: str) -> bool:
 
 
 def _rows(sql: str, params: Dict[str, Any] | None = None) -> List[Dict[str, Any]]:
+    import database
+    from sqlalchemy import text
+
     with database.engine.connect() as conn:
         result = conn.execute(text(sql), params or {})
         keys = list(result.keys())
@@ -255,6 +259,8 @@ def verify(
 ) -> Dict[str, Any]:
     if db_path is not None:
         return audit_sqlite_ledger(Path(db_path), deployment_id=deployment_id)
+
+    import database
 
     sqlite_path = database._sqlite_path_from_engine(database.engine)
     if sqlite_path is not None:
@@ -561,6 +567,8 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     else:
         print(f"核对部署数：{result['deployments']}")
+        if result.get("v2_accounts"):
+            print(f"核对六表账本账户数：{result['v2_accounts']}")
         for item in result["checks"]:
             print(f"  [{item['level']}] #{item['deployment_id']} {item['code']}: {item['message']}")
         print(

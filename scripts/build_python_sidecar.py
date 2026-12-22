@@ -46,6 +46,7 @@ REQUIRED_SCIENTIFIC_PACKAGES: Tuple[str, ...] = (
     "pydantic",
     "pydantic_settings",
     "sqlalchemy",
+    "alembic",
     "numpy",
     "pandas",
     "pyarrow",
@@ -189,7 +190,8 @@ def validate_spec_file(spec_path: Path) -> Dict[str, Any]:
         raise ValueError(f"Spec {spec_path} must include {sorted(missing)} in LOCAL_BACKEND_PACKAGES")
     if retired := packages & {"adapters", "onchain", "sync"}:
         raise ValueError(f"Remove retired packages from LOCAL_BACKEND_PACKAGES: {sorted(retired)}")
-    for required_asset in ("VERSION", "strategy_code_manifest.json"):
+    runtime_assets = ["VERSION", "strategy_code_manifest.json", "alembic.ini", "env.py", "alembic/versions"]
+    for required_asset in runtime_assets:
         if required_asset not in src:
             raise ValueError(f"Spec {spec_path} must bundle runtime asset '{required_asset}'")
     try:
@@ -202,7 +204,7 @@ def validate_spec_file(spec_path: Path) -> Dict[str, Any]:
         "bundle_name": SIDECAR_NAME,
         "ast_calls": sorted(call_names & {"Analysis", "PYZ", "EXE", "COLLECT"}),
         "required_local_packages_present": sorted(required),
-        "required_runtime_assets_present": ["VERSION", "strategy_code_manifest.json"],
+        "required_runtime_assets_present": runtime_assets,
     }
 
 

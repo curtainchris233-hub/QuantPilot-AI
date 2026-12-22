@@ -10,7 +10,7 @@ Enforces two non-negotiable invariants from Manual v1.1 §5.1 & §8.3:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -73,6 +73,23 @@ def nullable_date_text(value: Any) -> Optional[str]:
         return None
     text = str(value).strip()
     return None if text.lower() in _MISSING_TEXT else text
+
+
+def latest_sec_report_period(sec: Dict[str, Any]) -> Optional[str]:
+    """The primary metric may be annual even when newer quarterly facts exist."""
+    periods = sec.get("periods") or {}
+    candidates = [(sec.get("sec_filing") or {}).get("report_period")]
+    for kind in ("annual", "quarterly"):
+        candidates.extend(row.get("end") for row in periods.get(kind) or [])
+    ends = []
+    for value in candidates:
+        raw = nullable_date_text(value)
+        if raw:
+            try:
+                ends.append(date.fromisoformat(raw).isoformat())
+            except ValueError:
+                continue
+    return max(ends, default=None)
 
 
 def _clean_financial_fields(value: Any, key: str = "") -> Any:

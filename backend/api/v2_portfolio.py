@@ -82,6 +82,7 @@ from trading.execution_service import (
     ensure_trading_tables,
     reconcile_manual_ledger_account,
 )
+from trading.ledger_v2 import CrossBookAggregationError
 
 router = APIRouter(prefix="/api/v2/portfolio", tags=["v2-portfolio"])
 
@@ -549,16 +550,7 @@ def get_v2_portfolio_books(
 ) -> Dict[str, Any]:
     """Return strictly isolated summaries for all 4 books (ZERO cross-book sums)."""
     if aggregate_books:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "CROSS_BOOK_AGGREGATION_FORBIDDEN",
-                "message": (
-                    "CROSS_BOOK_AGGREGATION_FORBIDDEN: Summing cash, holdings, or equity across "
-                    "local_paper, manual_imported, broker_readonly, and shadow_virtual is strictly prohibited."
-                ),
-            },
-        )
+        raise CrossBookAggregationError()
 
     _ensure_v2_portfolio_tables()
     db = database.SessionLocal()
