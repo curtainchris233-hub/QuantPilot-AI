@@ -1017,6 +1017,7 @@ def test_v2_workbench_modules_pass_static_hygiene_invariants() -> None:
     }
     target_files = (
         BACKEND_ROOT / "services" / "v2_workbench_service.py",
+        *sorted((BACKEND_ROOT / "services" / "workbench").glob("*.py")),
         BACKEND_ROOT / "api" / "v2_workbench.py",
     )
     for path in target_files:

@@ -475,7 +475,7 @@ def test_reconcile_quarantines_invalid_snapshot_without_deleting(isolated_store)
 # 4) 剩余闭合口径消费方：统一 helper + 防复发
 # ---------------------------------------------------------------------------
 CLOSED_BAR_CONSUMERS = (
-    "strategy_lab/factors.py",
+    "factor_lab/ic_suite.py",
     "trend/service.py",
     "api/market.py",
     "trading/portfolio_diagnostics.py",
@@ -489,7 +489,7 @@ def test_remaining_consumers_reference_shared_contract():
     for rel in CLOSED_BAR_CONSUMERS:
         src = (BACKEND_DIR / rel).read_text(encoding="utf-8")
         assert "select_closed_bars" in src, f"{rel} 未使用统一闭合 K 线契约"
-    factors_src = (BACKEND_DIR / "strategy_lab/factors.py").read_text(encoding="utf-8")
+    factors_src = (BACKEND_DIR / "factor_lab/ic_suite.py").read_text(encoding="utf-8")
     assert "clean_bars[:-1]" not in factors_src
 
 
